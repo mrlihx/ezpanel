@@ -45,10 +45,23 @@ func phpExtensionDependencies(name string, apt bool) []string {
 	}
 	return row[0]
 }
-func phpExtensionConfigure(name string) ([]string, error) {
+func phpExtensionConfigure(name, installDir string) ([]string, error) {
 	switch name {
 	case "oci8", "pdo_oci":
-		for _, pattern := range []string{"/opt/ezpanel/apps/oracle/instantclient", "/opt/ezpanel/apps/oracle/instantclient*", "/opt/oracle/instantclient*", "/usr/lib/oracle/*/client64/lib"} {
+		patterns := []string{}
+		if dir := strings.TrimSpace(installDir); dir != "" {
+			patterns = append(patterns,
+				filepath.Join(dir, "apps", "oracle", "instantclient"),
+				filepath.Join(dir, "apps", "oracle", "instantclient*"),
+			)
+		}
+		patterns = append(patterns,
+			"/opt/ezpanel/apps/oracle/instantclient",
+			"/opt/ezpanel/apps/oracle/instantclient*",
+			"/opt/oracle/instantclient*",
+			"/usr/lib/oracle/*/client64/lib",
+		)
+		for _, pattern := range patterns {
 			matches, _ := filepath.Glob(pattern)
 			for _, path := range matches {
 				if _, err := os.Stat(filepath.Join(path, "libclntsh.so")); err == nil {
@@ -60,7 +73,7 @@ func phpExtensionConfigure(name string) ([]string, error) {
 				}
 			}
 		}
-		return nil, errors.New("请先安装Oracle Instant Client Basic和SDK到/opt/ezpanel/apps/oracle/instantclient或/opt/oracle/instantclient目录")
+		return nil, errors.New("请先安装Oracle Instant Client Basic和SDK到应用目录 apps/oracle/instantclient 或 /opt/oracle/instantclient 目录")
 	case "mcrypt", "imagick", "yaml", "msgpack", "xsl", "pgsql", "pdo_pgsql", "readline", "snmp", "pspell", "bz2", "gmp", "zmq", "ssh2", "smbclient":
 		return []string{"--with-" + strings.ReplaceAll(name, "_", "-")}, nil
 	case "enchant":

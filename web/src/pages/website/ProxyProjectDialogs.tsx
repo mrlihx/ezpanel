@@ -46,8 +46,11 @@ export function ProxySettingsModal(props: ProjectSettingsProps) {
     'proxy',
     'ssl',
     'redirect',
+    'extras',
     'logs',
     'config',
+    'snapshots',
+    'clone',
   ].map((key) => ({ key }));
   return (
     <Modal {...dialog.modalProps}>

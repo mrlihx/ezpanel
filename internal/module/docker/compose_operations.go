@@ -34,6 +34,9 @@ type composeCreateInput struct {
 	RemoveOrphans  bool    `json:"removeOrphans"`
 	ForceRecreate  bool    `json:"forceRecreate"`
 	legacyTemplate bool
+	appStoreID     string
+	storeBuild     bool
+	prepare        func(context.Context, *task.Log) error
 }
 
 func (m *Module) submitComposeTask(c *gin.Context, name, action string, fn func(context.Context, *task.Log) error) {
@@ -174,7 +177,25 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 				return err
 			}
 			log.Line("正在校验并保存编排文件")
-			if err := m.persistComposeFiles(ctx, cli, project, composeFileChange{YAML: in.YAML, Env: in.Env}, username); err != nil {
+			change := composeFileChange{YAML: in.YAML, Env: in.Env}
+			if in.appStoreID != "" {
+				change.prepare = func(staged composeProjectView) error {
+					args := []string{"pull"}
+					if in.storeBuild {
+						args = append(args, "--ignore-buildable")
+					}
+					if err := cli.run(ctx, staged, log, args...); err != nil {
+						return err
+					}
+					if in.storeBuild {
+						if err := cli.run(ctx, staged, log, "build"); err != nil {
+							return err
+						}
+					}
+					return in.prepare(ctx, log)
+				}
+			}
+			if err := m.persistComposeFiles(ctx, cli, project, change, username); err != nil {
 				if errors.Is(statErr, os.ErrNotExist) {
 					_ = os.Remove(project.WorkDir)
 				}
@@ -182,6 +203,9 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 			}
 		}
 		if in.Deploy {
+			if in.appStoreID != "" {
+				return m.startStoreProject(ctx, cli, project, log)
+			}
 			return m.deployCompose(ctx, cli, project, log, in.Pull, in.RemoveOrphans, in.ForceRecreate)
 		}
 		return nil
@@ -249,6 +273,7 @@ func (m *Module) composeInputProject(in composeCreateInput, existing composeProj
 	existing.Name, existing.Source, existing.WorkDir = in.Name, in.Source, workDir
 	existing.ComposeFiles, existing.ComposeFile, existing.EnvFile = files, files[0], filepath.Join(workDir, ".env")
 	existing.Remark, existing.TemplateID = in.Remark, in.TemplateID
+	existing.AppStoreID = in.appStoreID
 	return existing, nil
 }
 

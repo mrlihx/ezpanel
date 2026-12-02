@@ -263,3 +263,177 @@ export const inspectContainer = (id: string, signal?: AbortSignal) =>
       silentError: true,
     },
   );
+
+export type DockerAppEnvField = {
+  label: string;
+  key: string;
+  defaultValue: string;
+  secret: boolean;
+  externalSecret?: boolean;
+  secretFormat?: 'base64' | 'base64url' | 'uuid';
+  required?: boolean;
+  minLength?: number;
+  maxLength?: number;
+};
+
+export type DockerAppItem = {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  image: string;
+  registryUrl: string;
+  defaultPort: number;
+  envFields: DockerAppEnvField[];
+  databases?: DockerAppDatabase[];
+  publicUrlKey?: string;
+  unavailable?: string;
+  requirements?: string;
+  dataDir?: string;
+  composeTemplate: string;
+  installed: boolean;
+  projectName?: string;
+  status?: string;
+  canRetry?: boolean;
+  canConnect?: boolean;
+};
+
+export type DockerAppDatabase = 'mysql' | 'postgresql' | 'redis';
+
+export const dockerAppStore = (signal?: AbortSignal) =>
+  request<{ list: DockerAppItem[] }>('/api/docker/appstore', {
+    signal,
+    silentError: true,
+  });
+
+export const dockerAppDatabaseInstances = (
+  appId: string,
+  signal?: AbortSignal,
+) =>
+  request<{
+    instances: Partial<
+      Record<DockerAppDatabase, { id: string; name: string; version: string }[]>
+    >;
+    canManageDatabase: boolean;
+  }>('/api/docker/appstore/databases', {
+    params: { appId },
+    signal,
+    silentError: true,
+  });
+
+export const deployDockerApp = (data: {
+  appId: string;
+  projectName: string;
+  port: number;
+  env: Record<string, string>;
+  domain?: string;
+  databaseInstances?: Partial<Record<DockerAppDatabase, string>>;
+  createDatabase?: boolean;
+}) =>
+  request<{ taskId: string }>('/api/docker/appstore/deploy', {
+    method: 'POST',
+    data,
+  });
+
+export const retryDockerApp = (appId: string, projectName: string) =>
+  request<{ taskId: string }>('/api/docker/appstore/retry', {
+    method: 'POST',
+    data: { appId, projectName },
+  });
+
+export const upgradeComposeProject = (project: string) =>
+  request<{ taskId: string }>(
+    `/api/docker/compose/${encodeURIComponent(project)}/upgrade`,
+    { method: 'POST' },
+  );
+
+export type ContainerFileEntry = {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  linkTarget?: string;
+  size: number;
+  mode: string;
+  permissions: string;
+  owner: string;
+  group: string;
+  modTime: string;
+};
+
+export const containerFiles = (
+  id: string,
+  path: string,
+  signal?: AbortSignal,
+) =>
+  request<{ path: string; entries: ContainerFileEntry[] }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files`,
+    { params: { path }, signal, silentError: true },
+  );
+
+export const containerFileContent = (
+  id: string,
+  path: string,
+  signal?: AbortSignal,
+) =>
+  request<{ path: string; content: string; size: number }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/content`,
+    { params: { path }, signal },
+  );
+
+export const saveContainerFileContent = (
+  id: string,
+  path: string,
+  content: string,
+) =>
+  request<{ path: string; size: number }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/content`,
+    { method: 'PUT', data: { path, content } },
+  );
+
+export const mkdirContainerPath = (id: string, path: string) =>
+  request<{ path: string }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/mkdir`,
+    { method: 'POST', data: { path } },
+  );
+
+export const createContainerFile = (id: string, path: string, content = '') =>
+  request<{ path: string; size: number }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/create`,
+    { method: 'POST', data: { path, content } },
+  );
+
+export const renameContainerPath = (
+  id: string,
+  oldPath: string,
+  newPath: string,
+) =>
+  request<{ oldPath: string; newPath: string }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/rename`,
+    { method: 'POST', data: { oldPath, newPath } },
+  );
+
+export const deleteContainerPaths = (id: string, paths: string[]) =>
+  request<{ deleted: string[] }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/delete`,
+    { method: 'POST', data: { paths } },
+  );
+
+export const chmodContainerPath = (id: string, path: string, mode: string) =>
+  request<{ path: string; mode: string }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/chmod`,
+    { method: 'POST', data: { path, mode } },
+  );
+
+export const uploadContainerFile = (id: string, dir: string, file: File) => {
+  const formData = new FormData();
+  formData.append('dir', dir);
+  formData.append('file', file);
+  return request<{ path: string; name: string; size: number }>(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/upload`,
+    { method: 'POST', data: formData },
+  );
+};
+
+export const containerFileDownloadUrl = (id: string, path: string) =>
+  `/api/docker/containers/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`;

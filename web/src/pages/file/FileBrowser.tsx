@@ -25,12 +25,17 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  GitCompare,
+  HardDrive,
   HelpCircle,
+  History,
   ListTodo,
   ListChecks,
+  MoreHorizontal,
   Pencil,
   Plus,
   RotateCw,
+  Share2,
   TerminalSquare,
   Trash2,
   Upload,
@@ -47,6 +52,7 @@ import {
   resumeUploadThreshold,
   uploadInChunks,
   downloadFile as download,
+  listFileShares,
   type Batch,
   type FileEntry,
   type TrashConfig,
@@ -65,6 +71,14 @@ import { useNavigate } from 'react-router-dom';
 import { usePluginList } from '../../api/plugin';
 import FilePreview from './FilePreview';
 import FileBatchToolbar from './FileBatchToolbar';
+import DiskUsageModal from './DiskUsageModal';
+import FileDiffModal from './FileDiffModal';
+import FileShareModal from './FileShareModal';
+import FileOpLogsModal from './FileOpLogsModal';
+import FavoriteDirsModal, {
+  normalizeFavoritePath,
+  useFavoriteDirs,
+} from './FavoriteDirsModal';
 import './file.css';
 import { isMac, modifierKey } from '../../utils/platform';
 export type Clipboard = { type: 'copy' | 'move'; paths: string[] } | null;
@@ -156,6 +170,41 @@ export default function FileBrowser({
   const [pasteConflict, setPasteConflict] = useState<PasteConflict>();
   const [permission, setPermission] = useState<FileEntry | null>(null);
   const [preview, setPreview] = useState<FileEntry>();
+  const [diskUsageOpen, setDiskUsageOpen] = useState(false);
+  const [diffTarget, setDiffTarget] = useState<{
+    pathA?: string;
+    pathB?: string;
+  } | null>(null);
+  const [shareModal, setShareModal] = useState<{
+    open: boolean;
+    mode: 'list' | 'create';
+    path?: string;
+    name?: string;
+  }>({ open: false, mode: 'list' });
+  const [opLogsOpen, setOpLogsOpen] = useState(false);
+  const [favoriteDirsOpen, setFavoriteDirsOpen] = useState(false);
+  const {
+    dirs: favoriteDirs,
+    addDir: addFavoriteDir,
+    removeDir: removeFavoriteDir,
+  } = useFavoriteDirs();
+  const favoritePaths = new Set(
+    favoriteDirs.map((dir) => normalizeFavoritePath(dir.path)),
+  );
+  const sharesQuery = useQuery({
+    enabled: active,
+    queryKey: ['file-shares'],
+    queryFn: () => listFileShares(),
+    staleTime: 30_000,
+  });
+  const sharedPaths = new Set(
+    (sharesQuery.data?.list ?? [])
+      .filter(
+        (item) =>
+          !item.expiresAt || new Date(item.expiresAt).getTime() > Date.now(),
+      )
+      .map((item) => item.filePath),
+  );
   const [dropped, setDropped] = useState<UploadEntry[]>([]);
   const readingUpload = useRef(false);
   const [importing, setImporting] = useState<'upload' | 'download' | 'git'>();
@@ -506,7 +555,24 @@ export default function FileBrowser({
       setPropertyTab(action === 'permissions' ? 'permissions' : 'general');
       setPermission(entry);
     } else if (action === 'delete') remove(targets);
-    else if (action === 'locate')
+    else if (action === 'share' || action === 'manage-share')
+      setShareModal({
+        open: true,
+        mode: action === 'share' ? 'create' : 'list',
+        path: entry.path,
+        name: entry.name,
+      });
+    else if (action === 'diff')
+      setDiffTarget({ pathA: rows[0]?.path, pathB: rows[1]?.path });
+    else if (action === 'favorite') {
+      if (favoritePaths.has(normalizeFavoritePath(entry.path))) {
+        removeFavoriteDir(entry.path);
+        void message.success(`已取消收藏目录「${entry.name}」`);
+      } else {
+        addFavoriteDir(entry.name, entry.path);
+        void message.success(`已收藏目录「${entry.name}」`);
+      }
+    } else if (action === 'locate')
       go(entry.path.slice(0, entry.path.lastIndexOf('/')) || '/');
     else showOperation(action, targets);
   }
@@ -587,6 +653,8 @@ export default function FileBrowser({
             preview ||
             trashOpen ||
             taskOpen ||
+            opLogsOpen ||
+            favoriteDirsOpen ||
             (event.target as HTMLElement).closest(
               'input,textarea,select,[contenteditable="true"],[role="menu"],[role="dialog"]',
             )
@@ -847,19 +915,36 @@ export default function FileBrowser({
               </Button>
             </Dropdown>
             <Dropdown
-              trigger={['click']}
+              trigger={['hover']}
               menu={{
-                items: [
-                  { key: '/', label: '根目录　/' },
-                  { key: '/www', label: '网站目录　/www' },
-                  { key: '/etc', label: '配置目录　/etc' },
-                  { key: '/root', label: '主目录　/root' },
-                  { key: '/tmp', label: '临时目录　/tmp' },
-                ],
-                onClick: ({ key }) => go(key),
+                items: favoriteDirs.length
+                  ? favoriteDirs.map((dir) => ({
+                      key: dir.path,
+                      label: (
+                        <Space size="small">
+                          <span>{dir.name}</span>
+                          <Typography.Text type="secondary">
+                            {dir.path}
+                          </Typography.Text>
+                        </Space>
+                      ),
+                    }))
+                  : [
+                      {
+                        key: '__empty__',
+                        label: '暂无常用目录，点击按钮管理',
+                        disabled: true,
+                      },
+                    ],
+                onClick: ({ key }) => {
+                  if (key !== '__empty__') go(key);
+                },
               }}
             >
-              <Button icon={<FolderOpen size={15} strokeWidth={1.9} />}>
+              <Button
+                icon={<FolderOpen size={15} strokeWidth={1.9} />}
+                onClick={() => setFavoriteDirsOpen(true)}
+              >
                 常用目录 <ChevronDown size={14} strokeWidth={2} />
               </Button>
             </Dropdown>
@@ -869,6 +954,56 @@ export default function FileBrowser({
             >
               终端
             </Button>
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  {
+                    key: 'shares',
+                    icon: <Share2 size={15} strokeWidth={1.85} />,
+                    label: '分享列表',
+                  },
+                  {
+                    key: 'diff',
+                    icon: <GitCompare size={15} strokeWidth={1.85} />,
+                    label: '文件对比',
+                  },
+                  {
+                    key: 'disk-usage',
+                    icon: <HardDrive size={15} strokeWidth={1.85} />,
+                    label: '空间分析',
+                  },
+                  {
+                    key: 'oplogs',
+                    icon: <History size={15} strokeWidth={1.85} />,
+                    label: '文件操作记录',
+                  },
+                ],
+                onClick: ({ key }) => {
+                  if (key === 'shares') {
+                    setShareModal({ open: true, mode: 'list' });
+                  } else if (key === 'diff') {
+                    const textFiles = selectedEntries.filter(
+                      (entry) => !entry.isDir && !entry.linkIsDir,
+                    );
+                    setDiffTarget({
+                      pathA: textFiles[0]?.path,
+                      pathB: textFiles[1]?.path,
+                    });
+                  } else if (key === 'disk-usage') {
+                    setDiskUsageOpen(true);
+                  } else if (key === 'oplogs') {
+                    setOpLogsOpen(true);
+                  }
+                },
+              }}
+            >
+              <Button
+                aria-label="更多"
+                title="更多"
+                icon={<MoreHorizontal size={15} strokeWidth={1.9} />}
+              />
+            </Dropdown>
           </Space>
           <div className="file-toolbar-right">
             <Button
@@ -906,6 +1041,12 @@ export default function FileBrowser({
               {(selection.length > 0 || mobileSelect || clipboard) && (
                 <FileBatchToolbar
                   count={selectedEntries.length}
+                  canDiff={
+                    selectedEntries.length === 2 &&
+                    selectedEntries.every(
+                      (entry) => !entry.isDir && !entry.linkIsDir,
+                    )
+                  }
                   archiveAction={
                     selectedEntries.length === 1 &&
                     isArchive(selectedEntries[0])
@@ -1009,6 +1150,8 @@ export default function FileBrowser({
           selection={selection}
           mobileSelect={mobileSelect}
           cutPaths={clipboard?.type === 'move' ? clipboard.paths : []}
+          favoritePaths={favoritePaths}
+          sharedPaths={sharedPaths}
           onSelect={setSelection}
           onPage={(next, size) => {
             setPage(next);
@@ -1057,8 +1200,44 @@ export default function FileBrowser({
           key={preview.path}
           entry={preview}
           onClose={() => setPreview(undefined)}
+          onEdit={(targetPath) => onEditFile(targetPath)}
         />
       )}
+      {diskUsageOpen && (
+        <DiskUsageModal
+          open
+          initialPath={path}
+          onClose={() => setDiskUsageOpen(false)}
+          onNavigate={(nextPath) => go(nextPath)}
+        />
+      )}
+      <FileDiffModal
+        open={Boolean(diffTarget)}
+        currentDir={path}
+        initialPathA={diffTarget?.pathA}
+        initialPathB={diffTarget?.pathB}
+        onClose={() => setDiffTarget(null)}
+      />
+      <FileShareModal
+        open={shareModal.open}
+        mode={shareModal.mode}
+        targetPath={shareModal.path}
+        targetName={shareModal.name}
+        onClose={() => {
+          setShareModal((prev) => ({ ...prev, open: false }));
+          void sharesQuery.refetch();
+        }}
+      />
+      <FileOpLogsModal open={opLogsOpen} onClose={() => setOpLogsOpen(false)} />
+      <FavoriteDirsModal
+        open={favoriteDirsOpen}
+        currentPath={path}
+        onClose={() => setFavoriteDirsOpen(false)}
+        onNavigate={(nextPath) => {
+          go(nextPath);
+          setFavoriteDirsOpen(false);
+        }}
+      />
       <Modal
         title={
           operation

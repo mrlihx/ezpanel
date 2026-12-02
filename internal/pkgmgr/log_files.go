@@ -14,6 +14,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var nginxErrorLogDirectivePattern = regexp.MustCompile(`(?m)^\s*error_log\s+([^;\s]+)`)
+
 type LogSource struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -96,7 +98,7 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 			add("file", "同步日志", m.layout().RsyncLog())
 		}
 	case "openresty":
-		if match := regexp.MustCompile(`(?m)^\s*error_log\s+([^;\s]+)`).FindStringSubmatch(settings.Content); len(match) > 1 {
+		if match := nginxErrorLogDirectivePattern.FindStringSubmatch(settings.Content); len(match) > 1 {
 			path := strings.Trim(match[1], "\"'")
 			if mapped := m.mountedLogPath(m.layout().OpenRestyLogDir(), path); mapped != "" {
 				add("error", "服务错误日志", mapped)

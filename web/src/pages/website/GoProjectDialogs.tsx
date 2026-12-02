@@ -46,10 +46,13 @@ export function GoSettingsModal(props: ProjectSettingsProps) {
     { key: 'rewrite' },
     { key: 'ssl' },
     { key: 'redirect' },
+    { key: 'extras' },
     { key: 'runtime-load' },
     { key: 'runtime-service' },
     { key: 'runtime-logs', label: '项目日志' },
     { key: 'logs', label: '网站日志' },
+    { key: 'snapshots' },
+    { key: 'clone' },
     ...(!dialog.content.site.data?.runtimeVersion
       ? [{ key: 'proxy' }, { key: 'directory' }]
       : []),

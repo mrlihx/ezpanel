@@ -22,6 +22,7 @@ import {
   type NetworkConnection,
   type NetworkProcess,
 } from '../../api/sysinfo';
+import { useIsAdmin } from '../../stores/auth';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import { bytes } from './format';
 
@@ -37,7 +38,10 @@ export default function NetworkDetails({
   onFilter: (filter: MonitorNetworkFilter) => void;
   feed?: MonitorNetworkFeed;
 }) {
-  const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
+  const isAdmin = useIsAdmin();
+  const fixedActions: 'right' | undefined = Grid.useBreakpoint().lg
+    ? 'right'
+    : undefined;
   const [keyword, setKeyword] = useState('');
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20 });
   const [selected, setSelected] = useState<NetworkProcess | null>(null);
@@ -45,8 +49,8 @@ export default function NetworkDetails({
     page: 1,
     pageSize: 50,
   });
-  const pid = selected?.pid ?? 0;
-  const started = selected?.started ?? 0;
+  const pid = isAdmin ? (selected?.pid ?? 0) : 0;
+  const started = isAdmin ? (selected?.started ?? 0) : 0;
   useEffect(() => {
     onFilter({
       keyword,
@@ -79,7 +83,7 @@ export default function NetworkDetails({
         detailPagination.pageSize,
         signal,
       ),
-    enabled: selected !== null && !live,
+    enabled: isAdmin && selected !== null && !live,
   });
   const search = (value: string) => {
     setKeyword(value.trim());
@@ -223,33 +227,37 @@ export default function NetworkDetails({
               <Tooltip title={process.rateNote}>{rate(value)}</Tooltip>
             ),
           },
-          {
-            title: '操作',
-            fixed: fixedActions,
-            render: (_, process) => (
-              <Tooltip
-                title={
-                  process.pid > 0 && process.started > 0
-                    ? undefined
-                    : '无法确认 PID 或启动时间，不能查看进程详情'
-                }
-              >
-                <span>
-                  <Button
-                    type="link"
-                    size="small"
-                    disabled={process.pid <= 0 || process.started <= 0}
-                    onClick={() => {
-                      setDetailPagination({ page: 1, pageSize: 50 });
-                      setSelected(process);
-                    }}
-                  >
-                    详情
-                  </Button>
-                </span>
-              </Tooltip>
-            ),
-          },
+          ...(isAdmin
+            ? [
+                {
+                  title: '操作',
+                  fixed: fixedActions,
+                  render: (_: unknown, process: NetworkProcess) => (
+                    <Tooltip
+                      title={
+                        process.pid > 0 && process.started > 0
+                          ? undefined
+                          : '无法确认 PID 或启动时间，不能查看进程详情'
+                      }
+                    >
+                      <span>
+                        <Button
+                          type="link"
+                          size="small"
+                          disabled={process.pid <= 0 || process.started <= 0}
+                          onClick={() => {
+                            setDetailPagination({ page: 1, pageSize: 50 });
+                            setSelected(process);
+                          }}
+                        >
+                          详情
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
       {list.data?.sampledAt && (
@@ -259,7 +267,7 @@ export default function NetworkDetails({
       )}
       <Drawer
         title={selected ? `网络详情 · PID ${selected.pid}` : '网络详情'}
-        open={selected !== null}
+        open={isAdmin && selected !== null}
         onClose={() => setSelected(null)}
         width={LAYOUT.logDrawerWidth}
         extra={

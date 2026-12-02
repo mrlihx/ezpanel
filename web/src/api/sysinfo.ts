@@ -70,7 +70,13 @@ export type Overview = {
     perCore: { name: string; usage: number }[] | null;
     breakdown: Record<string, number> | null;
   };
-  load: { l1: number; l5: number; l15: number } | null;
+  load: {
+    l1: number;
+    l5: number;
+    l15: number;
+    procsRunning?: number;
+    procsTotal?: number;
+  } | null;
   mem: {
     total: number;
     used: number;

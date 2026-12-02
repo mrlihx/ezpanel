@@ -19,6 +19,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var gitSSHURLPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+:.+$`)
+
 func (m *Module) remote(c *gin.Context) {
 	var in struct {
 		Type   string `json:"type"`
@@ -36,7 +38,7 @@ func (m *Module) remote(c *gin.Context) {
 		return
 	}
 	sourcePath := ""
-	if in.Type == "git" && regexp.MustCompile(`^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+:.+$`).MatchString(in.URL) {
+	if in.Type == "git" && gitSSHURLPattern.MatchString(in.URL) {
 		_, sourcePath, _ = strings.Cut(in.URL, ":")
 	} else {
 		parsed, err := url.Parse(in.URL)
@@ -79,6 +81,11 @@ func (m *Module) remote(c *gin.Context) {
 			response.Fail(c, response.System, "系统未安装Git，请先安装Git后再克隆")
 			return
 		}
+	}
+	if in.Type == "git" {
+		setAudit(c, "git", fmt.Sprintf("克隆仓库 %s 到 %s", in.URL, dest))
+	} else {
+		setAudit(c, "download", fmt.Sprintf("远程下载 %s 到 %s", in.URL, dest))
 	}
 	m.submit(c, in.Type, []string{dest}, func(ctx context.Context, target string) error {
 		if in.Type == "download" {
@@ -159,6 +166,10 @@ func (m *Module) safeDownloadTransport() *http.Transport {
 				return nil, errors.New("下载域名解析失败")
 			}
 			panelPort := m.cfg.Current().Port
+			mcpPort := 0
+			if m.mcpPort != nil {
+				mcpPort = m.mcpPort()
+			}
 			var local []net.IP
 			if addrs, err := net.InterfaceAddrs(); err == nil {
 				for _, a := range addrs {
@@ -180,7 +191,7 @@ func (m *Module) safeDownloadTransport() *http.Transport {
 						break
 					}
 				}
-				if isLocal && port == panelPort {
+				if isLocal && (port == panelPort || port == mcpPort) {
 					return nil, errors.New("禁止从本机面板管理端口下载")
 				}
 			}

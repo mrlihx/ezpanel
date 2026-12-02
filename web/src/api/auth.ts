@@ -1,6 +1,10 @@
 import { request } from './client';
 export type User = {
+  id?: number;
   username: string;
+  role?: 'admin' | 'user';
+  permissions?: string;
+  isSystem?: boolean;
   timezone: string;
   alias: string;
   idleMinutes: number;
@@ -64,3 +68,67 @@ export type SSOInput = Omit<SSOConfig, 'secretSet' | 'callback'> & {
 export const ssoConfig = () => request<SSOConfig>('/api/auth/sso/config');
 export const saveSSOConfig = (data: SSOInput) =>
   request<SSOConfig>('/api/auth/sso/config', { method: 'PUT', data });
+
+export type PanelRole = 'admin' | 'user';
+
+export type PanelUser = {
+  id: number;
+  username: string;
+  role: PanelRole;
+  permissions: string;
+  enabled: boolean;
+  isSystem: boolean;
+  createdAt: string;
+};
+
+export const listUsers = () => request<PanelUser[]>('/api/auth/users');
+export const createUser = (data: {
+  username: string;
+  password: string;
+  role: PanelRole;
+}) => request<PanelUser>('/api/auth/users', { method: 'POST', data });
+export const updateUserStatus = (id: number, enabled: boolean) =>
+  request<PanelUser>(`/api/auth/users/${id}/status`, {
+    method: 'PUT',
+    data: { enabled },
+  });
+export const updateUserPassword = (id: number, password: string) =>
+  request<null>(`/api/auth/users/${id}/password`, {
+    method: 'PUT',
+    data: { password },
+  });
+export const updateUserPermissions = (
+  id: number,
+  data: { role: PanelRole; permissions: string },
+) =>
+  request<PanelUser>(`/api/auth/users/${id}/permissions`, {
+    method: 'PUT',
+    data,
+  });
+export const deleteUser = (id: number) =>
+  request<null>(`/api/auth/users/${id}`, { method: 'DELETE' });
+
+export type APIToken = {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  userId: number;
+  username?: string;
+  scopes: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+};
+
+export const listAPITokens = () => request<APIToken[]>('/api/auth/tokens');
+export const createAPIToken = (data: {
+  name: string;
+  scopes?: string;
+  expiresInDays?: number;
+}) =>
+  request<{ token: string; item: APIToken }>('/api/auth/tokens', {
+    method: 'POST',
+    data,
+  });
+export const deleteAPIToken = (id: string) =>
+  request<null>(`/api/auth/tokens/${id}`, { method: 'DELETE' });

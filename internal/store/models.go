@@ -7,10 +7,28 @@ type User struct {
 	Username     string    `json:"username" gorm:"column:username"`
 	PasswordHash string    `json:"-" gorm:"column:password_hash"`
 	AuthVersion  uint      `json:"authVersion" gorm:"column:auth_version;default:1"`
+	Role         string    `json:"role" gorm:"column:role;default:'admin'"`
+	Permissions  string    `json:"permissions" gorm:"column:permissions"`
+	Disabled     bool      `json:"disabled" gorm:"column:disabled;default:false"`
+	IsSystem     bool      `json:"isSystem" gorm:"column:is_system;default:false"`
 	CreatedAt    time.Time `json:"createdAt" gorm:"column:created_at"`
 }
 
 func (User) TableName() string { return "users" }
+
+type APIToken struct {
+	ID          string     `json:"id" gorm:"column:id;primaryKey"`
+	Name        string     `json:"name" gorm:"column:name"`
+	TokenPrefix string     `json:"tokenPrefix" gorm:"column:token_prefix"`
+	TokenHash   string     `json:"-" gorm:"column:token_hash;uniqueIndex"`
+	UserID      uint       `json:"userId" gorm:"column:user_id;index"`
+	Scopes      string     `json:"scopes" gorm:"column:scopes;default:'*'"`
+	ExpiresAt   *time.Time `json:"expiresAt" gorm:"column:expires_at"`
+	LastUsedAt  *time.Time `json:"lastUsedAt" gorm:"column:last_used_at"`
+	CreatedAt   time.Time  `json:"createdAt" gorm:"column:created_at"`
+}
+
+func (APIToken) TableName() string { return "api_tokens" }
 
 type LoginAttempt struct {
 	IP        string `gorm:"primaryKey"`
@@ -31,6 +49,8 @@ type ProxyRoute struct {
 	Target    string          `json:"target"`
 	Host      string          `json:"host"`
 	Enabled   bool            `json:"enabled"`
+	TLSVerify *bool           `json:"tlsVerify,omitempty"`
+	TLSCAPEM  string          `json:"tlsCaPem,omitempty"`
 	WebSocket *bool           `json:"webSocket,omitempty"`
 	CacheTTL  int             `json:"cacheTTL,omitempty"`
 	Headers   []ProxyHeader   `json:"headers,omitempty"`
@@ -46,6 +66,16 @@ type ProxyHeader struct {
 type ProxyRateLimit struct {
 	RequestsPerSecond int `json:"requestsPerSecond"`
 	Burst             int `json:"burst"`
+}
+
+type SSLBinding struct {
+	ID            string    `json:"id"`
+	CertificateID string    `json:"certificateId"`
+	Domains       []string  `json:"domains"`
+	SANs          []string  `json:"sans"`
+	ForceHTTPS    bool      `json:"forceHttps"`
+	AllowMismatch bool      `json:"allowMismatch"`
+	ExpireAt      time.Time `json:"expireAt"`
 }
 
 type Website struct {
@@ -87,6 +117,7 @@ type Website struct {
 	ProxyRoutes        []ProxyRoute `json:"proxyRoutes" gorm:"column:proxy_routes;serializer:json;default:'[]'"`
 	SSLEnabled         bool         `json:"sslEnabled" gorm:"column:ssl_enabled"`
 	ForceHTTPS         bool         `json:"forceHttps" gorm:"column:force_https"`
+	SSLBindings        []SSLBinding `json:"sslBindings" gorm:"column:ssl_bindings;serializer:json;default:'[]'"`
 	Enabled            bool         `json:"enabled" gorm:"column:enabled"`
 	Remark             string       `json:"remark" gorm:"column:remark"`
 	CreatedAt          time.Time    `json:"createdAt" gorm:"column:created_at"`
@@ -163,6 +194,8 @@ type TrashItem struct {
 }
 
 func (TrashItem) TableName() string { return "trash_items" }
+
+const MigratedCronNeedsReview = "迁入的任务需检查并保存配置后才能启用或执行"
 
 type CronJob struct {
 	ID             string     `json:"id" gorm:"column:id;primaryKey"`

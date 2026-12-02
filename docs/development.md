@@ -29,6 +29,12 @@ make build VERSION=1.0.0
 
 ---
 
+## 开发机与接口文档
+
+已有 Ubuntu 开发机按 [开发机说明](../dev/vm/README.md) 刷新。部署脚本在停止面板前检查活动任务，保存旧二进制和数据快照，再安装包含最新前端资源的二进制。
+
+HTTP 模块由 main 注册，面板登录会话与 API 令牌经过路由权限判断。[OpenAPI 规范](openapi.yaml)记录面向外部自动化的接口。修改这类路由时，同时核对方法、路径、模块权限、参数和响应结构。插件 Host `/host/v1` 以及独立端口的 MCP 接口属于各自协议。
+
 ## 插件开发
 
 EzPanel 提供完整的 Go 与 TypeScript 插件 SDK 以及示例工程，支持在面板中通过 ZIP 包动态安装与管理：
@@ -63,6 +69,7 @@ flowchart TB
         Host["Linux 系统服务<br/>nftables / systemd / SSH / Fail2ban / Cron"]
     end
 
+    Agent["外部 MCP 客户端"] -->|"独立端口 /mcp"| Server
     Browser -->|HTTPS / WSS / SSE| Proxy --> Server
     Server --> Auth & Store & Task & PkgMgr & Plugin
     PkgMgr -->|Unix Socket| Docker
@@ -108,12 +115,12 @@ flowchart TB
 │   ├── store/            # SQLite Schema、GORM 模型、AES-GCM 加密、JSONL 操作日志存储
 │   ├── task/             # 异步任务队列、资源锁与实时日志
 │   ├── version/          # 构建版本与发布标签信息
-│   └── module/           # 业务模块（alerts / backup / certificate / cron / database / docker / file / oplog / phpmyadmin / security / settings / software / sysinfo / terminal / toolbox / waf / website）
+│   └── module/           # 业务模块（alerts / backup / certificate / cron / database / docker / file / mcp / oplog / phpmyadmin / security / settings / sitemonitor / software / sysinfo / terminal / toolbox / waf / website）
 ├── web/                  # 前端工程（构建产物 web/dist 通过 go:embed 嵌入后端）
 ├── sdk/                  # 插件开发 SDK（Go 与 TypeScript）
 ├── examples/             # 示例插件（ezpanel-demo-plugin）
 ├── scripts/              # 安装 / 升级 / 回滚 / 卸载与插件打包脚本
-├── docs/                 # 开发文档（development.md / operations.md / plugin-dev.md）
+├── docs/                 # 维护、开发、插件与 OpenAPI 文档
 ├── Makefile              # 构建、开发、检查与测试入口
 └── LICENSE               # GNU GPL-3.0 开源协议
 ```
@@ -125,7 +132,7 @@ flowchart TB
 /opt/ezpanel/             # 默认运行与数据根目录（可通过 --install-dir 自定义）
 ├── apps/                 # 容器化应用与数据库实例配置及持久化数据
 ├── log/                  # 统一日志根目录（panel/op_logs.jsonl、websites/、apps/）
-├── data/                 # 面板私有数据（权限 0700：config.yaml、panel.db、geoip/、plugin/）
+├── data/                 # 面板私有数据（权限 0700：config.yaml、panel.db、docker-compose/、geoip/、plugin/）
 ├── plugins/              # 已安装的自定义插件程序
 ├── tmp/                  # 面板临时文件目录（不进入升级快照）
 ├── trash/                # 文件管理与数据库回收站（不进入升级快照）

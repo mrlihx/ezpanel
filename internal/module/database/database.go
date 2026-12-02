@@ -90,6 +90,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/backups/:id/restore", m.restoreHandler)
 	r.GET("/backups/:id/download", m.download)
 	r.DELETE("/backups/:id", m.deleteBackup)
+	m.registerEnhancementRoutes(r)
+	m.registerEnhancementRoutes(g.Group("/api/database"))
 }
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9_]{1,64}$`)

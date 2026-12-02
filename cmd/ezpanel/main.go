@@ -15,10 +15,12 @@ import (
 	"ezpanel/internal/module/database"
 	dockermodule "ezpanel/internal/module/docker"
 	filemodule "ezpanel/internal/module/file"
+	mcpmodule "ezpanel/internal/module/mcp"
 	"ezpanel/internal/module/oplog"
 	"ezpanel/internal/module/phpmyadmin"
 	securitymodule "ezpanel/internal/module/security"
 	settingsmodule "ezpanel/internal/module/settings"
+	"ezpanel/internal/module/sitemonitor"
 	"ezpanel/internal/module/software"
 	"ezpanel/internal/module/sysinfo"
 	terminalmodule "ezpanel/internal/module/terminal"
@@ -42,6 +44,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"syscall"
@@ -144,6 +147,9 @@ func run(args []string) error {
 	if command == "hardening-recover" {
 		return recoverHardening(*install)
 	}
+	if command == "upgrade" {
+		return upgradePanel(*install)
+	}
 	cfg, e := config.Load(*install)
 	if e != nil {
 		return errors.New("未初始化或配置无效，请在本机交互运行 ezpanel server --init")
@@ -159,10 +165,12 @@ func run(args []string) error {
 	switch command {
 	case "info":
 		return printPanelInfo(cfg)
-	case "reset-port", "reset-entry", "external-access":
+	case "reset-port", "reset-entry", "external-access", "clear-domain", "disable-ssl":
 		return resetPanelAccess(command, cfg, options)
 	case "reset-username", "reset-password", "unlock-login":
 		return resetPanelAccount(command, cfg, options)
+	case "clear-ua", "disable-totp":
+		return resetPanelSecurity(command, cfg)
 	}
 	db, e := store.Open(filepath.Join(cfg.DataDir(), "panel.db"))
 	if e != nil {
@@ -181,6 +189,9 @@ func run(args []string) error {
 	}
 	defer runtimeLog.Close()
 	cfg = config.Shared(cfg)
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 	a, e := auth.New(db, cfg)
 	if e != nil {
 		return e
@@ -237,6 +248,7 @@ func run(args []string) error {
 	router.RegisterModule(databases)
 	router.RegisterModule(phpmyadmin.New(db, cfg, packages, a))
 	docker := dockermodule.New(db, cfg, tasks, packages, a)
+	docker.SetAppDatabaseCreator(databases.CreateMySQLAppDatabase)
 	router.RegisterModule(docker)
 	backups := backupmodule.New(db, cfg, tasks, a, nil)
 	router.RegisterModule(backups)
@@ -269,7 +281,8 @@ func run(args []string) error {
 	defer plugins.Close()
 	router.RegisterModule(crons)
 	router.RegisterModule(oplog.New(db, a, cfg, packages, runtimeLog))
-	router.RegisterModule(toolbox.New(db, tasks, a, cfg.InstallDir))
+	toolboxMod := toolbox.New(db, tasks, a, cfg.InstallDir)
+	router.RegisterModule(toolboxMod)
 	router.RegisterModule(security)
 	wafMod, e := wafmodule.New(db, cfg, packages, security)
 	if e != nil {
@@ -277,10 +290,34 @@ func run(args []string) error {
 	}
 	defer wafMod.Close()
 	router.RegisterModule(wafMod)
-	crons.SetBlockedPorts(func() []int { return append(plugins.ManagementPorts(), cfg.Current().Port) })
-	alertModule := alerts.New(db, cfg, packages, plugins.ManagementPorts)
+	backups.SetMigrationHooks(websites.ValidateMigratedSite, wafMod.SyncEngine)
+	siteMonitorMod, e := sitemonitor.New(db, cfg, wafMod.SyncEngine)
+	if e != nil {
+		return e
+	}
+	defer siteMonitorMod.Close()
+	go siteMonitorMod.Run(ctx)
+	router.RegisterModule(siteMonitorMod)
+	mcpMod := mcpmodule.New(db, cfg)
+	mcpMod.SetWAFReader(wafMod)
+	files.SetMCPPort(mcpMod.ManagementPort)
+	managementPorts := func() []int {
+		ports := plugins.ManagementPorts()
+		if port := mcpMod.ManagementPort(); port != 0 {
+			ports = append(ports, port)
+		}
+		return ports
+	}
+	crons.SetBlockedPorts(func() []int { return append(managementPorts(), cfg.Current().Port) })
+	alertModule := alerts.New(db, cfg, packages, managementPorts)
 	alertModule.SetNotificationProviders(plugins)
 	alertModule.SetPluginChecks(plugins)
+	wafMod.SetAlertSender(alertModule)
+	a.SetAlertSender(alertModule)
+	crons.SetAlertSender(cronAlertAdapter{alerts: alertModule})
+	files.RegisterPublicRoutes(router.Engine)
+	toolboxMod.SetWAFCleanup(wafMod.CleanupHistory)
+	router.RegisterModule(mcpMod)
 	router.RegisterModule(alertModule)
 	router.RegisterModule(plugins)
 	plugins.WebhookRoutes(router.Engine)
@@ -292,7 +329,16 @@ func run(args []string) error {
 		return e
 	}
 	entrance := server.NewListener(router)
-	settings, e := settingsmodule.New(db, cfg, a, entrance.Apply, security.RefreshPanelPort)
+	applyListeners := func(next config.Config) error {
+		if err := entrance.Apply(next); err != nil {
+			return err
+		}
+		if err := mcpMod.SyncPanelListener(next); err != nil {
+			slog.Warn("MCP 监听未启动", "error", err)
+		}
+		return nil
+	}
+	settings, e := settingsmodule.New(db, cfg, a, applyListeners, security.RefreshPanelPort)
 	if e != nil {
 		return e
 	}
@@ -302,13 +348,14 @@ func run(args []string) error {
 	})
 	crons.SetCertificateRenewer(certificates.RenewDue)
 	crons.SetProjectRestarter(websites.RestartProject)
-	if e = entrance.Apply(cfg); e != nil {
+	if e = applyListeners(cfg); e != nil {
 		return e
 	}
 	go websites.StartProjectsOnBoot(ctx)
 	go packages.RunDatabaseLogRotation(ctx)
 	go alertModule.Run(ctx)
 	go wafMod.Run(ctx)
+	go toolboxMod.RunCleanupScheduler(ctx)
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	slog.Info("面板已启动", "listen", addr, "dev", *dev)
@@ -321,8 +368,22 @@ func run(args []string) error {
 	shutdown, finish := context.WithTimeout(context.Background(), 10*time.Second)
 	defer finish()
 	_ = entrance.Close(shutdown)
+	_ = mcpMod.Close(shutdown)
 	return serveErr
 }
+func randomUsername() (string, error) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	var buf [6]byte
+	for i := range buf {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+		if err != nil {
+			return "", err
+		}
+		buf[i] = alphabet[n.Int64()]
+	}
+	return "ez" + string(buf[:]), nil
+}
+
 func initialize(install string, dev bool) error {
 	if !terminal() {
 		return errors.New("初始化需要交互终端")
@@ -353,6 +414,10 @@ func initialize(install string, dev bool) error {
 		return errors.New("无法绑定初始化端口")
 	}
 	defer listener.Close()
+	username, e := randomUsername()
+	if e != nil {
+		return e
+	}
 	password := ""
 	alphabet := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	for {
@@ -382,11 +447,22 @@ func initialize(install string, dev bool) error {
 	store.SetOpLogPath(db, filepath.Join(cfg.Layout().LogDir(), "panel", "op_logs.jsonl"))
 	sqlDB, _ := db.DB()
 	defer sqlDB.Close()
-	if e = db.Create(&store.User{Username: "admin", PasswordHash: string(h), AuthVersion: 1}).Error; e != nil {
+	if e = db.Create(&store.User{Username: username, PasswordHash: string(h), AuthVersion: 1, Role: "admin", Permissions: "*", IsSystem: true}).Error; e != nil {
 		return e
 	}
 	fmt.Println("初始化完成")
 	printPanelAddress(cfg)
-	fmt.Printf("用户名: admin\n初始密码（仅显示一次）: %s\n", password)
+	fmt.Printf("用户名: %s\n初始密码（仅显示一次）: %s\n", username, password)
 	return nil
+}
+
+type cronAlertAdapter struct {
+	alerts *alerts.Module
+}
+
+func (c cronAlertAdapter) SendAlert(ctx context.Context, title, message string) error {
+	if c.alerts == nil {
+		return nil
+	}
+	return c.alerts.SendSystemNotice(ctx, "cron-failure", nil, title, message)
 }

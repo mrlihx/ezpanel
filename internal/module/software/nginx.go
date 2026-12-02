@@ -231,6 +231,7 @@ func parseNginx(content string) (nginxDocument, error) {
 var nginxPerformanceContexts = map[string]string{"worker_processes": "", "worker_connections": "events", "keepalive_timeout": "http", "client_max_body_size": "http", "gzip": "http", "sendfile": "http"}
 var nginxDuration = regexp.MustCompile(`^[0-9]+[smhd]?( [0-9]+[smhd]?)?$`)
 var nginxBodySize = regexp.MustCompile(`^[0-9]+[kKmMgG]?$`)
+var nginxErrorLogFlagPattern = regexp.MustCompile(`--error-log-path=(?:'([^']*)'|"([^"]*)"|([^\s]+))`)
 
 func (m *Module) nginxPerformance(c *gin.Context) {
 	settings, err := m.packages.Settings(c.Request.Context(), "nginx")
@@ -394,7 +395,7 @@ func (m *Module) nginxErrorLog(c *gin.Context) {
 			return
 		}
 		// 没有显式 error_log 时使用当前二进制的编译默认路径，不猜测日志文件。
-		re := regexp.MustCompile(`--error-log-path=(?:'([^']*)'|"([^"]*)"|([^\s]+))`)
+		re := nginxErrorLogFlagPattern
 		match := re.FindStringSubmatch(result.Stderr + " " + result.Stdout)
 		if len(match) > 0 {
 			for _, value := range match[1:] {

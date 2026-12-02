@@ -206,7 +206,7 @@ export default function SiteForm({
                 );
               }
               if (!form.isFieldTouched('root')) {
-                const suffix = `_${port}`;
+                const suffix = port === 80 ? '' : `_${port}`;
                 form.setFieldValue(
                   'root',
                   host

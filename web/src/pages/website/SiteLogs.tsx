@@ -68,7 +68,7 @@ export default function SiteLogs({
   }, [auto, client, id, lines, queryKey, streamKey, type]);
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+    <div className="website-settings-fill-panel">
       <SiteLogLocation directory={directory} />
       <Flex gap={SPACING.sm} wrap align="center">
         <Select
@@ -157,6 +157,7 @@ export default function SiteLogs({
         />
       )}
       <WebsiteLogContent
+        fill
         key={`${type}:${lines}`}
         content={logs.data?.content}
         loading={
@@ -172,6 +173,6 @@ export default function SiteLogs({
           />
         )}
       </WebsiteLogContent>
-    </Space>
+    </div>
   );
 }

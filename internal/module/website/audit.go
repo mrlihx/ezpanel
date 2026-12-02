@@ -22,7 +22,11 @@ var websiteAuditActions = map[string]string{
 	"POST /nginx/reload":        "重载 OpenResty",
 	"POST /:id/runtime-restart": "重启项目", "PUT /:id/runtime-registry": "修改依赖镜像源",
 	"PUT /:id/python-packages": "修改 Python 依赖文件", "POST /:id/python-packages": "管理 Python 依赖",
-	"POST /:id/node-packages": "管理 Node.js 模块",
+	"POST /:id/node-packages":               "管理 Node.js 模块",
+	"POST /:id/clone":                       "克隆网站",
+	"POST /:id/snapshots":                   "创建配置快照",
+	"POST /:id/snapshots/:snapId/restore":   "还原配置快照",
+	"PUT /:id/extras":                       "修改维护/性能设置",
 }
 
 func auditWebsiteRoute(c *gin.Context) {

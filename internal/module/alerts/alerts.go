@@ -1,11 +1,13 @@
 package alerts
 
 import (
+	"context"
 	"ezpanel/internal/config"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,10 +21,14 @@ type Module struct {
 	cfg          config.Config
 	packages     *pkgmgr.Manager
 	blockedPorts func() []int
+	uptimeOnce   sync.Once
+	uptimeCancel context.CancelFunc
 }
 
 func New(db *gorm.DB, cfg config.Config, packages *pkgmgr.Manager, blockedPorts func() []int) *Module {
-	return &Module{db: db, cfg: cfg, packages: packages, blockedPorts: blockedPorts}
+	m := &Module{db: db, cfg: cfg, packages: packages, blockedPorts: blockedPorts}
+	m.initUptime()
+	return m
 }
 
 func (m *Module) Name() string { return "alerts" }
@@ -37,6 +43,7 @@ func (m *Module) Routes(group *gin.RouterGroup) {
 	r.DELETE("/rules/:id", m.removeRule)
 	r.GET("/targets", m.targets)
 	r.GET("/logs", m.logs)
+	m.uptimeRoutes(group)
 }
 
 type deliveryLog struct {

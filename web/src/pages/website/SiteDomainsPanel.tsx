@@ -1,6 +1,9 @@
-import { Button, Input, Flex, Space, Typography } from 'antd';
+import { useState } from 'react';
+import { Button, Input, Flex, Space, Tag, Typography } from 'antd';
+import { Activity } from 'lucide-react';
 import { SPACING } from '../../styles/tokens';
 import ContentSizedTable from '../../components/ContentSizedTable';
+import SiteDiagnoseModal from './SiteDiagnoseModal';
 
 import type { SiteSettingsState } from './SiteSettingsContent';
 
@@ -25,6 +28,12 @@ export default function SiteDomainsPanel({
 > & {
   site: NonNullable<SiteSettingsState['site']['data']>;
 }) {
+  const [diagnosing, setDiagnosing] = useState(false);
+  const coveredSet = new Set(
+    (site.sslBindings ?? []).flatMap((b) =>
+      b.coveredDomains.map((d) => d.toLowerCase()),
+    ),
+  );
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <Flex gap={SPACING.lg} align="center" wrap>
@@ -58,7 +67,15 @@ export default function SiteDomainsPanel({
           添加
         </Button>
       </Flex>
-      <Typography.Text type="secondary">HTTPS端口：443</Typography.Text>
+      <Flex justify="space-between" align="center" wrap gap={SPACING.sm}>
+        <Typography.Text type="secondary">HTTPS端口：443</Typography.Text>
+        <Button
+          icon={<Activity size={14} />}
+          onClick={() => setDiagnosing(true)}
+        >
+          站点体检
+        </Button>
+      </Flex>
       <ContentSizedTable
         fillColumn="host"
         rowKey="binding"
@@ -80,10 +97,12 @@ export default function SiteDomainsPanel({
             dataIndex: 'host',
             render: (host: string, { binding, port }) => {
               if (host.startsWith('*.')) return host;
-              const protocol =
-                site?.sslEnabled && (port === '80' || port === '443')
-                  ? 'https'
-                  : 'http';
+              const isHttps =
+                (coveredSet.size > 0
+                  ? coveredSet.has(host.toLowerCase())
+                  : site?.sslEnabled) &&
+                (port === '80' || port === '443');
+              const protocol = isHttps ? 'https' : 'http';
               return (
                 <Typography.Link
                   href={`${protocol}://${binding}`}
@@ -96,6 +115,24 @@ export default function SiteDomainsPanel({
             },
           },
           { title: '端口', dataIndex: 'port', width: 90 },
+          {
+            title: 'HTTPS',
+            width: 100,
+            render: (_, { host, port }) => {
+              if (port !== '80' && port !== '443') {
+                return <Tag>非标准端口</Tag>;
+              }
+              const covered =
+                coveredSet.size > 0
+                  ? coveredSet.has(host.toLowerCase())
+                  : !!site?.sslEnabled;
+              return covered ? (
+                <Tag color="success">已启用</Tag>
+              ) : (
+                <Tag>仅 HTTP</Tag>
+              );
+            },
+          },
           {
             title: '操作',
             width: 90,
@@ -130,6 +167,9 @@ export default function SiteDomainsPanel({
           },
         ]}
       />
+      {diagnosing && (
+        <SiteDiagnoseModal site={site} onClose={() => setDiagnosing(false)} />
+      )}
     </Space>
   );
 }

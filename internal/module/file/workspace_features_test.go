@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"ezpanel/internal/auth"
+	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 )
 
@@ -155,6 +157,9 @@ func TestFileContentSearchDoesNotFollowSymlinks(t *testing.T) {
 func TestDirectorySizeReturnsTaskResult(t *testing.T) {
 	m, root := fixture(t)
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "session", User: store.User{ID: 1, Role: "user", Permissions: "file"}})
+	})
 	m.Routes(r.Group(""))
 	m.tasks.Routes(r.Group(""), m.auth)
 	dir := filepath.Join(root, "stats")

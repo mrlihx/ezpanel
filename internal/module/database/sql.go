@@ -182,124 +182,148 @@ func databaseExists(ctx context.Context, db *sql.DB, name string) error {
 	}
 	return nil
 }
-func (m *Module) createDatabase(c *gin.Context) {
-	var p struct {
-		Name      string `json:"name"`
-		Charset   string `json:"charset"`
-		Collation string `json:"collation"`
-		Username  string `json:"username"`
-		Password  string `json:"password"`
-		Host      string `json:"host"`
-	}
-	if !response.Bind(c, &p) {
-		return
-	}
+
+type mysqlDatabaseInput struct {
+	Name      string `json:"name"`
+	Charset   string `json:"charset"`
+	Collation string `json:"collation"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	Host      string `json:"host"`
+}
+
+var errInvalidDatabaseCollation = errors.New("字符集与排序规则组合无效")
+
+func (p *mysqlDatabaseInput) validate() error {
 	if !identifier.MatchString(p.Name) || protectedDB(p.Name) {
-		response.Fail(c, response.Invalid, "数据库名称无效或属于系统库")
-		return
+		return errors.New("数据库名称无效或属于系统库")
 	}
 	if p.Charset == "" {
 		p.Charset = "utf8mb4"
 	}
-	normalizedHost, hostErr := normalizeAccessHost(p.Host)
-	if p.Username != "" && ((!username.MatchString(p.Username) || hostErr != nil) || protectedUser(p.Username) || len(p.Password) == 0 || len(p.Password) > 1024 || strings.ContainsRune(p.Password, 0)) {
-		msg := "用户名、密码或访问权限无效"
-		if hostErr != nil {
-			msg = hostErr.Error()
-		}
-		response.Fail(c, response.Invalid, msg)
+	if p.Username == "" {
+		return nil
+	}
+	host, err := normalizeAccessHost(p.Host)
+	if err != nil {
+		return err
+	}
+	if !username.MatchString(p.Username) || protectedUser(p.Username) || len(p.Password) == 0 || len(p.Password) > 1024 || strings.ContainsRune(p.Password, 0) {
+		return errors.New("用户名、密码或访问权限无效")
+	}
+	p.Host = host
+	return nil
+}
+
+func (m *Module) createDatabase(c *gin.Context) {
+	var input mysqlDatabaseInput
+	if !response.Bind(c, &input) {
 		return
 	}
-	p.Host = normalizedHost
+	if err := input.validate(); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
+		server, err := m.server(c.Param("sid"))
+		if err != nil {
+			return err
+		}
+		if err := m.createMySQLDatabase(ctx, db, server, input); err != nil {
+			if errors.Is(err, errInvalidDatabaseCollation) {
+				response.Fail(c, response.Invalid, err.Error())
+				return nil
+			}
+			return err
+		}
+		response.OK(c, gin.H{"name": input.Name})
+		return nil
+	})
+}
+
+func (m *Module) createMySQLDatabase(ctx context.Context, db *sql.DB, server store.DBServer, p mysqlDatabaseInput) error {
 	encrypted := ""
 	if p.Username != "" {
 		var err error
 		encrypted, err = store.Encrypt(m.cfg.AESKey, p.Password)
 		if err != nil {
-			failure(c, err)
-			return
+			return err
 		}
 	}
-	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
-		if p.Collation == "" {
-			if err := db.QueryRowContext(ctx, "SELECT DEFAULT_COLLATE_NAME FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = ?", p.Charset).Scan(&p.Collation); err != nil {
-				return errors.New("所选字符集不可用")
+	if p.Collation == "" {
+		if err := db.QueryRowContext(ctx, "SELECT DEFAULT_COLLATE_NAME FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = ?", p.Charset).Scan(&p.Collation); err != nil {
+			return errors.New("所选字符集不可用")
+		}
+	}
+	var valid int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE CHARACTER_SET_NAME = ? AND COLLATION_NAME = ?", p.Charset, p.Collation).Scan(&valid); err != nil {
+		return errors.New("字符集查询失败")
+	}
+	if valid != 1 || !identifier.MatchString(p.Charset) || !identifier.MatchString(p.Collation) {
+		return errInvalidDatabaseCollation
+	}
+	grantName := p.Name
+	primaryHost, companionHost := p.Host, ""
+	if p.Username != "" {
+		var err error
+		primaryHost, companionHost, _, _, err = m.resolveAccessTargets(ctx, server, p.Host)
+		if err != nil {
+			return err
+		}
+		grantName, err = dbGrantPattern(ctx, db, p.Name)
+		if err != nil {
+			return errors.New("无法确认授权匹配规则，未创建数据库")
+		}
+	}
+	if _, err := db.ExecContext(ctx, "CREATE DATABASE `"+p.Name+"` CHARACTER SET "+p.Charset+" COLLATE "+p.Collation); err != nil {
+		return errors.New("创建数据库失败，请检查重名、权限与字符集支持")
+	}
+	createdPrimary := false
+	createdCompanion := false
+	cleanup := func(reason string) error {
+		// MySQL DDL会自动提交，只清理本次已成功创建的空库和账号。
+		var userErr, compErr error
+		if createdCompanion {
+			_, compErr = db.ExecContext(ctx, "DROP USER ?@?", p.Username, companionHost)
+		}
+		if createdPrimary {
+			_, userErr = db.ExecContext(ctx, "DROP USER ?@?", p.Username, primaryHost)
+		}
+		_, dbErr := db.ExecContext(ctx, "DROP DATABASE `"+p.Name+"`")
+		if userErr != nil || compErr != nil || dbErr != nil {
+			return errors.New(reason + "；新建资源清理不完整，请检查数据库与账号")
+		}
+		return errors.New(reason + "；本次创建的库及账号已清理")
+	}
+	if p.Username != "" {
+		if _, err := db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", p.Username, primaryHost, p.Password); err != nil {
+			return cleanup("创建账号失败，请检查重名、权限与密码策略")
+		}
+		createdPrimary = true
+		if _, err := db.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", p.Username, primaryHost); err != nil {
+			return cleanup("数据库授权失败")
+		}
+		if companionHost != "" {
+			if _, err := db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", p.Username, companionHost, p.Password); err != nil {
+				return cleanup("创建容器内网伴生账号失败，请检查重名、权限与密码策略")
+			}
+			createdCompanion = true
+			if _, err := db.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", p.Username, companionHost); err != nil {
+				return cleanup("容器内网伴生账号授权失败")
 			}
 		}
-		var valid int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE CHARACTER_SET_NAME = ? AND COLLATION_NAME = ?", p.Charset, p.Collation).Scan(&valid); err != nil {
-			return errors.New("字符集查询失败")
+		row := store.DatabaseMetadata{ServerID: server.ID, Name: p.Name, Username: p.Username, Host: primaryHost, PasswordEnc: encrypted}
+		if err := m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "server_id"}, {Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"username", "host", "password_enc"})}).Create(&row).Error; err != nil {
+			return cleanup("面板账号信息保存失败")
 		}
-		if valid != 1 || !identifier.MatchString(p.Charset) || !identifier.MatchString(p.Collation) {
-			response.Fail(c, response.Invalid, "字符集与排序规则组合无效")
-			return nil
-		}
-		grantName := p.Name
-		primaryHost, companionHost := p.Host, ""
-		if p.Username != "" {
-			server, err := m.server(c.Param("sid"))
-			if err != nil {
-				return err
-			}
-			primaryHost, companionHost, _, _, err = m.resolveAccessTargets(ctx, server, p.Host)
-			if err != nil {
-				return err
-			}
-			grantName, err = dbGrantPattern(ctx, db, p.Name)
-			if err != nil {
-				return errors.New("无法确认授权匹配规则，未创建数据库")
-			}
-		}
-		if _, err := db.ExecContext(ctx, "CREATE DATABASE `"+p.Name+"` CHARACTER SET "+p.Charset+" COLLATE "+p.Collation); err != nil {
-			return errors.New("创建数据库失败，请检查重名、权限与字符集支持")
-		}
-		createdPrimary := false
-		createdCompanion := false
-		cleanup := func(reason string) error {
-			// MySQL DDL会自动提交，只清理本次已成功创建的空库和账号。
-			var userErr, compErr error
-			if createdCompanion {
-				_, compErr = db.ExecContext(ctx, "DROP USER ?@?", p.Username, companionHost)
-			}
-			if createdPrimary {
-				_, userErr = db.ExecContext(ctx, "DROP USER ?@?", p.Username, primaryHost)
-			}
-			_, dbErr := db.ExecContext(ctx, "DROP DATABASE `"+p.Name+"`")
-			if userErr != nil || compErr != nil || dbErr != nil {
-				return errors.New(reason + "；新建资源清理不完整，请检查数据库与账号")
-			}
-			return errors.New(reason + "；本次创建的库及账号已清理")
-		}
-		if p.Username != "" {
-			if _, err := db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", p.Username, primaryHost, p.Password); err != nil {
-				return cleanup("创建账号失败，请检查重名、权限与密码策略")
-			}
-			createdPrimary = true
-			if _, err := db.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", p.Username, primaryHost); err != nil {
-				return cleanup("数据库授权失败")
-			}
-			if companionHost != "" {
-				if _, err := db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", p.Username, companionHost, p.Password); err != nil {
-					return cleanup("创建容器内网伴生账号失败，请检查重名、权限与密码策略")
-				}
-				createdCompanion = true
-				if _, err := db.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", p.Username, companionHost); err != nil {
-					return cleanup("容器内网伴生账号授权失败")
-				}
-			}
-			row := store.DatabaseMetadata{ServerID: c.Param("sid"), Name: p.Name, Username: p.Username, Host: primaryHost, PasswordEnc: encrypted}
-			if err := m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "server_id"}, {Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"username", "host", "password_enc"})}).Create(&row).Error; err != nil {
-				return cleanup("面板账号信息保存失败")
-			}
-		}
-		record := databaseRecord{Engine: "mysql", ServerID: c.Param("sid"), Name: p.Name, CreatedAt: time.Now().UTC()}
-		if err := m.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&record).Error; err != nil {
-			return errors.New("数据库已创建，但创建时间保存失败，请刷新列表")
-		}
-		response.OK(c, gin.H{"name": p.Name})
-		return nil
-	})
+	}
+	record := databaseRecord{Engine: "mysql", ServerID: server.ID, Name: p.Name, CreatedAt: time.Now().UTC()}
+	if err := m.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&record).Error; err != nil {
+		return errors.New("数据库已创建，但创建时间保存失败，请刷新列表")
+	}
+	return nil
 }
+
 func (m *Module) users(c *gin.Context) {
 	m.withDBOptions(c, false, true, func(ctx context.Context, db *sql.DB) error {
 		server, e := m.server(c.Param("sid"))

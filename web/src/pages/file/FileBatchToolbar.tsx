@@ -4,6 +4,7 @@ import {
   Copy,
   Ellipsis,
   FileArchive,
+  GitCompare,
   Scissors,
   Trash2,
   X,
@@ -13,6 +14,7 @@ import type { FileAction, FilePluginAction } from './FileList';
 
 export default function FileBatchToolbar({
   count,
+  canDiff,
   archiveAction,
   mobileSelect,
   allSelected,
@@ -27,6 +29,7 @@ export default function FileBatchToolbar({
   onClearClipboard,
 }: {
   count: number;
+  canDiff?: boolean;
   archiveAction: 'compress' | 'extract';
   mobileSelect: boolean;
   allSelected: boolean;
@@ -65,6 +68,15 @@ export default function FileBatchToolbar({
             </Space>
           </div>
           <div className="file-batch-actions">
+            {canDiff && (
+              <Button
+                size="small"
+                icon={<GitCompare size={14} />}
+                onClick={() => onAction('diff')}
+              >
+                文件对比
+              </Button>
+            )}
             <Button
               size="small"
               disabled={!count}

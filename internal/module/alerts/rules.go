@@ -47,7 +47,7 @@ type ruleChannel struct {
 
 func (ruleChannel) TableName() string { return "alert_rule_channels" }
 
-func (in *RuleInput) validate() error {
+func (in *RuleInput) Validate() error {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 64 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
 		return errors.New("请输入 1 至 64 个字符的单行标题")
@@ -106,7 +106,7 @@ func (m *Module) saveRule(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	if err := in.validate(); err != nil {
+	if err := in.Validate(); err != nil {
 		response.Fail(c, response.Invalid, err.Error())
 		return
 	}

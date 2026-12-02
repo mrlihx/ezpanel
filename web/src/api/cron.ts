@@ -24,6 +24,7 @@ export type CronInput = URLSettings & {
   targetId?: string;
   targetName?: string;
   allSites?: boolean;
+  skipDisabledSite?: boolean;
   allDatabases?: boolean;
   keepCount?: number;
   timeoutSec?: number;
@@ -33,6 +34,12 @@ export type CronInput = URLSettings & {
   backupDirectory?: string;
   keepLocal?: boolean;
   excludeRules?: string;
+  retryCount?: number;
+  alertOnFailure?: boolean;
+  retentionMode?: 'count' | 'gfs';
+  keepDaily?: number;
+  keepWeekly?: number;
+  keepMonthly?: number;
 };
 export type Cron = CronInput & {
   id: string;

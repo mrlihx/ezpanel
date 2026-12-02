@@ -6,6 +6,7 @@ import (
 	"ezpanel/internal/config"
 	"ezpanel/internal/server"
 	"ezpanel/internal/store"
+	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/shirou/gopsutil/v3/disk"
 	"net"
@@ -32,6 +33,38 @@ func TestQuery(t *testing.T) {
 		if _, _, e := parseQuery(q); e == nil {
 			t.Fatal(q)
 		}
+	}
+}
+
+func TestProcessCommandRequiresInteractiveAdmin(t *testing.T) {
+	m := &Module{}
+	for _, tc := range []struct {
+		session auth.Session
+		want    int
+	}{
+		{auth.Session{Token: "session", User: store.User{ID: 1, Role: "admin"}}, http.StatusBadRequest},
+		{auth.Session{Token: "session", User: store.User{ID: 1, Role: "user", Permissions: "*"}}, http.StatusForbidden},
+		{auth.Session{Token: "api-token", User: store.User{ID: 1, Role: "admin"}, IsAPIToken: true, TokenScopes: "*"}, http.StatusForbidden},
+	} {
+		r := gin.New()
+		m.Routes(r.Group("", func(c *gin.Context) { c.Set("panel.session", tc.session) }))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sysinfo/processes/invalid", nil))
+		if w.Code != tc.want {
+			t.Errorf("got %d, want %d: %s", w.Code, tc.want, w.Body.String())
+		}
+	}
+}
+
+func TestDashboardNetworkListKeepsPIDDetailRestricted(t *testing.T) {
+	m := &Module{
+		networkAttempt: time.Now(),
+		networkCache:   networkSnapshot{list: []NetworkProcess{{PID: 21, Name: "example"}}},
+	}
+	filter := dashboardNetworkFilter{Page: 1, PageSize: 20, PID: 21, Started: 10, DetailPage: 1, DetailPageSize: 20}
+	got := m.dashboardNetwork(t.Context(), filter, false)
+	if got.List["total"] != 1 || got.Detail != nil || got.DetailError == "" {
+		t.Fatalf("restricted dashboard subscription returned an unexpected result: %+v", got)
 	}
 }
 
@@ -202,5 +235,20 @@ func TestPhysicalDisksAvoidDoubleCounting(t *testing.T) {
 	}
 	if physicalDisks(stats, filepath.Join(root, "missing")) != nil {
 		t.Fatal("missing source must be unknown")
+	}
+}
+
+func TestParseLoadProcs(t *testing.T) {
+	r, tot := parseLoadProcs("0.12 0.18 0.15 2/345 12345\n")
+	if r != 2 || tot != 345 {
+		t.Fatalf("got %d/%d, want 2/345", r, tot)
+	}
+	for _, bad := range []string{"", "0.1 0.2 0.3", "0.1 0.2 0.3 bad 1", "0.1 0.2 0.3 -1/10 1", "0.1 0.2 0.3 a/b 1"} {
+		if r, tot := parseLoadProcs(bad); r != 0 || tot != 0 {
+			t.Fatalf("parseLoadProcs(%q) = %d/%d, want 0/0", bad, r, tot)
+		}
+	}
+	if r, tot := readLoadProcs(filepath.Join(t.TempDir(), "missing")); r != 0 || tot != 0 {
+		t.Fatalf("missing file returned %d/%d, want 0/0", r, tot)
 	}
 }

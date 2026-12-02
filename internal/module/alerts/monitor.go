@@ -8,6 +8,7 @@ import (
 	"ezpanel/internal/store"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,7 +60,23 @@ func (m *Module) targets(c *gin.Context) {
 	case "project":
 		err = db.Model(&store.Website{}).Select("id, name").Where("project_type IN ?", projectTypes).Order("name, id").Find(&rows).Error
 	case "certificate":
-		err = db.Table("websites AS w").Select("w.id, w.name").Joins("JOIN certificates AS cert ON cert.id = w.certificate_id").Where("w.ssl_enabled = ?", true).Order("w.name, w.id").Find(&rows).Error
+		var sites []store.Website
+		err = db.Select("id", "name", "certificate_id", "ssl_bindings").
+			Where("ssl_enabled = ?", true).Order("name, id").Find(&sites).Error
+		for _, site := range sites {
+			if site.CertificateID != "" {
+				rows = append(rows, target{ID: site.ID, Name: site.Name + " · 站点主证书"})
+			}
+			for _, binding := range site.SSLBindings {
+				rows = append(rows, target{
+					ID:   site.ID + "/" + binding.ID,
+					Name: site.Name + " · " + strings.Join(binding.Domains, "、"),
+				})
+			}
+			if len(site.SSLBindings) == 0 && site.CertificateID != "" {
+				rows = append(rows, target{ID: site.ID + "/legacy", Name: site.Name + " · 当前证书"})
+			}
+		}
 	case "plugin":
 		if m.checks != nil {
 			var checks []PluginCheck
@@ -115,17 +132,14 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 		}
 		return row.Name, problem, nil
 	case "certificate":
-		var row struct {
-			Name     string
-			NotAfter time.Time
+		name, notAfter, err := certificateAlertTarget(m.db.WithContext(ctx), in.Target)
+		if err != nil {
+			return "", "", err
 		}
-		if err := m.db.WithContext(ctx).Table("websites AS w").Select("w.name, cert.not_after").Joins("JOIN certificates AS cert ON cert.id = w.certificate_id").Where("w.id = ? AND w.ssl_enabled = ?", in.Target, true).Take(&row).Error; err != nil {
-			return "", "", errors.New("站点未启用可检测的 HTTPS 证书")
+		if !notAfter.After(now.Add(time.Duration(in.Days) * 24 * time.Hour)) {
+			problem = fmt.Sprintf("%s 的 HTTPS 证书到期时间为 %s", name, notAfter.Format(time.RFC3339))
 		}
-		if !row.NotAfter.After(now.Add(time.Duration(in.Days) * 24 * time.Hour)) {
-			problem = fmt.Sprintf("%s 使用的 HTTPS 证书到期时间为 %s", row.Name, row.NotAfter.Format(time.RFC3339))
-		}
-		return row.Name, problem, nil
+		return name, problem, nil
 	case "plugin":
 		if m.checks != nil {
 			return m.checks.RunMonitorCheck(ctx, in.Target)
@@ -317,4 +331,42 @@ func (m *Module) deliverQueued(ctx context.Context, row pendingDelivery) error {
 		}
 		return tx.Delete(&row).Error
 	})
+}
+
+// 保留旧站点级规则，同时允许新规则跟踪单个绑定而不依赖证书 ID。
+func certificateAlertTarget(db *gorm.DB, targetID string) (string, time.Time, error) {
+	siteID, bindingID, hasBinding := strings.Cut(targetID, "/")
+	var site store.Website
+	missing := errors.New("站点未启用可检测的 HTTPS 证书")
+	if err := db.Select("id", "name", "certificate_id", "ssl_bindings").
+		Where("id = ? AND ssl_enabled = ?", siteID, true).Take(&site).Error; err != nil {
+		return "", time.Time{}, missing
+	}
+	var bindingExpiry time.Time
+	if hasBinding {
+		index := slices.IndexFunc(site.SSLBindings, func(binding store.SSLBinding) bool {
+			return binding.ID == bindingID
+		})
+		if index >= 0 {
+			binding := site.SSLBindings[index]
+			site.Name += " · " + strings.Join(binding.Domains, "、")
+			bindingExpiry = binding.ExpireAt
+			site.CertificateID = binding.CertificateID
+		} else if bindingID != "legacy" || len(site.SSLBindings) != 0 {
+			return "", time.Time{}, missing
+		}
+	}
+
+	var cert store.Certificate
+	if site.CertificateID != "" {
+		if err := db.Select("not_after").Take(&cert, "id = ?", site.CertificateID).Error; err == nil {
+			return site.Name, cert.NotAfter, nil
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", time.Time{}, err
+		}
+	}
+	if !bindingExpiry.IsZero() {
+		return site.Name, bindingExpiry, nil
+	}
+	return "", time.Time{}, missing
 }

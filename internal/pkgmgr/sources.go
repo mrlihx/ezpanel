@@ -22,6 +22,11 @@ import (
 
 const softwareUserAgent = "ezpanel-software/1.0"
 
+var (
+	semverThreePartPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	sha256HexPattern       = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
+)
+
 type Release struct {
 	Version           string `json:"version"`
 	Source            string `json:"source"`
@@ -396,7 +401,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 		}
 		e = json.Unmarshal(b, &data)
 		if e == nil {
-			if series(data.Version) != phpSeries || !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(data.Version) {
+			if series(data.Version) != phpSeries || !semverThreePartPattern.MatchString(data.Version) {
 				e = errors.New("PHP上游未返回所选分支的正式版本")
 			} else {
 				text = "php-" + data.Version + ".tar.gz"
@@ -527,7 +532,7 @@ func (m *Manager) releaseChecksum(ctx context.Context, r Release) string {
 			if len(fields) == 0 {
 				continue
 			}
-			if regexp.MustCompile(`^[a-fA-F0-9]{64}$`).MatchString(fields[0]) && (len(fields) == 1 || filepath.Base(strings.TrimPrefix(fields[len(fields)-1], "*")) == filename) {
+			if sha256HexPattern.MatchString(fields[0]) && (len(fields) == 1 || filepath.Base(strings.TrimPrefix(fields[len(fields)-1], "*")) == filename) {
 				return strings.ToLower(fields[0])
 			}
 		}

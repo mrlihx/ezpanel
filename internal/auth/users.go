@@ -1,0 +1,455 @@
+package auth
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"ezpanel/internal/response"
+	"ezpanel/internal/store"
+	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+)
+
+var validRoles = []string{"admin", "user"}
+
+var validPermissionModules = []string{
+	"website",
+	"database",
+	"docker",
+	"file",
+	"waf",
+	"sitemonitor",
+	"security",
+	"apps",
+	"cron",
+	"terminal",
+	"tools",
+	"oplog",
+	"settings",
+	"backup",
+	"certificate",
+	"alerts",
+	"phpmyadmin",
+	"plugins",
+	"sysinfo",
+}
+
+type userDTO struct {
+	ID          uint      `json:"id"`
+	Username    string    `json:"username"`
+	Role        string    `json:"role"`
+	Permissions string    `json:"permissions"`
+	Enabled     bool      `json:"enabled"`
+	IsSystem    bool      `json:"isSystem"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+func effectiveRole(u store.User) string {
+	switch u.Role {
+	case "admin", "":
+		return "admin"
+	case "user", "operator", "viewer":
+		return "user"
+	default:
+		return "user"
+	}
+}
+
+func effectivePermissions(u store.User) string {
+	if effectiveRole(u) == "admin" {
+		return "*"
+	}
+	perms, _ := normalizePermissions(u.Permissions)
+	return perms
+}
+
+func permissionModule(module string) string {
+	switch module {
+	case "software":
+		return "apps"
+	case "toolbox":
+		return "tools"
+	case "site-monitor":
+		return "sitemonitor"
+	}
+	return module
+}
+
+func normalizePermissions(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "*" {
+		return raw, nil
+	}
+	var modules []string
+	for part := range strings.SplitSeq(raw, ",") {
+		module := permissionModule(strings.TrimSpace(part))
+		if !slices.Contains(validPermissionModules, module) {
+			return "", errors.New("权限模块无效，全部权限须单独使用 *")
+		}
+		if !slices.Contains(modules, module) {
+			modules = append(modules, module)
+		}
+	}
+	return strings.Join(modules, ","), nil
+}
+
+func hasModulePermission(perms, module string) bool {
+	return perms == "*" || slices.Contains(strings.Split(perms, ","), module)
+}
+
+func (s Session) IsAdminSession() bool {
+	return s.Token != "" && s.User.ID != 0 && !s.User.Disabled && !s.IsAPIToken && effectiveRole(s.User) == "admin"
+}
+
+func RequireAdminSession(c *gin.Context) bool {
+	if !Current(c).IsAdminSession() {
+		response.Fail(c, response.Forbidden, "请使用管理员账号登录面板后操作")
+		return false
+	}
+	return true
+}
+
+func interactiveSession(c *gin.Context) {
+	session := Current(c)
+	if session.Token == "" || session.User.ID == 0 || session.User.Disabled || session.IsAPIToken {
+		response.Fail(c, response.Forbidden, "请登录面板后操作")
+	}
+}
+
+func adminSession(c *gin.Context) { RequireAdminSession(c) }
+
+func (s Session) CanAccessModule(module string) bool {
+	if s.Token == "" || s.User.ID == 0 || s.User.Disabled {
+		return false
+	}
+	if s.IsAdminSession() {
+		return true
+	}
+	module = permissionModule(module)
+	if !slices.Contains(validPermissionModules, module) {
+		return false
+	}
+	if module != "sysinfo" && !hasModulePermission(effectivePermissions(s.User), module) {
+		return false
+	}
+	if s.IsAPIToken {
+		scopes, err := normalizePermissions(s.TokenScopes)
+		return err == nil && hasModulePermission(scopes, module)
+	}
+	return true
+}
+
+func RequireModule(c *gin.Context, module string) bool {
+	if !Current(c).CanAccessModule(module) {
+		response.Fail(c, response.Forbidden, "无权访问该模块")
+		return false
+	}
+	return true
+}
+
+func toUserDTO(u store.User) userDTO {
+	return userDTO{
+		ID:          u.ID,
+		Username:    u.Username,
+		Role:        effectiveRole(u),
+		Permissions: effectivePermissions(u),
+		Enabled:     !u.Disabled,
+		IsSystem:    u.IsSystem,
+		CreatedAt:   u.CreatedAt,
+	}
+}
+
+func (s *Service) ensureSystemUser() {
+	var sysCount int64
+	if err := s.db.Model(&store.User{}).Where("is_system = ?", true).Count(&sysCount).Error; err != nil || sysCount > 0 {
+		return
+	}
+	var first store.User
+	if err := s.db.Order("id ASC").First(&first).Error; err == nil {
+		_ = s.db.Model(&first).Updates(map[string]any{"is_system": true, "role": "admin"}).Error
+	}
+}
+
+func parseUserIDParam(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Fail(c, response.Invalid, "用户 ID 无效")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+func (s *Service) listUsers(c *gin.Context) {
+	s.ensureSystemUser()
+	var users []store.User
+	if err := s.db.Order("id ASC").Find(&users).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	out := make([]userDTO, 0, len(users))
+	for _, u := range users {
+		out = append(out, toUserDTO(u))
+	}
+	response.OK(c, out)
+}
+
+func (s *Service) createUser(c *gin.Context) {
+	var p struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		Role        string `json:"role"`
+		Permissions string `json:"permissions"`
+	}
+	if !response.Bind(c, &p) {
+		return
+	}
+	p.Username = strings.TrimSpace(p.Username)
+	if err := ValidateUsername(p.Username); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if err := ValidatePassword(p.Password); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if p.Role == "" {
+		p.Role = "user"
+	}
+	if !slices.Contains(validRoles, p.Role) {
+		response.Fail(c, response.Invalid, "角色无效")
+		return
+	}
+	perms, err := normalizePermissions(p.Permissions)
+	if err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if p.Role == "admin" {
+		perms = "*"
+	}
+	var existing int64
+	if err := s.db.Model(&store.User{}).Where("username = ?", p.Username).Count(&existing).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	if existing > 0 {
+		response.Fail(c, response.Conflict, "用户名已存在")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(p.Password), bcrypt.DefaultCost)
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	user := store.User{
+		Username:     p.Username,
+		PasswordHash: string(hash),
+		AuthVersion:  1,
+		Role:         p.Role,
+		Permissions:  perms,
+		Disabled:     false,
+		IsSystem:     false,
+		CreatedAt:    s.now().UTC(),
+	}
+	if err := s.db.Create(&user).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	s.audit(c, "user-create", true, 0)
+	response.OK(c, toUserDTO(user))
+}
+
+func (s *Service) updateUserStatus(c *gin.Context) {
+	id, ok := parseUserIDParam(c)
+	if !ok {
+		return
+	}
+	var p struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !response.Bind(c, &p) {
+		return
+	}
+	s.ensureSystemUser()
+	var target store.User
+	if err := s.db.First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.NotFound, "用户不存在")
+		} else {
+			response.Fail(c, response.Internal, "")
+		}
+		return
+	}
+	if target.IsSystem && !p.Enabled {
+		response.Fail(c, response.Forbidden, "不能停用系统默认账号")
+		return
+	}
+	if target.ID == Current(c).User.ID && !p.Enabled {
+		response.Fail(c, response.Forbidden, "不能停用当前登录账号")
+		return
+	}
+	disabled := !p.Enabled
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		updates := map[string]any{"disabled": disabled}
+		if disabled {
+			updates["auth_version"] = gorm.Expr("auth_version + 1")
+		}
+		if err := tx.Model(&target).Updates(updates).Error; err != nil {
+			return err
+		}
+		if disabled {
+			if err := tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	target.Disabled = disabled
+	s.audit(c, "user-status", true, 0)
+	response.OK(c, toUserDTO(target))
+}
+
+func (s *Service) updateUserPassword(c *gin.Context) {
+	id, ok := parseUserIDParam(c)
+	if !ok {
+		return
+	}
+	var p struct {
+		Password string `json:"password"`
+	}
+	if !response.Bind(c, &p) {
+		return
+	}
+	if err := ValidatePassword(p.Password); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	var target store.User
+	if err := s.db.First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.NotFound, "用户不存在")
+		} else {
+			response.Fail(c, response.Internal, "")
+		}
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(p.Password), bcrypt.DefaultCost)
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&target).Updates(map[string]any{
+			"password_hash": string(hash),
+			"auth_version":  gorm.Expr("auth_version + 1"),
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error
+	})
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	s.audit(c, "user-password", true, 0)
+	response.OK(c, nil)
+}
+
+func (s *Service) updateUserPermissions(c *gin.Context) {
+	id, ok := parseUserIDParam(c)
+	if !ok {
+		return
+	}
+	var p struct {
+		Role        string `json:"role"`
+		Permissions string `json:"permissions"`
+	}
+	if !response.Bind(c, &p) {
+		return
+	}
+	s.ensureSystemUser()
+	var target store.User
+	if err := s.db.First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.NotFound, "用户不存在")
+		} else {
+			response.Fail(c, response.Internal, "")
+		}
+		return
+	}
+	if target.IsSystem {
+		response.Fail(c, response.Forbidden, "不能修改系统默认账号的权限")
+		return
+	}
+	if !slices.Contains(validRoles, p.Role) {
+		response.Fail(c, response.Invalid, "角色无效")
+		return
+	}
+	perms, err := normalizePermissions(p.Permissions)
+	if err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if p.Role == "admin" {
+		perms = "*"
+	}
+	if err := s.db.Model(&target).Updates(map[string]any{
+		"role":        p.Role,
+		"permissions": perms,
+	}).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	target.Role = p.Role
+	target.Permissions = perms
+	s.audit(c, "user-permissions", true, 0)
+	response.OK(c, toUserDTO(target))
+}
+
+func (s *Service) deleteUser(c *gin.Context) {
+	id, ok := parseUserIDParam(c)
+	if !ok {
+		return
+	}
+	s.ensureSystemUser()
+	var target store.User
+	if err := s.db.First(&target, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.NotFound, "用户不存在")
+		} else {
+			response.Fail(c, response.Internal, "")
+		}
+		return
+	}
+	if target.IsSystem {
+		response.Fail(c, response.Forbidden, "不能删除系统默认账号")
+		return
+	}
+	if target.ID == Current(c).User.ID {
+		response.Fail(c, response.Forbidden, "不能删除当前登录账号")
+		return
+	}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", target.ID).Delete(&store.APIToken{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&target).Error
+	})
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	s.audit(c, "user-delete", true, 0)
+	response.OK(c, nil)
+}

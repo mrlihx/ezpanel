@@ -1,5 +1,7 @@
 # EzPanel 插件开发指南（SDK 1 / Host v1）
 
+插件 Host API 使用插件自己的身份。外部服务器脚本使用面板 API 令牌时，参见 [OpenAPI 指南](openapi.md)。
+
 EzPanel 插件分为 `static`（纯前端）与 `process`（前端 + 独立后端进程）两类。新安装插件默认启用**前端隔离**（`iframe` 沙箱）与 **Linux 进程沙箱**（独立 UID/GID + `systemd-run`，声明 `exec.run` 的兼容包除外）；高风险 Host 权限在安装后**默认关闭**，由管理员按需在应用商店「设置 → 能力」中开启。
 
 > 仅安装可信来源插件。源码构建核心版本为 `0.0.0-dev`（兼容核心 `0.0.0`），正式发布使用 `x.y.z`。
@@ -182,11 +184,14 @@ sandbox:
 
 ## 4. Go SDK 与 Host API
 
-Go SDK 模块为 `github.com/mrlihx/ezpanel/sdk/go`（仅依赖标准库）：
+Go SDK 模块为 `github.com/mrlihx/ezpanel/sdk/go`（仅依赖标准库）。开发时可使用面板源码中的 SDK。将以下路径替换为当前检出的绝对路径。
 
 ```sh
-go get github.com/mrlihx/ezpanel/sdk/go/panelsdk@v0.1.0
+go mod edit -replace github.com/mrlihx/ezpanel/sdk/go=/path/to/ezpanel/sdk/go
+go get github.com/mrlihx/ezpanel/sdk/go/panelsdk
 ```
+
+独立项目也可以在 `go get` 时使用含 SDK 的提交哈希来固定版本。使用发布标签时，Go 子模块的标签格式为 `sdk/go/vX.Y.Z`，需以远端实际发布的标签为准。
 
 最小后端示例：
 

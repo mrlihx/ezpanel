@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/store"
 	"golang.org/x/sys/unix"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -34,6 +37,7 @@ type rawEvent struct {
 	Action    string `json:"action"`
 	Matched   string `json:"matched"`
 	Status    int    `json:"status"`
+	RawReq    string `json:"rawReq"`
 }
 
 // Run 启动后台增量日志采集与过期封禁/日志清理协程。
@@ -47,9 +51,11 @@ func (m *Module) Run(ctx context.Context) {
 	tailTicker := time.NewTicker(3 * time.Second)
 	cleanTicker := time.NewTicker(10 * time.Minute)
 	rotateTicker := time.NewTicker(time.Minute)
+	digestTicker := time.NewTicker(30 * time.Minute)
 	defer tailTicker.Stop()
 	defer cleanTicker.Stop()
 	defer rotateTicker.Stop()
+	defer digestTicker.Stop()
 
 	for {
 		select {
@@ -65,6 +71,8 @@ func (m *Module) Run(ctx context.Context) {
 			}
 		case <-cleanTicker.C:
 			m.cleanup(ctx)
+		case <-digestTicker.C:
+			m.maybeSendDigest(ctx)
 		}
 	}
 }
@@ -205,6 +213,7 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 						Action:      raw.Action,
 						MatchedData: raw.Matched,
 						StatusCode:  raw.Status,
+						RawRequest:  raw.RawReq,
 					})
 				}
 			}
@@ -221,7 +230,8 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 		return nil
 	}
 
-	blockedIPs := map[string]struct{}{}
+	blockedSiteIPs := map[siteIPKey]struct{}{}
+	ccBlocked := map[siteIPKey]Event{}
 	err = m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(batch) > 0 {
 			if err := tx.CreateInBatches(batch, 100).Error; err != nil {
@@ -240,8 +250,14 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 					cur[1]++
 				} else {
 					cur[0]++
+					sk := siteIPKey{siteID: ev.SiteID, ip: ev.ClientIP}
+					if ev.RuleID == "cc-limit" {
+						if prev, ok := ccBlocked[sk]; !ok || ev.OccurredAt >= prev.OccurredAt {
+							ccBlocked[sk] = ev
+						}
+					}
 					if ev.RuleGroup != "ban" {
-						blockedIPs[ev.ClientIP] = struct{}{}
+						blockedSiteIPs[sk] = struct{}{}
 					}
 				}
 				agg[k] = cur
@@ -270,59 +286,265 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 		return err
 	}
 
-	if len(blockedIPs) > 0 {
-		m.evaluateAutoBan(ctx, blockedIPs)
+	if len(ccBlocked) > 0 {
+		m.syncCCBans(ctx, ccBlocked)
+	}
+	if len(blockedSiteIPs) > 0 {
+		m.evaluateAutoBan(ctx, blockedSiteIPs)
+		m.evaluateAttackAlert(ctx, blockedSiteIPs)
 	}
 	return nil
 }
 
-func (m *Module) evaluateAutoBan(ctx context.Context, ips map[string]struct{}) {
-	cfg, err := m.loadGlobalConfig(ctx)
-	if err != nil || !cfg.AutoBanEnabled || cfg.AutoBanThreshold <= 0 || cfg.AutoBanWindow <= 0 {
+type siteIPKey struct {
+	siteID string
+	ip     string
+}
+
+func isLoopbackIP(ip string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false
+	}
+	return addr.Unmap().IsLoopback()
+}
+
+func (m *Module) loadEffectiveSiteConfig(ctx context.Context, siteID string, global GlobalConfig) GlobalConfig {
+	if siteID == "" {
+		return global
+	}
+	var p SitePolicy
+	if err := m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error; err != nil || p.InheritGlobal || p.ConfigJSON == "" {
+		return global
+	}
+	var parsed GlobalConfig
+	if json.Unmarshal([]byte(p.ConfigJSON), &parsed) != nil {
+		return global
+	}
+	return parsed
+}
+
+func (m *Module) maxUnbannedAt(ctx context.Context, ip, siteID string) int64 {
+	var maxTS int64
+	q := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("ip = ? AND status = 'unbanned'", ip)
+	if siteID != "" {
+		q = q.Where("site_id = '' OR site_id = ?", siteID)
+	}
+	_ = q.Select("COALESCE(MAX(unbanned_at), 0)").Scan(&maxTS).Error
+	return maxTS
+}
+
+func (m *Module) syncCCBans(ctx context.Context, ccEvents map[siteIPKey]Event) {
+	globalCfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
 		return
 	}
 	now := time.Now().Unix()
-	since := now - int64(cfg.AutoBanWindow)
 	changed := false
-	for ip := range ips {
-		var count int64
-		if err := m.wafDB.WithContext(ctx).Model(&Event{}).
-			Where("client_ip = ? AND occurred_at >= ? AND action != 'observe'", ip, since).
-			Count(&count).Error; err != nil || count < int64(cfg.AutoBanThreshold) {
+	for sk, ev := range ccEvents {
+		ip := sk.ip
+		siteID := sk.siteID
+		if isLoopbackIP(ip) {
+			continue
+		}
+		if maxUnban := m.maxUnbannedAt(ctx, ip, siteID); maxUnban > 0 && ev.OccurredAt <= maxUnban {
 			continue
 		}
 		var existing Ban
-		if err := m.wafDB.WithContext(ctx).Where("ip = ? AND site_id = ''", ip).First(&existing).Error; err == nil {
-			if existing.ExpiresAt == 0 || existing.ExpiresAt > now {
-				continue
-			}
+		if err := m.wafDB.WithContext(ctx).
+			Where("ip = ? AND site_id = ? AND (status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", ip, siteID, now).
+			First(&existing).Error; err == nil {
+			continue
 		}
-		expiresAt := now + int64(cfg.AutoBanDuration)
-		if cfg.AutoBanDuration <= 0 {
-			expiresAt = 0
+		siteCfg := m.loadEffectiveSiteConfig(ctx, siteID, globalCfg)
+		blockSec := int64(siteCfg.CCBlockSeconds)
+		if blockSec <= 0 {
+			blockSec = 7200
+		}
+		expiresAt := ev.OccurredAt + blockSec
+		if expiresAt <= now {
+			continue
 		}
 		ban := Ban{
 			IP:        ip,
-			SiteID:    "",
+			SiteID:    siteID,
 			Location:  geoip.Location(ip),
-			Reason:    "高频触发 WAF 防护规则自动封禁",
+			Reason:    "CC 频率限制触发封锁",
+			Source:    "cc",
+			Status:    "active",
+			Duration:  blockSec,
+			ExpiresAt: expiresAt,
+			CreatedAt: ev.OccurredAt,
+		}
+		if err := m.saveBan(ctx, &ban); err != nil {
+			slog.Warn("同步 CC 封禁记录失败", "ip", ip, "siteId", siteID, "error", err)
+			continue
+		}
+		changed = true
+	}
+	if changed {
+		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+			slog.Warn("CC 封禁同步引擎失败", "error", err)
+		}
+	}
+}
+
+func (m *Module) evaluateAttackAlert(ctx context.Context, targets map[siteIPKey]struct{}) {
+	if m.alertSender == nil {
+		return
+	}
+	globalCfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		return
+	}
+	siteIDs := make(map[string]struct{}, len(targets))
+	for key := range targets {
+		siteIDs[key.siteID] = struct{}{}
+	}
+	now := time.Now().Unix()
+	for siteID := range siteIDs {
+		siteCfg := m.loadEffectiveSiteConfig(ctx, siteID, globalCfg)
+		alertCfg := siteCfg.AttackAlert
+		if !alertCfg.Enabled || alertCfg.Threshold <= 0 || alertCfg.WindowSeconds <= 0 {
+			continue
+		}
+		m.alertMu.Lock()
+		last := int64(0)
+		if m.lastAlertAt != nil {
+			last = m.lastAlertAt[siteID]
+		}
+		if last > 0 && now-last < int64(alertCfg.CooldownSeconds) {
+			m.alertMu.Unlock()
+			continue
+		}
+		m.alertMu.Unlock()
+
+		since := now - int64(alertCfg.WindowSeconds)
+		var count int64
+		q := m.wafDB.WithContext(ctx).Model(&Event{}).
+			Where("site_id = ? AND occurred_at >= ? AND action != 'observe'", siteID, since)
+		if err := q.Count(&count).Error; err != nil || count < int64(alertCfg.Threshold) {
+			continue
+		}
+
+		m.alertMu.Lock()
+		if m.lastAlertAt == nil {
+			m.lastAlertAt = make(map[string]int64)
+		}
+		if prev := m.lastAlertAt[siteID]; prev > 0 && now-prev < int64(alertCfg.CooldownSeconds) {
+			m.alertMu.Unlock()
+			continue
+		}
+		m.lastAlertAt[siteID] = now
+		m.alertMu.Unlock()
+
+		siteLabel := "未匹配站点"
+		if siteID != "" {
+			siteLabel = siteID
+			var site store.Website
+			if err := m.db.WithContext(ctx).Select("name", "domains").Where("id = ?", siteID).First(&site).Error; err == nil {
+				if domains := extractSiteDisplayDomains(site.Domains); len(domains) > 0 {
+					siteLabel = domains[0]
+				} else if strings.TrimSpace(site.Name) != "" {
+					siteLabel = strings.TrimSpace(site.Name)
+				}
+			}
+		}
+		title := fmt.Sprintf("WAF 攻击告警 [%s]：近 %d 秒拦截 %d 次恶意请求", siteLabel, alertCfg.WindowSeconds, count)
+		msg := fmt.Sprintf("站点 %s 的 WAF 防火墙在最近 %d 秒内已触发 %d 次拦截（告警阈值 %d 次），请及时登录面板查看攻击日志与封禁状态。", siteLabel, alertCfg.WindowSeconds, count, alertCfg.Threshold)
+		if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-alert", alertCfg.ChannelIDs, title, msg); err != nil {
+			slog.Warn("发送 WAF 攻击告警失败", "siteId", siteID, "error", err)
+		}
+	}
+}
+
+func (m *Module) evaluateAutoBan(ctx context.Context, targets map[siteIPKey]struct{}) {
+	globalCfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		return
+	}
+	now := time.Now().Unix()
+	changed := false
+	globalDenyChanged := false
+	for sk := range targets {
+		ip := sk.ip
+		siteID := sk.siteID
+		if isLoopbackIP(ip) {
+			continue
+		}
+		siteCfg := m.loadEffectiveSiteConfig(ctx, siteID, globalCfg)
+		if !siteCfg.AutoBanEnabled || siteCfg.AutoBanThreshold <= 0 || siteCfg.AutoBanWindow <= 0 {
+			continue
+		}
+		effectiveSince := now - int64(siteCfg.AutoBanWindow)
+		if maxUnban := m.maxUnbannedAt(ctx, ip, siteID); maxUnban > effectiveSince {
+			effectiveSince = maxUnban
+		}
+		var count int64
+		q := m.wafDB.WithContext(ctx).Model(&Event{}).
+			Where("client_ip = ? AND occurred_at > ? AND action != 'observe'", ip, effectiveSince)
+		if siteID != "" {
+			q = q.Where("site_id = ?", siteID)
+		}
+		if err := q.Count(&count).Error; err != nil || count < int64(siteCfg.AutoBanThreshold) {
+			continue
+		}
+		var existing Ban
+		if err := m.wafDB.WithContext(ctx).Where("ip = ? AND site_id = ? AND (status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", ip, siteID, now).First(&existing).Error; err == nil {
+			continue
+		}
+		const autoBanReason = "高频触发 WAF 防护规则自动封禁"
+		// 若为永久封禁，直接写入全局 IP 黑名单并联动系统防火墙（全局拦截所有站点），不进入临时拉黑记录。
+		if siteCfg.AutoBanDuration <= 0 {
+			exists := false
+			for _, item := range globalCfg.DenyIPs {
+				if strings.TrimSpace(item) == ip {
+					exists = true
+					break
+				}
+			}
+			if globalCfg.ListRemarks == nil {
+				globalCfg.ListRemarks = map[string]map[string]string{}
+			}
+			if globalCfg.ListRemarks["deny_ip"] == nil {
+				globalCfg.ListRemarks["deny_ip"] = map[string]string{}
+			}
+			globalCfg.ListRemarks["deny_ip"][ip] = autoBanReason
+			if !exists {
+				globalCfg.DenyIPs = append(globalCfg.DenyIPs, ip)
+			}
+			globalDenyChanged = true
+			changed = true
+			continue
+		}
+		// 临时封禁严格按站点隔离（SiteID: siteID），不同步到系统防火墙，不影响其他网站访问。
+		expiresAt := now + int64(siteCfg.AutoBanDuration)
+		ban := Ban{
+			IP:        ip,
+			SiteID:    siteID,
+			Location:  geoip.Location(ip),
+			Reason:    autoBanReason,
 			Source:    "auto",
-			NFTSynced: cfg.SyncFirewall && m.firewall != nil,
+			Status:    "active",
+			Duration:  int64(siteCfg.AutoBanDuration),
+			NFTSynced: false,
 			ExpiresAt: expiresAt,
 			CreatedAt: now,
 		}
 		if err := m.saveBan(ctx, &ban); err != nil {
-			slog.Warn("自动封禁保存失败", "ip", ip, "error", err)
-			if !ban.NFTSynced {
-				continue
-			}
-			ban.NFTSynced = false
-			if err := m.saveBan(ctx, &ban); err != nil {
-				slog.Warn("自动封禁降级到 WAF 失败", "ip", ip, "error", err)
-				continue
-			}
+			slog.Warn("自动封禁保存失败", "ip", ip, "siteId", siteID, "error", err)
+			continue
 		}
 		changed = true
+	}
+	if globalDenyChanged {
+		if err := m.persistGlobalConfig(ctx, &globalCfg); err != nil {
+			slog.Warn("自动永久封禁写入 IP 黑名单失败", "error", err)
+		} else if m.firewall != nil {
+			if err := m.firewall.SyncWAFDenyIPs(ctx, globalCfg.DenyIPs); err != nil {
+				slog.Warn("自动永久封禁同步系统防火墙失败", "error", err)
+			}
+		}
 	}
 	if changed {
 		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
@@ -347,11 +569,14 @@ func (m *Module) restoreFirewallBans(ctx context.Context) {
 			slog.Warn("恢复 WAF 防火墙联动失败", "ip", ip, "error", err)
 		}
 	}
+	if cfg, err := m.loadGlobalConfig(ctx); err == nil && len(cfg.DenyIPs) > 0 {
+		m.syncDenyIPsFirewall(ctx, nil, cfg.DenyIPs, cfg.ListRemarks["deny_ip"])
+	}
 }
 
 func (m *Module) cleanup(ctx context.Context) {
 	now := time.Now().Unix()
-	expired := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("expires_at > 0 AND expires_at <= ?", now)
+	expired := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("(status = '' OR status = 'active') AND expires_at > 0 AND expires_at <= ?", now)
 	var ips []string
 	if err := expired.Distinct("ip").Pluck("ip", &ips).Error; err != nil {
 		slog.Warn("查询到期 WAF 封禁失败", "error", err)
@@ -360,16 +585,16 @@ func (m *Module) cleanup(ctx context.Context) {
 	for _, ip := range ips {
 		if err := m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var synced int64
-			due := tx.Model(&Ban{}).Where("ip = ? AND expires_at > 0 AND expires_at <= ?", ip, now)
+			due := tx.Model(&Ban{}).Where("ip = ? AND (status = '' OR status = 'active') AND expires_at > 0 AND expires_at <= ?", ip, now)
 			if err := due.Session(&gorm.Session{}).Where("nft_synced = ?", true).Count(&synced).Error; err != nil {
 				return err
 			}
-			if err := due.Delete(&Ban{}).Error; err != nil || synced == 0 {
+			if err := due.Update("status", "expired").Error; err != nil || synced == 0 {
 				return err
 			}
 			return m.reconcileFirewallBan(ctx, tx, ip)
 		}); err != nil {
-			slog.Warn("清理到期 WAF 封禁失败", "ip", ip, "error", err)
+			slog.Warn("更新到期 WAF 封禁状态失败", "ip", ip, "error", err)
 		} else {
 			changed = true
 		}
@@ -385,6 +610,8 @@ func (m *Module) cleanup(ctx context.Context) {
 	}
 	cutoff := now - int64(retention)*86400
 	_ = m.wafDB.WithContext(ctx).Where("occurred_at < ?", cutoff).Delete(&Event{}).Error
+	_ = m.wafDB.WithContext(ctx).Where("status IN ('unbanned', 'expired') AND created_at < ?", cutoff).Delete(&Ban{}).Error
 	statCutoff := now - 180*86400
 	_ = m.wafDB.WithContext(ctx).Where("hour_ts < ?", statCutoff).Delete(&HourlyStat{}).Error
+	_ = m.wafDB.WithContext(ctx).Exec("PRAGMA wal_checkpoint(TRUNCATE);").Error
 }

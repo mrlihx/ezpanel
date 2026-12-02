@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"ezpanel/internal/pkgmgr"
@@ -34,6 +35,7 @@ type fileChange struct {
 	content []byte
 	mode    os.FileMode
 	exists  bool
+	uid     *int
 }
 
 func (m *Module) certPaths(id string) (string, string) {
@@ -50,52 +52,91 @@ func (m *Module) confPath(id string, enabled bool) string {
 }
 
 type siteServer struct {
-	Port  int
-	SSL   bool
-	Hosts []string
+	Port       int
+	SSL        bool
+	Hosts      []string
+	BindingID  string
+	ForceHTTPS bool
 }
 
-// 已保存的绑定格式在API入口校验；此处按端口分组，避免域名跨端口串用。
+// 已保存的绑定格式在API入口校验；此处按端口和证书分组，支持按域名分别启用 HTTPS 与强制跳转。
 func siteServers(row store.Website) []siteServer {
 	ports := map[int][]string{}
-	tlsHosts := map[string]bool{}
 	for _, value := range websiteDomains(row) {
 		host, port := splitBinding(value)
 		if !row.SSLEnabled || port != 443 {
 			ports[port] = append(ports[port], host)
 		}
-		if row.SSLEnabled {
-			tlsHosts[host] = true
+	}
+
+	bindings := effectiveSSLBindingsForRow(row)
+	bindingViews, _ := resolveBindingCoverage(row, bindings)
+	forceHostSet := map[string]bool{}
+	sslServers := make([]siteServer, 0, len(bindingViews))
+	for _, bv := range bindingViews {
+		if len(bv.CoveredDomains) == 0 {
+			continue
+		}
+		sslServers = append(sslServers, siteServer{
+			Port:      443,
+			SSL:       true,
+			Hosts:     sortStringsCopy(bv.CoveredDomains),
+			BindingID: bv.ID,
+		})
+		if bv.ForceHTTPS {
+			for _, h := range bv.CoveredDomains {
+				forceHostSet[strings.ToLower(h)] = true
+			}
 		}
 	}
-	if row.SSLEnabled {
-		for host := range tlsHosts {
-			ports[443] = append(ports[443], host)
-		}
-		sort.Strings(ports[443])
-	}
+
 	numbers := make([]int, 0, len(ports))
 	for port := range ports {
 		numbers = append(numbers, port)
 	}
 	sort.Ints(numbers)
-	servers := make([]siteServer, 0, len(numbers))
+	servers := make([]siteServer, 0, len(numbers)+len(sslServers))
 	for _, port := range numbers {
-		servers = append(servers, siteServer{port, row.SSLEnabled && port == 443, ports[port]})
+		if port == 80 && len(forceHostSet) > 0 {
+			var forceHosts, normalHosts []string
+			for _, h := range ports[port] {
+				if forceHostSet[strings.ToLower(h)] {
+					forceHosts = append(forceHosts, h)
+				} else {
+					normalHosts = append(normalHosts, h)
+				}
+			}
+			if len(forceHosts) > 0 {
+				servers = append(servers, siteServer{Port: 80, Hosts: forceHosts, ForceHTTPS: true})
+			}
+			if len(normalHosts) > 0 {
+				servers = append(servers, siteServer{Port: 80, Hosts: normalHosts, ForceHTTPS: false})
+			}
+			continue
+		}
+		servers = append(servers, siteServer{Port: port, Hosts: ports[port]})
 	}
+	servers = append(servers, sslServers...)
 	return servers
 }
 func (m *Module) render(row store.Website) string {
-	return m.renderWithOptions(row, row.Enabled && row.ID == m.defaultSiteID())
+	extras, _ := m.loadWebsiteExtras(row.ID)
+	return m.renderWithOptions(row, row.Enabled && row.ID == m.defaultSiteID(), extras)
 }
 
-func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool) string {
+func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool, extras WebsiteExtras) string {
 	var b strings.Builder
 	b.WriteString("# 由 ezpanel 管理，请通过面板修改。\n")
 	writeProxyZones(&b, row)
 	rootProxy := slices.ContainsFunc(row.ProxyRoutes, func(route store.ProxyRoute) bool {
 		return route.Enabled && route.Path == "/"
 	})
+	cacheKey := ""
+	if row.Type == "static" && !rootProxy && !row.RedirectEnabled && !extras.BasicAuthEnabled && extras.StaticCacheDays > 0 {
+		cacheKey = proxyZone("static", row.ID, "")
+		// 只加响应头，保持伪静态、PHP 和反代的 location 匹配规则。
+		fmt.Fprintf(&b, "map \"$uri|$upstream_addr|$upstream_cache_status\" $%s {\n    default off;\n    ~*\\.(?:css|js|jpg|jpeg|gif|png|ico|svg|webp|woff2?|ttf|eot)[|][|]$ %dd;\n}\n", cacheKey, extras.StaticCacheDays)
+	}
 	tlsStr := m.tlsProtocolsString()
 	for _, server := range siteServers(row) {
 		defaultFlag := ""
@@ -118,9 +159,9 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool) string
 		b.WriteString(m.acmeLocation())
 		fmt.Fprintf(&b, "    access_log %q;\n    error_log %q;\n", siteLogPath(siteLogDirectory(row), "access"), siteLogPath(siteLogDirectory(row), "error"))
 		if server.SSL {
-			cert, key := m.certPaths(row.ID)
+			cert, key := m.bindingCertPaths(row.ID, server.BindingID)
 			fmt.Fprintf(&b, "    ssl_certificate \"%s\";\n    ssl_certificate_key \"%s\";\n    ssl_protocols %s;\n", cert, key, tlsStr)
-		} else if row.SSLEnabled && row.ForceHTTPS {
+		} else if server.ForceHTTPS {
 			b.WriteString("    location / { return 301 https://$host$request_uri; }\n}\n")
 			continue
 		}
@@ -133,6 +174,7 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool) string
 			continue
 		}
 		fmt.Fprintf(&b, "    set $ezwaf_site_id %q;\n", row.ID)
+		m.writeWebsiteExtrasDirectives(&b, row, extras, cacheKey)
 		if row.Type == "static" {
 			fmt.Fprintf(&b, "    root %s;\n", row.Root)
 			if row.PHPVersion == "" {
@@ -162,26 +204,32 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool) string
 				}
 			}
 		} else if row.RuntimeVersion != "" && row.ProxyTarget != "" {
-			writeProxyRoute(&b, row.ID, store.ProxyRoute{Path: "/", Target: row.ProxyTarget, Host: "$host"}, row.RewriteRule)
+			m.writeProxyRoute(&b, row.ID, store.ProxyRoute{Path: "/", Target: row.ProxyTarget, Host: "$host"}, row.RewriteRule)
 		} else if !rootProxy {
 			b.WriteString("    location / { return 404; }\n")
 		}
 		for _, route := range row.ProxyRoutes {
 			if route.Enabled {
-				writeProxyRoute(&b, row.ID, route, "")
+				m.writeProxyRoute(&b, row.ID, route, "")
 			}
 		}
 		b.WriteString("}\n")
 	}
 	return b.String()
 }
-func atomicWrite(path string, content []byte, mode os.FileMode) error {
+func atomicWrite(path string, content []byte, mode os.FileMode, owner ...*int) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".panel-*.tmp")
 	if e != nil {
 		return e
 	}
 	defer os.Remove(f.Name())
-	if e = f.Chmod(mode); e == nil {
+	if len(owner) > 0 && owner[0] != nil && *owner[0] != os.Geteuid() {
+		e = f.Chown(*owner[0], -1)
+	}
+	if e == nil {
+		e = f.Chmod(mode)
+	}
+	if e == nil {
 		_, e = f.Write(content)
 	}
 	if e == nil {
@@ -204,11 +252,38 @@ func applyFile(path string, value fileChange) error {
 		}
 		return e
 	}
-	return atomicWrite(path, value.content, value.mode)
+	return atomicWrite(path, value.content, value.mode, value.uid)
+}
+
+func snapshotFileChanges(changes map[string]fileChange) ([]string, map[string]fileChange, error) {
+	paths := make([]string, 0, len(changes))
+	old := make(map[string]fileChange, len(changes))
+	for path := range changes {
+		paths = append(paths, path)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, nil, errors.New("面板配置路径不是可读取的普通文件，需人工检查")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, errors.New("旧配置快照读取失败")
+		}
+		uid := int(info.Sys().(*syscall.Stat_t).Uid)
+		old[path] = fileChange{content: data, mode: info.Mode().Perm(), exists: true, uid: &uid}
+	}
+	sort.Strings(paths)
+	return paths, old, nil
 }
 
 // change 只在命令成功后短事务提交数据库；任何中间失败均恢复旧文件。
 func (m *Module) change(ctx context.Context, row store.Website, remove bool, cert, key *string, commit func() error) error {
+	return m.changeWithCertificate(ctx, row, remove, "", cert, key, commit)
+}
+
+func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, remove bool, bindingID string, cert, key *string, commit func() error, extrasOverride ...*WebsiteExtras) error {
 	return m.packages.ApplicationChange("openresty", func() error {
 		state, e := m.packages.Status(ctx, "openresty")
 		if e != nil {
@@ -217,8 +292,18 @@ func (m *Module) change(ctx context.Context, row store.Website, remove bool, cer
 		if !state.Installed || !state.Manageable {
 			return pkgmgr.ErrUnsupported
 		}
-		if e = m.inspectConfiguration(row, remove); e != nil {
+		worker := "nobody"
+		if e = m.inspectConfiguration(row, remove, &worker); e != nil {
 			return e
+		}
+		var extras WebsiteExtras
+		if len(extrasOverride) != 0 {
+			extras = *extrasOverride[0]
+		} else if !remove {
+			extras, e = m.loadWebsiteExtras(row.ID)
+			if e != nil {
+				return e
+			}
 		}
 		var previous store.Website
 		if err := m.db.Select("name,log_directory,enabled,domains,ssl_enabled").First(&previous, "id = ?", row.ID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -241,47 +326,33 @@ func (m *Module) change(ctx context.Context, row store.Website, remove bool, cer
 		}
 		changes := map[string]fileChange{
 			m.confPath(row.ID, true): {}, m.confPath(row.ID, false): {},
-			m.defaultServerConfPath():                          {[]byte(m.renderDefaultServer(defaultSite)), 0644, true},
-			filepath.Join(m.confDir(), "panel-websocket.conf"): {[]byte(proxyMaps), 0644, true},
-			"/etc/logrotate.d/panel-nginx":                     {[]byte(rotation), 0644, true},
+			m.defaultServerConfPath():                          {content: []byte(m.renderDefaultServer(defaultSite)), mode: 0644, exists: true},
+			filepath.Join(m.confDir(), "panel-websocket.conf"): {content: []byte(proxyMaps), mode: 0644, exists: true},
+			"/etc/logrotate.d/panel-nginx":                     {content: []byte(rotation), mode: 0644, exists: true},
+		}
+		if e = m.websiteAssetChanges(ctx, row, extras, remove, worker, changes); e != nil {
+			return e
 		}
 		if !remove {
 			if row.Enabled {
 				isDef := defaultSite != nil && defaultSite.ID == row.ID
-				changes[m.confPath(row.ID, true)] = fileChange{[]byte(m.renderWithOptions(row, isDef)), 0640, true}
+				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderWithOptions(row, isDef, extras)), mode: 0640, exists: true}
 			} else {
-				changes[m.confPath(row.ID, true)] = fileChange{[]byte(m.renderStopped(row)), 0640, true}
+				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderStopped(row)), mode: 0640, exists: true}
 			}
 		}
-		certPath, keyPath := m.certPaths(row.ID)
+		certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
 		if cert != nil {
-			changes[certPath] = fileChange{[]byte(*cert), 0600, true}
-			changes[keyPath] = fileChange{[]byte(*key), 0600, true}
+			changes[certPath] = fileChange{content: []byte(*cert), mode: 0600, exists: true}
+			changes[keyPath] = fileChange{content: []byte(*key), mode: 0600, exists: true}
 		} else if !row.SSLEnabled || remove {
 			changes[certPath] = fileChange{}
 			changes[keyPath] = fileChange{}
 		}
-		paths := make([]string, 0, len(changes))
-		old := make(map[string]fileChange, len(changes))
-		for path := range changes {
-			paths = append(paths, path)
-			info, e := os.Lstat(path)
-			if e == nil {
-				if !info.Mode().IsRegular() {
-					return errors.New("面板配置路径不是普通文件，需人工检查")
-				}
-				data, e := os.ReadFile(path)
-				if e != nil {
-					return errors.New("旧配置快照读取失败")
-				}
-				old[path] = fileChange{data, info.Mode().Perm(), true}
-			} else if os.IsNotExist(e) {
-				old[path] = fileChange{}
-			} else {
-				return errors.New("旧配置快照读取失败")
-			}
+		paths, old, e := snapshotFileChanges(changes)
+		if e != nil {
+			return e
 		}
-		sort.Strings(paths)
 		// 安装目录来自可信配置，但仍用 OpenResty 引号安全的路径，避免模板受配置值影响。
 		if strings.ContainsAny(certPath, "\"\\\r\n$") {
 			return errors.New("面板证书目录包含 OpenResty 不支持的字符")
@@ -380,6 +451,7 @@ func (m *Module) change(ctx context.Context, row store.Website, remove bool, cer
 		if e != nil {
 			return restore(e)
 		}
+		m.clearLegacyWebsiteAssets(row.ID)
 		if !row.SSLEnabled || remove {
 			_ = os.Remove(filepath.Dir(certPath))
 		}
@@ -408,7 +480,7 @@ func (m *Module) reload(ctx context.Context) error {
 var configToken = regexp.MustCompile(`#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|[^\s{};#]+`)
 
 // 读取实际 include 链，只接受 http 级 conf.d 包含；不修改主配置或接管现有站点。
-func (m *Module) inspectConfiguration(row store.Website, remove bool) error {
+func (m *Module) inspectConfiguration(row store.Website, remove bool, worker ...*string) error {
 	requested := map[int]bool{}
 	if !remove && row.Enabled {
 		for _, server := range siteServers(row) {
@@ -458,6 +530,9 @@ func (m *Module) inspectConfiguration(row store.Website, remove bool) error {
 				}
 				directive = nil
 			case ";":
+				if len(worker) != 0 && len(stack) == 0 && len(directive) >= 2 && directive[0] == "user" {
+					*worker[0] = strings.Trim(directive[1], "\"'")
+				}
 				if len(directive) > 1 && directive[0] == "listen" && !owned[path] && len(stack) > 0 && stack[len(stack)-1] == "server" {
 					address := strings.Trim(directive[1], "\"'")
 					tls, datagram := false, false
@@ -522,5 +597,10 @@ func (m *Module) inspectConfiguration(row store.Website, remove bool) error {
 
 // CheckEnvironment 安装任务复用相同 include 检查；不修改用户的主配置。
 func (m *Module) CheckEnvironment() error {
-	return m.inspectConfiguration(store.Website{}, true)
+	if err := m.inspectConfiguration(store.Website{}, true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return m.recoverWebsiteAssets(ctx)
 }

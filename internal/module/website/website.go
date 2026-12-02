@@ -2,8 +2,6 @@ package website
 
 import (
 	"context"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"io/fs"
 	"os"
@@ -86,6 +84,9 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/:id/disable", m.toggle)
 	r.POST("/:id/ssl", m.ssl)
 	r.POST("/:id/ssl/check", m.checkSSL)
+	r.POST("/:id/ssl/bindings", m.saveSSLBinding)
+	r.GET("/:id/ssl/bindings/:bindingId", m.sslBindingCertificate)
+	r.DELETE("/:id/ssl/bindings/:bindingId", m.deleteSSLBinding)
 	r.DELETE("/:id/ssl", m.ssl)
 	r.GET("/:id/config", m.configuration)
 	r.GET("/:id/ssl", m.sslCertificate)
@@ -94,9 +95,15 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.PUT("/:id/redirect", m.saveRedirect)
 	r.GET("/:id/logs", m.logs)
 	r.GET("/:id/logs/stream", m.streamLogs)
-	r.GET("/:id/statistics", m.statistics)
 	r.DELETE("/:id/logs", m.clearLog)
 	r.GET("/:id/logs/download", m.downloadLog)
+	r.POST("/:id/clone", m.cloneSite)
+	r.GET("/:id/snapshots", m.listSnapshots)
+	r.POST("/:id/snapshots", m.createSnapshot)
+	r.POST("/:id/snapshots/:snapId/restore", m.restoreSnapshot)
+	r.GET("/:id/diagnose", m.diagnoseSite)
+	r.GET("/:id/extras", m.getExtras)
+	r.PUT("/:id/extras", m.saveExtras)
 }
 func failure(c *gin.Context, e error) {
 	switch {
@@ -137,21 +144,19 @@ func (m *Module) view(row store.Website, running bool, preloadedRoots ...[]store
 	}
 	allowed, reason := m.canDeleteWithRoots(row, allRoots)
 	var expires *time.Time
-	if row.SSLEnabled {
-		path, _ := m.certPaths(row.ID)
-		if data, e := os.ReadFile(path); e == nil {
-			if block, _ := pem.Decode(data); block != nil {
-				if cert, e := x509.ParseCertificate(block.Bytes); e == nil {
-					expires = &cert.NotAfter
-				}
-			}
+	bindings := m.effectiveSSLBindings(row)
+	bindingViews, uncoveredDomains := resolveBindingCoverage(row, bindings)
+	for _, b := range bindingViews {
+		if !b.ExpireAt.IsZero() && (expires == nil || b.ExpireAt.Before(*expires)) {
+			t := b.ExpireAt
+			expires = &t
 		}
 	}
 	command := row.RuntimeCommand
 	if row.RuntimeLaunch == "uwsgi" || row.RuntimeLaunch == "gunicorn" || row.RuntimeLaunch == "script" || row.RuntimeLaunch == "file" {
 		command = ""
 	}
-	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "canDeleteFiles": allowed, "deleteFilesDisabledReason": reason, "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
+	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "sslBindings": bindingViews, "uncoveredDomains": uncoveredDomains, "canDeleteFiles": allowed, "deleteFilesDisabledReason": reason, "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
 }
 func (m *Module) running(ctx context.Context) bool {
 	state, e := m.packages.Status(ctx, "openresty")
@@ -419,21 +424,7 @@ func (m *Module) update(c *gin.Context) {
 	action, details := siteChanges(old, row)
 	auditSite(c, action, details...)
 	if row.SSLEnabled {
-		cp, kp := m.certPaths(row.ID)
-		cert, e1 := os.ReadFile(cp)
-		key, e2 := os.ReadFile(kp)
-		if e1 != nil || e2 != nil {
-			failure(c, errors.New("已有证书无法读取，请重新上传证书"))
-			return
-		}
-		domains := websiteDomains(row)
-		if row.SSLAllowMismatch {
-			domains = nil
-		}
-		if _, e = certificate(string(cert), string(key), domains); e != nil {
-			response.Fail(c, response.Invalid, e.Error())
-			return
-		}
+		pruneRemovedDomainsFromBindings(&row)
 	}
 	if row.Root != old.Root {
 		row.RootCreatedByPanel = false
@@ -609,10 +600,20 @@ func (m *Module) ssl(c *gin.Context) {
 		}
 		cert, key = &in.Cert, &in.Key
 		row.CertificateID = in.CertificateID
+		row.SSLBindings = []store.SSLBinding{{
+			ID:            "legacy",
+			CertificateID: in.CertificateID,
+			Domains:       uniqueSiteHosts(row),
+			SANs:          extractCertSANs(leaf),
+			ForceHTTPS:    in.ForceHTTPS,
+			AllowMismatch: len(missing) > 0,
+			ExpireAt:      leaf.NotAfter,
+		}}
 	}
 	if !enabled {
 		row.CertificateID = ""
 		row.SSLAllowMismatch = false
+		row.SSLBindings = nil
 	}
 	row.SSLEnabled, row.ForceHTTPS = enabled, enabled && in.ForceHTTPS
 	details := []string{
@@ -778,6 +779,9 @@ func (m *Module) deleteRecord(row store.Website) error {
 			return e
 		}
 		if e := store.DisableTargetJobs(tx, "restart_project", row.ID, "", "项目已删除"); e != nil {
+			return e
+		}
+		if e := tx.Delete(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID}).Error; e != nil {
 			return e
 		}
 		return tx.Delete(&row).Error

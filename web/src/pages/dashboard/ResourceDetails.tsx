@@ -18,6 +18,7 @@ import {
 } from '../../api/sysinfo';
 import { SPACING } from '../../styles/tokens';
 import { bytes, number } from './format';
+import { useIsAdmin } from '../../stores/auth';
 import useProcessTermination from './useProcessTermination';
 
 export type ResourceKind = 'load' | 'cpu' | 'memory' | 'disk';
@@ -66,6 +67,7 @@ function TopProcesses({ sort, live }: { sort: 'cpu' | 'mem'; live: boolean }) {
     queryFn: ({ signal }) => processes(sort, '', signal, 5),
     enabled: !live,
   });
+  const isAdmin = useIsAdmin();
   const terminateButton = useProcessTermination();
   return (
     <>
@@ -99,11 +101,16 @@ function TopProcesses({ sort, live }: { sort: 'cpu' | 'mem'; live: boolean }) {
               width: 64,
               render: (_, process) => number(process[sort], '%'),
             },
-            {
-              title: '操作',
-              width: 52,
-              render: (_, process) => terminateButton(process),
-            },
+            ...(isAdmin
+              ? [
+                  {
+                    title: '操作',
+                    width: 52,
+                    render: (_: unknown, process: Process) =>
+                      terminateButton(process),
+                  },
+                ]
+              : []),
           ]}
         />
       )}
@@ -126,11 +133,25 @@ function ResourceDetails({
   let content: ReactNode;
   switch (kind) {
     case 'load':
-      content = fields('平均负载', [
-        ['最近 1 分钟', number(load?.l1)],
-        ['最近 5 分钟', number(load?.l5)],
-        ['最近 15 分钟', number(load?.l15)],
-      ]);
+      content = (
+        <>
+          {fields('平均负载', [
+            ['最近 1 分钟', number(load?.l1)],
+            ['最近 5 分钟', number(load?.l5)],
+            ['最近 15 分钟', number(load?.l15)],
+          ])}
+          <div style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+            <Typography.Text type="secondary">
+              活动进程 / 总进程：
+            </Typography.Text>
+            <Typography.Text>
+              {load && (load.procsTotal ?? 0) > 0
+                ? `${load.procsRunning ?? 0} / ${load.procsTotal}`
+                : '—'}
+            </Typography.Text>
+          </div>
+        </>
+      );
       break;
     case 'cpu': {
       const breakdown: [string, string][] = [
@@ -141,7 +162,6 @@ function ResourceDetails({
         ['I/O 等待', 'iowait'],
         ['硬中断', 'irq'],
         ['软中断', 'softirq'],
-        ['虚拟机抢占', 'steal'],
       ];
       content = (
         <>

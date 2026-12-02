@@ -3,6 +3,8 @@ import {
   Alert,
   App,
   Button,
+  Card,
+  Descriptions,
   Form,
   Input,
   InputNumber,
@@ -10,8 +12,16 @@ import {
   Select,
   Space,
   Switch,
+  Typography,
+  Upload,
 } from 'antd';
+import type { UploadFile } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  importPanelConfig,
+  PANEL_CONFIG_EXPORT_URL,
+  type PanelConfigImportResult,
+} from '../../api/backup';
 import {
   backupChannelProviders,
   backupChannels,
@@ -24,6 +34,7 @@ import {
 } from '../../api/settings';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
+import { useAuth } from '../../stores/auth';
 
 const protocols = { webdav: 'WebDAV', ftp: 'FTP', sftp: 'SFTP' };
 const examples = {
@@ -32,9 +43,26 @@ const examples = {
   sftp: 'storage.example.com',
 };
 
+const importCategoryLabels: [string, string][] = [
+  ['settings', '系统设置'],
+  ['websites', '网站配置'],
+  ['certificates', 'SSL 证书'],
+  ['cronJobs', '计划任务'],
+  ['backupChannels', '备份渠道'],
+  ['alertChannels', '告警渠道'],
+  ['alertRules', '告警规则'],
+  ['wafPolicies', 'WAF 策略'],
+];
+
 export default function BackupChannels() {
+  const isAdmin = useAuth((state) => state.user?.role === 'admin');
   const { message, modal } = App.useApp();
   const [editing, setEditing] = useState<BackupChannel | null>();
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importOverwrite, setImportOverwrite] = useState(false);
+  const [importSummary, setImportSummary] =
+    useState<PanelConfigImportResult | null>(null);
   const [form] = Form.useForm<BackupChannelInput>();
   const protocol = Form.useWatch('protocol', form) ?? 'webdav';
   const builtin =
@@ -86,8 +114,57 @@ export default function BackupChannels() {
     mutationFn: testBackupChannel,
     onSuccess: () => void message.success('连接成功，备份目录可访问'),
   });
+  const importConfig = useMutation({
+    mutationFn: ({
+      file,
+      overwrite,
+      preview,
+    }: {
+      file: File;
+      overwrite: boolean;
+      preview: boolean;
+    }) => importPanelConfig(file, overwrite, preview),
+    onSuccess: async (summary) => {
+      setImportSummary(summary);
+      if (summary.preview) return;
+      await refresh();
+      void message.success(`配置导入完成，共导入 ${summary.total} 项`);
+    },
+  });
+  function openImportModal() {
+    setImportFile(null);
+    setImportOverwrite(false);
+    setImportSummary(null);
+    setImportOpen(true);
+  }
+  const importFileList: UploadFile[] = importFile
+    ? [
+        {
+          uid: importFile.name,
+          name: importFile.name,
+          size: importFile.size,
+          status: 'done',
+        },
+      ]
+    : [];
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      {isAdmin && (
+        <Card title="面板配置整机备份与迁移" size="small">
+          <Space direction="vertical" size="small" style={{ width: '100%' }}>
+            <Typography.Text type="secondary">
+              导出网站、计划任务、渠道和 WAF
+              策略等配置。证书私钥、令牌和渠道密码需在目标机重新配置。
+            </Typography.Text>
+            <Space wrap>
+              <Button type="primary" href={PANEL_CONFIG_EXPORT_URL}>
+                导出面板配置包
+              </Button>
+              <Button onClick={openImportModal}>导入配置包恢复</Button>
+            </Space>
+          </Space>
+        </Card>
+      )}
       <Button type="primary" onClick={() => openEditor()}>
         新增备份渠道
       </Button>
@@ -350,6 +427,99 @@ export default function BackupChannels() {
             <Switch />
           </Form.Item>
         </ApplicationSettingsForm>
+      </Modal>
+      <Modal
+        title="导入面板配置包恢复"
+        open={importOpen}
+        onCancel={() => setImportOpen(false)}
+        okText={
+          importSummary?.preview
+            ? '确认导入'
+            : importSummary
+              ? '完成'
+              : '预检配置'
+        }
+        cancelText={importSummary ? '关闭' : '取消'}
+        okButtonProps={{
+          disabled: !importFile || importConfig.isPending,
+        }}
+        confirmLoading={importConfig.isPending}
+        onOk={() => {
+          if (importSummary && !importSummary.preview) {
+            setImportOpen(false);
+            return;
+          }
+          if (!importFile) {
+            void message.warning('请先选择 JSON 配置包文件');
+            return;
+          }
+          importConfig.mutate({
+            file: importFile,
+            overwrite: importOverwrite,
+            preview: !importSummary?.preview,
+          });
+        }}
+      >
+        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          <ApplicationSettingsForm>
+            <Form.Item label="配置包文件" required>
+              <Upload
+                accept=".json,application/json"
+                maxCount={1}
+                fileList={importFileList}
+                beforeUpload={(file) => {
+                  setImportFile(file);
+                  setImportSummary(null);
+                  return false;
+                }}
+                onRemove={() => {
+                  setImportFile(null);
+                  setImportSummary(null);
+                }}
+              >
+                <Button>选择 JSON 配置包</Button>
+              </Upload>
+            </Form.Item>
+            <Form.Item
+              label="覆盖已有配置"
+              extra="开启后更新允许覆盖的同 ID 或同名配置；运行中的网站和已启用的计划任务仍会跳过。"
+            >
+              <Switch
+                checked={importOverwrite}
+                onChange={(overwrite) => {
+                  setImportOverwrite(overwrite);
+                  setImportSummary(null);
+                }}
+                checkedChildren="覆盖"
+                unCheckedChildren="跳过"
+              />
+            </Form.Item>
+          </ApplicationSettingsForm>
+          {importSummary && (
+            <>
+              <Alert
+                type={importSummary.preview ? 'info' : 'success'}
+                showIcon
+                message={
+                  importSummary.preview
+                    ? `预检通过，预计导入 ${importSummary.total} 项`
+                    : `导入完成（共导入 ${importSummary.total} 项）`
+                }
+                description={importSummary.warnings.map((warning) => (
+                  <div key={warning}>{warning}</div>
+                ))}
+              />
+              <Descriptions size="small" bordered column={2}>
+                {importCategoryLabels.map(([key, label]) => (
+                  <Descriptions.Item key={key} label={label}>
+                    导入 {importSummary.imported[key] ?? 0} / 跳过{' '}
+                    {importSummary.skipped[key] ?? 0}
+                  </Descriptions.Item>
+                ))}
+              </Descriptions>
+            </>
+          )}
+        </Space>
       </Modal>
     </Space>
   );

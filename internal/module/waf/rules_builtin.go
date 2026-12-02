@@ -128,10 +128,28 @@ func ruleGroupLabel(group string) string {
 		return "CC 频率限制"
 	case "ip_deny":
 		return "IP 黑名单"
+	case "ua_deny":
+		return "UA 黑名单"
 	case "ban":
 		return "动态封禁"
 	case "path":
 		return "路径拦截"
+	case "geo":
+		return "地域访问控制"
+	case "spider":
+		return "恶意蜘蛛拦截"
+	case "http_filter":
+		return "HTTP 请求过滤"
+	case "url_type":
+		return "URL 请求类型拦截"
+	case "static":
+		return "静态资源防护"
+	case "non_browser":
+		return "非浏览器拦截"
+	case "api":
+		return "API 接口防护"
+	case "sensitive_word":
+		return "敏感词/关键词拦截"
 	case "custom":
 		return "自定义规则"
 	default:

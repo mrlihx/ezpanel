@@ -9,6 +9,7 @@ import (
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"io"
@@ -24,14 +25,18 @@ import (
 )
 
 type Module struct {
-	db     *gorm.DB
-	cfg    config.Config
-	policy *pathsafe.Policy
-	tasks  *task.Manager
-	auth   *auth.Service
-	rename func(string, string) error
-	remove func(context.Context, string) error
+	db           *gorm.DB
+	cfg          config.Config
+	policy       *pathsafe.Policy
+	tasks        *task.Manager
+	auth         *auth.Service
+	rename       func(string, string) error
+	remove       func(context.Context, string) error
+	shareControl publicShareControl
+	mcpPort      func() int
 }
+
+func (m *Module) SetMCPPort(port func() int) { m.mcpPort = port }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (*Module, error) {
 	p, e := pathsafe.NewFileManager(cfg.InstallDir)
@@ -41,7 +46,18 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (
 	if e = os.MkdirAll(filepath.Join(cfg.Layout().TrashDir(), "files"), 0700); e != nil {
 		return nil, e
 	}
-	return &Module{db: db, cfg: cfg, policy: p, tasks: tasks, auth: a, rename: os.Rename, remove: removeTree}, nil
+	if db != nil {
+		if e = db.AutoMigrate(&FileShare{}); e != nil {
+			return nil, e
+		}
+	}
+	m := &Module{db: db, cfg: cfg, policy: p, tasks: tasks, auth: a, rename: os.Rename, remove: removeTree}
+	if db != nil {
+		if err := m.migrateShareCodes(); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }
 func (m *Module) Name() string { return "file" }
 func (m *Module) Routes(g *gin.RouterGroup) {
@@ -85,6 +101,12 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/trash/restore", m.restore)
 	r.DELETE("/trash", m.purge)
 	r.POST("/trash/empty", m.empty)
+	r.GET("/disk-usage", m.diskUsage)
+	r.POST("/diff", m.diffFiles)
+	r.GET("/shares", m.listShares)
+	r.POST("/shares", m.createShare)
+	r.DELETE("/shares/:token", m.deleteShare)
+	r.GET("/oplogs", m.listOpLogs)
 }
 func fail(c *gin.Context, e error) { code, msg := errorResult(e); response.Fail(c, code, msg) }
 func errorResult(e error) (int, string) {
@@ -131,7 +153,11 @@ func (m *Module) submit(c *gin.Context, action string, targets []string, op func
 	if m.auth != nil {
 		ip = m.auth.ClientIP(c)
 	}
-	id, e := m.tasks.Submit(task.Meta{Module: "file", Action: action, Target: strings.Join(targets, ", "), Username: session.User.Username, IP: ip}, func(parent context.Context, log *task.Log) (any, error) {
+	auditTarget := c.GetString("panel.auditDetail")
+	if auditTarget == "" {
+		auditTarget = strings.Join(targets, ", ")
+	}
+	id, e := m.tasks.Submit(task.Meta{Module: "file", Action: action, Target: auditTarget, Username: session.User.Username, IP: ip}, func(parent context.Context, log *task.Log) (any, error) {
 		ctx, cancel := context.WithTimeout(parent, time.Hour)
 		defer cancel()
 		result := task.BatchResult{Results: make([]task.ItemResult, 0, len(targets))}
@@ -296,6 +322,7 @@ func (m *Module) save(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	setAudit(c, "save", fmt.Sprintf("文件 %s 保存成功", r.Path))
 	response.OK(c, nil)
 }
 func (m *Module) create(c *gin.Context) {
@@ -337,6 +364,11 @@ func (m *Module) create(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	if r.Type == "dir" {
+		setAudit(c, "create-dir", fmt.Sprintf("创建目录 %s", p))
+	} else {
+		setAudit(c, "create-file", fmt.Sprintf("创建文件 %s", p))
+	}
 	response.OK(c, nil)
 }
 func (m *Module) renameFile(c *gin.Context) {
@@ -373,6 +405,7 @@ func (m *Module) renameFile(c *gin.Context) {
 		response.Fail(c, response.System, "文件已重命名，但备注更新失败，请刷新后重新设置")
 		return
 	}
+	setAudit(c, "rename", fmt.Sprintf("重命名 %s 为 %s", p, dst))
 	response.OK(c, nil)
 }
 func (m *Module) search(c *gin.Context) {
@@ -507,6 +540,11 @@ func (m *Module) permissions(c *gin.Context) {
 		} else {
 			result.FailedCount++
 		}
+	}
+	if chmod {
+		setAudit(c, "chmod", fmt.Sprintf("修改权限 %s (%s)", summarizePaths(paths), r.Mode))
+	} else {
+		setAudit(c, "chown", fmt.Sprintf("修改所有者 %s (%s:%s)", summarizePaths(paths), r.Owner, r.Group))
 	}
 	response.OK(c, result)
 }
@@ -662,6 +700,9 @@ func (m *Module) transfer(c *gin.Context) {
 	action := "copy"
 	if move {
 		action = "move"
+		setAudit(c, action, fmt.Sprintf("移动文件 %s 到 %s", summarizePaths(paths), dest))
+	} else {
+		setAudit(c, action, fmt.Sprintf("复制文件 %s 到 %s", summarizePaths(paths), dest))
 	}
 	m.submit(c, action, paths, func(ctx context.Context, p string) error {
 		if e := m.policy.CheckTree(p); e != nil {

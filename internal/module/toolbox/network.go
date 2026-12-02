@@ -22,6 +22,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var (
+	mirrorSourceURLPattern = regexp.MustCompile(`(?:https?|file)://[^\s#]+`)
+	mirrorHTTPURLPattern   = regexp.MustCompile(`https?://[^\s#]+`)
+)
+
 type dnsProvider struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -301,7 +306,7 @@ func repoSources(path, content string) []string {
 			}
 		default:
 			if strings.HasPrefix(line, "deb ") || strings.HasPrefix(line, "deb-src ") {
-				if address := regexp.MustCompile(`(?:https?|file)://[^\s#]+`).FindString(line); address != "" {
+				if address := mirrorSourceURLPattern.FindString(line); address != "" {
 					sources = append(sources, address)
 				}
 			}
@@ -471,7 +476,7 @@ func (m *Module) saveMirror(ctx context.Context, kind, provider string) error {
 			replacements[origin] = replacement
 		}
 		// 只替换完整发行版仓库 URL，不改第三方地址或重新匹配新地址。
-		next = regexp.MustCompile(`https?://[^\s#]+`).ReplaceAllStringFunc(text, func(value string) string {
+		next = mirrorHTTPURLPattern.ReplaceAllStringFunc(text, func(value string) string {
 			if replacement, ok := replacements[strings.TrimRight(value, "/")]; ok {
 				if strings.HasSuffix(value, "/") {
 					return replacement + "/"

@@ -17,7 +17,14 @@ import {
   Switch,
   Typography,
 } from 'antd';
-import { me, saveSSOConfig, ssoConfig, totpStatus } from '../../api/auth';
+import { FolderOpenOutlined } from '@ant-design/icons';
+import {
+  listUsers,
+  me,
+  saveSSOConfig,
+  ssoConfig,
+  totpStatus,
+} from '../../api/auth';
 import { usePluginList } from '../../api/plugin';
 import {
   panelSettings,
@@ -28,15 +35,16 @@ import {
   type NetworkSettings,
 } from '../../api/settings';
 import { pages } from '../../layouts/menuItems';
-import { useAuth } from '../../stores/auth';
+import { useAuth, useIsAdmin } from '../../stores/auth';
 import { useTheme } from '../../stores/theme';
 import { LAYOUT } from '../../styles/tokens';
 import BackupChannels from './BackupChannels';
 import PluginCredentialSettings from './PluginCredentialSettings';
 import { SSOModal } from './SSOSettings';
 import SectionTabs from '../../components/SectionTabs';
-import AccountModal from './AccountModal';
 import AlertNotifications from './AlertNotifications';
+import ApiTokensModal from './ApiTokensModal';
+import McpPanel from './McpPanel';
 import MenuVisibilityModal from './MenuVisibilityModal';
 import PanelSSLModal from './PanelSSLModal';
 import {
@@ -46,22 +54,26 @@ import {
   UserAgentModal,
 } from './SecurityModals';
 import TOTPModal from './TOTPModal';
+import UsersModal from './UsersModal';
+import DirectoryPicker from '../file/DirectoryPicker';
 export default function SettingsPage() {
   const [params] = useSearchParams();
   const { section, alertTab } = useParams();
+  const currentUser = useAuth((s) => s.user);
+  const isAdmin = useIsAdmin();
   const legacyAlert = params.get('alertTab');
   const { tab, loading, invalid, selectTab } = useRoutedTab(
     'settings',
     '/settings',
     section,
-    ['basic', 'network', 'backup', 'credentials', 'alerts'],
+    ['basic', 'network', 'backup', 'credentials', 'alerts', 'mcp'],
     {
       keys: section === 'alerts' ? ['tab'] : ['tab', 'alertTab'],
       tab: params.get('tab'),
       suffix:
         params.get('tab') === 'alerts' &&
         legacyAlert &&
-        ['rules', 'channels', 'logs'].includes(legacyAlert)
+        ['rules', 'channels', 'logs', 'uptime'].includes(legacyAlert)
           ? `/${legacyAlert}`
           : undefined,
     },
@@ -73,17 +85,18 @@ export default function SettingsPage() {
   const totpQuery = useQuery({
     queryKey: ['panel-totp'],
     queryFn: totpStatus,
+    enabled: isAdmin,
   });
   const ssoQuery = useQuery({
     queryKey: ['panel-sso'],
     queryFn: ssoConfig,
+    enabled: isAdmin,
   });
   const client = useQueryClient();
   const { message, modal } = App.useApp();
   const [business, setBusiness] = useState(false);
-  const [accountKind, setAccountKind] = useState<
-    'username' | 'password' | null
-  >(null);
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [tokensModalOpen, setTokensModalOpen] = useState(false);
   const [menuModalOpen, setMenuModalOpen] = useState(false);
   const [menuSaving, setMenuSaving] = useState(false);
   const [sslOpen, setSSLOpen] = useState(false);
@@ -97,10 +110,18 @@ export default function SettingsPage() {
   const [ssoSaving, setSsoSaving] = useState(false);
   const [uaModalOpen, setUaModalOpen] = useState(false);
   const [unauthModalOpen, setUnauthModalOpen] = useState(false);
+  const [choosingDir, setChoosingDir] = useState<'siteRoot' | 'backupRoot'>();
+  const [basicForm] = Form.useForm();
   const [networkForm] = Form.useForm();
   const setUser = useAuth((s) => s.setUser);
   const { mode, setMode } = useTheme();
   const pluginsQuery = usePluginList();
+  const usersQuery = useQuery({
+    queryKey: ['panel-users'],
+    queryFn: listUsers,
+    enabled: isAdmin,
+    retry: false,
+  });
   async function save(job: () => Promise<PanelSettings>) {
     setBusiness(true);
     try {
@@ -183,7 +204,7 @@ export default function SettingsPage() {
       <SectionTabs
         activeKey={tab}
         onChange={selectTab}
-        cardContent
+        cardContent={(key) => key !== 'mcp'}
         items={[
           {
             key: 'basic',
@@ -192,6 +213,7 @@ export default function SettingsPage() {
               <Form
                 {...formProps}
                 key={query.dataUpdatedAt}
+                form={basicForm}
                 initialValues={data}
                 onFinish={(v) => void save(() => saveBasic(v))}
               >
@@ -234,19 +256,43 @@ export default function SettingsPage() {
                 </Form.Item>
                 <Form.Item
                   label="默认建站目录"
-                  name="siteRoot"
-                  rules={[{ required: true }]}
+                  required
                   extra="用于新建网站，已有站点目录保持原位置。"
                 >
-                  <Input placeholder="/www/wwwroot" />
+                  <Space.Compact style={{ width: '100%' }}>
+                    <Form.Item
+                      name="siteRoot"
+                      noStyle
+                      rules={[{ required: true }]}
+                    >
+                      <Input placeholder="/www/wwwroot" />
+                    </Form.Item>
+                    <Button
+                      icon={<FolderOpenOutlined />}
+                      aria-label="选择默认建站目录"
+                      onClick={() => setChoosingDir('siteRoot')}
+                    />
+                  </Space.Compact>
                 </Form.Item>
                 <Form.Item
                   label="默认备份目录"
-                  name="backupRoot"
-                  rules={[{ required: true }]}
+                  required
                   extra="新备份分别保存到 database、site、software 子目录；已有备份保持原位置。"
                 >
-                  <Input placeholder="/www/backup" />
+                  <Space.Compact style={{ width: '100%' }}>
+                    <Form.Item
+                      name="backupRoot"
+                      noStyle
+                      rules={[{ required: true }]}
+                    >
+                      <Input placeholder="/www/backup" />
+                    </Form.Item>
+                    <Button
+                      icon={<FolderOpenOutlined />}
+                      aria-label="选择默认备份目录"
+                      onClick={() => setChoosingDir('backupRoot')}
+                    />
+                  </Space.Compact>
                 </Form.Item>
                 <Form.Item label="修改面板菜单">
                   <Space.Compact style={{ width: '100%' }}>
@@ -287,297 +333,323 @@ export default function SettingsPage() {
                     }
                   </Typography.Text>
                 </Form.Item>
-                <Form.Item label="面板账号">
+                {isAdmin && (
+                  <>
+                    <Form.Item label="面板账号">
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Input
+                          value={
+                            (usersQuery.data?.length ?? 0) > 1
+                              ? `共 ${usersQuery.data!.length} 个面板账号`
+                              : (currentUser?.username ?? data.username)
+                          }
+                          readOnly
+                          aria-label="面板账号"
+                        />
+                        <Button onClick={() => setUsersModalOpen(true)}>
+                          设置
+                        </Button>
+                      </Space.Compact>
+                    </Form.Item>
+                  </>
+                )}
+                <Form.Item label="API 令牌">
                   <Space.Compact style={{ width: '100%' }}>
                     <Input
-                      value={data.username}
+                      value="用于 OpenAPI 自动化调用认证"
                       readOnly
-                      aria-label="面板账号"
+                      aria-label="API 令牌"
                     />
-                    <Button onClick={() => setAccountKind('username')}>
+                    <Button onClick={() => setTokensModalOpen(true)}>
                       设置
                     </Button>
                   </Space.Compact>
                 </Form.Item>
-                <Form.Item label="面板密码">
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Input value="••••••••" readOnly aria-label="面板密码" />
-                    <Button onClick={() => setAccountKind('password')}>
-                      设置
-                    </Button>
-                  </Space.Compact>
-                </Form.Item>
-                <Form.Item label="动态口令认证">
-                  <Switch
-                    checked={!!totpQuery.data?.enabled}
-                    loading={totpQuery.isPending}
-                    aria-label="动态口令认证"
-                    onChange={(checked) =>
-                      setTotpModalMode(checked ? 'enable' : 'disable')
-                    }
-                  />
-                </Form.Item>
-                <Form.Item label="单点登录">
-                  <Flex align="center" gap={12}>
-                    <Switch
-                      checked={!!ssoQuery.data?.enabled}
-                      loading={ssoQuery.isPending || ssoSaving}
-                      aria-label="单点登录"
-                      onChange={async (checked) => {
-                        const sso = ssoQuery.data;
-                        if (!sso) {
-                          setSsoModal({ open: true, initialEnabled: checked });
-                          return;
+                {isAdmin && (
+                  <>
+                    <Form.Item label="动态口令认证">
+                      <Switch
+                        checked={!!totpQuery.data?.enabled}
+                        loading={totpQuery.isPending}
+                        aria-label="动态口令认证"
+                        onChange={(checked) =>
+                          setTotpModalMode(checked ? 'enable' : 'disable')
                         }
-                        if (
-                          checked &&
-                          (!sso.pluginId ||
-                            !sso.issuer ||
-                            !sso.clientId ||
-                            !sso.subject ||
-                            !sso.secretSet)
-                        ) {
-                          setSsoModal({ open: true, initialEnabled: true });
-                          return;
-                        }
-                        setSsoSaving(true);
-                        try {
-                          const updated = await saveSSOConfig({
-                            enabled: checked,
-                            pluginId: sso.pluginId,
-                            issuer: sso.issuer,
-                            clientId: sso.clientId,
-                            subject: sso.subject,
-                          });
-                          client.setQueryData(['panel-sso'], updated);
-                          void client.invalidateQueries({
-                            queryKey: ['panel-branding'],
-                          });
-                          message.success(
-                            checked ? '单点登录已开启' : '单点登录已关闭',
-                          );
-                        } catch {
-                          setSsoModal({ open: true, initialEnabled: checked });
-                        } finally {
-                          setSsoSaving(false);
-                        }
-                      }}
-                    />
-                    {ssoQuery.data?.enabled && (
-                      <Typography.Link
-                        onClick={() => setSsoModal({ open: true })}
-                      >
-                        设置
-                      </Typography.Link>
-                    )}
-                  </Flex>
-                </Form.Item>
-                <Form.Item label="面板端口" required>
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Form.Item
-                      name="port"
-                      noStyle
-                      rules={[
-                        {
-                          required: true,
-                          type: 'integer',
-                          min: 1,
-                          max: 65535,
-                        },
-                      ]}
-                    >
-                      <InputNumber
-                        style={{ flex: 1 }}
-                        min={1}
-                        max={65535}
-                        precision={0}
                       />
                     </Form.Item>
-                    <Button
-                      loading={business}
-                      onClick={() => {
-                        void networkForm
-                          .validateFields(['port'])
-                          .then((v) => {
-                            modal.confirm({
-                              title: '修改面板端口？',
-                              content:
-                                '面板将按新端口重新监听，请先确认防火墙已放行。',
-                              onOk: () =>
-                                applyNetwork({
-                                  boundDomain: data.boundDomain,
-                                  sslEnabled: data.sslEnabled,
-                                  certificate: data.certificate,
-                                  certificateId: data.certificateId,
-                                  port: v.port,
-                                  entry: data.entry,
-                                }),
-                            });
-                          })
-                          .catch(() => {});
-                      }}
-                    >
-                      设置
-                    </Button>
-                  </Space.Compact>
-                </Form.Item>
-                <Form.Item label="面板入口" required>
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Form.Item
-                      name="entry"
-                      noStyle
-                      rules={[
-                        {
-                          required: true,
-                          pattern: /^[a-zA-Z0-9]{5,}$/,
-                          message: '请输入至少 5 位字母或数字',
-                        },
-                      ]}
-                    >
-                      <Input addonBefore="/" autoComplete="off" />
+                    <Form.Item label="单点登录">
+                      <Flex align="center" gap={12}>
+                        <Switch
+                          checked={!!ssoQuery.data?.enabled}
+                          loading={ssoQuery.isPending || ssoSaving}
+                          aria-label="单点登录"
+                          onChange={async (checked) => {
+                            const sso = ssoQuery.data;
+                            if (!sso) {
+                              setSsoModal({
+                                open: true,
+                                initialEnabled: checked,
+                              });
+                              return;
+                            }
+                            if (
+                              checked &&
+                              (!sso.pluginId ||
+                                !sso.issuer ||
+                                !sso.clientId ||
+                                !sso.subject ||
+                                !sso.secretSet)
+                            ) {
+                              setSsoModal({ open: true, initialEnabled: true });
+                              return;
+                            }
+                            setSsoSaving(true);
+                            try {
+                              const updated = await saveSSOConfig({
+                                enabled: checked,
+                                pluginId: sso.pluginId,
+                                issuer: sso.issuer,
+                                clientId: sso.clientId,
+                                subject: sso.subject,
+                              });
+                              client.setQueryData(['panel-sso'], updated);
+                              void client.invalidateQueries({
+                                queryKey: ['panel-branding'],
+                              });
+                              message.success(
+                                checked ? '单点登录已开启' : '单点登录已关闭',
+                              );
+                            } catch {
+                              setSsoModal({
+                                open: true,
+                                initialEnabled: checked,
+                              });
+                            } finally {
+                              setSsoSaving(false);
+                            }
+                          }}
+                        />
+                        {ssoQuery.data?.enabled && (
+                          <Typography.Link
+                            onClick={() => setSsoModal({ open: true })}
+                          >
+                            设置
+                          </Typography.Link>
+                        )}
+                      </Flex>
                     </Form.Item>
-                    <Button
-                      loading={business}
-                      onClick={() => {
-                        void networkForm
-                          .validateFields(['entry'])
-                          .then((v) => {
+                    <Form.Item label="面板端口" required>
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Form.Item
+                          name="port"
+                          noStyle
+                          rules={[
+                            {
+                              required: true,
+                              type: 'integer',
+                              min: 1,
+                              max: 65535,
+                            },
+                          ]}
+                        >
+                          <InputNumber
+                            style={{ flex: 1 }}
+                            min={1}
+                            max={65535}
+                            precision={0}
+                          />
+                        </Form.Item>
+                        <Button
+                          loading={business}
+                          onClick={() => {
+                            void networkForm
+                              .validateFields(['port'])
+                              .then((v) => {
+                                modal.confirm({
+                                  title: '修改面板端口？',
+                                  content:
+                                    '面板将按新端口重新监听，请先确认防火墙已放行。',
+                                  onOk: () =>
+                                    applyNetwork({
+                                      boundDomain: data.boundDomain,
+                                      sslEnabled: data.sslEnabled,
+                                      certificate: data.certificate,
+                                      certificateId: data.certificateId,
+                                      port: v.port,
+                                      entry: data.entry,
+                                    }),
+                                });
+                              })
+                              .catch(() => {});
+                          }}
+                        >
+                          设置
+                        </Button>
+                      </Space.Compact>
+                    </Form.Item>
+                    <Form.Item label="面板入口" required>
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Form.Item
+                          name="entry"
+                          noStyle
+                          rules={[
+                            {
+                              required: true,
+                              pattern: /^[a-zA-Z0-9]{5,}$/,
+                              message: '请输入至少 5 位字母或数字',
+                            },
+                          ]}
+                        >
+                          <Input addonBefore="/" autoComplete="off" />
+                        </Form.Item>
+                        <Button
+                          loading={business}
+                          onClick={() => {
+                            void networkForm
+                              .validateFields(['entry'])
+                              .then((v) => {
+                                modal.confirm({
+                                  title: '修改面板入口？',
+                                  content:
+                                    '修改后请使用新的安全入口路径访问面板。',
+                                  onOk: () =>
+                                    applyNetwork({
+                                      boundDomain: data.boundDomain,
+                                      sslEnabled: data.sslEnabled,
+                                      certificate: data.certificate,
+                                      certificateId: data.certificateId,
+                                      port: data.port,
+                                      entry: v.entry,
+                                    }),
+                                });
+                              })
+                              .catch(() => {});
+                          }}
+                        >
+                          设置
+                        </Button>
+                      </Space.Compact>
+                    </Form.Item>
+                    <Form.Item
+                      label="绑定域名"
+                      extra="不含协议、端口或路径。绑定后使用该域名访问；留空解除绑定。"
+                    >
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Form.Item name="boundDomain" noStyle>
+                          <Input placeholder="panel.example.com" />
+                        </Form.Item>
+                        <Button
+                          loading={business}
+                          onClick={() => {
+                            const nextDomain =
+                              networkForm.getFieldValue('boundDomain') ?? '';
                             modal.confirm({
-                              title: '修改面板入口？',
-                              content: '修改后请使用新的安全入口路径访问面板。',
+                              title: '应用绑定域名设置？',
+                              content:
+                                '面板访问入口将按新域名切换，请先确认域名解析已生效。',
                               onOk: () =>
                                 applyNetwork({
-                                  boundDomain: data.boundDomain,
+                                  boundDomain: nextDomain,
                                   sslEnabled: data.sslEnabled,
                                   certificate: data.certificate,
                                   certificateId: data.certificateId,
                                   port: data.port,
-                                  entry: v.entry,
+                                  entry: data.entry,
                                 }),
                             });
-                          })
-                          .catch(() => {});
-                      }}
-                    >
-                      设置
-                    </Button>
-                  </Space.Compact>
-                </Form.Item>
-                <Form.Item
-                  label="绑定域名"
-                  extra="不含协议、端口或路径。绑定后使用该域名访问；留空解除绑定。"
-                >
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Form.Item name="boundDomain" noStyle>
-                      <Input placeholder="panel.example.com" />
+                          }}
+                        >
+                          设置
+                        </Button>
+                      </Space.Compact>
                     </Form.Item>
-                    <Button
-                      loading={business}
-                      onClick={() => {
-                        const nextDomain =
-                          networkForm.getFieldValue('boundDomain') ?? '';
-                        modal.confirm({
-                          title: '应用绑定域名设置？',
-                          content:
-                            '面板访问入口将按新域名切换，请先确认域名解析已生效。',
-                          onOk: () =>
-                            applyNetwork({
-                              boundDomain: nextDomain,
+                    {(!!data.boundDomain || data.sslEnabled) && (
+                      <Form.Item label="面板SSL">
+                        <Flex align="center" gap={12}>
+                          <Switch
+                            checked={data.sslEnabled}
+                            loading={business}
+                            aria-label="面板SSL"
+                            onChange={(checked) => {
+                              if (checked) {
+                                setSSLOpen(true);
+                                return;
+                              }
+                              modal.confirm({
+                                title: '关闭面板 SSL？',
+                                content:
+                                  '关闭后将使用 HTTP 访问面板，并需重新登录。',
+                                onOk: () =>
+                                  applyNetwork({
+                                    boundDomain: data.boundDomain,
+                                    sslEnabled: false,
+                                    certificate: '',
+                                    certificateId: '',
+                                    port: data.port,
+                                    entry: data.entry,
+                                  }),
+                              });
+                            }}
+                          />
+                          {data.sslEnabled && (
+                            <Typography.Link onClick={() => setSSLOpen(true)}>
+                              面板SSL配置
+                            </Typography.Link>
+                          )}
+                        </Flex>
+                      </Form.Item>
+                    )}
+                    <Form.Item label="User-Agent 限制">
+                      <Flex align="center" gap={12}>
+                        <Switch
+                          checked={data.userAgentEnabled}
+                          loading={business}
+                          aria-label="User-Agent 限制"
+                          onChange={(checked) => {
+                            if (
+                              checked &&
+                              parseUserAgentList(data.userAgentAllow ?? '')
+                                .length === 0
+                            ) {
+                              setUaModalOpen(true);
+                              return;
+                            }
+                            void applyNetwork({
+                              boundDomain: data.boundDomain,
                               sslEnabled: data.sslEnabled,
                               certificate: data.certificate,
                               certificateId: data.certificateId,
                               port: data.port,
                               entry: data.entry,
-                            }),
-                        });
-                      }}
-                    >
-                      设置
-                    </Button>
-                  </Space.Compact>
-                </Form.Item>
-                {(!!data.boundDomain || data.sslEnabled) && (
-                  <Form.Item label="面板SSL">
-                    <Flex align="center" gap={12}>
-                      <Switch
-                        checked={data.sslEnabled}
-                        loading={business}
-                        aria-label="面板SSL"
-                        onChange={(checked) => {
-                          if (checked) {
-                            setSSLOpen(true);
-                            return;
-                          }
-                          modal.confirm({
-                            title: '关闭面板 SSL？',
-                            content:
-                              '关闭后将使用 HTTP 访问面板，并需重新登录。',
-                            onOk: () =>
-                              applyNetwork({
-                                boundDomain: data.boundDomain,
-                                sslEnabled: false,
-                                certificate: '',
-                                certificateId: '',
-                                port: data.port,
-                                entry: data.entry,
-                              }),
-                          });
-                        }}
-                      />
-                      {data.sslEnabled && (
-                        <Typography.Link onClick={() => setSSLOpen(true)}>
-                          面板SSL配置
+                              userAgentEnabled: checked,
+                            });
+                          }}
+                        />
+                        <Typography.Link onClick={() => setUaModalOpen(true)}>
+                          设置
                         </Typography.Link>
-                      )}
-                    </Flex>
-                  </Form.Item>
+                      </Flex>
+                    </Form.Item>
+                    <Form.Item
+                      label="未认证响应状态"
+                      style={{ marginBottom: 0 }}
+                    >
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Input
+                          readOnly
+                          value={formatUnauthSummary(
+                            data.unauthStatus,
+                            data.unauthHtml,
+                          )}
+                          aria-label="未认证响应状态"
+                        />
+                        <Button onClick={() => setUnauthModalOpen(true)}>
+                          设置
+                        </Button>
+                      </Space.Compact>
+                    </Form.Item>
+                  </>
                 )}
-                <Form.Item label="User-Agent 限制">
-                  <Flex align="center" gap={12}>
-                    <Switch
-                      checked={data.userAgentEnabled}
-                      loading={business}
-                      aria-label="User-Agent 限制"
-                      onChange={(checked) => {
-                        if (
-                          checked &&
-                          parseUserAgentList(data.userAgentAllow ?? '')
-                            .length === 0
-                        ) {
-                          setUaModalOpen(true);
-                          return;
-                        }
-                        void applyNetwork({
-                          boundDomain: data.boundDomain,
-                          sslEnabled: data.sslEnabled,
-                          certificate: data.certificate,
-                          certificateId: data.certificateId,
-                          port: data.port,
-                          entry: data.entry,
-                          userAgentEnabled: checked,
-                        });
-                      }}
-                    />
-                    <Typography.Link onClick={() => setUaModalOpen(true)}>
-                      设置
-                    </Typography.Link>
-                  </Flex>
-                </Form.Item>
-                <Form.Item label="未认证响应状态" style={{ marginBottom: 0 }}>
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Input
-                      readOnly
-                      value={formatUnauthSummary(
-                        data.unauthStatus,
-                        data.unauthHtml,
-                      )}
-                      aria-label="未认证响应状态"
-                    />
-                    <Button onClick={() => setUnauthModalOpen(true)}>
-                      设置
-                    </Button>
-                  </Space.Compact>
-                </Form.Item>
               </Form>
             ),
           },
@@ -592,6 +664,17 @@ export default function SettingsPage() {
             label: '告警通知',
             children: <AlertNotifications active={tab === 'alerts'} />,
           },
+          ...(isAdmin
+            ? [
+                {
+                  key: 'mcp',
+                  label: 'MCP',
+                  children: tab === 'mcp' && (
+                    <McpPanel publicUrl={data.publicUrl} />
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
       <MenuVisibilityModal
@@ -603,13 +686,32 @@ export default function SettingsPage() {
         onSave={updatePanelMenus}
         onClose={() => setMenuModalOpen(false)}
       />
-      {accountKind && (
-        <AccountModal
-          kind={accountKind}
-          username={data.username}
-          onClose={() => setAccountKind(null)}
+      <UsersModal
+        open={usersModalOpen}
+        currentUsername={currentUser?.username ?? data.username}
+        onClose={() => {
+          setUsersModalOpen(false);
+          void client.invalidateQueries({ queryKey: ['panel-users'] });
+        }}
+      />
+      {choosingDir && (
+        <DirectoryPicker
+          initialPath={
+            basicForm.getFieldValue(choosingDir) ||
+            (choosingDir === 'siteRoot' ? data.siteRoot : data.backupRoot) ||
+            '/'
+          }
+          onSelect={(dir) => {
+            basicForm.setFieldValue(choosingDir, dir);
+            setChoosingDir(undefined);
+          }}
+          onClose={() => setChoosingDir(undefined)}
         />
       )}
+      <ApiTokensModal
+        open={tokensModalOpen}
+        onClose={() => setTokensModalOpen(false)}
+      />
       {sslOpen && (
         <PanelSSLModal
           settings={data}
@@ -621,7 +723,7 @@ export default function SettingsPage() {
           onClose={() => setSSLOpen(false)}
         />
       )}
-      {totpModalMode && (
+      {isAdmin && totpModalMode && (
         <TOTPModal
           mode={totpModalMode}
           onSuccess={async () => {
@@ -633,11 +735,13 @@ export default function SettingsPage() {
           onClose={() => setTotpModalMode(null)}
         />
       )}
-      <SSOModal
-        open={ssoModal.open}
-        initialEnabled={ssoModal.initialEnabled}
-        onClose={() => setSsoModal({ open: false })}
-      />
+      {isAdmin && (
+        <SSOModal
+          open={ssoModal.open}
+          initialEnabled={ssoModal.initialEnabled}
+          onClose={() => setSsoModal({ open: false })}
+        />
+      )}
       {uaModalOpen && (
         <UserAgentModal
           open

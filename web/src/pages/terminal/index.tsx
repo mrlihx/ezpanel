@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   App,
+  Badge,
   Button,
   Dropdown,
   Empty,
@@ -9,19 +10,27 @@ import {
   Grid,
   Input,
   Popover,
+  Select,
   Space,
   Spin,
+  Switch,
   Tabs,
   Tag,
   Typography,
 } from 'antd';
 import {
+  Circle,
+  Columns2,
+  FolderOpen,
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  PlayCircle,
   Plus,
   Search,
+  Send,
   Server,
+  Square,
 } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,6 +49,12 @@ import SectionTabs from '../../components/SectionTabs';
 import { SPACING } from '../../styles/tokens';
 import Commands from './Commands';
 import { HostForm, HostList } from './Hosts';
+import SftpSidebar from './SftpSidebar';
+import TerminalReplayModal, {
+  loadTerminalRecordings,
+  saveTerminalRecordings,
+  type TerminalRecording,
+} from './TerminalReplayModal';
 import './terminal.css';
 
 const Session = lazy(() => import('./session'));
@@ -83,6 +98,27 @@ export default function TerminalPage() {
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [editingHost, setEditingHost] = useState<TerminalHost | 'new'>();
   const [clearCount, setClearCount] = useState({ id: '', count: 0 });
+  const [split, setSplit] = useState(false);
+  const [rightPaneId, setRightPaneId] = useState('');
+  const [broadcast, setBroadcast] = useState(false);
+  const [broadcastCmd, setBroadcastCmd] = useState('');
+  const [externalInputs, setExternalInputs] = useState<
+    Record<string, { seq: number; data: string }>
+  >({});
+  const extSeqRef = useRef(0);
+  const [sftpOpen, setSftpOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const recordingRef = useRef<{
+    tabId: string;
+    title: string;
+    startedAt: number;
+    events: [number, 'o', string][];
+    totalBytes: number;
+  } | null>(null);
+  const [recordings, setRecordings] = useState<TerminalRecording[]>(() =>
+    loadTerminalRecordings(),
+  );
+  const [replayOpen, setReplayOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   const [pseudoFull, setPseudoFull] = useState(false);
@@ -164,6 +200,86 @@ export default function TerminalPage() {
     setSection('sessions');
     setLauncherOpen(false);
     setHostSearch('');
+  };
+
+  const toggleSplit = () => {
+    if (split) {
+      setSplit(false);
+      setBroadcast(false);
+      return;
+    }
+    if (tabs.length < 2) {
+      const id = String(++next.current);
+      setTabs((current) => [...current, { id, cwd, name: localLabel }]);
+      setRightPaneId(id);
+    } else {
+      const other = tabs.find((t) => t.id !== active) ?? tabs[0];
+      setRightPaneId(other.id);
+    }
+    setSplit(true);
+  };
+
+  const pushExternalInput = (targetIds: string[], data: string) => {
+    if (!data || targetIds.length === 0) return;
+    const seq = ++extSeqRef.current;
+    setExternalInputs((prev) => {
+      const nextMap = { ...prev };
+      for (const id of targetIds) {
+        nextMap[id] = { seq, data };
+      }
+      return nextMap;
+    });
+  };
+
+  const toggleRecording = () => {
+    const now = new Date().getTime();
+    if (!recording) {
+      const activeTab = tabs.find((t) => t.id === active);
+      if (!activeTab) {
+        message.warning('请先打开一个终端会话');
+        return;
+      }
+      recordingRef.current = {
+        tabId: activeTab.id,
+        title: activeTab.name,
+        startedAt: now,
+        events: [],
+        totalBytes: 0,
+      };
+      setRecording(true);
+      message.info(`开始录制终端：${activeTab.name}`);
+      return;
+    }
+    setRecording(false);
+    const rec = recordingRef.current;
+    recordingRef.current = null;
+    if (!rec || rec.events.length === 0) {
+      message.info('录屏已停止（无输出内容）');
+      return;
+    }
+    const duration = Math.max(0.1, (now - rec.startedAt) / 1000);
+    const saved: TerminalRecording = {
+      id: String(rec.startedAt),
+      title: rec.title,
+      startedAt: rec.startedAt,
+      duration,
+      events: rec.events,
+    };
+    const nextList = [saved, ...recordings].slice(0, 5);
+    setRecordings(nextList);
+    saveTerminalRecordings(nextList);
+    message.success('录屏已保存，可在「回放录像」中查看或导出 .cast');
+  };
+
+  const handleRecordOutput = (tabId: string, text: string) => {
+    const rec = recordingRef.current;
+    if (!rec || rec.tabId !== tabId || !text) return;
+    if (rec.events.length >= 2000 || rec.totalBytes >= 512 * 1024) return;
+    const rel = Number(
+      ((new Date().getTime() - rec.startedAt) / 1000).toFixed(3),
+    );
+    rec.events.push([rel, 'o', text]);
+    rec.totalBytes += text.length;
   };
 
   const search = hostSearch.trim().toLowerCase();
@@ -306,6 +422,14 @@ export default function TerminalPage() {
             const remaining = tabs.filter((tab) => tab.id !== key);
             setTabs(remaining);
             if (key === active) setActive(remaining[0]?.id ?? '');
+            if (key === rightPaneId) {
+              const fallback = remaining.find((t) => t.id !== active);
+              setRightPaneId(fallback?.id ?? '');
+              if (!fallback) {
+                setSplit(false);
+                setBroadcast(false);
+              }
+            }
           }}
           items={tabs.map((tab) => ({ key: tab.id, label: tab.name }))}
           tabBarExtraContent={
@@ -367,6 +491,38 @@ export default function TerminalPage() {
                               count: clearCount.count + 1,
                             }),
                         },
+                        {
+                          key: 'split',
+                          icon: <Columns2 size={14} />,
+                          label: split ? '退出分屏' : '分屏',
+                          disabled: tabs.length === 0,
+                          onClick: toggleSplit,
+                        },
+                        {
+                          key: 'sftp',
+                          icon: <FolderOpen size={14} />,
+                          label: sftpOpen ? '关闭 SFTP 文件' : 'SFTP 文件',
+                          onClick: () => setSftpOpen((v) => !v),
+                        },
+                        { type: 'divider' },
+                        {
+                          key: 'record',
+                          icon: recording ? (
+                            <Square size={13} />
+                          ) : (
+                            <Circle size={13} />
+                          ),
+                          label: recording ? '停止录屏' : '开始录屏',
+                          danger: recording,
+                          disabled: tabs.length === 0 && !recording,
+                          onClick: toggleRecording,
+                        },
+                        {
+                          key: 'replay',
+                          icon: <PlayCircle size={14} />,
+                          label: '回放录像',
+                          onClick: () => setReplayOpen(true),
+                        },
                       ],
                     }}
                   >
@@ -415,6 +571,48 @@ export default function TerminalPage() {
                     >
                       清屏
                     </Button>
+                    <Button
+                      size="small"
+                      type={split ? 'primary' : 'default'}
+                      disabled={tabs.length === 0}
+                      icon={<Columns2 size={14} />}
+                      onClick={toggleSplit}
+                    >
+                      分屏
+                    </Button>
+                    <Button
+                      size="small"
+                      type={sftpOpen ? 'primary' : 'default'}
+                      icon={<FolderOpen size={14} />}
+                      onClick={() => setSftpOpen((v) => !v)}
+                    >
+                      SFTP 文件
+                    </Button>
+                    <Button
+                      size="small"
+                      danger={recording}
+                      disabled={tabs.length === 0 && !recording}
+                      icon={
+                        recording ? <Square size={13} /> : <Circle size={13} />
+                      }
+                      onClick={toggleRecording}
+                    >
+                      {recording ? (
+                        <Space size={4}>
+                          <Badge status="processing" color="red" />
+                          停止录屏
+                        </Space>
+                      ) : (
+                        '开始录屏'
+                      )}
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<PlayCircle size={14} />}
+                      onClick={() => setReplayOpen(true)}
+                    >
+                      回放录像
+                    </Button>
                   </>
                 )}
                 <Button
@@ -460,20 +658,151 @@ export default function TerminalPage() {
             </Empty>
           </Flex>
         )}
-        <Suspense fallback={<Spin />}>
-          {tabs.map((tab) => (
-            <Session
-              key={tab.id}
-              cwd={tab.cwd}
-              hostId={tab.hostId}
-              active={section === 'sessions' && active === tab.id}
-              fontSize={fontSize}
-              clearCount={clearCount.id === tab.id ? clearCount.count : 0}
-              commands={commands.data?.list ?? []}
-              getPopupContainer={getPopupContainer}
-            />
-          ))}
-        </Suspense>
+        {split && tabs.length >= 2 && (
+          <Flex
+            align="center"
+            justify="space-between"
+            wrap="wrap"
+            gap={8}
+            style={{
+              padding: '6px 10px',
+              marginBottom: 8,
+              borderRadius: 8,
+              background: 'rgba(128,128,128,0.08)',
+            }}
+          >
+            <Space size={8} wrap>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                左屏：
+              </Typography.Text>
+              <Select
+                size="small"
+                style={{ minWidth: 140 }}
+                value={active}
+                onChange={setActive}
+                options={tabs.map((t) => ({
+                  label: `${t.name} (#${t.id})`,
+                  value: t.id,
+                }))}
+                getPopupContainer={getPopupContainer}
+              />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                右屏：
+              </Typography.Text>
+              <Select
+                size="small"
+                style={{ minWidth: 140 }}
+                value={rightPaneId}
+                onChange={setRightPaneId}
+                options={tabs
+                  .filter((t) => t.id !== active)
+                  .map((t) => ({ label: `${t.name} (#${t.id})`, value: t.id }))}
+                getPopupContainer={getPopupContainer}
+              />
+              <Space size={6}>
+                <Typography.Text style={{ fontSize: 12 }}>
+                  广播输入
+                </Typography.Text>
+                <Switch
+                  size="small"
+                  checked={broadcast}
+                  onChange={setBroadcast}
+                />
+              </Space>
+            </Space>
+            {broadcast && (
+              <Space.Compact
+                size="small"
+                style={{ minWidth: 260, flex: '0 1 360px' }}
+              >
+                <Input
+                  size="small"
+                  placeholder="输入广播命令并回车，同时发送到左右双屏..."
+                  value={broadcastCmd}
+                  onChange={(e) => setBroadcastCmd(e.target.value)}
+                  onPressEnter={() => {
+                    if (!broadcastCmd) return;
+                    const targets = [active, rightPaneId].filter(Boolean);
+                    pushExternalInput(targets, broadcastCmd + '\r');
+                    setBroadcastCmd('');
+                  }}
+                />
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<Send size={13} />}
+                  onClick={() => {
+                    if (!broadcastCmd) return;
+                    const targets = [active, rightPaneId].filter(Boolean);
+                    pushExternalInput(targets, broadcastCmd + '\r');
+                    setBroadcastCmd('');
+                  }}
+                >
+                  广播
+                </Button>
+              </Space.Compact>
+            )}
+          </Flex>
+        )}
+        <div
+          style={{
+            display: 'flex',
+            flex: 1,
+            minHeight: 0,
+            gap: 8,
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              gap: 8,
+              overflow: 'hidden',
+            }}
+          >
+            <Suspense fallback={<Spin />}>
+              {tabs.map((tab) => {
+                const isLeft = tab.id === active;
+                const isRight =
+                  split && tab.id === rightPaneId && tab.id !== active;
+                const visible = section === 'sessions' && (isLeft || isRight);
+                return (
+                  <Session
+                    key={tab.id}
+                    cwd={tab.cwd}
+                    hostId={tab.hostId}
+                    active={visible}
+                    fontSize={fontSize}
+                    clearCount={clearCount.id === tab.id ? clearCount.count : 0}
+                    commands={commands.data?.list ?? []}
+                    getPopupContainer={getPopupContainer}
+                    paneLabel={
+                      split && (isLeft || isRight)
+                        ? `${isLeft ? '左屏' : '右屏'} · ${tab.name}`
+                        : undefined
+                    }
+                    externalInput={externalInputs[tab.id]}
+                    onUserInput={(data) => {
+                      if (!split || !broadcast) return;
+                      if (isLeft && rightPaneId && rightPaneId !== tab.id) {
+                        pushExternalInput([rightPaneId], data);
+                      } else if (isRight && active && active !== tab.id) {
+                        pushExternalInput([active], data);
+                      }
+                    }}
+                    onOutput={(text) => handleRecordOutput(tab.id, text)}
+                  />
+                );
+              })}
+            </Suspense>
+          </div>
+          {sftpOpen && (
+            <SftpSidebar initialPath={cwd} onClose={() => setSftpOpen(false)} />
+          )}
+        </div>
       </div>
       {section === 'hosts' &&
         (hosts.isError ? (
@@ -519,6 +848,16 @@ export default function TerminalPage() {
           getContainer={getPopupContainer}
         />
       )}
+      <TerminalReplayModal
+        open={replayOpen}
+        recordings={recordings}
+        onDelete={(id) => {
+          const nextList = recordings.filter((r) => r.id !== id);
+          setRecordings(nextList);
+          saveTerminalRecordings(nextList);
+        }}
+        onClose={() => setReplayOpen(false)}
+      />
     </div>
   );
 }

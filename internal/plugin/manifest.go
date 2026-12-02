@@ -126,6 +126,7 @@ var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{2,31}$`)
 var menuPath = regexp.MustCompile(`^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$`)
 var envPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var forbiddenExecPattern = regexp.MustCompile(`^(ba|da|z|k|fi|c|tc)?sh$|^(python[0-9.]*|node|perl|ruby|php[0-9.]*|lua[0-9.]*|env|sudo|su|xargs|busybox|find|awk|gawk|sed|make|nohup|setsid|systemd-run)$`)
 
 func versionParts(v string) ([3]uint64, error) {
 	var out [3]uint64
@@ -361,7 +362,7 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 			targetExec = real
 		}
 		base := filepath.Base(targetExec)
-		if regexp.MustCompile(`^(ba|da|z|k|fi|c|tc)?sh$|^(python[0-9.]*|node|perl|ruby|php[0-9.]*|lua[0-9.]*|env|sudo|su|xargs|busybox|find|awk|gawk|sed|make|nohup|setsid|systemd-run)$`).MatchString(base) {
+		if forbiddenExecPattern.MatchString(base) {
 			return m, errors.New("禁止 Shell、解释器及命令跳板")
 		}
 		m.ExecAllow[i] = targetExec

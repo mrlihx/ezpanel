@@ -501,14 +501,14 @@ func (m *Manager) changeContainer(ctx context.Context, id, version string, upgra
 
 // HostTimezone 检测宿主机当前 IANA 时区名称（如 Asia/Shanghai），检测不到时回退到 fallback。
 func HostTimezone(fallback string) string {
-	if raw, err := os.ReadFile("/etc/timezone"); err == nil {
-		if tz := strings.TrimSpace(string(raw)); tz != "" {
-			return tz
-		}
-	}
 	if target, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
 		if _, after, ok := strings.Cut(filepath.ToSlash(target), "/zoneinfo/"); ok && after != "" {
 			return after
+		}
+	}
+	if raw, err := os.ReadFile("/etc/timezone"); err == nil {
+		if tz := strings.TrimSpace(string(raw)); tz != "" {
+			return tz
 		}
 	}
 	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
@@ -702,6 +702,27 @@ func (m *Manager) OpenRestyCommand(ctx context.Context, args ...string) (executo
 		image = strings.TrimSpace(res.Stdout)
 	}
 	return m.docker(ctx, 45*time.Second, "run", "--rm", "--volumes-from", "ezpanel-openresty", image, "openresty", args[0], "-c", m.layout().OpenRestyConfig())
+}
+
+func (m *Manager) OpenRestyWorkerID(ctx context.Context, user string) (int, error) {
+	const name = "ezpanel-openresty"
+	info, exists, err := m.inspectContainer(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, errors.New("请先安装 OpenResty")
+	}
+	args := []string{"exec", name, "id", "-u", "--", user}
+	if !info.State.Running {
+		args = []string{"run", "--rm", "--pull=never", "--network", "none", "--entrypoint", "id", info.ImageID, "-u", "--", user}
+	}
+	result, err := m.docker(ctx, 15*time.Second, args...)
+	uid, parseErr := strconv.Atoi(strings.TrimSpace(result.Stdout))
+	if err != nil || parseErr != nil || uid < 0 {
+		return 0, errors.New("无法确认 OpenResty worker 用户，未修改站点扩展配置")
+	}
+	return uid, nil
 }
 
 func (m *Manager) buildFPMImage(ctx context.Context, id, base, version string, log func(string)) (string, error) {

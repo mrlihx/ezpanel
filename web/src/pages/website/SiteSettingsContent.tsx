@@ -13,8 +13,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { request } from '../../api/client';
 import {
-  siteCertificate,
-  saveSSL,
   saveWebsite,
   siteConfig,
   phpVersions,
@@ -28,8 +26,6 @@ import ProjectDependencies from './ProjectDependencies';
 import ProjectLoad from './ProjectLoad';
 import ProjectService from './ProjectService';
 import SiteLogs from './SiteLogs';
-import SiteWAF from './SiteWAF';
-const SiteStatistics = lazy(() => import('./SiteStatistics'));
 const errorText = (e: unknown) => (e instanceof Error ? e.message : '请求失败');
 const SiteDomainsPanel = lazy(() => import('./SiteDomainsPanel'));
 const SiteDirectoryPanel = lazy(() => import('./SiteDirectoryPanel'));
@@ -42,6 +38,9 @@ const SiteSslPanel = lazy(() => import('./SiteSslPanel'));
 const SiteRewritePanel = lazy(() => import('./SiteRewritePanel'));
 const SiteRedirectPanel = lazy(() => import('./SiteRedirectPanel'));
 const SiteConfigPanel = lazy(() => import('./SiteConfigPanel'));
+const SiteSnapshotsPanel = lazy(() => import('./SiteSnapshotsPanel'));
+const SiteExtrasPanel = lazy(() => import('./SiteExtrasPanel'));
+const SiteClonePanel = lazy(() => import('./SiteClonePanel'));
 const PluginRuntime = lazy(() =>
   import('../../plugins/PluginPage').then(({ PluginRuntime }) => ({
     default: PluginRuntime,
@@ -70,12 +69,7 @@ function useSiteSettingsContent({
     sections.find(({ key }) => key === initialTab)?.key ?? sections[0].key,
   );
   const [error, setError] = useState('');
-  const [cert, setCert] = useState<string | undefined>();
   const [rewrite, setRewrite] = useState<string | undefined>();
-  const [privateKey, setKey] = useState<string | undefined>();
-  const [certName, setCertName] = useState('');
-  const [keyName, setKeyName] = useState('');
-  const [force, setForce] = useState<boolean | undefined>();
   const projectType = site.data?.projectType;
   const [entryModule, runtimeCallable] = (site.data?.runtimeEntry ?? '').split(
     ':',
@@ -103,11 +97,6 @@ function useSiteSettingsContent({
     queryKey: ['website-config', id],
     queryFn: () => siteConfig(id),
     enabled: tab === 'config',
-  });
-  const certificate = useQuery({
-    queryKey: ['website-certificate', id],
-    queryFn: () => siteCertificate(id),
-    enabled: tab === 'ssl' && !!site.data?.sslEnabled,
   });
   const finish = async () => {
     onChanged();
@@ -183,44 +172,6 @@ function useSiteSettingsContent({
       setPending(false);
     }
   };
-  const upload = async (file: File, privateKey: boolean) => {
-    if (file.size > 2 * 1024 * 1024) {
-      setError('单个 PEM 文件不能超过2MiB');
-      return false;
-    }
-    const value = await file.text();
-    if (privateKey) {
-      setKey(value);
-      setKeyName(file.name);
-    } else {
-      setCert(value);
-      setCertName(file.name);
-    }
-    return false;
-  };
-  const submitSSL = async () => {
-    setPending(true);
-    setError('');
-    try {
-      await saveSSL(
-        id,
-        cert ?? certificate.data?.certificate ?? '',
-        privateKey ?? certificate.data?.privateKey ?? '',
-        force ?? site.data?.forceHttps ?? false,
-      );
-      setCert(undefined);
-      await certificate.refetch();
-      setKey(undefined);
-      setCertName('');
-      setKeyName('');
-      void message.success('SSL 配置已保存');
-      await finish();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setPending(false);
-    }
-  };
   const apply = async (action: () => Promise<unknown>) => {
     setPending(true);
     setError('');
@@ -237,17 +188,11 @@ function useSiteSettingsContent({
   return {
     apply,
     canRewrite,
-    cert,
-    certName,
-    certificate,
     config,
     entryModule,
     error,
     finish,
-    force,
     id,
-    privateKey,
-    keyName,
     manageable,
     modal,
     newDomains,
@@ -260,20 +205,13 @@ function useSiteSettingsContent({
     runtimeCallable,
     save,
     screens,
-    setCert,
-    setCertName,
     setError,
-    setForce,
-    setKey,
-    setKeyName,
     setNewDomains,
     setPending,
     setRewrite,
     setTab,
     site,
-    submitSSL,
     tab,
-    upload,
   };
 }
 export type SiteSettingsState = ReturnType<typeof useSiteSettingsContent>;
@@ -283,17 +221,11 @@ export default function SiteSettingsContent(
   const {
     apply,
     canRewrite,
-    cert,
-    certName,
-    certificate,
     config,
     entryModule,
     error,
     finish,
-    force,
     id,
-    privateKey,
-    keyName,
     manageable,
     modal,
     newDomains,
@@ -306,20 +238,13 @@ export default function SiteSettingsContent(
     runtimeCallable,
     save,
     screens,
-    setCert,
-    setCertName,
     setError,
-    setForce,
-    setKey,
-    setKeyName,
     setNewDomains,
     setPending,
     setRewrite,
     setTab,
     site,
-    submitSSL,
     tab,
-    upload,
   } = useSiteSettingsContent(props);
   const { sections, initialTab } = props;
   const loadedSite = site.data;
@@ -447,22 +372,6 @@ export default function SiteSettingsContent(
               },
             ]
           : []),
-        {
-          key: 'waf',
-          label: 'WAF防护',
-          children:
-            tab === 'waf' ? <SiteWAF id={id} manageable={manageable} /> : null,
-        },
-        {
-          key: 'statistics',
-          label: '网站统计',
-          children:
-            tab === 'statistics' ? (
-              <Suspense fallback={<Spin />}>
-                <SiteStatistics id={id} />
-              </Suspense>
-            ) : null,
-        },
         ...(runtime === 'python' || runtime === 'nodejs'
           ? [
               {
@@ -505,27 +414,13 @@ export default function SiteSettingsContent(
           children: (
             <Suspense fallback={<Spin />}>
               <SiteSslPanel
-                cert={cert}
-                certName={certName}
-                certificate={certificate}
                 finish={finish}
-                force={force}
                 id={id}
-                privateKey={privateKey}
-                keyName={keyName}
                 manageable={manageable}
-                modal={modal}
                 pending={pending}
-                setCert={setCert}
-                setCertName={setCertName}
                 setError={setError}
-                setForce={setForce}
-                setKey={setKey}
-                setKeyName={setKeyName}
                 setPending={setPending}
                 site={loadedSite}
-                submitSSL={submitSSL}
-                upload={upload}
               />
             </Suspense>
           ),
@@ -582,13 +477,57 @@ export default function SiteSettingsContent(
             </Suspense>
           ),
         },
+        {
+          key: 'snapshots',
+          label: '配置快照',
+          children:
+            tab === 'snapshots' ? (
+              <Suspense fallback={<Spin />}>
+                <SiteSnapshotsPanel
+                  id={id}
+                  manageable={manageable}
+                  onRestored={() => {
+                    void finish();
+                  }}
+                />
+              </Suspense>
+            ) : null,
+        },
+        {
+          key: 'extras',
+          label: '维护/性能',
+          children:
+            tab === 'extras' ? (
+              <Suspense fallback={<Spin />}>
+                <SiteExtrasPanel
+                  id={id}
+                  manageable={manageable}
+                  onSaved={() => {
+                    void finish();
+                  }}
+                />
+              </Suspense>
+            ) : null,
+        },
+        {
+          key: 'clone',
+          label: '克隆',
+          children:
+            tab === 'clone' ? (
+              <Suspense fallback={<Spin />}>
+                <SiteClonePanel
+                  manageable={manageable}
+                  site={loadedSite}
+                  onCloned={() => {
+                    props.onChanged();
+                  }}
+                />
+              </Suspense>
+            ) : null,
+        },
       ]
     : [];
-  const tabs: NonNullable<TabsProps['items']> = [
-    ...sections,
-    { key: 'waf' },
-    { key: 'statistics' },
-  ].flatMap((section) => {
+  const tabs: NonNullable<TabsProps['items']> = sections.flatMap((section) => {
     const panel = panels.find(({ key }) => key === section.key);
     return panel ? [{ ...panel, ...section }] : [];
   });

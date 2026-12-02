@@ -11,7 +11,7 @@ export default function SectionTabs({
   activeKey,
   onTabClick,
   ...props
-}: TabsProps & { cardContent?: boolean }) {
+}: TabsProps & { cardContent?: boolean | ((key: string) => boolean) }) {
   const { token } = theme.useToken();
   const containerRef = useRef<HTMLDivElement>(null);
   const savedScrollLeftRef = useRef(0);
@@ -120,14 +120,15 @@ export default function SectionTabs({
             ...style,
           } as CSSProperties
         }
-        items={
-          cardContent
-            ? items?.map((item) => ({
-                ...item,
-                children: <Card>{item.children}</Card>,
-              }))
-            : items
-        }
+        items={items?.map((item) =>
+          (
+            typeof cardContent === 'function'
+              ? cardContent(item.key)
+              : cardContent
+          )
+            ? { ...item, children: <Card>{item.children}</Card> }
+            : item,
+        )}
       />
     </div>
   );

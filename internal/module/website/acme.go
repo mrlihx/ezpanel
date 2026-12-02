@@ -15,9 +15,11 @@ import (
 	"ezpanel/internal/store"
 )
 
+var nginxServerBlockPattern = regexp.MustCompile(`(?m)^\s*server\s*\{`)
+
 func (m *Module) acmeRoot() string { return m.cfg.Layout().ACMEDir() }
 func (m *Module) acmeLocation() string {
-	return "    # ezpanel ACME\n    location ^~ /.well-known/acme-challenge/ {\n        root " + m.acmeRoot() + ";\n        default_type text/plain;\n        try_files $uri =404;\n    }\n"
+	return "    # ezpanel ACME\n    location ^~ /.well-known/acme-challenge/ {\n        root " + m.acmeRoot() + ";\n        auth_basic off;\n        default_type text/plain;\n        try_files $uri =404;\n    }\n"
 }
 
 // 只在申请HTTP证书时应用验证路径，不启动OpenResty或改动站点其他配置。
@@ -82,7 +84,7 @@ func (m *Module) PrepareACME(ctx context.Context, id string, domains []string) (
 		if strings.Contains(strings.ToLower(string(previous)), "# ezpanel acme") {
 			return nil
 		}
-		servers := regexp.MustCompile(`(?m)^\s*server\s*\{`)
+		servers := nginxServerBlockPattern
 		if !servers.Match(previous) {
 			return errors.New("站点配置未找到server块，请使用DNS验证")
 		}

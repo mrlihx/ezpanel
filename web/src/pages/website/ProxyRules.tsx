@@ -22,8 +22,9 @@ import type { ProxyRoute } from '../../api/website';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 
-type ProxyForm = Omit<ProxyRoute, 'rateLimit' | 'cacheTTL'> & {
+type ProxyForm = Omit<ProxyRoute, 'rateLimit' | 'cacheTTL' | 'tlsVerify'> & {
   cacheTTL?: number | null;
+  tlsPolicy?: 'verify' | 'off' | 'inherit';
   requestsPerSecond?: number | null;
   burst?: number | null;
 };
@@ -47,6 +48,13 @@ export default function ProxyRules({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const advancedId = useId();
   const requestsPerSecond = Form.useWatch('requestsPerSecond', form);
+  const target = Form.useWatch('target', form);
+  const tlsPolicy = Form.useWatch('tlsPolicy', form);
+  const isHTTPS = target?.trim().startsWith('https://');
+  const inheritsTLS =
+    editing !== undefined &&
+    routes[editing]?.target === target?.trim() &&
+    routes[editing]?.tlsVerify === undefined;
   function open(index: number) {
     const route = routes[index];
     form.resetFields();
@@ -59,6 +67,12 @@ export default function ProxyRules({
         enabled: true,
       }),
       webSocket: route?.webSocket ?? true,
+      tlsPolicy:
+        route?.target.startsWith('https://') && route.tlsVerify === undefined
+          ? 'inherit'
+          : route?.tlsVerify === false
+            ? 'off'
+            : 'verify',
       cacheTTL: route?.cacheTTL ?? 0,
       requestsPerSecond: route?.rateLimit?.requestsPerSecond ?? 0,
       burst: route?.rateLimit?.burst ?? 0,
@@ -159,6 +173,16 @@ export default function ProxyRules({
           labelCol={{ flex: LAYOUT.formLabelWidth }}
           wrapperCol={{ flex: 1, style: { minWidth: 0 } }}
           colon={false}
+          onValuesChange={(values: Partial<ProxyForm>) => {
+            if (
+              values.target !== undefined &&
+              editing !== undefined &&
+              form.getFieldValue('tlsPolicy') === 'inherit' &&
+              routes[editing]?.target !== values.target.trim()
+            ) {
+              form.setFieldValue('tlsPolicy', 'verify');
+            }
+          }}
           onFinishFailed={({ errorFields }) => {
             if (errorFields.some(({ name }) => name[0] === 'headers'))
               setAdvancedOpen(true);
@@ -167,6 +191,8 @@ export default function ProxyRules({
             cacheTTL,
             requestsPerSecond,
             burst,
+            tlsPolicy,
+            tlsCaPem,
             ...values
           }) => {
             if (editing === undefined) return;
@@ -174,6 +200,16 @@ export default function ProxyRules({
             next[editing] = {
               ...values,
               webSocket: values.webSocket ?? true,
+              tlsVerify:
+                values.target.trim().startsWith('https://') &&
+                tlsPolicy !== 'inherit'
+                  ? tlsPolicy !== 'off'
+                  : undefined,
+              tlsCaPem:
+                values.target.trim().startsWith('https://') &&
+                tlsPolicy === 'verify'
+                  ? tlsCaPem?.trim() || undefined
+                  : undefined,
               cacheTTL: cacheTTL || undefined,
               rateLimit: requestsPerSecond
                 ? { requestsPerSecond, burst: burst ?? 0 }
@@ -209,6 +245,41 @@ export default function ProxyRules({
           <Form.Item name="host" label="发送域名">
             <Input placeholder="留空使用目标主机，可填写域名或 $host" />
           </Form.Item>
+          {isHTTPS && (
+            <>
+              <Form.Item
+                name="tlsPolicy"
+                label="上游证书"
+                extra={
+                  tlsPolicy === 'off'
+                    ? '关闭后，无法确认 HTTPS 上游的身份。'
+                    : undefined
+                }
+              >
+                <Select
+                  options={[
+                    { value: 'verify', label: '验证证书' },
+                    ...(inheritsTLS
+                      ? [{ value: 'inherit', label: '沿用 OpenResty 原有设置' }]
+                      : []),
+                    { value: 'off', label: '跳过验证' },
+                  ]}
+                />
+              </Form.Item>
+              {tlsPolicy === 'verify' && (
+                <Form.Item
+                  name="tlsCaPem"
+                  label="私有 CA"
+                  extra="留空使用 OpenResty 容器的系统 CA。"
+                >
+                  <Input.TextArea
+                    rows={3}
+                    placeholder="-----BEGIN CERTIFICATE-----"
+                  />
+                </Form.Item>
+              )}
+            </>
+          )}
           <Form.Item
             label={
               <Button

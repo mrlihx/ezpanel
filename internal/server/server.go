@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"runtime/debug"
 	"strings"
 
 	"ezpanel/web"
@@ -53,7 +54,7 @@ func New(options Options) (*Server, error) {
 				if recovered == http.ErrAbortHandler || c.Writer.Written() {
 					panic(http.ErrAbortHandler)
 				}
-				slog.Error("请求处理异常")
+				slog.Error("请求处理异常", "error", recovered, "method", c.Request.Method, "path", c.Request.URL.Path, "stack", string(debug.Stack()))
 				response.Fail(c, 5000, "")
 			}
 		}()
@@ -80,7 +81,7 @@ func New(options Options) (*Server, error) {
 	}
 	router.NoRoute(func(c *gin.Context) {
 		requestPath := c.Request.URL.Path
-		for _, prefix := range []string{"/api", "/ws", "/plugin", "/plugin-frame"} {
+		for _, prefix := range []string{"/api", "/ws", "/plugin", "/plugin-frame", "/mcp"} {
 			if requestPath == prefix || strings.HasPrefix(requestPath, prefix+"/") {
 				c.Status(http.StatusNotFound)
 				return

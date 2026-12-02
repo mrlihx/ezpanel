@@ -1,9 +1,11 @@
 package waf
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -28,7 +30,8 @@ CREATE TABLE IF NOT EXISTS waf_events (
 	rule_name TEXT NOT NULL DEFAULT '',
 	action TEXT NOT NULL,
 	matched_data TEXT NOT NULL DEFAULT '',
-	status_code INTEGER NOT NULL DEFAULT 403
+	status_code INTEGER NOT NULL DEFAULT 403,
+	raw_request TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_waf_events_time ON waf_events(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_waf_events_site_time ON waf_events(site_id, occurred_at DESC);
@@ -42,11 +45,14 @@ CREATE TABLE IF NOT EXISTS waf_bans (
 	location TEXT NOT NULL DEFAULT '',
 	reason TEXT NOT NULL DEFAULT '',
 	source TEXT NOT NULL DEFAULT 'manual',
+	status TEXT NOT NULL DEFAULT 'active',
+	unbanned_at INTEGER NOT NULL DEFAULT 0,
+	duration INTEGER NOT NULL DEFAULT 0,
 	nft_synced BOOLEAN NOT NULL DEFAULT 0,
 	expires_at INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_waf_bans_ip_site ON waf_bans(ip, site_id);
+DROP INDEX IF EXISTS idx_waf_bans_ip_site;
 CREATE INDEX IF NOT EXISTS idx_waf_bans_expires ON waf_bans(expires_at);
 
 CREATE TABLE IF NOT EXISTS waf_hourly_stats (
@@ -90,13 +96,28 @@ func openWAFDB(path string) (*gorm.DB, error) {
 			return nil, err
 		}
 	}
-	if err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;").Error; err != nil {
+	if err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1000; PRAGMA temp_store=FILE;").Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("初始化 waf.db PRAGMA 失败: %w", err)
 	}
 	if err = db.Exec(wafDBSchema).Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("初始化 waf.db 表结构失败: %w", err)
+	}
+	for _, stmt := range []string{
+		"ALTER TABLE waf_bans ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+		"ALTER TABLE waf_bans ADD COLUMN unbanned_at INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE waf_bans ADD COLUMN duration INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE waf_events ADD COLUMN raw_request TEXT NOT NULL DEFAULT ''",
+	} {
+		if err = db.Exec(stmt).Error; err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") && !errors.Is(err, gorm.ErrInvalidDB) {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("迁移 waf_bans 表结构失败: %w", err)
+		}
+	}
+	if err = db.Exec("CREATE INDEX IF NOT EXISTS idx_waf_bans_ip_site_status ON waf_bans(ip, site_id, status);").Error; err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("初始化 waf_bans 索引失败: %w", err)
 	}
 	return db, nil
 }

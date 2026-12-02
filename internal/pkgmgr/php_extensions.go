@@ -251,7 +251,7 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 		return err
 	}
 	args := []string{"./configure", "--with-php-config=" + record.Prefix + "/bin/php-config"}
-	flags, e := phpExtensionConfigure(name)
+	flags, e := phpExtensionConfigure(name, m.cfg.InstallDir)
 	if e != nil {
 		return e
 	}

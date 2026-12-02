@@ -154,3 +154,44 @@ func downloadXDB(ctx context.Context, client *http.Client, origin, path string, 
 	}
 	return reader, resp.Header.Get("ETag"), nil
 }
+
+// SyncNow immediately downloads the latest GeoIP databases into dir/managed and reloads them.
+func SyncNow(ctx context.Context, dir string) error {
+	downloadDir := filepath.Join(dir, "managed")
+	client := &http.Client{
+		Timeout: 2 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	var allErrs []error
+	for i, source := range xdbFiles {
+		path := filepath.Join(downloadDir, source.name)
+		var reader *xdbReader
+		var failures error
+		for _, origin := range xdbOrigins {
+			replacement, _, err := downloadXDB(ctx, client, origin, path, source.version, 0, "")
+			if err != nil {
+				failures = errors.Join(failures, err)
+				continue
+			}
+			reader = replacement
+			failures = nil
+			break
+		}
+		if failures != nil {
+			allErrs = append(allErrs, fmt.Errorf("%s: %w", source.name, failures))
+			continue
+		}
+		if reader != nil {
+			databases.Lock()
+			previous := databases.xdb[i]
+			databases.xdb[i] = reader
+			databases.Unlock()
+			if previous != nil {
+				previous.Close()
+			}
+		}
+	}
+	return errors.Join(allErrs...)
+}

@@ -2,9 +2,11 @@ package task
 
 import (
 	"context"
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -179,6 +181,9 @@ func TestRoutes(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "session", User: store.User{ID: 1, Role: "admin"}})
+	})
 	m.Routes(r.Group(""), nil)
 	for _, tc := range []struct {
 		path     string
@@ -200,5 +205,66 @@ func TestRoutes(t *testing.T) {
 		!strings.Contains(result, "id: 13\nevent: done\n") || !strings.Contains(result, `"logs":["second"]`) ||
 		!strings.Contains(result, `"status":"success"`) {
 		t.Fatal(w.Code, result)
+	}
+}
+
+func TestTaskRoutesRespectModuleScopes(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
+	service, err := auth.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(t.Context(), db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	if err := os.WriteFile(logPath, []byte("done\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows := []store.Task{
+		{ID: "software-task", Module: "software", Action: "update", Status: "success", LogPath: logPath},
+		{ID: "website-task", Module: "website", Action: "project-autostart", Status: "success", LogPath: logPath},
+		{ID: "backup-task", Module: "website", Action: "backup", Status: "success", LogPath: logPath},
+		{ID: "plugin-task", Module: "plugin:example", Action: "job", Status: "success", LogPath: logPath},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	user := store.User{ID: 1, Role: "user", Permissions: "apps,backup,docker"}
+	session := auth.Session{User: user, Token: "api-token", IsAPIToken: true, TokenScopes: "apps,backup,plugins"}
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("panel.session", session) })
+	m.Routes(r.Group(""), service)
+	for _, item := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{http.MethodGet, "/api/tasks", `"total":2`, 200},
+		{http.MethodGet, "/api/tasks?module=website", `"taskId":"backup-task"`, 200},
+		{http.MethodGet, "/api/tasks/software-task", `"logs":["done"]`, 200},
+		{http.MethodGet, "/api/tasks/software-task/stream", "event: done", 200},
+		{http.MethodGet, "/api/tasks/backup-task", `"taskId":"backup-task"`, 200},
+		{http.MethodGet, "/api/tasks/website-task", `"code":1003`, 403},
+		{http.MethodGet, "/api/tasks/website-task/stream", `"code":1003`, 403},
+		{http.MethodGet, "/api/tasks/plugin-task", `"code":1003`, 403},
+		{http.MethodGet, "/api/tasks/changes?module=cron", `"code":1003`, 403},
+		{http.MethodPost, "/api/tasks/website-task/cancel", `"code":1003`, 403},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(item.method, item.path, nil))
+		if w.Code != item.status || !strings.Contains(w.Body.String(), item.body) {
+			t.Errorf("%s %s: got %d %s", item.method, item.path, w.Code, w.Body.String())
+		}
 	}
 }

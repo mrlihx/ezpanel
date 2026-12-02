@@ -108,3 +108,23 @@ func (m *Listener) Close(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Stop 立即释放监听端口，已进入处理器的请求在后台收尾。
+func (m *Listener) Stop() {
+	m.mu.Lock()
+	srv, ln := m.server, m.listener
+	m.server, m.listener = nil, nil
+	if ln != nil {
+		_ = ln.Close()
+	}
+	m.mu.Unlock()
+	if srv != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if srv.Shutdown(ctx) != nil {
+				_ = srv.Close()
+			}
+		}()
+	}
+}

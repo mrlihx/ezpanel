@@ -27,6 +27,10 @@ import (
 	"gorm.io/gorm"
 )
 
+type AlertSender interface {
+	SendAlert(ctx context.Context, title, message string) error
+}
+
 type Module struct {
 	db                *gorm.DB
 	cfg               config.Config
@@ -42,14 +46,17 @@ type Module struct {
 	blockedPorts      func() []int
 	renewCertificates func(context.Context, int, *task.Log) (any, error)
 	restartProject    func(context.Context, string) error
+	alertSender       AlertSender
+	retryBackoff      func(attempt int) time.Duration
 	policy            *pathsafe.Policy
 }
 type jobConfig struct {
-	ScriptPath   string `json:"scriptPath,omitempty"`
-	TargetID     string `json:"targetId,omitempty"`
-	TargetName   string `json:"targetName,omitempty"`
-	AllSites     bool   `json:"allSites,omitempty"`
-	AllDatabases bool   `json:"allDatabases,omitempty"`
+	ScriptPath       string `json:"scriptPath,omitempty"`
+	TargetID         string `json:"targetId,omitempty"`
+	TargetName       string `json:"targetName,omitempty"`
+	AllSites         bool   `json:"allSites,omitempty"`
+	SkipDisabledSite bool   `json:"skipDisabledSite,omitempty"`
+	AllDatabases     bool   `json:"allDatabases,omitempty"`
 	urlSettings
 	TimeoutSec      int    `json:"timeoutSec,omitempty"`
 	RenewBeforeDays int    `json:"renewBeforeDays,omitempty"`
@@ -58,16 +65,23 @@ type jobConfig struct {
 	BackupDirectory string `json:"backupDirectory,omitempty"`
 	KeepLocal       bool   `json:"keepLocal,omitempty"`
 	ExcludeRules    string `json:"excludeRules,omitempty"`
+	RetryCount      int    `json:"retryCount,omitempty"`
+	AlertOnFailure  bool   `json:"alertOnFailure,omitempty"`
+	RetentionMode   string `json:"retentionMode,omitempty"`
+	KeepDaily       int    `json:"keepDaily,omitempty"`
+	KeepWeekly      int    `json:"keepWeekly,omitempty"`
+	KeepMonthly     int    `json:"keepMonthly,omitempty"`
 }
 type input struct {
-	Name         string `json:"name"`
-	Type         string `json:"type"`
-	Schedule     string `json:"schedule"`
-	Script       string `json:"script"`
-	TargetID     string `json:"targetId"`
-	TargetName   string `json:"targetName"`
-	AllSites     bool   `json:"allSites"`
-	AllDatabases bool   `json:"allDatabases"`
+	Name             string `json:"name"`
+	Type             string `json:"type"`
+	Schedule         string `json:"schedule"`
+	Script           string `json:"script"`
+	TargetID         string `json:"targetId"`
+	TargetName       string `json:"targetName"`
+	AllSites         bool   `json:"allSites"`
+	SkipDisabledSite bool   `json:"skipDisabledSite"`
+	AllDatabases     bool   `json:"allDatabases"`
 	urlSettings
 	KeepCount       int    `json:"keepCount"`
 	TimeoutSec      int    `json:"timeoutSec"`
@@ -77,6 +91,12 @@ type input struct {
 	BackupDirectory string `json:"backupDirectory"`
 	KeepLocal       bool   `json:"keepLocal"`
 	ExcludeRules    string `json:"excludeRules"`
+	RetryCount      int    `json:"retryCount"`
+	AlertOnFailure  bool   `json:"alertOnFailure"`
+	RetentionMode   string `json:"retentionMode"`
+	KeepDaily       int    `json:"keepDaily"`
+	KeepWeekly      int    `json:"keepWeekly"`
+	KeepMonthly     int    `json:"keepMonthly"`
 }
 
 const invalidScheduleReason = "调度无效，请修正表达式后启用"
@@ -154,6 +174,11 @@ func (m *Module) SetCertificateRenewer(f func(context.Context, int, *task.Log) (
 func (m *Module) SetProjectRestarter(f func(context.Context, string) error) {
 	m.mu.Lock()
 	m.restartProject = f
+	m.mu.Unlock()
+}
+func (m *Module) SetAlertSender(sender AlertSender) {
+	m.mu.Lock()
+	m.alertSender = sender
 	m.mu.Unlock()
 }
 func (m *Module) Routes(g *gin.RouterGroup) {
@@ -306,7 +331,11 @@ func (m *Module) view(r store.CronJob) gin.H {
 			}
 		}
 	}
-	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "enabled": r.Enabled, "disabledReason": r.DisabledReason, "scheduleInvalid": r.DisabledReason == invalidScheduleReason, "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
+	retentionMode := cfg.RetentionMode
+	if retentionMode == "" {
+		retentionMode = "count"
+	}
+	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": r.DisabledReason, "scheduleInvalid": r.DisabledReason == invalidScheduleReason, "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
 }
 func (m *Module) list(c *gin.Context) {
 	page, size, ok := response.Page(c, 100, 20)
@@ -355,6 +384,7 @@ func (m *Module) detail(c *gin.Context) {
 	v["targetId"] = cfg.TargetID
 	v["targetName"] = cfg.TargetName
 	v["allSites"] = cfg.AllSites
+	v["skipDisabledSite"] = cfg.SkipDisabledSite
 	v["allDatabases"] = cfg.AllDatabases
 	v["url"] = cfg.URL
 	v["urlMethod"] = cfg.Method
@@ -403,6 +433,7 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 		cfg.TimeoutSec = p.TimeoutSec
 	case "backup_site":
 		cfg.AllSites = p.AllSites
+		cfg.SkipDisabledSite = p.SkipDisabledSite
 		if p.AllSites {
 			if p.TargetID != "" {
 				return cfg, errors.New("所有网站模式不应传入单一目标")
@@ -525,9 +556,34 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 		if p.KeepCount < 1 || p.KeepCount > 100 {
 			return cfg, errors.New("备份保留数量须为1至100")
 		}
+		mode := strings.TrimSpace(p.RetentionMode)
+		if mode == "" {
+			mode = "count"
+		}
+		if mode != "count" && mode != "gfs" {
+			return cfg, errors.New("备份保留策略无效")
+		}
+		cfg.RetentionMode = mode
+		if mode == "gfs" {
+			daily, weekly, monthly := p.KeepDaily, p.KeepWeekly, p.KeepMonthly
+			if daily == 0 && weekly == 0 && monthly == 0 {
+				daily, weekly, monthly = 7, 4, 6
+			}
+			if daily < 0 || daily > 365 || weekly < 0 || weekly > 104 || monthly < 0 || monthly > 60 || (daily+weekly+monthly) == 0 {
+				return cfg, errors.New("GFS 保留策略参数无效")
+			}
+			cfg.KeepDaily = daily
+			cfg.KeepWeekly = weekly
+			cfg.KeepMonthly = monthly
+		}
 	} else {
 		p.KeepCount = 0
 	}
+	if p.RetryCount < 0 || p.RetryCount > 5 {
+		return cfg, errors.New("失败重试次数须为0至5")
+	}
+	cfg.RetryCount = p.RetryCount
+	cfg.AlertOnFailure = p.AlertOnFailure
 	return cfg, nil
 }
 
@@ -649,14 +705,20 @@ func (m *Module) toggle(c *gin.Context) {
 	}
 	r.Enabled = strings.HasSuffix(c.FullPath(), "/enable")
 	if r.Enabled {
+		if r.DisabledReason == store.MigratedCronNeedsReview {
+			response.Fail(c, response.Invalid, r.DisabledReason)
+			return
+		}
 		cfg := decode(r)
 		p := input{
 			Name: r.Name, Type: r.Type, Schedule: r.Schedule, KeepCount: r.KeepCount,
-			TargetID: cfg.TargetID, TargetName: cfg.TargetName, AllSites: cfg.AllSites,
+			TargetID: cfg.TargetID, TargetName: cfg.TargetName, AllSites: cfg.AllSites, SkipDisabledSite: cfg.SkipDisabledSite,
 			AllDatabases: cfg.AllDatabases, urlSettings: cfg.urlSettings,
 			TimeoutSec: cfg.TimeoutSec, RenewBeforeDays: cfg.RenewBeforeDays,
 			DirectoryPath: cfg.DirectoryPath, BackupStorageID: cfg.BackupStorageID,
 			BackupDirectory: cfg.BackupDirectory, KeepLocal: cfg.KeepLocal, ExcludeRules: cfg.ExcludeRules,
+			RetryCount: cfg.RetryCount, AlertOnFailure: cfg.AlertOnFailure,
+			RetentionMode: cfg.RetentionMode, KeepDaily: cfg.KeepDaily, KeepWeekly: cfg.KeepWeekly, KeepMonthly: cfg.KeepMonthly,
 		}
 		if cfg.ScriptPath != "" {
 			b, e := os.ReadFile(cfg.ScriptPath)
@@ -735,6 +797,9 @@ func (m *Module) submit(id, user, ip string, auto bool) (string, error) {
 	if auto && !r.Enabled {
 		return "", nil
 	}
+	if r.DisabledReason == store.MigratedCronNeedsReview {
+		return "", errors.New(r.DisabledReason)
+	}
 	if m.running[id] {
 		if auto {
 			m.skipped(r, "同一计划的上次执行尚未结束")
@@ -760,7 +825,7 @@ func (m *Module) submit(id, user, ip string, auto bool) (string, error) {
 		}
 		log.Line("────────────────────────────────────────────────")
 		log.Line(fmt.Sprintf("[%s] 开始执行 %s", started.In(location).Format(logTime), r.Name))
-		result, e := m.execute(ctx, r, cfg, log)
+		result, e := m.executeWithRetryAndAlert(ctx, r, cfg, log)
 		finished := time.Now()
 		status := "执行成功"
 		if e != nil {

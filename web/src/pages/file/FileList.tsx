@@ -8,13 +8,16 @@ import {
   Tag,
   Tooltip,
   Typography,
+  theme,
   type MenuProps,
   Grid,
 } from 'antd';
+import { Share2, Star } from 'lucide-react';
 import { canPreviewFile, type FileEntry } from '../../api/file';
 import { formatSize, formatTime } from '../../utils/format';
 import { LAYOUT } from '../../styles/tokens';
 import FileIcon from './FileIcon';
+import { normalizeFavoritePath } from './FavoriteDirsModal';
 import { DirectorySize, FileRemark } from './MetadataCells';
 
 export type FileAction =
@@ -29,7 +32,11 @@ export type FileAction =
   | 'compress'
   | 'extract'
   | 'delete'
-  | 'locate';
+  | 'locate'
+  | 'share'
+  | 'manage-share'
+  | 'diff'
+  | 'favorite';
 export const isArchive = (entry: FileEntry) =>
   !(entry.isDir || entry.linkIsDir) &&
   /\.(zip|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz|tar\.zst|tzst|tar|7z|rar|gz|bz2|xz|zst)$/i.test(
@@ -50,6 +57,8 @@ type Props = {
   selection: React.Key[];
   mobileSelect: boolean;
   cutPaths: string[];
+  favoritePaths?: Set<string>;
+  sharedPaths?: Set<string>;
   onSelect: (keys: React.Key[]) => void;
   onPage: (page: number, size: number) => void;
   onSort: (field: string, order: string) => void;
@@ -66,9 +75,11 @@ type Props = {
 };
 
 export default function FileList(props: Props) {
+  const { token } = theme.useToken();
   const desktop = Grid.useBreakpoint().lg;
   const selecting = desktop === false && props.mobileSelect;
-  const { entries, selection, onSelect, onAction } = props;
+  const { entries, selection, onSelect, onAction, favoritePaths, sharedPaths } =
+    props;
   const [contextRow, setContextRow] = useState<FileEntry | null>(null);
   const [morePath, setMorePath] = useState<string | null>(null);
   function menu(rows: FileEntry[]): MenuProps {
@@ -88,6 +99,17 @@ export default function FileList(props: Props) {
           ...(props.search ? [{ key: 'locate', label: '打开所在目录' }] : []),
           { type: 'divider' },
           { key: 'download', label: '下载' },
+          { key: 'share', label: '分享文件' },
+          ...(entry.isDir
+            ? [
+                {
+                  key: 'favorite',
+                  label: favoritePaths?.has(normalizeFavoritePath(entry.path))
+                    ? '取消收藏'
+                    : '收藏目录',
+                },
+              ]
+            : []),
           { key: 'copy', label: '复制' },
           { key: 'move', label: '剪切' },
           { key: 'rename', label: '重命名' },
@@ -99,6 +121,10 @@ export default function FileList(props: Props) {
           { key: 'properties', label: '属性' },
         ]
       : [
+          ...(rows.length === 2 &&
+          rows.every((row) => !row.isDir && !row.linkIsDir)
+            ? [{ key: 'diff', label: '文件对比' }, { type: 'divider' as const }]
+            : []),
           { key: 'copy', label: '复制' },
           { key: 'move', label: '剪切' },
           { key: 'delete', label: '删除', danger: true },
@@ -257,16 +283,22 @@ export default function FileList(props: Props) {
                   onChange: props.onPage,
                 }
           }
+          sortDirections={['ascend', 'descend', 'ascend']}
           onChange={(_pagination, _filters, sorter, extra) => {
-            if (
-              extra.action === 'sort' &&
-              !Array.isArray(sorter) &&
-              sorter.field
-            )
-              props.onSort(
-                sorter.order ? String(sorter.field) : 'name',
-                sorter.order === 'descend' ? 'desc' : 'asc',
-              );
+            if (extra.action === 'sort' && !Array.isArray(sorter)) {
+              const field = sorter.field ?? sorter.columnKey;
+              if (field && sorter.order) {
+                props.onSort(
+                  String(field),
+                  sorter.order === 'descend' ? 'desc' : 'asc',
+                );
+              } else {
+                props.onSort(
+                  props.sort || 'name',
+                  props.order === 'desc' ? 'asc' : 'desc',
+                );
+              }
+            }
           }}
           columns={[
             {
@@ -280,76 +312,148 @@ export default function FileList(props: Props) {
                     ? 'descend'
                     : 'ascend'
                   : null,
-              render: (name: string, row) => (
-                <div className="file-identity">
-                  <FileIcon entry={row} />
-                  <div className="file-identity-text">
-                    <Space size="small">
-                      <Tooltip
-                        title={
-                          row.linkTarget
-                            ? `${row.path} -> ${row.linkTarget}`
-                            : row.path
-                        }
-                      >
-                        <button
-                          type="button"
-                          className="file-name"
-                          disabled={row.protected}
-                          onClick={(event) => {
-                            if (
-                              !selecting &&
-                              (row.isDir ||
-                                row.linkIsDir ||
-                                (!desktop && canPreviewFile(row))) &&
-                              !event.ctrlKey &&
-                              !event.metaKey &&
-                              !event.shiftKey
-                            ) {
-                              event.stopPropagation();
-                              onAction('open', [row]);
-                            }
-                          }}
-                          onDoubleClick={() => {
-                            if (!selecting && !row.isDir && !row.linkIsDir)
-                              onAction('open', [row]);
-                          }}
+              render: (name: string, row) => {
+                const normalizedPath = normalizeFavoritePath(row.path);
+                const isFav =
+                  row.isDir && Boolean(favoritePaths?.has(normalizedPath));
+                const isShared = Boolean(sharedPaths?.has(row.path));
+                return (
+                  <div className="file-identity">
+                    <FileIcon entry={row} />
+                    <div className="file-identity-text">
+                      <Space size="small">
+                        <Tooltip
+                          title={
+                            row.linkTarget
+                              ? `${row.path} -> ${row.linkTarget}`
+                              : row.path
+                          }
                         >
-                          {name}
-                          {row.isLink && row.linkTarget
-                            ? ` -> ${row.linkTarget}`
-                            : ''}
-                        </button>
-                      </Tooltip>
-                      {row.protected && <Tag>受保护</Tag>}
-                    </Space>
-                    {props.search && (
-                      <Typography.Text
-                        className="file-result-path"
-                        type="secondary"
-                        ellipsis
-                        title={row.path}
-                      >
-                        {row.path}
-                      </Typography.Text>
-                    )}
-                    {row.match && (
-                      <div className="file-content-match">
-                        <Typography.Text type="secondary">
-                          第 {row.match.line} 行
-                        </Typography.Text>
+                          <button
+                            type="button"
+                            className="file-name"
+                            disabled={row.protected}
+                            onClick={(event) => {
+                              if (
+                                !selecting &&
+                                (row.isDir ||
+                                  row.linkIsDir ||
+                                  (!desktop && canPreviewFile(row))) &&
+                                !event.ctrlKey &&
+                                !event.metaKey &&
+                                !event.shiftKey
+                              ) {
+                                event.stopPropagation();
+                                onAction('open', [row]);
+                              }
+                            }}
+                            onDoubleClick={() => {
+                              if (!selecting && !row.isDir && !row.linkIsDir)
+                                onAction('open', [row]);
+                            }}
+                          >
+                            {name}
+                            {row.isLink && row.linkTarget
+                              ? ` -> ${row.linkTarget}`
+                              : ''}
+                          </button>
+                        </Tooltip>
+                        {row.protected && <Tag>受保护</Tag>}
+                      </Space>
+                      {props.search && (
                         <Typography.Text
+                          className="file-result-path"
+                          type="secondary"
                           ellipsis
-                          title={row.match.text}
-                          className="file-content-match-text"
+                          title={row.path}
                         >
-                          {row.match.text}
+                          {row.path}
                         </Typography.Text>
-                      </div>
+                      )}
+                      {row.match && (
+                        <div className="file-content-match">
+                          <Typography.Text type="secondary">
+                            第 {row.match.line} 行
+                          </Typography.Text>
+                          <Typography.Text
+                            ellipsis
+                            title={row.match.text}
+                            className="file-content-match-text"
+                          >
+                            {row.match.text}
+                          </Typography.Text>
+                        </div>
+                      )}
+                    </div>
+                    {!row.protected && (isFav || isShared) && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 2,
+                          flexShrink: 0,
+                          marginLeft: 'auto',
+                        }}
+                        onClick={(event) => event.stopPropagation()}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                      >
+                        {isFav && (
+                          <Tooltip title="已收藏（点击取消收藏）">
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label="已收藏"
+                              style={{
+                                width: 24,
+                                height: 24,
+                                padding: 0,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: token.colorWarning,
+                              }}
+                              icon={
+                                <Star
+                                  size={14}
+                                  strokeWidth={1.9}
+                                  fill="currentColor"
+                                />
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onAction('favorite', [row]);
+                              }}
+                            />
+                          </Tooltip>
+                        )}
+                        {isShared && (
+                          <Tooltip title="已分享（点击管理分享）">
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label="管理分享"
+                              style={{
+                                width: 24,
+                                height: 24,
+                                padding: 0,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: token.colorPrimary,
+                              }}
+                              icon={<Share2 size={14} strokeWidth={1.9} />}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onAction('manage-share', [row]);
+                              }}
+                            />
+                          </Tooltip>
+                        )}
+                      </span>
                     )}
                   </div>
-                </div>
-              ),
+                );
+              },
             },
             {
               title: '权限 / 所有者',

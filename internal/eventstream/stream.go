@@ -31,6 +31,10 @@ func (s Stream) Send(event, id string, value any) bool {
 }
 
 func Serve(c *gin.Context, service *auth.Service, done <-chan struct{}, changes <-chan struct{}, send func(Stream) bool) {
+	ServeModule(c, service, "", done, changes, send)
+}
+
+func ServeModule(c *gin.Context, service *auth.Service, module string, done <-chan struct{}, changes <-chan struct{}, send func(Stream) bool) {
 	c.Header("Content-Type", "text/event-stream; charset=utf-8")
 	c.Header("Cache-Control", "no-store, no-transform")
 	c.Header("X-Accel-Buffering", "no")
@@ -58,7 +62,7 @@ func Serve(c *gin.Context, service *auth.Service, done <-chan struct{}, changes 
 		case <-done:
 			return
 		case <-recheck.C:
-			if _, err := service.CheckSession(session.Token); err != nil {
+			if fresh, err := service.RecheckSession(session); err != nil || module != "" && !fresh.CanAccessModule(module) {
 				s.Send("session-expired", "", nil)
 				return
 			}

@@ -23,6 +23,8 @@ import (
 	"github.com/shirou/gopsutil/v3/process"
 )
 
+var countryCodePattern = regexp.MustCompile(`^[a-z]{2}$`)
+
 type Rule struct {
 	ID         string     `json:"id"`
 	Kind       string     `json:"kind"`
@@ -42,9 +44,10 @@ type Rule struct {
 }
 type firewallRow struct {
 	Rule
-	ReadOnly bool   `json:"readOnly"`
-	Detail   string `json:"detail,omitempty"`
-	Location string `json:"location,omitempty"`
+	ReadOnly         bool   `json:"readOnly"`
+	Detail           string `json:"detail,omitempty"`
+	Location         string `json:"location,omitempty"`
+	ListeningProcess string `json:"listeningProcess,omitempty"`
 }
 
 type firewallState struct {
@@ -153,13 +156,28 @@ func (m *Module) RefreshPanelPort(ctx context.Context) error {
 	return m.applyFirewall(ctx, state, state.TrustedIP)
 }
 
-// BlockIPFromWAF 供 WAF 模块将高频攻击 IP 下沉至系统防火墙。
-func (m *Module) BlockIPFromWAF(ctx context.Context, ip, remark string, expiresAt *time.Time) error {
-	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil || addr.Zone() != "" {
-		return errors.New("IP 地址无效")
+func normalizeWAFPeer(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if strings.Contains(s, "/") {
+		pfx, err := netip.ParsePrefix(s)
+		if err != nil {
+			return "", errors.New("IP 网段无效")
+		}
+		return pfx.Masked().String(), nil
 	}
-	peer := addr.Unmap().String()
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
+		return "", errors.New("IP 地址无效")
+	}
+	return addr.Unmap().String(), nil
+}
+
+// BlockIPFromWAF 供 WAF 模块将高频攻击或永久黑名单 IP/网段下沉至系统防火墙。
+func (m *Module) BlockIPFromWAF(ctx context.Context, ip, remark string, expiresAt *time.Time) error {
+	peer, err := normalizeWAFPeer(ip)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	state, err := m.readFirewall()
@@ -211,13 +229,12 @@ func (m *Module) BlockIPFromWAF(ctx context.Context, ip, remark string, expiresA
 	return write(m.firewallPath(), data, 0600)
 }
 
-// UnblockIPFromWAF 供 WAF 模块移除由 WAF 自动下沉的系统防火墙封禁规则。
+// UnblockIPFromWAF 供 WAF 模块移除由 WAF 下沉的系统防火墙封禁规则。
 func (m *Module) UnblockIPFromWAF(ctx context.Context, ip string) error {
-	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil || addr.Zone() != "" {
+	peer, err := normalizeWAFPeer(ip)
+	if err != nil {
 		return nil
 	}
-	peer := addr.Unmap().String()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	state, err := m.readFirewall()
@@ -245,6 +262,109 @@ func (m *Module) UnblockIPFromWAF(ctx context.Context, ip string) error {
 		return err
 	}
 	return write(m.firewallPath(), data, 0600)
+}
+
+// SyncWAFDenyIPs 使用独立的 nftables 表 inet ezpanel_waf 实施 WAF 永久 IP 黑名单封禁：
+// 1. 独立于面板主防火墙开关，始终在内核层（input + forward 链）生效，兼容 host 与 Docker bridge 网络；
+// 2. 自动豁免 lo、SSH 端口与面板端口，避免误封管理员自身；
+// 3. 不写入 firewall.json，不在面板防火墙列表中展示。
+func (m *Module) SyncWAFDenyIPs(ctx context.Context, entries []string) error {
+	nft, err := executor.LookPath("nft")
+	if err != nil {
+		return nil
+	}
+	v4Set := make(map[string]struct{})
+	v6Set := make(map[string]struct{})
+	var v4List, v6List []string
+	for _, raw := range entries {
+		peer, err := normalizeWAFPeer(raw)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(peer, ":") {
+			if _, ok := v6Set[peer]; !ok {
+				v6Set[peer] = struct{}{}
+				v6List = append(v6List, peer)
+			}
+		} else {
+			if _, ok := v4Set[peer]; !ok {
+				v4Set[peer] = struct{}{}
+				v4List = append(v4List, peer)
+			}
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(v4List) == 0 && len(v6List) == 0 {
+		if _, e := run(ctx, nft, "list", "table", "inet", "ezpanel_waf"); e == nil {
+			_, err = run(ctx, nft, "delete", "table", "inet", "ezpanel_waf")
+			return err
+		}
+		return nil
+	}
+
+	ports, err := sshPorts(ctx)
+	if err != nil || len(ports) == 0 {
+		ports = []int{22}
+	}
+	if panelPort := m.cfg.Current().Port; panelPort > 0 {
+		ports = append(ports, panelPort)
+	}
+	portSet := make(map[int]struct{}, len(ports))
+	allowedPorts := make([]string, 0, len(ports))
+	for _, p := range ports {
+		if p > 0 && p <= 65535 {
+			if _, ok := portSet[p]; !ok {
+				portSet[p] = struct{}{}
+				allowedPorts = append(allowedPorts, strconv.Itoa(p))
+			}
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("add table inet ezpanel_waf\ndelete table inet ezpanel_waf\ntable inet ezpanel_waf {\n")
+	if len(v4List) > 0 {
+		fmt.Fprintf(&b, "  set deny_v4 { type ipv4_addr; flags interval; auto-merge; elements = { %s }; }\n", strings.Join(v4List, ", "))
+	}
+	if len(v6List) > 0 {
+		fmt.Fprintf(&b, "  set deny_v6 { type ipv6_addr; flags interval; auto-merge; elements = { %s }; }\n", strings.Join(v6List, ", "))
+	}
+	b.WriteString("  chain input {\n    type filter hook input priority -10; policy accept;\n    iifname lo accept\n")
+	if len(allowedPorts) > 0 {
+		fmt.Fprintf(&b, "    tcp dport { %s } accept\n", strings.Join(allowedPorts, ", "))
+	}
+	if len(v4List) > 0 {
+		b.WriteString("    ip saddr @deny_v4 drop\n")
+	}
+	if len(v6List) > 0 {
+		b.WriteString("    ip6 saddr @deny_v6 drop\n")
+	}
+	b.WriteString("  }\n  chain forward {\n    type filter hook forward priority -10; policy accept;\n")
+	if len(v4List) > 0 {
+		b.WriteString("    ip saddr @deny_v4 drop\n")
+	}
+	if len(v6List) > 0 {
+		b.WriteString("    ip6 saddr @deny_v6 drop\n")
+	}
+	b.WriteString("  }\n}\n")
+
+	tmp, err := os.CreateTemp("", "ezpanel-waf-nft-")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err = tmp.WriteString(b.String()); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	_, err = run(ctx, nft, "-f", tmpPath)
+	return err
 }
 
 func ruleCoversPort(ports string, port int) bool {
@@ -321,24 +441,35 @@ func (m *Module) firewall(c *gin.Context) {
 		external = append(external, "firewalld")
 	}
 	display, notice := m.firewallRows(c.Request.Context(), state, ports, active)
-	for i := range display {
-		if display[i].Kind != "ip" {
+	visibleDisplay := display[:0]
+	for _, r := range display {
+		if r.Origin == "waf" {
 			continue
 		}
-		var locations []string
-		seen := map[string]bool{}
-		for _, peer := range strings.Fields(display[i].Peer) {
-			if prefix, err := netip.ParsePrefix(peer); err == nil && prefix.IsSingleIP() {
-				peer = prefix.Addr().String()
+		if r.Kind == "ip" {
+			var locations []string
+			seen := map[string]bool{}
+			for _, peer := range strings.Fields(r.Peer) {
+				if prefix, err := netip.ParsePrefix(peer); err == nil && prefix.IsSingleIP() {
+					peer = prefix.Addr().String()
+				}
+				if location := geoip.Location(peer); location != "" && !seen[location] {
+					seen[location] = true
+					locations = append(locations, location)
+				}
 			}
-			if location := geoip.Location(peer); location != "" && !seen[location] {
-				seen[location] = true
-				locations = append(locations, location)
-			}
+			r.Location = strings.Join(locations, "、")
 		}
-		display[i].Location = strings.Join(locations, "、")
+		visibleDisplay = append(visibleDisplay, r)
 	}
-	response.OK(c, gin.H{"rules": display, "inventoryNotice": notice, "config": state, "active": active, "available": available == nil, "panelPort": m.cfg.Current().Port, "sshPorts": ports, "listeners": listeners, "listenersKnown": listenErr == nil, "externalFirewalls": external})
+	visibleConfig := state
+	visibleConfig.Rules = make([]Rule, 0, len(state.Rules))
+	for _, r := range state.Rules {
+		if r.Origin != "waf" {
+			visibleConfig.Rules = append(visibleConfig.Rules, r)
+		}
+	}
+	response.OK(c, gin.H{"rules": visibleDisplay, "inventoryNotice": notice, "config": visibleConfig, "active": active, "available": available == nil, "panelPort": m.cfg.Current().Port, "sshPorts": ports, "listeners": listeners, "listenersKnown": listenErr == nil, "externalFirewalls": external})
 }
 func validateRule(row *Rule) error {
 	if len(row.Remark) > 500 {
@@ -401,7 +532,7 @@ func validateRule(row *Rule) error {
 		seen := map[string]bool{}
 		for _, code := range codes {
 			code = strings.TrimSpace(code)
-			if !regexp.MustCompile(`^[a-z]{2}$`).MatchString(code) {
+			if !countryCodePattern.MatchString(code) {
 				return errors.New("国家/地区代码无效")
 			}
 			if !seen[code] {

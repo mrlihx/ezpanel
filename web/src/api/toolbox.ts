@@ -73,7 +73,6 @@ export type ToolboxData = {
     service: string;
     serviceActive: boolean;
   };
-  password: { users: string[] };
   ramdisk: { path: string; mounted: boolean; sizeMB: number; memory: number };
   hosts: { content: string; revision: string; path: string };
   mirrors: {
@@ -138,3 +137,144 @@ export type DiskDevice = {
   system: boolean;
   mountable: boolean;
 };
+
+export type CleanupDiskInfo = {
+  path: string;
+  total: number;
+  used: number;
+  available: number;
+  usedPercent: number;
+};
+
+export type CleanupItem = {
+  id: string;
+  group: 'safe' | 'large';
+  title: string;
+  description: string;
+  risk: 'safe' | 'attention' | 'high';
+  defaultChecked: boolean;
+  sizeBytes: number;
+  itemCount: number;
+  paths: string[];
+  available: boolean;
+  warning?: string;
+};
+
+export type CleanupSchedule = {
+  enabled: boolean;
+  weekday: number;
+  hour: number;
+  minute: number;
+  retentionDays: number;
+  itemIds: string[];
+  lastRunAt?: string;
+  lastFreedBytes?: number;
+};
+
+export type CleanupScanResult = {
+  disk: CleanupDiskInfo;
+  totalReclaimable: number;
+  safeReclaimable: number;
+  items: CleanupItem[];
+  schedule: CleanupSchedule;
+  scannedAt: string;
+};
+
+export type LargeFileItem = {
+  path: string;
+  dir: string;
+  name: string;
+  sizeBytes: number;
+  modTime: string;
+};
+
+export type LargeFilesResult = {
+  list: LargeFileItem[];
+  truncated: boolean;
+  root: string;
+  minSizeMB: number;
+};
+
+export const scanCleanup = (retentionDays = 7) =>
+  request<CleanupScanResult>('/api/toolbox/cleanup/scan', {
+    params: { retentionDays },
+    silentError: true,
+  });
+
+export const runCleanup = (data: {
+  itemIds: string[];
+  retentionDays: number;
+}) =>
+  request<{ taskId: string }>('/api/toolbox/cleanup/run', {
+    method: 'POST',
+    data,
+  });
+
+export const scanLargeFiles = (data: {
+  root: string;
+  minSizeMB: number;
+  limit?: number;
+}) =>
+  request<LargeFilesResult>('/api/toolbox/cleanup/large-files', {
+    method: 'POST',
+    data,
+  });
+
+export const saveCleanupSchedule = (data: CleanupSchedule) =>
+  request<CleanupSchedule>('/api/toolbox/cleanup/schedule', {
+    method: 'PUT',
+    data,
+  });
+
+export type SystemdService = {
+  name: string;
+  description: string;
+  loadState: string;
+  activeState: string;
+  subState: string;
+  unitFileState: string;
+  enabled: boolean;
+  protected?: boolean;
+};
+
+export type SystemdServicesResult = {
+  supported: boolean;
+  list: SystemdService[];
+};
+
+export type SystemdAction =
+  'start' | 'stop' | 'restart' | 'reload' | 'enable' | 'disable';
+
+export type SystemdLogsResult = {
+  supported: boolean;
+  name: string;
+  lines: number;
+  content: string;
+};
+
+export const listSystemdServices = (params?: {
+  q?: string;
+  state?: string;
+  enabled?: string;
+}) =>
+  request<SystemdServicesResult>('/api/toolbox/systemd/services', {
+    params,
+    silentError: true,
+  });
+
+export const runSystemdAction = (name: string, action: SystemdAction) =>
+  request<{ name: string; action: SystemdAction; ok: boolean }>(
+    `/api/toolbox/systemd/services/${encodeURIComponent(name)}/action`,
+    {
+      method: 'POST',
+      data: { action },
+    },
+  );
+
+export const getSystemdLogs = (name: string, lines = 200) =>
+  request<SystemdLogsResult>(
+    `/api/toolbox/systemd/services/${encodeURIComponent(name)}/logs`,
+    {
+      params: { lines },
+    },
+  );

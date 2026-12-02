@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+  Activity,
   Blocks,
   Clock,
   Container,
@@ -143,6 +144,11 @@ export const pages: SidebarPageItem[] = [
     icon: <ShieldAlert size={17} strokeWidth={1.85} />,
   },
   {
+    key: '/site-monitor',
+    label: '网站监控',
+    icon: <Activity size={17} strokeWidth={1.85} />,
+  },
+  {
     key: '/files',
     label: '文件',
     icon: <FolderOpen size={17} strokeWidth={1.85} />,
@@ -159,7 +165,7 @@ export const pages: SidebarPageItem[] = [
   },
   {
     key: '/oplogs',
-    label: '操作日志',
+    label: '审计日志',
     icon: <ScrollText size={17} strokeWidth={1.85} />,
   },
   {
@@ -289,12 +295,18 @@ export function buildMenuLayout<T extends { key: string }>({
   const shouldInsertExtAfterApps =
     !!extNode && !orderSet.has(EXTENSIONS_GROUP_KEY);
 
-  const sortableNodes = shouldInsertExtAfterApps
-    ? [
-        ...topLeafNodes,
-        ...groupNodes.filter((n) => n.key !== EXTENSIONS_GROUP_KEY),
-      ]
-    : [...topLeafNodes, ...groupNodes];
+  const siteMonitorNode = topLeafNodes.find((n) => n.key === '/site-monitor');
+  const shouldInsertSiteMonitorAfterWAF =
+    !!siteMonitorNode && !orderSet.has('/site-monitor');
+
+  const sortableNodes = [
+    ...topLeafNodes.filter(
+      (n) => !(shouldInsertSiteMonitorAfterWAF && n.key === '/site-monitor'),
+    ),
+    ...groupNodes.filter(
+      (n) => !(shouldInsertExtAfterApps && n.key === EXTENSIONS_GROUP_KEY),
+    ),
+  ];
 
   const sortedNodes = sortByMenuOrder(sortableNodes, menuOrder);
 
@@ -304,6 +316,15 @@ export function buildMenuLayout<T extends { key: string }>({
       sortedNodes.splice(appsIndex + 1, 0, extNode);
     } else {
       sortedNodes.push(extNode);
+    }
+  }
+
+  if (shouldInsertSiteMonitorAfterWAF && siteMonitorNode) {
+    const wafIndex = sortedNodes.findIndex((n) => n.key === '/waf');
+    if (wafIndex >= 0) {
+      sortedNodes.splice(wafIndex + 1, 0, siteMonitorNode);
+    } else {
+      sortedNodes.push(siteMonitorNode);
     }
   }
 

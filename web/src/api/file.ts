@@ -97,9 +97,11 @@ export async function uploadInChunks(
 export const canPreviewFile = (entry: FileEntry) =>
   !entry.isDir &&
   !entry.linkIsDir &&
-  /\.(png|jpe?g|gif|webp|bmp|ico|avif|pdf|mp3|wav|flac|m4a|ogg|oga|weba|mp4|webm|ogv|mov)$/i.test(
+  /\.(png|jpe?g|gif|webp|bmp|ico|avif|pdf|mp3|wav|flac|m4a|ogg|oga|weba|mp4|webm|ogv|mov|md|markdown)$/i.test(
     entry.name,
   );
+
+export const isMarkdownFile = (name: string) => /\.(md|markdown)$/i.test(name);
 
 export const filePreviewUrl = (path: string) =>
   `/api/files/preview?path=${encodeURIComponent(path)}`;
@@ -187,3 +189,96 @@ export const previewTransfer = (plan: TransferPlan) =>
     method: 'POST',
     data: plan,
   });
+
+export type DiskUsageItem = {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  percent: number;
+};
+
+export type DiskUsageResult = {
+  path: string;
+  totalSize: number;
+  truncated: boolean;
+  items: DiskUsageItem[];
+};
+
+export const getDiskUsage = (path: string, signal?: AbortSignal) =>
+  files<DiskUsageResult>('/disk-usage', { params: { path }, signal });
+
+export type DiffLine = {
+  type: 'equal' | 'add' | 'del';
+  lineA?: number;
+  lineB?: number;
+  text: string;
+};
+
+export type FileDiffResult = {
+  pathA: string;
+  pathB: string;
+  nameA: string;
+  nameB: string;
+  contentA: string;
+  contentB: string;
+  lines: DiffLine[];
+  added: number;
+  removed: number;
+};
+
+export const diffFiles = (pathA: string, pathB: string) =>
+  files<FileDiffResult>('/diff', {
+    method: 'POST',
+    data: { pathA, pathB },
+  });
+
+export type FileShare = {
+  token: string;
+  name: string;
+  filePath: string;
+  fileName: string;
+  isDir: boolean;
+  hasCode: boolean;
+  code?: string;
+  expiresAt: string | null;
+  maxDownloads: number;
+  downloadCount: number;
+  createdAt: string;
+};
+
+export const listFileShares = (path?: string) =>
+  files<{ list: FileShare[] }>('/shares', { params: { path } });
+
+export const createFileShare = (data: {
+  path: string;
+  name?: string;
+  expireDays?: number;
+  code?: string;
+  expireHours?: number;
+  maxDownloads?: number;
+}) => files<FileShare>('/shares', { method: 'POST', data });
+
+export const deleteFileShare = (token: string) =>
+  files<null>(`/shares/${encodeURIComponent(token)}`, { method: 'DELETE' });
+
+export type FileOpLog = {
+  id: number;
+  username?: string | null;
+  ip: string;
+  location?: string;
+  module: string;
+  action: string;
+  target: string;
+  phase?: string;
+  success: boolean;
+  errorCode?: number;
+  errorMsg?: string;
+  createdAt: string;
+};
+
+export const listFileOpLogs = (params: {
+  page?: number;
+  size?: number;
+  keyword?: string;
+}) => files<{ list: FileOpLog[]; total: number }>('/oplogs', { params });

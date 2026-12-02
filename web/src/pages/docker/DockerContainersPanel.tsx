@@ -9,6 +9,7 @@ import { formatTime } from '../../utils/format';
 import { useResourceActions } from '../../plugins/ResourceActions';
 
 import { containerOwnership } from './containerOwnership';
+import ContainerFilesModal from './ContainerFilesModal';
 import type { DockerPageState } from './useDockerPage';
 
 function ContainerMoreActions({
@@ -107,6 +108,10 @@ export default function DockerContainersPanel({
 > & {
   setDetail: (detail: { id: string; name: string; tab: string }) => void;
 }) {
+  const [filesTarget, setFilesTarget] = useState<{
+    id: string;
+    name: string;
+  }>();
   return (
     <>
       <Flex justify="space-between" gap={12} wrap style={{ marginBottom: 16 }}>
@@ -351,6 +356,16 @@ export default function DockerContainersPanel({
                 </Button>
                 <Button
                   type="link"
+                  style={{ padding: 0 }}
+                  disabled={row.State !== 'running'}
+                  onClick={() =>
+                    setFilesTarget({ id: row.Id, name: itemName(row) })
+                  }
+                >
+                  文件
+                </Button>
+                <Button
+                  type="link"
                   danger
                   style={{ padding: 0 }}
                   onClick={() =>
@@ -375,6 +390,13 @@ export default function DockerContainersPanel({
           },
         ]}
       />
+      {filesTarget && (
+        <ContainerFilesModal
+          containerId={filesTarget.id}
+          containerName={filesTarget.name}
+          onClose={() => setFilesTarget(undefined)}
+        />
+      )}
     </>
   );
 }

@@ -9,3 +9,6 @@ export const useAuth = create<{
   ready: false,
   setUser: (user) => set({ user, ready: true }),
 }));
+
+export const useIsAdmin = () =>
+  useAuth((state) => state.user?.role === 'admin');

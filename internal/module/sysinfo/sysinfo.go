@@ -43,9 +43,11 @@ type CoreUsage struct {
 	Usage float64 `json:"usage"`
 }
 type Load struct {
-	L1  float64 `json:"l1"`
-	L5  float64 `json:"l5"`
-	L15 float64 `json:"l15"`
+	L1           float64 `json:"l1"`
+	L5           float64 `json:"l5"`
+	L15          float64 `json:"l15"`
+	ProcsRunning int     `json:"procsRunning"`
+	ProcsTotal   int     `json:"procsTotal"`
 }
 type Memory struct {
 	Total       uint64  `json:"total"`
@@ -222,14 +224,15 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	g.GET("/api/sysinfo/summary", m.summary)
 	g.GET("/api/sysinfo/history", m.HistoryPoints)
 	g.GET("/api/sysinfo/network", m.networkList)
-	g.GET("/api/sysinfo/network/:pid", m.networkDetail)
-	g.GET("/api/sysinfo/processes/:pid", m.processDetail)
-	g.POST("/api/sysinfo/processes/:pid/terminate", m.terminate)
-	g.POST("/api/sysinfo/restart", m.restart)
+	admin := g.Group("/api/sysinfo", func(c *gin.Context) { auth.RequireAdminSession(c) })
+	admin.GET("/network/:pid", m.networkDetail)
+	admin.GET("/processes/:pid", m.processDetail)
+	admin.POST("/processes/:pid/terminate", m.terminate)
+	admin.POST("/restart", m.restart)
 	g.GET("/api/sysinfo/panel-status", m.panelStatus)
-	g.POST("/api/sysinfo/panel-update/check", m.panelUpdateCheck)
-	g.POST("/api/sysinfo/panel-update/apply", m.panelUpdateApply)
-	g.DELETE("/api/sysinfo/panel-update/error", m.dismissPanelUpdateError)
+	admin.POST("/panel-update/check", m.panelUpdateCheck)
+	admin.POST("/panel-update/apply", m.panelUpdateApply)
+	admin.DELETE("/panel-update/error", m.dismissPanelUpdateError)
 	g.GET("/api/sysinfo/overview", func(c *gin.Context) { m.mu.RLock(); v := m.overview; m.mu.RUnlock(); response.OK(c, v) })
 	g.GET("/api/sysinfo/processes", func(c *gin.Context) {
 		s, n, e := parseQuery(c.Request.URL.RawQuery)
@@ -268,6 +271,7 @@ func filterProcesses(rows []Process, keyword string, limit int) []Process {
 
 func (m *Module) socket(c *gin.Context) {
 	session := auth.Current(c)
+	adminDetails := session.IsAdminSession()
 	// 来源已由 server 的 SourceGuard 按配置验证。
 	conn, e := (&websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}).Upgrade(c.Writer, c.Request, nil)
 	if e != nil {
@@ -321,11 +325,17 @@ func (m *Module) socket(c *gin.Context) {
 		case <-closed:
 			return
 		case <-tick.C:
-			if _, e := m.auth.CheckSession(session.Token); e != nil {
+			if fresh, e := m.auth.RecheckSession(session); e != nil || !fresh.CanAccessModule("sysinfo") || adminDetails && !fresh.IsAdminSession() {
 				_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "session expired"), time.Now().Add(time.Second))
 				return
 			}
 		case subscription = <-updates:
+			if adminDetails && subscription.Network != nil && subscription.Network.PID > 0 {
+				if fresh, e := m.auth.RecheckSession(session); e != nil || !fresh.IsAdminSession() {
+					_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "session expired"), time.Now().Add(time.Second))
+					return
+				}
+			}
 			lastOverview, lastNetwork = time.Time{}, time.Time{}
 		case result := <-networkResults:
 			networkBusy = false
@@ -353,7 +363,7 @@ func (m *Module) socket(c *gin.Context) {
 				networkBusy = true
 				lastNetwork = p.TS
 				go func(filter dashboardNetworkFilter) {
-					networkResults <- m.dashboardNetwork(streamCtx, filter)
+					networkResults <- m.dashboardNetwork(streamCtx, filter, adminDetails)
 				}(*subscription.Network)
 			}
 			if conn.WriteJSON(frame) != nil {
@@ -443,7 +453,14 @@ func (m *Module) sample(ctx context.Context) {
 		}
 	}
 	if v, e := load.AvgWithContext(ctx); e == nil {
-		o.Load = &Load{v.Load1, v.Load5, v.Load15}
+		running, total := readLoadProcs("/proc/loadavg")
+		o.Load = &Load{
+			L1:           v.Load1,
+			L5:           v.Load5,
+			L15:          v.Load15,
+			ProcsRunning: running,
+			ProcsTotal:   total,
+		}
 		p.Load1 = &v.Load1
 	}
 	if v, e := mem.VirtualMemoryWithContext(ctx); e == nil {
@@ -630,6 +647,31 @@ func (m *Module) sample(ctx context.Context) {
 		}
 	}
 	m.mu.Unlock()
+}
+
+func parseLoadProcs(raw string) (running, total int) {
+	fields := strings.Fields(raw)
+	if len(fields) < 4 {
+		return 0, 0
+	}
+	rStr, tStr, ok := strings.Cut(fields[3], "/")
+	if !ok {
+		return 0, 0
+	}
+	r, err1 := strconv.Atoi(rStr)
+	t, err2 := strconv.Atoi(tStr)
+	if err1 != nil || err2 != nil || r < 0 || t < 0 {
+		return 0, 0
+	}
+	return r, t
+}
+
+func readLoadProcs(path string) (running, total int) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0
+	}
+	return parseLoadProcs(string(data))
 }
 
 func physicalDisks(stats map[string]disk.IOCountersStat, root string) map[string]disk.IOCountersStat {

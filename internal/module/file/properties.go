@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -93,6 +94,7 @@ func (m *Module) saveRemark(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	setAudit(c, "remark", fmt.Sprintf("修改备注 %s", path))
 	response.OK(c, gin.H{"remark": note.Remark})
 }
 

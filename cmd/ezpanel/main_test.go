@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"ezpanel/internal/auth"
@@ -78,5 +81,159 @@ func TestReadyCheckWithUserAgentRestriction(t *testing.T) {
 	probe.Start()
 	if err := readyCheck(cfg); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRandomUsername(t *testing.T) {
+	u1, err := randomUsername()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2, err := randomUsername()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(u1, "ez") || len(u1) != 8 {
+		t.Fatalf("unexpected random username %q", u1)
+	}
+	if err := auth.ValidateUsername(u1); err != nil {
+		t.Fatalf("random username %q failed validation: %v", u1, err)
+	}
+	if u1 == u2 {
+		t.Fatalf("expected distinct random usernames, both %q", u1)
+	}
+}
+
+func TestClearDomainAndDisableSSL(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.BoundDomain = "panel.example.com"
+	cfg.PublicURL = "https://panel.example.com:18080"
+	cfg.UnboundURL = "https://192.0.2.10:18080"
+	cfg.TLSCert = "/opt/ezpanel/data/panel-ssl/fullchain.pem"
+	cfg.TLSKey = "/opt/ezpanel/data/panel-ssl/private.key"
+	cfg.PanelCertificateID = "cert-1"
+
+	cleared := applyClearDomain(cfg)
+	if cleared.BoundDomain != "" || cleared.PublicURL != "" || cleared.UnboundURL != "" {
+		t.Fatalf("clear-domain did not clear domain fields: %+v", cleared)
+	}
+	if err := config.Validate(cleared); err != nil {
+		t.Fatalf("clear-domain produced invalid config: %v", err)
+	}
+
+	noSSL := applyDisableSSL(cfg)
+	if noSSL.TLSCert != "" || noSSL.TLSKey != "" || noSSL.PanelCertificateID != "" {
+		t.Fatalf("disable-ssl did not clear TLS fields: %+v", noSSL)
+	}
+	if noSSL.PublicURL != "http://panel.example.com:18080" {
+		t.Fatalf("disable-ssl PublicURL = %q, want http scheme", noSSL.PublicURL)
+	}
+	if noSSL.UnboundURL != "http://192.0.2.10:18080" {
+		t.Fatalf("disable-ssl UnboundURL = %q, want http scheme", noSSL.UnboundURL)
+	}
+	if err := config.Validate(noSSL); err != nil {
+		t.Fatalf("disable-ssl produced invalid config: %v", err)
+	}
+}
+
+func TestClearUAAndDisableTOTP(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.DataDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(cfg.DataDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+
+	a, err := auth.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveSecurityPolicy(t.Context(), "PanelBrowser/1.0", auth.SecurityPolicy{
+		UserAgentEnabled: true,
+		UserAgentAllow:   "PanelBrowser",
+		UnauthStatus:     403,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&store.User{Username: "eztest01", PasswordHash: "hash", AuthVersion: 1, Role: "admin", Permissions: "*", IsSystem: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(&store.Setting{Key: "auth.totp.config", Value: "encrypted-totp-secret"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO auth_totp_uses (user_id, secret_hash, time_step) VALUES (1, 'hash', 100)").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := clearUserAgentRestriction(cfg); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := auth.ReadSecurityPolicy(context.Background(), sqlDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policy.UserAgentEnabled || policy.UserAgentAllow != "" {
+		t.Fatalf("UA restriction not cleared: %+v", policy)
+	}
+	if policy.UnauthStatus != 403 {
+		t.Fatalf("UnauthStatus unexpectedly changed to %d", policy.UnauthStatus)
+	}
+
+	if err := disablePanelTOTP(cfg); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&store.Setting{}).Where("key = ?", "auth.totp.config").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("auth.totp.config not deleted: count=%d err=%v", count, err)
+	}
+	if err := db.Raw("SELECT COUNT(*) FROM auth_totp_uses").Scan(&count).Error; err != nil || count != 0 {
+		t.Fatalf("auth_totp_uses not cleared: count=%d err=%v", count, err)
+	}
+}
+
+func TestRenderMenuAlignmentAndCommands(t *testing.T) {
+	if got := displayWidth("EzPanel 运维管理菜单"); got != 20 {
+		t.Fatalf("displayWidth = %d, want 20", got)
+	}
+	if got := displayWidth("\x1b[32m● 运行中\x1b[0m"); got != 8 {
+		t.Fatalf("displayWidth with ANSI = %d, want 8", got)
+	}
+
+	for _, useColor := range []bool{false, true} {
+		rendered := renderMenu(menuStatus{version: "v0.1.0", running: true, port: 18080}, useColor)
+		lines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
+		if len(lines) < 15 {
+			t.Fatalf("unexpected menu line count: %d", len(lines))
+		}
+		wantWidth := displayWidth(lines[0])
+		for i, line := range lines {
+			if got := displayWidth(line); got != wantWidth {
+				t.Fatalf("useColor=%v line %d width = %d, want %d: %q", useColor, i, got, wantWidth, line)
+			}
+		}
+		if !useColor && strings.Contains(rendered, "\x1b[") {
+			t.Fatal("NO_COLOR mode emitted ANSI escape codes")
+		}
+	}
+
+	for id := 1; id <= 19; id++ {
+		action, ok := findMenuAction(id)
+		if !ok {
+			t.Fatalf("menu action %d missing", id)
+		}
+		idx := slices.IndexFunc(panelCommands, func(c panelCommand) bool { return c.name == action.command })
+		if idx < 0 {
+			t.Fatalf("menu action %d command %q not registered in panelCommands", id, action.command)
+		}
 	}
 }

@@ -241,6 +241,10 @@ func (m *Manager) publishedContainerReleases(ctx context.Context, id string, ref
 		}
 		out = append(out, latest)
 	}
+	if id == "postgresql" {
+		// 独立安装选项，避免普通 PostgreSQL 实例被当作同分支自动升级。
+		out = append(out, Release{Version: "16-pgvector", Source: "Docker Hub", Method: "docker", URL: "pgvector/pgvector:0.8.7-pg16"})
+	}
 	return out, nil
 }
 

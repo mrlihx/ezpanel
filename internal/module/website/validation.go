@@ -226,7 +226,10 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		}
 		host, port := splitBinding(domains[0])
 		host = strings.Trim(strings.TrimPrefix(host, "*."), "[]")
-		suffix := "_" + strconv.Itoa(port)
+		suffix := ""
+		if port != 80 {
+			suffix = "_" + strconv.Itoa(port)
+		}
 		in.Name = host[:min(len(host), 255-len(suffix))] + suffix
 	}
 	if !utf8.ValidString(in.Name) || len(in.Name) > 255 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
@@ -297,7 +300,7 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		return old, errors.New("站点类型必须为 static 或 proxy")
 	}
 	if !managed {
-		routes, err := validateProxyRoutes(in.ProxyRoutes)
+		routes, err := validateProxyRoutes(in.ProxyRoutes, old.ProxyRoutes)
 		if err != nil {
 			return old, err
 		}

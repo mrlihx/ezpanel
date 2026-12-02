@@ -49,6 +49,8 @@ type Module struct {
 	auth               *auth.Service
 	remote             RemoteStorage
 	channels           *channelStorage
+	migrationSite      func(store.Website) (store.Website, error)
+	migrationWAF       func(context.Context, bool) error
 	siteBackupFinished func(siteID, backupID, taskID string, err error)
 }
 
@@ -59,6 +61,10 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service, r
 	}
 	return &Module{db: db, cfg: cfg, tasks: tasks, auth: a, remote: remote, channels: channels}
 }
+func (m *Module) SetMigrationHooks(site func(store.Website) (store.Website, error), waf func(context.Context, bool) error) {
+	m.migrationSite, m.migrationWAF = site, waf
+}
+
 func (m *Module) Name() string { return "backup" }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/backups")
@@ -75,6 +81,10 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.DELETE("/:kind/:id", m.delete)
 	r.POST("/:kind/delete", m.batchDelete)
 	r.POST("/site/:id/create", m.manualSite)
+
+	p := g.Group("/api/backup/panel")
+	p.GET("/export", m.exportPanelConfig)
+	p.POST("/import", m.importPanelConfig)
 }
 
 func (m *Module) StorageTargets() []StorageTarget {

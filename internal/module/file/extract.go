@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -204,6 +205,7 @@ func (m *Module) extract(c *gin.Context) {
 			return
 		}
 	}
+	setAudit(c, "extract", fmt.Sprintf("解压文件 %s 到 %s", source, dest))
 	m.submit(c, "extract", []string{source}, func(ctx context.Context, _ string) error { return m.extractWithOptions(ctx, source, dest, opts) })
 }
 

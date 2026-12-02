@@ -24,3 +24,47 @@ func TestHardeningAuditDescription(t *testing.T) {
 		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(item.method, item.path, nil))
 	}
 }
+
+func TestClassifyAuditDescriptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		module   string
+		method   string
+		pattern  string
+		reqPath  string
+		action   string
+		name     string
+		wantMod  string
+		wantText string
+		wantSkip bool
+	}{
+		{"website", "PUT", "/api/websites/:id/extras", "/api/websites/1/extras", "PUT", "example.com", "website", "修改网站高级与维护设置[example.com]", false},
+		{"website", "PUT", "/api/websites/:id/rewrite", "/api/websites/1/rewrite", "PUT", "example.com", "website", "修改网站伪静态规则[example.com]", false},
+		{"website", "POST", "/api/websites/:id/snapshots", "/api/websites/1/snapshots", "POST", "example.com", "website", "创建网站配置快照[example.com]", false},
+		{"settings", "PUT", "/api/settings/account", "/api/settings/account", "PUT", "", "settings", "修改面板账号与安全设置", false},
+		{"settings", "PUT", "/api/settings/network", "/api/settings/network", "PUT", "", "settings", "修改面板网络与端口设置", false},
+		{"waf", "PUT", "/api/waf/config", "/api/waf/config", "PUT", "", "waf", "修改 WAF 全局配置", false},
+		{"waf", "POST", "/api/waf/bans", "/api/waf/bans", "POST", "1.2.3.4", "waf", "添加 WAF IP 封禁[1.2.3.4]", false},
+		{"security", "POST", "/api/security/firewall/rules", "/api/security/firewall/rules", "POST", "443/tcp", "security", "添加防火墙规则[443/tcp]", false},
+		{"security", "PUT", "/api/security/firewall", "/api/security/firewall", "PUT", "", "security", "修改防火墙全局设置", false},
+		{"auth", "POST", "/api/auth/users", "/api/auth/users", "POST", "alice", "auth", "新增面板用户[alice]", false},
+		{"auth", "POST", "/api/auth/tokens", "/api/auth/tokens", "POST", "ci-bot", "auth", "创建 API 访问令牌[ci-bot]", false},
+		{"auth", "POST", "/api/auth/activity", "/api/auth/activity", "POST", "", "auth", "", true},
+		{"database", "POST", "/api/db/servers/:sid/sessions/:pid/kill", "/api/db/servers/local/sessions/42/kill", "POST", "", "database", "终止数据库会话[42]", false},
+		{"database", "POST", "/api/db/servers/:sid/databases/:name/backup-tables", "/api/db/servers/local/databases/app/backup-tables", "POST", "app", "database", "按表备份数据库[app]", false},
+		{"docker", "POST", "/api/docker/containers/:id/action", "/api/docker/containers/web/action", "restart", "web", "docker", "重启容器[web]", false},
+		{"toolbox", "POST", "/api/toolbox/systemd/services/:name/action", "/api/toolbox/systemd/services/nginx.service/action", "enable", "nginx.service", "toolbox", "启用 Systemd 开机自启[nginx.service]", false},
+	}
+
+	for _, tc := range cases {
+		router := gin.New()
+		router.Handle(tc.method, tc.pattern, func(c *gin.Context) {
+			mod, target, skip := classifyAudit(c, tc.module, tc.method, tc.action, tc.name)
+			if mod != tc.wantMod || target != tc.wantText || skip != tc.wantSkip {
+				t.Errorf("%s %s: got (%q, %q, %v), want (%q, %q, %v)",
+					tc.method, tc.pattern, mod, target, skip, tc.wantMod, tc.wantText, tc.wantSkip)
+			}
+		})
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.reqPath, nil))
+	}
+}

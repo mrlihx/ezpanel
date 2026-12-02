@@ -1,5 +1,4 @@
 import { Alert, Button, Spin } from 'antd';
-import { LAYOUT } from '../../styles/tokens';
 import { lazy, Suspense } from 'react';
 
 import type { SiteSettingsState } from './SiteSettingsContent';
@@ -19,7 +18,7 @@ export default function SiteConfigPanel({
       action={<Button onClick={() => void config.refetch()}>重试</Button>}
     />
   ) : (
-    <div style={{ height: LAYOUT.configEditorHeight }}>
+    <div style={{ flex: 1, minHeight: 0, height: '100%' }}>
       <Suspense fallback={<Spin />}>
         <CodeEditor
           path={`panel-${id}.conf`}

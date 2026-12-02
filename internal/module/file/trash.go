@@ -5,6 +5,7 @@ import (
 	"errors"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -56,6 +57,11 @@ func (m *Module) setTrashConfig(c *gin.Context) {
 	if e != nil {
 		fail(c, e)
 		return
+	}
+	if *r.Enabled {
+		setAudit(c, "trash-config", "开启文件回收站")
+	} else {
+		setAudit(c, "trash-config", "关闭文件回收站")
 	}
 	response.OK(c, nil)
 }
@@ -137,6 +143,11 @@ func (m *Module) delete(c *gin.Context) {
 	if e != nil {
 		fail(c, e)
 		return
+	}
+	if r.Permanent || !enabled {
+		setAudit(c, "delete", fmt.Sprintf("彻底删除文件 %s", summarizePaths(paths)))
+	} else {
+		setAudit(c, "delete", fmt.Sprintf("删除文件 %s", summarizePaths(paths)))
 	}
 	m.submit(c, "delete", paths, func(ctx context.Context, p string) error {
 		if _, e := m.policy.CheckLink(p, true); e != nil {
@@ -261,11 +272,14 @@ func (m *Module) restore(c *gin.Context) {
 		return
 	}
 	ids := make([]string, len(rows))
+	origPaths := make([]string, len(rows))
 	byID := map[string]store.TrashItem{}
 	for i, row := range rows {
 		ids[i] = row.ID
+		origPaths[i] = row.OriginalPath
 		byID[row.ID] = row
 	}
+	setAudit(c, "restore", fmt.Sprintf("恢复回收站文件 %s", summarizePaths(origPaths)))
 	m.submit(c, "restore", ids, func(ctx context.Context, id string) error {
 		row := byID[id]
 		dst, e := m.policy.CheckLink(row.OriginalPath, true)
@@ -323,10 +337,15 @@ func (m *Module) restore(c *gin.Context) {
 }
 func (m *Module) purgeRows(c *gin.Context, rows []store.TrashItem) {
 	ids := make([]string, len(rows))
+	origPaths := make([]string, len(rows))
 	byID := map[string]store.TrashItem{}
 	for i, row := range rows {
 		ids[i] = row.ID
+		origPaths[i] = row.OriginalPath
 		byID[row.ID] = row
+	}
+	if c.GetString("panel.auditDetail") == "" {
+		setAudit(c, "trash-delete", fmt.Sprintf("彻底删除回收站文件 %s", summarizePaths(origPaths)))
 	}
 	m.submit(c, "trash-delete", ids, func(ctx context.Context, id string) error {
 		row := byID[id]
@@ -358,5 +377,6 @@ func (m *Module) empty(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	setAudit(c, "trash-empty", fmt.Sprintf("清空文件回收站 (%d 项)", len(rows)))
 	m.purgeRows(c, rows)
 }

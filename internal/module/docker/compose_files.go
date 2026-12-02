@@ -225,6 +225,7 @@ func (m *Module) checkComposeFiles(project composeProjectView, requireMain bool)
 }
 
 type composeFileChange struct {
+	prepare   func(composeProjectView) error
 	YAML      *string `json:"yaml"`
 	Env       *string `json:"env"`
 	Apply     bool    `json:"apply"`
@@ -312,6 +313,11 @@ func (m *Module) persistComposeFiles(ctx context.Context, cli composeCLI, projec
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if change.prepare != nil {
+		if err := change.prepare(staged); err != nil {
+			return err
+		}
 	}
 	var changed []composeFileText
 	if change.YAML != nil {

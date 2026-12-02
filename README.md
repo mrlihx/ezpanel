@@ -41,14 +41,20 @@ curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install
 
 ## 主要功能
 
-- **网站**｜PHP、Go、Python、Node.js 与反向代理，支持 SSL 证书、日志和站点 WAF。
-- **数据库**｜管理 MySQL、PostgreSQL、MongoDB、Redis 和 SQLite，按引擎提供备份、恢复或数据浏览。
-- **容器与应用**｜管理 Docker 容器、镜像和网络，支持 Compose 编排、应用商店和多实例。
-- **系统工具**｜在线终端、文件管理、防火墙、进程监控、计划任务、告警和操作审计。
+| 模块 | 能力 |
+| --- | --- |
+| 网站与证书 | 管理 PHP、Go、Python、Node.js 和反向代理站点。支持多域名证书、ACME 申请与续签、重定向、站点快照、访问日志和 WAF。 |
+| 数据库 | 管理 MySQL、PostgreSQL、MongoDB、Redis 和 SQLite。按引擎提供多实例、账号管理、数据浏览、诊断、导入和备份恢复。 |
+| Docker 与应用 | 管理容器、镜像、网络、卷和镜像仓库。支持 Compose 导入、修订、日志、一键部署和原项目重试。需要外部数据库的商店模板接入面板管理的实例。 |
+| 文件与终端 | 管理和编辑文件、解压与压缩、回收站、公开分享、SFTP、在线终端、SSH 主机和常用命令。 |
+| 安全与监控 | 提供防火墙、SSH 管理、系统加固、WAF 日志与策略、站点流量监控及 HTTP、TCP、Ping 可用性拨测。 |
+| 任务与备份 | 支持计划任务、投递告警、备份渠道、站点恢复、面板配置导出导入和操作审计。 |
+| 自动化与扩展 | 使用 API 令牌访问 OpenAPI，使用独立端口和凭据接入 MCP，或通过 SDK 开发插件。 |
 
 ## 文档
 
-- [安装、HTTPS 反向代理、升级与回滚](docs/operations.md)
+- [安装、功能入口、网络配置、升级与回滚](docs/operations.md)
+- [OpenAPI 使用指南](docs/openapi.md) · [OpenAPI 3.1 规范](docs/openapi.yaml)
 - [源码构建、架构与自动发布](docs/development.md)
 - [插件开发](docs/plugin-dev.md)
 - [所有版本和下载](https://github.com/mrlihx/ezpanel/releases)

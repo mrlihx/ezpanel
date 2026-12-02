@@ -20,6 +20,7 @@ import { LAYOUT, SPACING } from '../styles/tokens';
 const Dashboard = lazy(() => import('../pages/dashboard'));
 const SecurityPage = lazy(() => import('../pages/security'));
 const WAFPage = lazy(() => import('../pages/waf'));
+const SiteMonitorPage = lazy(() => import('../pages/sitemonitor'));
 const FilePage = lazy(() => import('../pages/file'));
 const TerminalPage = lazy(() => import('../pages/terminal'));
 const WebsitePage = lazy(() => import('../pages/website'));
@@ -126,6 +127,7 @@ export const router = createBrowserRouter(
           <Route index element={<Dashboard />} />
           <Route path="security/:section?/:view?" element={<SecurityPage />} />
           <Route path="waf/:section?" element={<WAFPage />} />
+          <Route path="site-monitor/:section?" element={<SiteMonitorPage />} />
           <Route path="files" element={<FilePage />} />
           <Route
             path="websites/:section?/:siteId?/:siteTab?"

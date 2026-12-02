@@ -1,0 +1,1132 @@
+openapi: 3.1.1
+info:
+  {
+    title: EzPanel OpenAPI,
+    version: 1.0.0,
+    description: 面向 API 令牌的常用业务接口。x-ezpanel-module 表示所需模块权限。接入方式参见 openapi.md。
+  }
+servers:
+  - url: "{scheme}://{host}"
+    description: 填写面板实际使用的协议、域名或 IP，非默认端口附在主机后。
+    variables:
+      scheme: { default: https, enum: [https, http] }
+      host: { default: panel.example.com }
+security:
+  - BearerToken: []
+paths:
+  /api/websites:
+    get:
+      operationId: listWebsites
+      tags: [ website ]
+      summary: 查询网站
+      x-ezpanel-module: website
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: keyword
+          in: query
+          schema: { type: string }
+        - name: projectType
+          in: query
+          schema:
+            type: string
+            enum: [ php, proxy, go, python, nodejs ]
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Website" }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/websites/{id}:
+    get:
+      operationId: getWebsite
+      tags: [ website ]
+      summary: 查询网站详情
+      x-ezpanel-module: website
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/Website" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/websites/{id}/enable:
+    post:
+      operationId: enableWebsite
+      tags: [ website ]
+      summary: 启用网站
+      x-ezpanel-module: website
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/Website" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/websites/{id}/disable:
+    post:
+      operationId: disableWebsite
+      tags: [ website ]
+      summary: 停用网站
+      x-ezpanel-module: website
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/Website" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/certificates:
+    get:
+      operationId: listCertificates
+      tags: [ certificate ]
+      summary: 查询证书元数据
+      x-ezpanel-module: certificate
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: keyword
+          in: query
+          schema: { type: string }
+        - name: source
+          in: query
+          schema:
+            type: string
+            enum: [ import, letsencrypt ]
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Certificate" }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/db/servers:
+    get:
+      operationId: listMySQLConnections
+      tags: [ database ]
+      summary: 查询 MySQL 连接
+      x-ezpanel-module: database
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/db/servers/{sid}/databases:
+    get:
+      operationId: listMySQLDatabases
+      tags: [ database ]
+      summary: 查询 MySQL 数据库
+      x-ezpanel-module: database
+      parameters:
+        - name: sid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/MySQLDatabase" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/db/postgresql/instances:
+    get:
+      operationId: listPostgreSQLInstances
+      tags: [ database ]
+      summary: 查询 PostgreSQL 实例
+      x-ezpanel-module: database
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/DatabaseOption" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/db/postgresql/{instance}/databases:
+    get:
+      operationId: listPostgreSQLDatabases
+      tags: [ database ]
+      summary: 查询 PostgreSQL 数据库
+      x-ezpanel-module: database
+      parameters:
+        - name: instance
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/PostgreSQLDatabase" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/containers:
+    get:
+      operationId: listDockerContainers
+      tags: [ docker ]
+      summary: 查询 Docker 容器
+      description: 返回 Docker Engine 容器摘要，包括停止的容器。
+      x-ezpanel-module: docker
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/compose/projects:
+    get:
+      operationId: listComposeProjects
+      tags: [ docker ]
+      summary: 查询 Compose 项目
+      x-ezpanel-module: docker
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/ComposeProject" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/compose/projects/{name}/action:
+    post:
+      operationId: operateComposeProject
+      tags: [ docker ]
+      summary: 提交 Compose 项目操作
+      description: 使用 down 时可显式选择移除项目卷和镜像。
+      x-ezpanel-module: docker
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ action ]
+              properties:
+                action:
+                  type: string
+                  enum: [ up, start, stop, restart, down, pull, rebuild, pull-up ]
+                removeVolumes: { type: boolean }
+                removeImages: { type: boolean }
+              additionalProperties: false
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/TaskId" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/appstore:
+    get:
+      operationId: listDockerStoreApps
+      tags: [ docker ]
+      summary: 查询 Docker 商店应用
+      x-ezpanel-module: docker
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/AppStoreItem" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/appstore/databases:
+    get:
+      operationId: listDockerStoreDatabaseOptions
+      tags: [ docker ]
+      summary: 查询应用可用的面板数据库实例
+      x-ezpanel-module: docker
+      parameters:
+        - name: appId
+          in: query
+          required: true
+          description: 应用 ID
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ instances, canManageDatabase ]
+                        properties:
+                          instances:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items: { $ref: "#/components/schemas/DatabaseOption" }
+                          canManageDatabase: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/appstore/deploy:
+    post:
+      operationId: deployDockerStoreApp
+      tags: [ docker ]
+      summary: 提交一键部署任务
+      description: 从商店查询应用所需的 envFields 和 databases。复用面板 Redis 或创建 MySQL 专用库需要 database 权限。
+      x-ezpanel-module: docker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ appId ]
+              properties:
+                appId: { type: string }
+                projectName: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" }
+                port: { type: integer, minimum: 1, maximum: 65535 }
+                env:
+                  type: object
+                  additionalProperties: { type: string }
+                domain: { type: string, description: 支持该字段的应用使用完整外部访问 URL。 }
+                databaseInstances:
+                  type: object
+                  properties:
+                    mysql: { type: string }
+                    postgresql: { type: string }
+                    redis: { type: string }
+                createDatabase: { type: boolean }
+              additionalProperties: false
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/TaskId" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/appstore/retry:
+    post:
+      operationId: retryDockerStoreApp
+      tags: [ docker ]
+      summary: 重试已登记的商店项目
+      x-ezpanel-module: docker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ appId, projectName ]
+              properties:
+                appId: { type: string }
+                projectName: { type: string }
+              additionalProperties: false
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/TaskId" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/software/catalog:
+    get:
+      operationId: listApplicationCatalog
+      tags: [ apps ]
+      summary: 查询面板应用目录
+      x-ezpanel-module: apps
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, activeTasks ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+                          activeTasks:
+                            type: array
+                            items: { $ref: "#/components/schemas/Task" }
+                          activeTask:
+                            anyOf:
+                              - { $ref: "#/components/schemas/Task" }
+                              - { type: "null" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/files/list:
+    get:
+      operationId: listFiles
+      tags: [ file ]
+      summary: 查询目录内容
+      x-ezpanel-module: file
+      parameters:
+        - name: path
+          in: query
+          description: 宿主机目录路径
+          schema: { type: string }
+        - { $ref: "#/components/parameters/Page" }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [ name, size, mtime ]
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [ asc, desc ]
+        - name: extension
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total, path ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/FileEntry" }
+                          total: { type: integer, minimum: 0 }
+                          path: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+  /api/backups/storages:
+    get:
+      operationId: listBackupStorages
+      tags: [ backup ]
+      summary: 查询备份存储目标
+      x-ezpanel-module: backup
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/backups/{kind}:
+    get:
+      operationId: listBackups
+      tags: [ backup ]
+      summary: 查询备份记录
+      x-ezpanel-module: backup
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ site, database, mongodb ]
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: websiteId
+          in: query
+          description: 适用于站点备份
+          schema: { type: string }
+        - name: serverId
+          in: query
+          description: 适用于数据库备份
+          schema: { type: string }
+        - name: connectionId
+          in: query
+          description: 适用于 MongoDB 备份
+          schema: { type: string }
+        - name: database
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/backups/site/{id}/create:
+    post:
+      operationId: createSiteBackup
+      tags: [ backup ]
+      summary: 提交站点本地备份
+      description: 站点需有本地根目录。查询生成的任务时需要 website 权限。
+      x-ezpanel-module: backup
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { $ref: "#/components/schemas/TaskId" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/crons:
+    get:
+      operationId: listCronJobs
+      tags: [ cron ]
+      summary: 查询计划任务
+      x-ezpanel-module: cron
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: keyword
+          in: query
+          schema: { type: string }
+        - name: type
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ enabled, disabled, failed ]
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/crons/preview:
+    post:
+      operationId: previewCronSchedule
+      tags: [ cron ]
+      summary: 预览 Cron 计划
+      x-ezpanel-module: cron
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ schedule ]
+              properties:
+                schedule:
+                  type: string
+                  examples: [ 0 2 * * * ]
+              additionalProperties: false
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ timezone, scheduleDesc, nextRuns ]
+                        properties:
+                          timezone: { type: string }
+                          scheduleDesc: { type: string }
+                          nextRuns:
+                            type: array
+                            items: { type: string, format: date-time }
+        default: { $ref: "#/components/responses/Error" }
+  /api/crons/{id}/run:
+    post:
+      operationId: runCronJob
+      tags: [ cron ]
+      summary: 手动运行计划任务
+      x-ezpanel-module: cron
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ runId ]
+                        properties:
+                          runId: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+  /api/crons/{id}/runs:
+    get:
+      operationId: listCronRuns
+      tags: [ cron ]
+      summary: 查询计划任务运行记录
+      x-ezpanel-module: cron
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/CronRun" }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/waf/overview:
+    get:
+      operationId: getWAFOverview
+      tags: [ waf ]
+      summary: 查询 WAF 概览
+      x-ezpanel-module: waf
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/site-monitor/overview:
+    get:
+      operationId: getSiteMonitorOverview
+      tags: [ sitemonitor ]
+      summary: 查询站点监控统计
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - name: siteId
+          in: query
+          schema: { type: string }
+        - name: granularity
+          in: query
+          schema:
+            type: string
+            enum: [ hour, minute ]
+        - name: compare
+          in: query
+          schema:
+            type: string
+            enum: [ prev, lastweek, none ]
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/alerts/uptime:
+    get:
+      operationId: listUptimeTargets
+      tags: [ alerts ]
+      summary: 查询可用性拨测目标
+      x-ezpanel-module: alerts
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/sysinfo/summary:
+    get:
+      operationId: getSystemSummary
+      tags: [ sysinfo ]
+      summary: 查询网站、数据库、Docker 容器与计划任务数量
+      x-ezpanel-module: sysinfo
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ websites, databases, docker, crons ]
+                        properties:
+                          websites: { $ref: "#/components/schemas/SummaryCount" }
+                          databases: { $ref: "#/components/schemas/SummaryCount" }
+                          docker: { $ref: "#/components/schemas/SummaryCount" }
+                          crons: { $ref: "#/components/schemas/SummaryCount" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/tasks:
+    get:
+      operationId: listTasks
+      tags: [ task-origin ]
+      summary: 查询有权访问的任务
+      description: 按照任务来源模块校验权限。status 可用 finished 筛选已经结束的任务。
+      x-ezpanel-module: task-origin
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: module
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: resourceId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Task" }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/tasks/{taskId}:
+    get:
+      operationId: getTask
+      tags: [ task-origin ]
+      summary: 查询任务详情和增量日志
+      description: 按照任务来源模块校验权限。后续读取日志时使用上次返回的 nextOffset。
+      x-ezpanel-module: task-origin
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        allOf:
+                          - { $ref: "#/components/schemas/Task" }
+                          - type: object
+                            required: [ logs, nextOffset ]
+                            properties:
+                              logs:
+                                type: array
+                                items: { type: string }
+                              nextOffset: { type: integer, minimum: 0 }
+                              result: {}
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    BearerToken: { type: http, scheme: bearer, bearerFormat: ezp_ token }
+  schemas:
+    Error:
+      type: object
+      required: [ code, msg, data ]
+      properties:
+        code: { type: integer, minimum: 1 }
+        msg: { type: string }
+        data: { type: "null" }
+    TaskId:
+      type: object
+      required: [ taskId ]
+      properties:
+        taskId: { type: string }
+    Website:
+      type: object
+      required: [ id, name, domains, enabled, sslEnabled ]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        domains:
+          type: array
+          items: { type: string }
+        projectType:
+          type: string
+          enum: [ php, proxy, go, python, nodejs ]
+        enabled: { type: boolean }
+        effectiveRunning: { type: boolean }
+        sslEnabled: { type: boolean }
+        forceHttps: { type: boolean }
+        sslExpireAt:
+          anyOf:
+            - { type: string, format: date-time }
+            - { type: "null" }
+        uncoveredDomains:
+          type: array
+          items: { type: string }
+    Task:
+      type: object
+      required: [ taskId, module, status, startedAt ]
+      properties:
+        taskId: { type: string }
+        module: { type: string }
+        action: { type: string }
+        target: { type: string }
+        resourceId: { type: string }
+        status:
+          type: string
+          enum: [ running, success, failed, interrupted ]
+        startedAt: { type: string, format: date-time }
+        finishedAt:
+          anyOf:
+            - { type: string, format: date-time }
+            - { type: "null" }
+        exitCode:
+          anyOf:
+            - { type: integer }
+            - { type: "null" }
+        errorCode: { type: integer, minimum: 0 }
+        errorMsg: { type: string }
+        logTruncated: { type: boolean }
+    AppStoreItem:
+      type: object
+      required: [ id, name, defaultPort, installed, envFields, registryUrl ]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        image: { type: string }
+        registryUrl: { type: string, format: uri }
+        category: { type: string }
+        description: { type: string }
+        requirements: { type: string }
+        defaultPort: { type: integer, minimum: 1, maximum: 65535 }
+        databases:
+          type: array
+          items:
+            type: string
+            enum: [ mysql, postgresql, redis ]
+        unavailable: { type: string }
+        installed: { type: boolean }
+        projectName: { type: string }
+        dataDir: { type: string }
+        status: { type: string }
+        canRetry: { type: boolean }
+        envFields:
+          type: array
+          items:
+            type: object
+            required: [ key, label, secret ]
+            properties:
+              label: { type: string }
+              key: { type: string }
+              defaultValue: { type: string }
+              secret: { type: boolean }
+              externalSecret: { type: boolean }
+              secretFormat:
+                type: string
+                enum: [ base64, base64url, uuid ]
+              required: { type: boolean }
+              minLength: { type: integer, minimum: 1 }
+              maxLength: { type: integer, minimum: 1 }
+    DatabaseOption:
+      type: object
+      required: [ id, name, version ]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        version: { type: string }
+    Success:
+      type: object
+      required: [ code, msg, data ]
+      properties:
+        code: { const: 0 }
+        msg: { const: ok }
+        data: {}
+    Certificate:
+      type: object
+      required: [ id, domains, source, notAfter ]
+      properties:
+        id: { type: string }
+        domains:
+          type: array
+          items: { type: string }
+        issuer: { type: string }
+        source: { type: string }
+        algorithm: { type: string }
+        validationMethod: { type: string }
+        notBefore: { type: string, format: date-time }
+        notAfter: { type: string, format: date-time }
+    MySQLDatabase:
+      type: object
+      required: [ name, charset, collation, system ]
+      properties:
+        name: { type: string }
+        charset: { type: string }
+        collation: { type: string }
+        system: { type: boolean }
+        size: { type: integer, minimum: 0 }
+        tableCount: { type: integer, minimum: 0 }
+        username: { type: string }
+        userHost: { type: string }
+        hasPassword: { type: boolean }
+        backupCount: { type: integer, minimum: 0 }
+    PostgreSQLDatabase:
+      type: object
+      required: [ name, owner, encoding ]
+      properties:
+        name: { type: string }
+        owner: { type: string }
+        username: { type: string }
+        encoding: { type: string }
+        sizeBytes: { type: integer, minimum: 0 }
+        hasPassword: { type: boolean }
+        backupCount: { type: integer, minimum: 0 }
+    ComposeProject:
+      type: object
+      required: [ name, source, registered, status ]
+      properties:
+        name: { type: string }
+        source: { type: string }
+        registered: { type: boolean }
+        status: { type: string }
+        running: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 0 }
+        remark: { type: string }
+    CronRun:
+      allOf:
+        - { $ref: "#/components/schemas/Task" }
+        - type: object
+          required: [ runId ]
+          properties:
+            runId: { type: string }
+    FileEntry:
+      type: object
+      required: [ name, path, isDir, isLink, modTime ]
+      properties:
+        name: { type: string }
+        path: { type: string }
+        isDir: { type: boolean }
+        isLink: { type: boolean }
+        protected: { type: boolean }
+        size:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: "null" }
+        mode: { type: string }
+        owner: { type: string }
+        group: { type: string }
+        modTime: { type: string, format: date-time }
+        linkTarget: { type: string }
+    SummaryCount:
+      type: object
+      required: [ value ]
+      properties:
+        value:
+          anyOf:
+            - { type: integer, minimum: 0 }
+            - { type: "null" }
+        error: { type: string }
+  responses:
+    Error:
+      description: 请求失败，HTTP 状态与响应中的业务错误码同时返回。
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }

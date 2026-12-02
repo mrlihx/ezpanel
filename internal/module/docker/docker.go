@@ -26,13 +26,14 @@ import (
 )
 
 type Module struct {
-	db              *gorm.DB
-	cfg             config.Config
-	tasks           *task.Manager
-	packages        *pkgmgr.Manager
-	auth            *auth.Service
-	client          *http.Client
-	deploymentHooks func(context.Context, string, string, string, *task.Log) error
+	db                *gorm.DB
+	cfg               config.Config
+	tasks             *task.Manager
+	packages          *pkgmgr.Manager
+	auth              *auth.Service
+	client            *http.Client
+	createAppDatabase func(context.Context, string, string, string, string) error
+	deploymentHooks   func(context.Context, string, string, string, *task.Log) error
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.Manager, a *auth.Service) *Module {
@@ -114,7 +115,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/docker")
 	r.Use(func(c *gin.Context) {
 		switch c.FullPath() {
-		case "/api/docker/images/:id/archive", "/api/docker/compose/projects/:name/logs/stream":
+		case "/api/docker/images/:id/archive", "/api/docker/compose/projects/:name/logs/stream", "/api/docker/containers/:id/files/download", "/api/docker/containers/:id/files/upload":
 			c.Next()
 			return
 		}
@@ -141,6 +142,16 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/containers/:id/update", m.updateContainer)
 	r.POST("/containers/:id/recreate", m.recreateContainer)
 	r.POST("/containers/:id/commit", m.commitContainer)
+	r.GET("/containers/:id/files", m.listContainerFiles)
+	r.GET("/containers/:id/files/content", m.readContainerFileContent)
+	r.PUT("/containers/:id/files/content", m.writeContainerFileContent)
+	r.POST("/containers/:id/files/mkdir", m.mkdirContainerPath)
+	r.POST("/containers/:id/files/create", m.createContainerFile)
+	r.POST("/containers/:id/files/rename", m.renameContainerPath)
+	r.POST("/containers/:id/files/delete", m.deleteContainerPaths)
+	r.POST("/containers/:id/files/chmod", m.chmodContainerPath)
+	r.POST("/containers/:id/files/upload", m.uploadContainerFile)
+	r.GET("/containers/:id/files/download", m.downloadContainerFile)
 	r.DELETE("/containers/:id", m.removeContainer)
 	r.GET("/images", func(c *gin.Context) { m.read(c, "/images/json?all=false") })
 	r.GET("/images/search", m.search)
@@ -161,12 +172,19 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/volumes/:id", func(c *gin.Context) { m.readResource(c, "volumes", "") })
 	r.DELETE("/volumes/:id", func(c *gin.Context) { m.remove(c, "volumes") })
 	r.POST("/prune/:kind", m.prune)
+	r.GET("/appstore", m.listDockerAppStore)
+	r.GET("/appstore/mysql", m.listDockerAppMySQL)
+	r.GET("/appstore/databases", m.listStoreDatabases)
+	r.POST("/appstore/deploy", m.deployDockerApp)
+	r.POST("/appstore/retry", m.retryDockerApp)
+	r.POST("/compose/:project/upgrade", m.upgradeComposeProject)
 	r.GET("/compose/projects", m.listComposeProjects)
 	r.POST("/compose/projects", m.createComposeProject)
 	r.POST("/compose/projects/validate", m.validateComposeProject)
 	r.GET("/compose/projects/:name", m.composeProjectDetail)
 	r.PUT("/compose/projects/:name/files", m.updateComposeFiles)
 	r.POST("/compose/projects/:name/action", m.composeProjectAction)
+	r.POST("/compose/projects/:name/upgrade", m.upgradeComposeProject)
 	r.DELETE("/compose/projects/:name", m.deleteComposeProject)
 	r.GET("/compose/projects/:name/logs", m.composeProjectLogs)
 	r.GET("/compose/projects/:name/logs/stream", m.streamComposeProjectLogs)

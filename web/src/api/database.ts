@@ -158,3 +158,55 @@ export type ImportFile = {
 
 export const databaseImportPath = (serverId: string, database: string) =>
   `/api/db/servers/${encodeURIComponent(serverId)}/databases/${encodeURIComponent(database)}/import-files`;
+
+export type DBSession = {
+  id: number;
+  user: string;
+  host: string;
+  db: string;
+  command: string;
+  time: number;
+  state: string;
+  info: string;
+};
+
+export type DBTableInfo = {
+  name: string;
+  engine: string;
+  rows: number;
+  size: number;
+};
+
+export const databaseSessions = (serverId: string) =>
+  request<{ engine: string; list: DBSession[] }>(
+    `/api/db/servers/${encodeURIComponent(serverId)}/sessions`,
+    { silentError: true },
+  );
+
+export const killDatabaseSession = (serverId: string, pid: number) =>
+  request<{ killed: number }>(
+    `/api/db/servers/${encodeURIComponent(serverId)}/sessions/${pid}/kill`,
+    { method: 'POST' },
+  );
+
+export const databaseTables = (serverId: string, db: string) =>
+  request<{ list: DBTableInfo[] }>(
+    `/api/db/servers/${encodeURIComponent(serverId)}/databases/${encodeURIComponent(db)}/tables`,
+    { silentError: true },
+  );
+
+export const backupDatabaseTables = (
+  serverId: string,
+  db: string,
+  tables: string[],
+) =>
+  request<{
+    id?: string;
+    filename: string;
+    path: string;
+    size: number;
+    tables: string[];
+  }>(
+    `/api/db/servers/${encodeURIComponent(serverId)}/databases/${encodeURIComponent(db)}/backup-tables`,
+    { method: 'POST', data: { tables } },
+  );

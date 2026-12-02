@@ -16,6 +16,7 @@ import {
 import { Monitor } from 'lucide-react';
 import { panelStatus, restartSystem, type Overview } from '../../api/sysinfo';
 import PanelUpdateModal from '../../components/PanelUpdateModal';
+import { useIsAdmin } from '../../stores/auth';
 import { SPACING } from '../../styles/tokens';
 
 export default function SystemBar({
@@ -26,11 +27,13 @@ export default function SystemBar({
   release: string;
 }) {
   const { message, modal } = App.useApp();
+  const isAdmin = useIsAdmin();
   const [open, setOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const statusQuery = useQuery({
     queryKey: ['panel-status'],
     queryFn: ({ signal }) => panelStatus(signal),
+    enabled: isAdmin,
     staleTime: 5 * 60 * 1000,
   });
   const restart = useMutation({
@@ -103,22 +106,29 @@ export default function SystemBar({
             <Typography.Text strong style={{ fontSize: 13.5 }}>
               ezpanel {data.panelVersion || '--'}
             </Typography.Text>
-            <Divider type="vertical" style={{ marginInline: 2 }} />
-            <Badge dot={Boolean(statusQuery.data?.hasUpdate)} offset={[-2, 2]}>
-              <Button size="small" onClick={() => setUpdateOpen(true)}>
-                更新
-              </Button>
-            </Badge>
-            <Button size="small" onClick={() => setOpen(true)}>
-              重启
-            </Button>
+            {isAdmin && (
+              <>
+                <Divider type="vertical" style={{ marginInline: 2 }} />
+                <Badge
+                  dot={Boolean(statusQuery.data?.hasUpdate)}
+                  offset={[-2, 2]}
+                >
+                  <Button size="small" onClick={() => setUpdateOpen(true)}>
+                    更新
+                  </Button>
+                </Badge>
+                <Button size="small" onClick={() => setOpen(true)}>
+                  重启
+                </Button>
+              </>
+            )}
           </Space>
         </Flex>
       </Card>
       <Modal
         title="重启服务器或者面板"
         width={420}
-        open={open}
+        open={isAdmin && open}
         onCancel={() => {
           if (!restart.isPending) setOpen(false);
         }}
@@ -143,7 +153,7 @@ export default function SystemBar({
           </Button>
         </Flex>
       </Modal>
-      {updateOpen && (
+      {isAdmin && updateOpen && (
         <PanelUpdateModal
           open={updateOpen}
           onClose={() => setUpdateOpen(false)}

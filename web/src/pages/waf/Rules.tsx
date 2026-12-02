@@ -18,6 +18,7 @@ import {
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
+import { Terminal } from 'lucide-react';
 import {
   createWAFCustomRule,
   deleteWAFCustomRule,
@@ -25,16 +26,17 @@ import {
   listWAFExemptions,
   listWAFRules,
   listWAFSites,
-  updateWAFBuiltinRule,
   updateWAFCustomRule,
   type WAFCustomRule,
 } from '../../api/waf';
-import { LAYOUT, MONO_FONT, SPACING } from '../../styles/tokens';
+import WafSimulatorModal from './WafSimulatorModal';
+import { MONO_FONT, SPACING } from '../../styles/tokens';
 
 export default function Rules() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
   const [editing, setEditing] = useState<WAFCustomRule | null>(null);
   const [form] = Form.useForm();
   const matchField = Form.useWatch('matchField', form);
@@ -54,29 +56,16 @@ export default function Rules() {
     queryFn: listWAFExemptions,
   });
 
-  const builtinMutation = useMutation({
+  const saveCustomMutation = useMutation({
     mutationFn: ({
       id,
-      enabled,
-      action,
+      values,
     }: {
-      id: string;
-      enabled: boolean;
-      action: 'block' | 'observe';
-    }) => updateWAFBuiltinRule(id, { enabled, action }),
-    onSuccess: () => {
-      message.success('内置规则已热更新');
-      void queryClient.invalidateQueries({ queryKey: ['waf-rules'] });
-    },
-  });
-
-  const saveCustomMutation = useMutation({
-    mutationFn: (values: Omit<WAFCustomRule, 'id'>) =>
-      editing
-        ? updateWAFCustomRule(editing.id, values)
-        : createWAFCustomRule(values),
-    onSuccess: () => {
-      message.success(editing ? '自定义规则已更新' : '自定义规则已创建');
+      id?: string;
+      values: Omit<WAFCustomRule, 'id'>;
+    }) => (id ? updateWAFCustomRule(id, values) : createWAFCustomRule(values)),
+    onSuccess: (_, vars) => {
+      message.success(vars.id ? '自定义规则已更新' : '自定义规则已创建');
       setModalOpen(false);
       setEditing(null);
       void queryClient.invalidateQueries({ queryKey: ['waf-rules'] });
@@ -99,20 +88,21 @@ export default function Rules() {
     },
   });
 
-  const siteOptions = [
-    { label: '全局生效', value: '' },
-    ...(sitesQuery.data?.list ?? []).map((s) => ({
-      label: s.name,
-      value: s.siteId,
-    })),
-  ];
+  const siteOptions = (sitesQuery.data?.list ?? []).map((s) => ({
+    label: s.name,
+    value: s.siteId,
+  }));
+
+  const siteNameMap = new Map(
+    (sitesQuery.data?.list ?? []).map((s) => [s.siteId, s.name]),
+  );
 
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
     form.setFieldsValue({
       name: '',
-      siteId: '',
+      siteIds: [],
       enabled: true,
       priority: 100,
       action: 'block',
@@ -128,7 +118,15 @@ export default function Rules() {
   const openEdit = (row: WAFCustomRule) => {
     setEditing(row);
     form.resetFields();
-    form.setFieldsValue(row);
+    form.setFieldsValue({
+      ...row,
+      siteIds:
+        row.siteIds && row.siteIds.length > 0
+          ? row.siteIds
+          : row.siteId
+            ? row.siteId.split(',').filter(Boolean)
+            : [],
+    });
     setModalOpen(true);
   };
 
@@ -137,9 +135,17 @@ export default function Rules() {
       <Card
         title="自定义规则"
         extra={
-          <Button type="primary" onClick={openCreate}>
-            新增自定义规则
-          </Button>
+          <Space>
+            <Button
+              icon={<Terminal size={14} />}
+              onClick={() => setSimOpen(true)}
+            >
+              规则模拟器
+            </Button>
+            <Button type="primary" onClick={openCreate}>
+              新增自定义规则
+            </Button>
+          </Space>
         }
       >
         <Table
@@ -148,49 +154,98 @@ export default function Rules() {
           loading={rulesQuery.isLoading}
           dataSource={rulesQuery.data?.custom ?? []}
           pagination={false}
-          locale={{ emptyText: '暂无自定义规则' }}
+          locale={{
+            emptyText: '暂无自定义规则，点击右上角「新增自定义规则」添加',
+          }}
           columns={[
             { title: '优先级', dataIndex: 'priority', width: 80 },
-            { title: '名称', dataIndex: 'name', width: 180 },
+            { title: '规则名称', dataIndex: 'name', width: 160 },
+            {
+              title: '生效站点',
+              width: 180,
+              render: (_, row) => {
+                const ids =
+                  row.siteIds && row.siteIds.length > 0
+                    ? row.siteIds
+                    : row.siteId
+                      ? row.siteId.split(',').filter(Boolean)
+                      : [];
+                if (ids.length === 0) return <Tag>全局生效</Tag>;
+                return (
+                  <Space size={4} wrap>
+                    {ids.map((sid) => (
+                      <Tag key={sid}>{siteNameMap.get(sid) ?? sid}</Tag>
+                    ))}
+                  </Space>
+                );
+              },
+            },
             {
               title: '匹配条件',
               render: (_, row) => (
-                <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                  {row.matchField}
-                  {row.matchField === 'header'
-                    ? `[${row.headerName}]`
-                    : ''}{' '}
-                  {row.matchOperator} {row.matchValue}
-                </Typography.Text>
+                <Space size={4} wrap>
+                  <Tag>{row.matchField}</Tag>
+                  <Tag color="blue">{row.matchOperator}</Tag>
+                  <Typography.Text code>{row.matchValue}</Typography.Text>
+                </Space>
               ),
             },
             {
               title: '动作',
               dataIndex: 'action',
               width: 90,
-              render: (v: string) => (
-                <Tag
-                  color={
-                    v === 'block' ? 'red' : v === 'allow' ? 'green' : 'orange'
-                  }
-                >
-                  {v === 'block' ? '拦截' : v === 'allow' ? '放行' : '观察'}
-                </Tag>
+              render: (v: string) =>
+                v === 'allow' ? (
+                  <Tag color="green">放行</Tag>
+                ) : v === 'observe' ? (
+                  <Tag color="orange">观察</Tag>
+                ) : (
+                  <Tag color="red">拦截</Tag>
+                ),
+            },
+            {
+              title: '命中次数',
+              dataIndex: 'hitCount',
+              width: 100,
+              render: (v: number | undefined) => (
+                <Tag color={(v ?? 0) > 0 ? 'volcano' : 'default'}>{v ?? 0}</Tag>
               ),
             },
             {
               title: '状态',
               dataIndex: 'enabled',
-              width: 80,
-              render: (v: boolean) => (
-                <Tag color={v ? 'blue' : 'default'}>{v ? '启用' : '停用'}</Tag>
+              width: 86,
+              render: (v: boolean, row) => (
+                <Switch
+                  size="small"
+                  checked={v}
+                  loading={saveCustomMutation.isPending}
+                  onChange={(checked) =>
+                    saveCustomMutation.mutate({
+                      id: row.id,
+                      values: {
+                        name: row.name,
+                        siteId: row.siteId,
+                        siteIds: row.siteIds ?? [],
+                        enabled: checked,
+                        priority: row.priority,
+                        action: row.action,
+                        matchField: row.matchField,
+                        matchOperator: row.matchOperator,
+                        matchValue: row.matchValue,
+                        headerName: row.headerName,
+                        remark: row.remark,
+                      },
+                    })
+                  }
+                />
               ),
             },
             {
               title: '操作',
-              width: 140,
+              width: 130,
               render: (_, row) => (
-                <Space size={4}>
+                <Space size="small">
                   <Button
                     type="link"
                     size="small"
@@ -199,7 +254,7 @@ export default function Rules() {
                     编辑
                   </Button>
                   <Popconfirm
-                    title="确认删除此规则？"
+                    title="删除该自定义规则？"
                     onConfirm={() => deleteCustomMutation.mutate(row.id)}
                   >
                     <Button type="link" size="small" danger>
@@ -213,194 +268,140 @@ export default function Rules() {
         />
       </Card>
 
-      <Card title="内置安全规则库">
-        <Table
-          rowKey="id"
-          scroll={{ x: 'max-content' }}
-          loading={rulesQuery.isLoading}
-          dataSource={rulesQuery.data?.builtin ?? []}
-          pagination={false}
-          columns={[
-            {
-              title: '分类',
-              dataIndex: 'groupLabel',
-              width: 140,
-              render: (v: string) => <Tag>{v}</Tag>,
-            },
-            {
-              title: '规则名称',
-              render: (_, row) => (
-                <Space direction="vertical" size={0}>
-                  <Typography.Text strong>{row.name}</Typography.Text>
-                  <Typography.Text type="secondary">
-                    {row.description}
+      {(exemptionsQuery.data?.list ?? []).length > 0 && (
+        <Card title="误报豁免列表（已添加的历史豁免）">
+          <Table
+            rowKey="id"
+            scroll={{ x: 'max-content' }}
+            loading={exemptionsQuery.isLoading}
+            dataSource={exemptionsQuery.data?.list ?? []}
+            pagination={false}
+            columns={[
+              { title: '规则 ID', dataIndex: 'ruleId', width: 150 },
+              {
+                title: '放行 URI',
+                dataIndex: 'uri',
+                render: (v: string) => (
+                  <Typography.Text style={{ fontFamily: MONO_FONT }}>
+                    {v}
                   </Typography.Text>
-                </Space>
-              ),
-            },
-            {
-              title: '处置动作',
-              dataIndex: 'action',
-              width: 130,
-              render: (act: 'block' | 'observe', row) => (
-                <Select
-                  size="small"
-                  value={act}
-                  style={{ width: 100 }}
-                  onChange={(next) =>
-                    builtinMutation.mutate({
-                      id: row.id,
-                      enabled: row.enabled,
-                      action: next,
-                    })
-                  }
-                  options={[
-                    { label: '拦截', value: 'block' },
-                    { label: '仅观察', value: 'observe' },
-                  ]}
-                />
-              ),
-            },
-            {
-              title: '开关',
-              dataIndex: 'enabled',
-              width: 80,
-              render: (enabled: boolean, row) => (
-                <Switch
-                  checked={enabled}
-                  onChange={(checked) =>
-                    builtinMutation.mutate({
-                      id: row.id,
-                      enabled: checked,
-                      action: row.action,
-                    })
-                  }
-                />
-              ),
-            },
-          ]}
-        />
-      </Card>
-
-      <Card title="误报放行（豁免列表）">
-        <Table
-          rowKey="id"
-          scroll={{ x: 'max-content' }}
-          loading={exemptionsQuery.isLoading}
-          dataSource={exemptionsQuery.data?.list ?? []}
-          pagination={false}
-          locale={{ emptyText: '暂无误报豁免记录，可在攻击日志中一键添加' }}
-          columns={[
-            {
-              title: '规则 ID',
-              dataIndex: 'ruleId',
-              width: 180,
-              render: (v: string) => (
-                <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                  {v}
-                </Typography.Text>
-              ),
-            },
-            {
-              title: '放行 URI',
-              dataIndex: 'uri',
-              render: (v: string) => (
-                <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                  {v}
-                </Typography.Text>
-              ),
-            },
-            { title: '备注', dataIndex: 'remark', width: 220 },
-            {
-              title: '添加时间',
-              dataIndex: 'createdAt',
-              width: 170,
-              render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
-            },
-            {
-              title: '操作',
-              width: 90,
-              render: (_, row) => (
-                <Popconfirm
-                  title="移除后该规则将重新生效，确认移除？"
-                  onConfirm={() => deleteExemptionMutation.mutate(row.id)}
-                >
-                  <Button type="link" size="small" danger>
-                    移除
-                  </Button>
-                </Popconfirm>
-              ),
-            },
-          ]}
-        />
-      </Card>
+                ),
+              },
+              { title: '备注', dataIndex: 'remark' },
+              {
+                title: '创建时间',
+                dataIndex: 'createdAt',
+                width: 170,
+                render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
+              },
+              {
+                title: '操作',
+                width: 90,
+                render: (_, row) => (
+                  <Popconfirm
+                    title="移除该豁免规则？"
+                    onConfirm={() => deleteExemptionMutation.mutate(row.id)}
+                  >
+                    <Button type="link" size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
+                ),
+              },
+            ]}
+          />
+        </Card>
+      )}
 
       <Modal
         title={editing ? '编辑自定义规则' : '新增自定义规则'}
-        width={LAYOUT.modalWidth}
         open={modalOpen}
-        confirmLoading={saveCustomMutation.isPending}
-        onCancel={() => setModalOpen(false)}
+        onCancel={() => {
+          setModalOpen(false);
+          setEditing(null);
+        }}
         onOk={() => void form.submit()}
+        confirmLoading={saveCustomMutation.isPending}
+        width={600}
       >
         <Form
           form={form}
-          layout="vertical"
-          onFinish={(values) => saveCustomMutation.mutate(values)}
+          layout="horizontal"
+          labelCol={{ flex: '96px' }}
+          wrapperCol={{ flex: 1 }}
+          colon={false}
+          onFinish={(values) =>
+            saveCustomMutation.mutate({
+              id: editing?.id,
+              values: {
+                name: values.name,
+                siteId: (values.siteIds ?? []).join(','),
+                siteIds: values.siteIds ?? [],
+                enabled: !!values.enabled,
+                priority: values.priority,
+                action: values.action,
+                matchField: values.matchField,
+                matchOperator: values.matchOperator,
+                matchValue: values.matchValue,
+                headerName: values.headerName || '',
+                remark: values.remark || '',
+              },
+            })
+          }
         >
           <Form.Item
             name="name"
             label="规则名称"
             rules={[{ required: true, message: '请输入规则名称' }]}
           >
-            <Input placeholder="例如：禁止访问后台测试接口" maxLength={64} />
+            <Input placeholder="例如：屏蔽特定爬虫 UA" />
           </Form.Item>
-          <Flex gap={SPACING.md} wrap>
-            <Form.Item
-              name="siteId"
-              label="生效站点"
-              style={{ flex: '1 1 200px', minWidth: 0 }}
-            >
-              <Select options={siteOptions} />
-            </Form.Item>
-            <Form.Item name="priority" label="优先级（越小越先）">
-              <InputNumber min={1} max={9999} />
-            </Form.Item>
-          </Flex>
-          <Flex gap={SPACING.md} wrap>
-            <Form.Item
-              name="matchField"
-              label="匹配字段"
-              style={{ flex: '1 1 180px', minWidth: 0 }}
-            >
-              <Select
-                options={[
-                  { label: 'URI 路径', value: 'uri' },
-                  { label: '查询参数 (Query)', value: 'query' },
-                  { label: 'URI + 参数', value: 'args' },
-                  { label: 'User-Agent', value: 'user_agent' },
-                  { label: '请求方法 (Method)', value: 'method' },
-                  { label: '客户端 IP', value: 'ip' },
-                  { label: '请求头 (Header)', value: 'header' },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item
-              name="matchOperator"
-              label="匹配方式"
-              style={{ flex: '1 1 180px', minWidth: 0 }}
-            >
-              <Select
-                options={[
-                  { label: '包含 (contains)', value: 'contains' },
-                  { label: '前缀 (prefix)', value: 'prefix' },
-                  { label: '精确匹配 (exact)', value: 'exact' },
-                  { label: '正则 (regex)', value: 'regex' },
-                ]}
-              />
-            </Form.Item>
-          </Flex>
-          {matchField === 'header' ? (
+          <Form.Item name="siteIds" label="生效站点">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="留空表示全局生效，可多选"
+              options={siteOptions}
+            />
+          </Form.Item>
+          <Form.Item
+            name="priority"
+            label="优先级"
+            rules={[{ required: true }]}
+          >
+            <InputNumber min={1} max={9999} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item
+            name="action"
+            label="处置动作"
+            rules={[{ required: true }]}
+          >
+            <Select
+              options={[
+                { label: '拦截 (403)', value: 'block' },
+                { label: '仅观察', value: 'observe' },
+                { label: '直接放行', value: 'allow' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="matchField"
+            label="匹配字段"
+            rules={[{ required: true }]}
+          >
+            <Select
+              options={[
+                { label: 'URI 路径', value: 'uri' },
+                { label: 'Query 参数', value: 'query' },
+                { label: 'URI + 参数', value: 'args' },
+                { label: 'User-Agent', value: 'user_agent' },
+                { label: 'HTTP 方法', value: 'method' },
+                { label: '客户端 IP', value: 'ip' },
+                { label: '指定请求头', value: 'header' },
+              ]}
+            />
+          </Form.Item>
+          {matchField === 'header' && (
             <Form.Item
               name="headerName"
               label="请求头名称"
@@ -408,37 +409,41 @@ export default function Rules() {
             >
               <Input placeholder="例如：X-Custom-Token" />
             </Form.Item>
-          ) : null}
+          )}
+          <Form.Item
+            name="matchOperator"
+            label="匹配方式"
+            rules={[{ required: true }]}
+          >
+            <Select
+              options={[
+                { label: '包含 (不区分大小写)', value: 'contains' },
+                { label: '前缀匹配', value: 'prefix' },
+                { label: '精确匹配', value: 'exact' },
+                { label: '正则匹配 (PCRE)', value: 'regex' },
+              ]}
+            />
+          </Form.Item>
           <Form.Item
             name="matchValue"
             label="匹配内容"
-            rules={[{ required: true, message: '请输入匹配值' }]}
+            rules={[{ required: true, message: '请输入匹配内容' }]}
           >
-            <Input placeholder="例如：/admin/debug 或正则模式" />
+            <Input.TextArea
+              rows={3}
+              placeholder="输入关键字、精确值或正则表达式"
+              style={{ fontFamily: MONO_FONT }}
+            />
           </Form.Item>
-          <Flex gap={SPACING.md} wrap align="center">
-            <Form.Item
-              name="action"
-              label="处置动作"
-              style={{ flex: '1 1 200px', minWidth: 0 }}
-            >
-              <Select
-                options={[
-                  { label: '拦截 (403)', value: 'block' },
-                  { label: '仅观察记录', value: 'observe' },
-                  { label: '直接放行', value: 'allow' },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="enabled" label="启用" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Flex>
           <Form.Item name="remark" label="备注">
-            <Input placeholder="可选说明" maxLength={128} />
+            <Input placeholder="可选备注信息" />
+          </Form.Item>
+          <Form.Item name="enabled" label="启用状态" valuePropName="checked">
+            <Switch />
           </Form.Item>
         </Form>
       </Modal>
+      <WafSimulatorModal open={simOpen} onClose={() => setSimOpen(false)} />
     </Flex>
   );
 }

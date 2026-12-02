@@ -82,7 +82,7 @@ func TestCertificateAlertDeliveryAndQuota(t *testing.T) {
 	}
 	var result struct{ List []target }
 	call("GET", "/targets?kind=certificate", nil, 200, &result)
-	if len(result.List) != 1 || result.List[0].ID != site.ID {
+	if len(result.List) != 2 || result.List[0].ID != site.ID || result.List[1].ID != site.ID+"/legacy" {
 		t.Fatalf("certificate targets = %+v", result.List)
 	}
 	var saved rule

@@ -43,6 +43,7 @@ import {
   type Website,
 } from '../../api/website';
 import SectionTabs from '../../components/SectionTabs';
+import { SiteWAFConfigModal } from '../waf/GlobalSettings';
 import TaskDrawer from '../../components/TaskDrawer';
 import BackupsModal from '../../components/BackupsModal';
 import InlineRemark from '../../components/InlineRemark';
@@ -108,6 +109,7 @@ export default function WebsitePage() {
   const [size, setSize] = useState(20);
   const [keyword, setKeyword] = useState('');
   const [adding, setAdding] = useState<Website['projectType']>();
+  const [wafSite, setWafSite] = useState<{ id: string; name: string }>();
   const [openedSettings, setSettings] = useState<{
     id: string;
     projectType: Website['projectType'];
@@ -460,13 +462,19 @@ export default function WebsitePage() {
           <Button
             type="link"
             style={{ padding: 0 }}
+            onClick={() => setWafSite({ id: row.id, name: row.name })}
+          >
+            WAF
+          </Button>
+          <Button
+            type="link"
+            style={{ padding: 0 }}
             onClick={() =>
               setSettings({ id: row.id, projectType: row.projectType })
             }
           >
             设置
           </Button>
-          <Typography.Text type="secondary">|</Typography.Text>
           <Button
             type="link"
             danger
@@ -854,6 +862,12 @@ export default function WebsitePage() {
       {advancedOpen && (
         <WebsiteAdvancedModal onClose={() => setAdvancedOpen(false)} />
       )}
+      <SiteWAFConfigModal
+        siteId={wafSite?.id}
+        siteName={wafSite?.name}
+        open={wafSite != null}
+        onClose={() => setWafSite(undefined)}
+      />
       {task && (
         <TaskDrawer
           key={task.id}

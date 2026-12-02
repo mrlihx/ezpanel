@@ -60,6 +60,7 @@ import InlineRemark from '../../components/InlineRemark';
 import LocalBackupsModal from '../../components/LocalBackupsModal';
 import { useRememberedTab } from '../../hooks/useRememberedTab';
 import { useDatabaseBatchActions } from './useDatabaseBatchActions';
+import TableBackupModal from './TableBackupModal';
 
 function generatePassword(length = 16): string {
   const chars =
@@ -412,6 +413,10 @@ export default function PostgresPage() {
   const [createDBOpen, setCreateDBOpen] = useState(false);
   const [customUser, setCustomUser] = useState(false);
   const [pwdDB, setPwdDB] = useState<PGDatabaseRow | null>(null);
+  const [tableBackupTarget, setTableBackupTarget] = useState<{
+    instanceId: string;
+    database: string;
+  }>();
   const [explorerDB, setExplorerDB] = useState<{
     instanceId: string;
     name: string;
@@ -632,6 +637,7 @@ export default function PostgresPage() {
                   key={activeInstance.id}
                   engine="postgresql"
                   instanceId={activeInstance.id}
+                  serverId={`pg:${activeInstance.id}`}
                   name={pgInstanceLabel(activeInstance)}
                   version={activeInstance.version}
                   running={activeInstance.running}
@@ -852,6 +858,18 @@ export default function PostgresPage() {
                       }}
                     >
                       改密
+                    </Button>
+                    <Button
+                      type="link"
+                      style={{ padding: 0 }}
+                      onClick={() =>
+                        setTableBackupTarget({
+                          instanceId: row._instanceId,
+                          database: row.name,
+                        })
+                      }
+                    >
+                      表级备份
                     </Button>
                     <Button
                       type="link"
@@ -1095,6 +1113,14 @@ export default function PostgresPage() {
           </Form.Item>
         </Form>
       </Modal>
+      {tableBackupTarget && (
+        <TableBackupModal
+          serverId={`pg:${tableBackupTarget.instanceId}`}
+          database={tableBackupTarget.database}
+          onClose={() => setTableBackupTarget(undefined)}
+          onBackedUp={refresh}
+        />
+      )}
     </div>
   );
 }

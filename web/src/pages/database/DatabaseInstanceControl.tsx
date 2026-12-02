@@ -31,6 +31,7 @@ import {
 } from './DatabaseInstancePanels';
 import { appSettingsModalStyles } from '../apps/ApplicationSettings';
 import DatabaseConnectionDetails from './DatabaseConnectionDetails';
+import { DatabaseSessionsPanel } from './DatabaseSessionsModal';
 
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const actions = { start: '启动', stop: '停止', restart: '重启' };
@@ -39,6 +40,7 @@ const labels = {
   service: '服务',
   config: '配置文件',
   status: '负载状态',
+  sessions: '实时会话',
   performance: '性能调整',
   options: '配置项',
   error: '错误日志',
@@ -53,6 +55,7 @@ const sections: Record<string, Section[]> = {
     'service',
     'config',
     'status',
+    'sessions',
     'performance',
     'error',
     'slow',
@@ -64,6 +67,7 @@ const sections: Record<string, Section[]> = {
     'service',
     'config',
     'status',
+    'sessions',
     'performance',
     'log',
     'slow',
@@ -75,6 +79,7 @@ const sections: Record<string, Section[]> = {
 export default function DatabaseInstanceControl({
   engine,
   instanceId,
+  serverId,
   name,
   version,
   running,
@@ -85,6 +90,7 @@ export default function DatabaseInstanceControl({
 }: {
   engine: string;
   instanceId: string;
+  serverId?: string;
   name: string;
   version?: string;
   running: boolean;
@@ -435,6 +441,20 @@ export default function DatabaseInstanceControl({
                 <DatabaseStatus
                   engine={engine}
                   id={instanceId}
+                  running={active}
+                />
+              ) : section === 'sessions' ? (
+                <DatabaseSessionsPanel
+                  serverId={
+                    serverId ??
+                    (engine === 'postgresql'
+                      ? `pg:${instanceId}`
+                      : engine === 'mysql'
+                        ? instanceId === 'default'
+                          ? 'local'
+                          : `docker:${instanceId}`
+                        : instanceId)
+                  }
                   running={active}
                 />
               ) : section === 'extensions' ? (

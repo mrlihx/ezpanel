@@ -1,13 +1,13 @@
 package website
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -291,7 +291,7 @@ func (m *Module) renderStopped(row store.Website) string {
 	return b.String()
 }
 
-func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string, commit func() error) error {
+func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string, commit func() error, recoveryIDs ...[]string) error {
 	return m.packages.ApplicationChange("openresty", func() error {
 		state, e := m.packages.Status(ctx, "openresty")
 		if e != nil {
@@ -303,8 +303,16 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 		if err := m.ensureDefaultPages(); err != nil {
 			return errors.New("默认页面目录初始化失败")
 		}
+		worker := "nobody"
+		if err := m.inspectConfiguration(store.Website{}, true, &worker); err != nil {
+			return err
+		}
 		var rows []store.Website
-		if err := m.db.Order("id ASC").Find(&rows).Error; err != nil {
+		query := m.db.WithContext(ctx).Order("id ASC")
+		if len(recoveryIDs) != 0 {
+			query = query.Where("id IN ?", recoveryIDs[0])
+		}
+		if err := query.Find(&rows).Error; err != nil {
 			return errStorage
 		}
 		defaultSite := m.resolveDefaultSite(defaultIDOverride, "")
@@ -313,36 +321,47 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 			defID = defaultSite.ID
 		}
 		changes := map[string]fileChange{
-			m.defaultServerConfPath(): {[]byte(m.renderDefaultServer(defaultSite)), 0644, true},
+			m.defaultServerConfPath(): {content: []byte(m.renderDefaultServer(defaultSite)), mode: 0644, exists: true},
+		}
+		if len(recoveryIDs) != 0 {
+			changes = map[string]fileChange{}
 		}
 		for _, row := range rows {
+			extras, err := m.loadWebsiteExtras(row.ID)
+			if err != nil {
+				return err
+			}
+			if err := m.websiteAssetChanges(ctx, row, extras, false, worker, changes); err != nil {
+				return err
+			}
 			changes[m.confPath(row.ID, false)] = fileChange{}
 			if row.Enabled {
-				changes[m.confPath(row.ID, true)] = fileChange{[]byte(m.renderWithOptions(row, row.ID == defID)), 0640, true}
+				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderWithOptions(row, row.ID == defID, extras)), mode: 0640, exists: true}
 			} else {
-				changes[m.confPath(row.ID, true)] = fileChange{[]byte(m.renderStopped(row)), 0640, true}
+				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderStopped(row)), mode: 0640, exists: true}
 			}
 		}
-		paths := make([]string, 0, len(changes))
-		old := make(map[string]fileChange, len(changes))
-		for path := range changes {
-			paths = append(paths, path)
-			if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-				if data, err := os.ReadFile(path); err == nil {
-					old[path] = fileChange{data, info.Mode().Perm(), true}
-				}
-			}
+		paths, old, err := snapshotFileChanges(changes)
+		if err != nil {
+			return err
 		}
-		sort.Strings(paths)
+		paths = slices.DeleteFunc(paths, func(path string) bool {
+			before, after := old[path], changes[path]
+			return before.exists == after.exists && before.mode == after.mode && bytes.Equal(before.content, after.content) &&
+				(after.uid == nil || before.uid != nil && *before.uid == *after.uid)
+		})
+		if len(paths) == 0 {
+			return commit()
+		}
 		running := state.Running != nil && *state.Running
 		restore := func(cause error) error {
 			for _, p := range paths {
-				_ = applyFile(p, old[p])
+				cause = errors.Join(cause, applyFile(p, old[p]))
 			}
 			recovery, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			if running {
-				_ = m.reload(recovery)
+				cause = errors.Join(cause, m.reload(recovery))
 			}
 			return cause
 		}
@@ -354,13 +373,13 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 		if err := m.openRestyTest(ctx); err != nil {
 			return restore(err)
 		}
-		if err := commit(); err != nil {
-			return restore(err)
-		}
 		if running {
 			if err := m.reload(ctx); err != nil {
 				return restore(err)
 			}
+		}
+		if err := commit(); err != nil {
+			return restore(err)
 		}
 		return nil
 	})

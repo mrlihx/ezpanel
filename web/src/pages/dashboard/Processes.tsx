@@ -21,6 +21,7 @@ import {
   type MonitorProcessFilter,
   type Process,
 } from '../../api/sysinfo';
+import { useIsAdmin } from '../../stores/auth';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import { bytes, number } from './format';
 import useProcessTermination from './useProcessTermination';
@@ -32,7 +33,10 @@ export default function Processes({
   live: boolean;
   onFilter: (filter: MonitorProcessFilter) => void;
 }) {
-  const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
+  const isAdmin = useIsAdmin();
+  const fixedActions: 'right' | undefined = Grid.useBreakpoint().lg
+    ? 'right'
+    : undefined;
   const [sort, setSort] = useState<'cpu' | 'mem'>('cpu');
   const [keyword, setKeyword] = useState('');
   const [selected, setSelected] = useState<Process | null>(null);
@@ -48,7 +52,7 @@ export default function Processes({
     queryKey: ['process-detail', selected?.pid, selected?.started],
     queryFn: ({ signal }) =>
       processDetail(selected!.pid, selected!.started, signal),
-    enabled: selected !== null,
+    enabled: isAdmin && selected !== null,
   });
   const terminateButton = useProcessTermination(() => setSelected(null));
   const data = detail.data;
@@ -144,22 +148,26 @@ export default function Processes({
               </Space>
             ),
           },
-          {
-            title: '操作',
-            fixed: fixedActions,
-            render: (_, process) => (
-              <Space size={0}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => setSelected(process)}
-                >
-                  详情
-                </Button>
-                {terminateButton(process)}
-              </Space>
-            ),
-          },
+          ...(isAdmin
+            ? [
+                {
+                  title: '操作',
+                  fixed: fixedActions,
+                  render: (_: unknown, process: Process) => (
+                    <Space size={0}>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => setSelected(process)}
+                      >
+                        详情
+                      </Button>
+                      {terminateButton(process)}
+                    </Space>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
       <Typography.Text type="secondary">
@@ -167,7 +175,7 @@ export default function Processes({
       </Typography.Text>
       <Drawer
         title={selected ? `进程详情 · PID ${selected.pid}` : '进程详情'}
-        open={selected !== null}
+        open={isAdmin && selected !== null}
         onClose={() => setSelected(null)}
         width={LAYOUT.drawerWidth}
         extra={data && terminateButton(data)}

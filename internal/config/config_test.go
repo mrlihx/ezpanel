@@ -13,6 +13,12 @@ func TestConfig(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if c.Alias != "Ezpanel" {
+		t.Fatalf("default alias = %q, want %q", c.Alias, "Ezpanel")
+	}
+	if c.Port < 10000 || c.Port > 60000 {
+		t.Fatalf("random port %d out of [10000, 60000]", c.Port)
+	}
 	d, _ := New(t.TempDir())
 	if c.JWTSecret == d.JWTSecret || c.Entry == d.Entry {
 		t.Fatal("random required")

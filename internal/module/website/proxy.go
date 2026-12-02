@@ -2,11 +2,14 @@ package website
 
 import (
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,12 +46,18 @@ func validateProxyURL(value string) (*url.URL, error) {
 	return u, nil
 }
 
-func validateProxyRoutes(input []store.ProxyRoute) ([]store.ProxyRoute, error) {
+func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) ([]store.ProxyRoute, error) {
 	if len(input) > 50 {
 		return nil, errors.New("最多添加 50 条反向代理规则")
 	}
 	routes := make([]store.ProxyRoute, 0, len(input))
 	seen := map[string]bool{}
+	previous := map[string]store.ProxyRoute{}
+	if len(saved) != 0 {
+		for _, route := range saved[0] {
+			previous[route.Path] = route
+		}
+	}
 	for _, route := range input {
 		route.Name = strings.TrimSpace(route.Name)
 		if route.Name == "" || len(route.Name) > 150 || strings.IndexFunc(route.Name, unicode.IsControl) >= 0 {
@@ -71,6 +80,27 @@ func validateProxyRoutes(input []store.ProxyRoute) ([]store.ProxyRoute, error) {
 			return nil, fmt.Errorf("%s：%w", route.Name, err)
 		}
 		route.Target = target.String()
+		if target.Scheme == "https" {
+			if route.TLSVerify == nil {
+				if old, ok := previous[route.Path]; ok && old.Target == route.Target {
+					route.TLSVerify = old.TLSVerify
+				} else {
+					enabled := true
+					route.TLSVerify = &enabled
+				}
+			}
+			route.TLSCAPEM = strings.TrimSpace(route.TLSCAPEM)
+			if route.TLSCAPEM != "" {
+				if route.TLSVerify == nil || !*route.TLSVerify {
+					return nil, fmt.Errorf("%s：使用私有 CA 时须启用上游证书验证", route.Name)
+				}
+				if err := validateProxyCA(route.TLSCAPEM); err != nil {
+					return nil, fmt.Errorf("%s：%w", route.Name, err)
+				}
+			}
+		} else {
+			route.TLSVerify, route.TLSCAPEM = nil, ""
+		}
 		route.Host = strings.TrimSpace(route.Host)
 		if route.Host != "" && route.Host != "$host" {
 			host, err := validateProxyURL("http://" + route.Host)
@@ -84,6 +114,27 @@ func validateProxyRoutes(input []store.ProxyRoute) ([]store.ProxyRoute, error) {
 		routes = append(routes, route)
 	}
 	return routes, nil
+}
+
+func validateProxyCA(value string) error {
+	if len(value) > 64<<10 {
+		return errors.New("私有 CA 证书链最大为 64 KiB")
+	}
+	for raw := []byte(value); len(raw) > 0; {
+		if !strings.HasPrefix(string(raw), "-----BEGIN CERTIFICATE-----") {
+			return errors.New("请粘贴 PEM 格式的 CA 证书")
+		}
+		block, rest := pem.Decode(raw)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return errors.New("请粘贴 PEM 格式的 CA 证书")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil || !cert.IsCA {
+			return errors.New("私有 CA 必须包含有效的 CA 证书")
+		}
+		raw = []byte(strings.TrimSpace(string(rest)))
+	}
+	return nil
 }
 
 func validateProxyAdvanced(route store.ProxyRoute) error {
@@ -150,7 +201,11 @@ func writeProxyZones(b *strings.Builder, row store.Website) {
 	}
 }
 
-func writeProxyRoute(b *strings.Builder, siteID string, route store.ProxyRoute, rewrite string) {
+func (m *Module) proxyCAPath(siteID, path string) string {
+	return filepath.Join(m.siteExtrasDir(siteID), proxyZone("ca", siteID, path)+".pem")
+}
+
+func (m *Module) writeProxyRoute(b *strings.Builder, siteID string, route store.ProxyRoute, rewrite string) {
 	host := route.Host
 	if host == "" {
 		host = "$proxy_host"
@@ -160,8 +215,22 @@ func writeProxyRoute(b *strings.Builder, siteID string, route store.ProxyRoute, 
 		fmt.Fprintf(b, "        %s\n", rewrite)
 	}
 	fmt.Fprintf(b, "        proxy_pass %s;\n        proxy_http_version 1.1;\n        proxy_set_header Host %s;\n", route.Target, host)
+	tlsPolicy := ""
 	if strings.HasPrefix(route.Target, "https://") {
 		b.WriteString("        proxy_ssl_server_name on;\n")
+		if route.TLSVerify != nil {
+			if *route.TLSVerify {
+				tlsPolicy = "verify"
+				ca := "/etc/ssl/certs/ca-certificates.crt"
+				if route.TLSCAPEM != "" {
+					ca = m.proxyCAPath(siteID, route.Path)
+				}
+				fmt.Fprintf(b, "        proxy_ssl_verify on;\n        proxy_ssl_trusted_certificate %q;\n        proxy_ssl_verify_depth 4;\n", ca)
+			} else {
+				tlsPolicy = "off"
+				b.WriteString("        proxy_ssl_verify off;\n")
+			}
+		}
 	}
 	b.WriteString("        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n")
 	if route.WebSocket == nil || *route.WebSocket {
@@ -170,7 +239,7 @@ func writeProxyRoute(b *strings.Builder, siteID string, route store.ProxyRoute, 
 		b.WriteString("        proxy_set_header Upgrade \"\";\n        proxy_set_header Connection \"\";\n")
 	}
 	if route.CacheTTL > 0 {
-		key := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q %d", route.Path, route.Target, route.Host, route.Headers, route.CacheTTL))
+		key := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q %d %q %q", route.Path, route.Target, route.Host, route.Headers, route.CacheTTL, tlsPolicy, route.TLSCAPEM))
 		fmt.Fprintf(b, "        proxy_buffering on;\n        proxy_cache %s;\n        proxy_cache_key \"%x|$scheme|$host|$server_port|$request_uri\";\n        proxy_cache_valid 200 %ds;\n        proxy_cache_bypass $panel_proxy_cache_skip;\n        proxy_no_cache $panel_proxy_cache_skip;\n", proxyZone("cache", siteID, ""), key[:8], route.CacheTTL)
 	}
 	if limit := route.RateLimit; limit != nil {

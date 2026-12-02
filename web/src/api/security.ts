@@ -18,6 +18,7 @@ export type FirewallRule = {
   readOnly?: boolean;
   origin?: 'builtin' | 'website' | 'manual' | 'imported' | 'external';
   detail?: string;
+  listeningProcess?: string;
 };
 export type FirewallConfig = {
   enabled: boolean;

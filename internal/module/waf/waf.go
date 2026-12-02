@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -23,14 +25,25 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+type AlertSender interface {
+	SendSystemNotice(ctx context.Context, ruleID string, channelIDs []string, title, message string) error
+}
+
 type Module struct {
 	db              *gorm.DB
 	wafDB           *gorm.DB
 	cfg             config.Config
 	packages        *pkgmgr.Manager
 	firewall        *security.Module
+	alertSender     AlertSender
 	syncMu          sync.Mutex
+	alertMu         sync.Mutex
+	lastAlertAt     map[string]int64
 	challengeSecret string
+}
+
+func (m *Module) SetAlertSender(sender AlertSender) {
+	m.alertSender = sender
 }
 
 func New(db *gorm.DB, cfg config.Config, packages *pkgmgr.Manager, firewall *security.Module) (*Module, error) {
@@ -63,6 +76,17 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/overview", m.overview)
 	r.GET("/config", m.getConfig)
 	r.PUT("/config", m.saveConfig)
+	r.POST("/config/reset", m.resetConfig)
+	r.GET("/config/export", m.exportConfig)
+	r.POST("/config/import", m.importConfig)
+	r.POST("/simulate", m.simulateAttack)
+	r.POST("/digest/test", m.testDigest)
+	r.POST("/geoip/sync", m.syncGeoIP)
+	r.GET("/alert-channels", m.listAlertChannels)
+	r.GET("/lists/:kind", m.getList)
+	r.PUT("/lists/:kind", m.saveList)
+	r.POST("/lists/:kind/import", m.importList)
+	r.DELETE("/lists/:kind", m.clearList)
 	r.POST("/engine/sync", m.syncEngineHandler)
 	r.GET("/rules", m.listRules)
 	r.PUT("/rules/builtin/:id", m.updateBuiltinRule)
@@ -72,6 +96,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/sites", m.listSites)
 	r.GET("/sites/:id", m.getSitePolicy)
 	r.PUT("/sites/:id", m.updateSitePolicy)
+	r.GET("/sites/:id/config", m.getSiteConfig)
+	r.PUT("/sites/:id/config", m.saveSiteConfig)
 	r.GET("/bans", m.listBans)
 	r.POST("/bans", m.createBan)
 	r.DELETE("/bans/:id", m.deleteBan)
@@ -109,8 +135,45 @@ func (m *Module) loadGlobalConfig(ctx context.Context) (GlobalConfig, error) {
 	}
 	cfg.AllowIPs = nonNilSlice(cfg.AllowIPs)
 	cfg.DenyIPs = nonNilSlice(cfg.DenyIPs)
+	cfg.AllowUAs = nonNilSlice(cfg.AllowUAs)
+	cfg.DenyUAs = nonNilSlice(cfg.DenyUAs)
 	cfg.AllowPaths = nonNilSlice(cfg.AllowPaths)
+	cfg.DenyPaths = nonNilSlice(cfg.DenyPaths)
 	cfg.DisabledRuleGroups = nonNilSlice(cfg.DisabledRuleGroups)
+	cfg.RealIP.Headers = nonNilSlice(cfg.RealIP.Headers)
+	cfg.RealIP.TrustedProxies = nonNilSlice(cfg.RealIP.TrustedProxies)
+	cfg.AttackAlert.ChannelIDs = nonNilSlice(cfg.AttackAlert.ChannelIDs)
+	if cfg.AttackAlert.DigestFrequency == "" {
+		cfg.AttackAlert.DigestFrequency = "daily"
+	}
+	cfg.AttackAlert.DigestChannelIDs = nonNilSlice(cfg.AttackAlert.DigestChannelIDs)
+	cfg.StaticProtect.Extensions = nonNilSlice(cfg.StaticProtect.Extensions)
+	cfg.StaticProtect.AllowedReferers = nonNilSlice(cfg.StaticProtect.AllowedReferers)
+	if cfg.SingleURLCC.Rules == nil {
+		cfg.SingleURLCC.Rules = []SingleURLCCRule{}
+	}
+	if cfg.URLEnhanced.Rules == nil {
+		cfg.URLEnhanced.Rules = []URLEnhancedRule{}
+	}
+	cfg.URLEnhanced.Paths = nonNilSlice(cfg.URLEnhanced.Paths)
+	cfg.ChallengeWhitelist.IPs = nonNilSlice(cfg.ChallengeWhitelist.IPs)
+	cfg.ChallengeWhitelist.Paths = nonNilSlice(cfg.ChallengeWhitelist.Paths)
+	cfg.NonBrowser.ExcludePaths = nonNilSlice(cfg.NonBrowser.ExcludePaths)
+	cfg.HTTPFilter.AllowedMethods = nonNilSlice(cfg.HTTPFilter.AllowedMethods)
+	cfg.GeoBlockForeign.ExcludePaths = nonNilSlice(cfg.GeoBlockForeign.ExcludePaths)
+	cfg.GeoBlockDomestic.ExcludePaths = nonNilSlice(cfg.GeoBlockDomestic.ExcludePaths)
+	cfg.URLTypeBlock.Extensions = nonNilSlice(cfg.URLTypeBlock.Extensions)
+	cfg.URLTypeBlock.BlockedContentTypes = nonNilSlice(cfg.URLTypeBlock.BlockedContentTypes)
+	cfg.APIProtect.Paths = nonNilSlice(cfg.APIProtect.Paths)
+	cfg.SpiderPool.AllowedBots = nonNilSlice(cfg.SpiderPool.AllowedBots)
+	cfg.SpiderPool.BlockedBots = nonNilSlice(cfg.SpiderPool.BlockedBots)
+	cfg.VulnDefense.UploadBlockedExts = nonNilSlice(cfg.VulnDefense.UploadBlockedExts)
+	cfg.VulnDefense.ScannerExtraUAs = nonNilSlice(cfg.VulnDefense.ScannerExtraUAs)
+	if cfg.SensitiveReplace.Rules == nil {
+		cfg.SensitiveReplace.Rules = []SensitiveReplaceRule{}
+	}
+	cfg.URLKeywords.Keywords = nonNilSlice(cfg.URLKeywords.Keywords)
+	cfg.ForbiddenWords.Keywords = nonNilSlice(cfg.ForbiddenWords.Keywords)
 	return cfg, nil
 }
 
@@ -156,7 +219,7 @@ func (m *Module) overview(c *gin.Context) {
 		{m.wafDB.WithContext(ctx).Model(&Event{}).Where("occurred_at >= ? AND action != 'observe'", todayStart), &todayBlocked},
 		{m.wafDB.WithContext(ctx).Model(&Event{}).Where("occurred_at >= ? AND action = 'observe'", todayStart), &todayObserved},
 		{m.wafDB.WithContext(ctx).Model(&Event{}).Where("occurred_at >= ? AND action != 'observe'", sevenDaysStart), &weekBlocked},
-		{m.wafDB.WithContext(ctx).Model(&Ban{}).Where("expires_at = 0 OR expires_at > ?", nowUnix), &activeBans},
+		{m.wafDB.WithContext(ctx).Model(&Ban{}).Where("(status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", nowUnix), &activeBans},
 	} {
 		if err := q.query.Count(q.dest).Error; err != nil {
 			response.Fail(c, response.System, "查询防护统计失败")
@@ -308,21 +371,71 @@ func (m *Module) overview(c *gin.Context) {
 		topIPs = []ipTop{}
 	}
 
+	realtime := m.readRealtimeMetrics(nowUnix)
 	response.OK(c, gin.H{
-		"enabled":        cfg.Enabled,
-		"mode":           cfg.Mode,
-		"engine":         m.engineStatus(ctx),
-		"todayBlocked":   todayBlocked,
-		"todayObserved":  todayObserved,
-		"weekBlocked":    weekBlocked,
-		"activeBans":     activeBans,
-		"totalSites":     len(websites),
-		"protectedSites": protectedSites,
-		"trend":          trend,
-		"ruleGroups":     groups,
-		"topSites":       topSites,
-		"topIPs":         topIPs,
+		"enabled":         cfg.Enabled,
+		"mode":            cfg.Mode,
+		"engine":          m.engineStatus(ctx),
+		"todayBlocked":    todayBlocked,
+		"todayObserved":   todayObserved,
+		"todayRequests":   realtime.TodayRequests,
+		"weekBlocked":     weekBlocked,
+		"activeBans":      activeBans,
+		"totalSites":      len(websites),
+		"protectedSites":  protectedSites,
+		"trend":           trend,
+		"ruleGroups":      groups,
+		"topSites":        topSites,
+		"topIPs":          topIPs,
+		"realtimeQPS":     realtime.RealtimeQPS,
+		"realtimeTraffic": realtime.RealtimeTraffic,
+		"statusSummary":   realtime.StatusSummary,
 	})
+}
+
+type realtimeQPSPoint struct {
+	TS  int64   `json:"ts"`
+	QPS float64 `json:"qps"`
+}
+
+type realtimeTrafficPoint struct {
+	TS             int64 `json:"ts"`
+	InBytesPerSec  int64 `json:"inBytesPerSec"`
+	OutBytesPerSec int64 `json:"outBytesPerSec"`
+}
+
+type statusSummary struct {
+	S2xx int64 `json:"s2xx"`
+	S4xx int64 `json:"s4xx"`
+	S444 int64 `json:"s444"`
+	S5xx int64 `json:"s5xx"`
+}
+
+type wafRealtimeMetrics struct {
+	UpdatedAt       int64                  `json:"updatedAt"`
+	TodayRequests   int64                  `json:"todayRequests"`
+	RealtimeQPS     []realtimeQPSPoint     `json:"realtimeQPS"`
+	RealtimeTraffic []realtimeTrafficPoint `json:"realtimeTraffic"`
+	StatusSummary   statusSummary          `json:"statusSummary"`
+}
+
+func (m *Module) readRealtimeMetrics(nowUnix int64) wafRealtimeMetrics {
+	metricsPath := filepath.Join(m.wafLuaDir(), "metrics.json")
+	var out wafRealtimeMetrics
+	if b, err := os.ReadFile(metricsPath); err == nil {
+		if json.Unmarshal(b, &out) == nil && nowUnix-out.UpdatedAt <= 30 && len(out.RealtimeQPS) > 0 {
+			return out
+		}
+	}
+	curBucket := (nowUnix / 10) * 10
+	startBucket := curBucket - 590
+	out.RealtimeQPS = make([]realtimeQPSPoint, 0, 60)
+	out.RealtimeTraffic = make([]realtimeTrafficPoint, 0, 60)
+	for ts := startBucket; ts <= curBucket; ts += 10 {
+		out.RealtimeQPS = append(out.RealtimeQPS, realtimeQPSPoint{TS: ts, QPS: 0})
+		out.RealtimeTraffic = append(out.RealtimeTraffic, realtimeTrafficPoint{TS: ts})
+	}
+	return out
 }
 
 func (m *Module) getConfig(c *gin.Context) {
@@ -335,6 +448,7 @@ func (m *Module) getConfig(c *gin.Context) {
 }
 
 func (m *Module) saveConfig(c *gin.Context) {
+	oldCfg, _ := m.loadGlobalConfig(c.Request.Context())
 	var in GlobalConfig
 	if !response.Bind(c, &in) {
 		return
@@ -342,6 +456,9 @@ func (m *Module) saveConfig(c *gin.Context) {
 	if err := validateGlobalConfig(&in); err != nil {
 		response.Fail(c, response.Invalid, err.Error())
 		return
+	}
+	if in.ListRemarks == nil && oldCfg.ListRemarks != nil {
+		in.ListRemarks = oldCfg.ListRemarks
 	}
 	data, err := json.Marshal(in)
 	if err != nil {
@@ -353,6 +470,7 @@ func (m *Module) saveConfig(c *gin.Context) {
 		response.Fail(c, response.System, "保存 WAF 配置失败")
 		return
 	}
+	m.syncDenyIPsFirewall(c.Request.Context(), oldCfg.DenyIPs, in.DenyIPs, in.ListRemarks["deny_ip"])
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
 		response.Fail(c, response.System, err.Error())
 		return
@@ -376,12 +494,42 @@ func (m *Module) listRules(c *gin.Context) {
 		return
 	}
 	var customs []CustomRule
-	if err := m.db.WithContext(ctx).Order("priority ASC, created_at DESC").Find(&customs).Error; err != nil {
+	if err := m.db.WithContext(ctx).Order("priority ASC, created_at ASC").Find(&customs).Error; err != nil {
 		response.Fail(c, response.System, "读取自定义规则失败")
 		return
 	}
 	if customs == nil {
 		customs = []CustomRule{}
+	}
+	type ruleHitCount struct {
+		RuleID string
+		Count  int64
+	}
+	var hits []ruleHitCount
+	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+		Select("rule_id, COUNT(*) AS count").
+		Where("rule_group = 'custom'").
+		Group("rule_id").
+		Scan(&hits).Error
+	hitMap := make(map[string]int64, len(hits))
+	for _, h := range hits {
+		hitMap[h.RuleID] = h.Count
+	}
+	for i := range customs {
+		customs[i].HitCount = hitMap[customs[i].ID]
+		if customs[i].SiteID != "" {
+			parts := strings.Split(customs[i].SiteID, ",")
+			ids := make([]string, 0, len(parts))
+			for _, p := range parts {
+				p = strings.TrimSpace(p)
+				if p != "" {
+					ids = append(ids, p)
+				}
+			}
+			customs[i].SiteIDs = ids
+		} else {
+			customs[i].SiteIDs = []string{}
+		}
 	}
 	response.OK(c, gin.H{"builtin": builtins, "custom": customs})
 }
@@ -422,11 +570,35 @@ func (m *Module) updateBuiltinRule(c *gin.Context) {
 	response.OK(c, row)
 }
 
+func normalizeCustomRuleSites(in *CustomRule) {
+	if len(in.SiteIDs) > 0 {
+		seen := map[string]bool{}
+		clean := make([]string, 0, len(in.SiteIDs))
+		for _, id := range in.SiteIDs {
+			id = strings.TrimSpace(id)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				clean = append(clean, id)
+			}
+		}
+		in.SiteIDs = clean
+		in.SiteID = strings.Join(clean, ",")
+	} else {
+		in.SiteID = strings.TrimSpace(in.SiteID)
+		if in.SiteID != "" {
+			in.SiteIDs = strings.Split(in.SiteID, ",")
+		} else {
+			in.SiteIDs = []string{}
+		}
+	}
+}
+
 func (m *Module) createCustomRule(c *gin.Context) {
 	var in CustomRule
 	if !response.Bind(c, &in) {
 		return
 	}
+	normalizeCustomRuleSites(&in)
 	if err := validateCustomRule(&in); err != nil {
 		response.Fail(c, response.Invalid, err.Error())
 		return
@@ -457,6 +629,7 @@ func (m *Module) updateCustomRule(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
+	normalizeCustomRuleSites(&in)
 	if err := validateCustomRule(&in); err != nil {
 		response.Fail(c, response.Invalid, err.Error())
 		return
@@ -493,11 +666,374 @@ func (m *Module) deleteCustomRule(c *gin.Context) {
 	response.OK(c, gin.H{"id": id})
 }
 
+func (m *Module) persistGlobalConfig(ctx context.Context, cfg *GlobalConfig) error {
+	if err := validateGlobalConfig(cfg); err != nil {
+		return err
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	row := wafConfigRow{ID: 1, Data: string(data), UpdatedAt: time.Now().UTC()}
+	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+		return err
+	}
+	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+		return err
+	}
+	return nil
+}
+
+func (m *Module) resetConfig(c *gin.Context) {
+	cfg := DefaultGlobalConfig()
+	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"config": cfg, "engine": m.engineStatus(c.Request.Context())})
+}
+
+func (m *Module) exportConfig(c *gin.Context) {
+	cfg, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.System, "读取 WAF 配置失败")
+		return
+	}
+	response.OK(c, cfg)
+}
+
+func (m *Module) importConfig(c *gin.Context) {
+	var in GlobalConfig
+	if !response.Bind(c, &in) {
+		return
+	}
+	if err := validateGlobalConfig(&in); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if err := m.persistGlobalConfig(c.Request.Context(), &in); err != nil {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"config": in, "engine": m.engineStatus(c.Request.Context())})
+}
+
+func (m *Module) listAlertChannels(c *gin.Context) {
+	type chRow struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Kind    string `json:"kind"`
+		Enabled bool   `json:"enabled"`
+	}
+	var rows []chRow
+	if err := m.db.WithContext(c.Request.Context()).Table("alert_channels").Select("id, name, kind, enabled").Order("name, id").Find(&rows).Error; err != nil {
+		rows = []chRow{}
+	}
+	response.OK(c, gin.H{"list": rows})
+}
+
+func listSlot(cfg *GlobalConfig, kind string) (*[]string, bool) {
+	switch kind {
+	case "allow_ip":
+		return &cfg.AllowIPs, true
+	case "deny_ip":
+		return &cfg.DenyIPs, true
+	case "allow_ua":
+		return &cfg.AllowUAs, true
+	case "deny_ua":
+		return &cfg.DenyUAs, true
+	case "allow_url":
+		return &cfg.AllowPaths, true
+	case "deny_url":
+		return &cfg.DenyPaths, true
+	default:
+		return nil, false
+	}
+}
+
+func (m *Module) syncDenyIPsFirewall(ctx context.Context, oldList, newList []string, remarks map[string]string) {
+	if m.firewall == nil {
+		return
+	}
+	_ = remarks
+	if err := m.firewall.SyncWAFDenyIPs(ctx, newList); err != nil {
+		slog.Warn("WAF IP 黑名单同步系统防火墙失败", "error", err)
+	}
+	// 顺带清理历史遗留在 firewall.json 中的 Origin=waf 规则
+	newSet := make(map[string]struct{}, len(newList))
+	for _, item := range newList {
+		if s := strings.TrimSpace(item); s != "" {
+			newSet[s] = struct{}{}
+		}
+	}
+	for _, item := range oldList {
+		s := strings.TrimSpace(item)
+		if s == "" {
+			continue
+		}
+		if _, kept := newSet[s]; !kept {
+			_ = m.firewall.UnblockIPFromWAF(ctx, s)
+		}
+	}
+}
+
+func (m *Module) getList(c *gin.Context) {
+	cfg, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.System, "读取名单失败")
+		return
+	}
+	kind := c.Param("kind")
+	slot, ok := listSlot(&cfg, kind)
+	if !ok {
+		response.Fail(c, response.Invalid, "名单类型无效")
+		return
+	}
+	remarks := map[string]string{}
+	if cfg.ListRemarks != nil && cfg.ListRemarks[kind] != nil {
+		remarks = cfg.ListRemarks[kind]
+	}
+	response.OK(c, gin.H{"list": nonNilSlice(*slot), "remarks": remarks})
+}
+
+func (m *Module) saveList(c *gin.Context) {
+	var in struct {
+		List    []string          `json:"list"`
+		Remarks map[string]string `json:"remarks"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	cfg, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.System, "读取配置失败")
+		return
+	}
+	kind := c.Param("kind")
+	slot, ok := listSlot(&cfg, kind)
+	if !ok {
+		response.Fail(c, response.Invalid, "名单类型无效")
+		return
+	}
+	oldList := append([]string(nil), (*slot)...)
+	*slot = nonNilSlice(in.List)
+	if cfg.ListRemarks == nil {
+		cfg.ListRemarks = map[string]map[string]string{}
+	}
+	if in.Remarks != nil {
+		cleaned := make(map[string]string, len(*slot))
+		for _, item := range *slot {
+			if r := strings.TrimSpace(in.Remarks[item]); r != "" {
+				cleaned[item] = r
+			}
+		}
+		cfg.ListRemarks[kind] = cleaned
+	} else if cur := cfg.ListRemarks[kind]; cur != nil {
+		cleaned := make(map[string]string, len(*slot))
+		for _, item := range *slot {
+			if r := strings.TrimSpace(cur[item]); r != "" {
+				cleaned[item] = r
+			}
+		}
+		cfg.ListRemarks[kind] = cleaned
+	}
+	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if kind == "deny_ip" {
+		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot, cfg.ListRemarks["deny_ip"])
+	}
+	remarks := cfg.ListRemarks[kind]
+	if remarks == nil {
+		remarks = map[string]string{}
+	}
+	response.OK(c, gin.H{"list": *slot, "remarks": remarks})
+}
+
+func (m *Module) importList(c *gin.Context) {
+	var in struct {
+		List    []string          `json:"list"`
+		Mode    string            `json:"mode"` // append | replace
+		Remarks map[string]string `json:"remarks"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	cfg, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.System, "读取配置失败")
+		return
+	}
+	kind := c.Param("kind")
+	slot, ok := listSlot(&cfg, kind)
+	if !ok {
+		response.Fail(c, response.Invalid, "名单类型无效")
+		return
+	}
+	oldList := append([]string(nil), (*slot)...)
+	if in.Mode == "replace" {
+		*slot = nonNilSlice(in.List)
+	} else {
+		*slot = append(*slot, in.List...)
+	}
+	if cfg.ListRemarks == nil {
+		cfg.ListRemarks = map[string]map[string]string{}
+	}
+	if in.Mode == "replace" {
+		cfg.ListRemarks[kind] = map[string]string{}
+	} else if cfg.ListRemarks[kind] == nil {
+		cfg.ListRemarks[kind] = map[string]string{}
+	}
+	for k, v := range in.Remarks {
+		if r := strings.TrimSpace(v); r != "" {
+			cfg.ListRemarks[kind][k] = r
+		}
+	}
+	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if kind == "deny_ip" {
+		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot, cfg.ListRemarks["deny_ip"])
+	}
+	response.OK(c, gin.H{"list": *slot, "remarks": cfg.ListRemarks[kind]})
+}
+
+func (m *Module) clearList(c *gin.Context) {
+	cfg, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.System, "读取配置失败")
+		return
+	}
+	kind := c.Param("kind")
+	slot, ok := listSlot(&cfg, kind)
+	if !ok {
+		response.Fail(c, response.Invalid, "名单类型无效")
+		return
+	}
+	oldList := append([]string(nil), (*slot)...)
+	*slot = []string{}
+	if cfg.ListRemarks != nil {
+		delete(cfg.ListRemarks, kind)
+	}
+	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	if kind == "deny_ip" {
+		m.syncDenyIPsFirewall(c.Request.Context(), oldList, nil, nil)
+	}
+	response.OK(c, gin.H{"list": []string{}, "remarks": map[string]string{}})
+}
+
+type simCaseResult struct {
+	Name      string `json:"name"`
+	Category  string `json:"category"`
+	Payload   string `json:"payload"`
+	Hit       bool   `json:"hit"`
+	Action    string `json:"action"`
+	RuleID    string `json:"ruleId"`
+	RuleName  string `json:"ruleName"`
+	Effective bool   `json:"effective"`
+}
+
+func (m *Module) syncGeoIP(c *gin.Context) {
+	ctx := c.Request.Context()
+	if err := geoip.SyncNow(ctx, filepath.Join(m.cfg.DataDir(), "geoip")); err != nil {
+		response.Fail(c, response.System, "同步 IP 库失败："+err.Error())
+		return
+	}
+	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"synced": true})
+}
+
+func (m *Module) simulateAttack(c *gin.Context) {
+	ctx := c.Request.Context()
+	if c.Request.ContentLength > 0 {
+		var simReq SimulateRequest
+		if err := c.ShouldBindJSON(&simReq); err == nil && simReq.hasInput() {
+			res, err := m.evaluateSimulationRequest(ctx, simReq)
+			if err != nil {
+				response.Fail(c, response.System, "模拟评估失败："+err.Error())
+				return
+			}
+			response.OK(c, res)
+			return
+		}
+	}
+	cfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		response.Fail(c, response.System, "读取配置失败")
+		return
+	}
+
+	type testSample struct {
+		Name     string
+		Category string
+		Payload  string
+		Req      SimulateRequest
+	}
+	samples := []testSample{
+		{
+			Name: "SQL 注入探测", Category: "sqli", Payload: "/product?id=1 UNION SELECT username,password FROM users",
+			Req: SimulateRequest{Method: "GET", URI: "/product", Query: "id=1 UNION SELECT username,password FROM users"},
+		},
+		{
+			Name: "XSS 跨站脚本探测", Category: "xss", Payload: "/search?q=<script>alert(1)</script>",
+			Req: SimulateRequest{Method: "GET", URI: "/search", Query: "q=<script>alert(1)</script>"},
+		},
+		{
+			Name: "命令执行探测", Category: "rce", Payload: "/ping?host=127.0.0.1;cat /etc/passwd",
+			Req: SimulateRequest{Method: "GET", URI: "/ping", Query: "host=127.0.0.1;cat /etc/passwd"},
+		},
+		{
+			Name: "敏感文件探测", Category: "sensitive", Payload: "/.git/config",
+			Req: SimulateRequest{Method: "GET", URI: "/.git/config"},
+		},
+		{
+			Name: "恶意扫描器探测", Category: "scanner", Payload: "sqlmap/1.7 (https://sqlmap.org)",
+			Req: SimulateRequest{Method: "GET", URI: "/", UserAgent: "sqlmap/1.7 (https://sqlmap.org)"},
+		},
+		{
+			Name: "目录穿越探测", Category: "traversal", Payload: "/download?file=../../etc/passwd",
+			Req: SimulateRequest{Method: "GET", URI: "/download", Query: "file=../../etc/passwd"},
+		},
+	}
+
+	results := make([]simCaseResult, 0, len(samples))
+	for _, s := range samples {
+		res := simCaseResult{
+			Name:     s.Name,
+			Category: s.Category,
+			Payload:  s.Payload,
+			Action:   "allow",
+		}
+		if simRes, err := m.evaluateSimulationRequest(ctx, s.Req); err == nil && simRes.Matched {
+			res.Hit = true
+			res.RuleID = simRes.RuleID
+			res.RuleName = simRes.RuleName
+			res.Action = simRes.Action
+			res.Effective = simRes.Action == "block" || simRes.Action == "close"
+		}
+		results = append(results, res)
+	}
+
+	response.OK(c, gin.H{
+		"wafEnabled": cfg.Enabled,
+		"mode":       cfg.Mode,
+		"results":    results,
+	})
+}
+
 func (m *Module) listSites(c *gin.Context) {
 	ctx := c.Request.Context()
 	global, _ := m.loadGlobalConfig(ctx)
 	var websites []store.Website
-	if err := m.db.WithContext(ctx).Select("id, name, domains, enabled").Order("name ASC").Find(&websites).Error; err != nil {
+	if err := m.db.WithContext(ctx).Select("id, name, domains, enabled, project_type").Order("name ASC").Find(&websites).Error; err != nil {
 		response.Fail(c, response.System, "读取站点列表失败")
 		return
 	}
@@ -514,23 +1050,36 @@ func (m *Module) listSites(c *gin.Context) {
 		SiteID string
 		Count  int64
 	}
-	var counts []siteCount
+	var todayCounts []siteCount
 	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
 		Select("site_id, COUNT(*) AS count").
 		Where("occurred_at >= ? AND action != 'observe'", todayStart).
 		Group("site_id").
-		Scan(&counts).Error
-	cm := make(map[string]int64, len(counts))
-	for _, sc := range counts {
+		Scan(&todayCounts).Error
+	cm := make(map[string]int64, len(todayCounts))
+	for _, sc := range todayCounts {
 		cm[sc.SiteID] = sc.Count
+	}
+
+	var totalCounts []siteCount
+	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+		Select("site_id, COUNT(DISTINCT client_ip) AS count").
+		Where("action != 'observe'").
+		Group("site_id").
+		Scan(&totalCounts).Error
+	tcm := make(map[string]int64, len(totalCounts))
+	for _, sc := range totalCounts {
+		tcm[sc.SiteID] = sc.Count
 	}
 
 	type siteRow struct {
 		SiteID       string     `json:"siteId"`
 		Name         string     `json:"name"`
+		ProjectType  string     `json:"projectType"`
 		Domains      []string   `json:"domains"`
 		SiteEnabled  bool       `json:"siteEnabled"`
 		TodayBlocked int64      `json:"todayBlocked"`
+		TotalBlocked int64      `json:"totalBlocked"`
 		Policy       SitePolicy `json:"policy"`
 	}
 	out := make([]siteRow, 0, len(websites))
@@ -539,6 +1088,18 @@ func (m *Module) listSites(c *gin.Context) {
 		if !ok {
 			p = defaultSitePolicy(w.ID, global)
 		} else {
+			if p.InheritGlobal {
+				if !global.Enabled {
+					p.Mode = "off"
+				} else {
+					p.Mode = global.Mode
+				}
+				p.CCEnabled = global.CCEnabled
+				p.GeoBlockForeign = global.GeoBlockForeign.Enabled
+				p.GeoBlockDomestic = global.GeoBlockDomestic.Enabled
+				p.CDNEnabled = global.RealIP.Enabled
+				p.CrawlerProtect = global.SpiderPool.Enabled
+			}
 			p.AllowIPs = nonNilSlice(p.AllowIPs)
 			p.DenyIPs = nonNilSlice(p.DenyIPs)
 			p.AllowPaths = nonNilSlice(p.AllowPaths)
@@ -548,9 +1109,11 @@ func (m *Module) listSites(c *gin.Context) {
 		out = append(out, siteRow{
 			SiteID:       w.ID,
 			Name:         w.Name,
-			Domains:      extractSiteHosts(w.Domains),
+			ProjectType:  w.ProjectType,
+			Domains:      extractSiteDisplayDomains(w.Domains),
 			SiteEnabled:  w.Enabled,
 			TodayBlocked: cm[w.ID],
+			TotalBlocked: tcm[w.ID],
 			Policy:       p,
 		})
 	}
@@ -558,11 +1121,19 @@ func (m *Module) listSites(c *gin.Context) {
 }
 
 func defaultSitePolicy(id string, global GlobalConfig) SitePolicy {
+	mode := global.Mode
+	if !global.Enabled {
+		mode = "off"
+	}
 	return SitePolicy{
-		SiteID: id, InheritGlobal: true, Mode: global.Mode,
+		SiteID: id, InheritGlobal: true, Mode: mode,
 		CCEnabled: global.CCEnabled, CCWindowSeconds: global.CCWindowSeconds,
 		CCMaxRequests: global.CCMaxRequests, CCAction: global.CCAction,
-		AllowIPs: []string{}, DenyIPs: []string{}, AllowPaths: []string{},
+		GeoBlockForeign:  global.GeoBlockForeign.Enabled,
+		GeoBlockDomestic: global.GeoBlockDomestic.Enabled,
+		CDNEnabled:       global.RealIP.Enabled,
+		CrawlerProtect:   global.SpiderPool.Enabled,
+		AllowIPs:         []string{}, DenyIPs: []string{}, AllowPaths: []string{},
 		DenyPaths: []string{}, DisabledGroups: []string{},
 	}
 }
@@ -607,6 +1178,35 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 		response.Fail(c, response.Invalid, err.Error())
 		return
 	}
+	var prev SitePolicy
+	var fc GlobalConfig
+	hasFC := false
+	if err := m.db.WithContext(ctx).Select("config_json").First(&prev, "site_id = ?", siteID).Error; err == nil && prev.ConfigJSON != "" {
+		if json.Unmarshal([]byte(prev.ConfigJSON), &fc) == nil {
+			hasFC = true
+		}
+	}
+	if !hasFC {
+		if g, err := m.loadGlobalConfig(ctx); err == nil {
+			fc = g
+		} else {
+			fc = DefaultGlobalConfig()
+		}
+	}
+	if !in.InheritGlobal {
+		fc.Enabled = in.Mode != "off"
+		if in.Mode == "observe" || in.Mode == "block" {
+			fc.Mode = in.Mode
+		}
+		fc.CCEnabled = in.CCEnabled
+		fc.GeoBlockForeign.Enabled = in.GeoBlockForeign
+		fc.GeoBlockDomestic.Enabled = in.GeoBlockDomestic
+		fc.RealIP.Enabled = in.CDNEnabled
+		fc.SpiderPool.Enabled = in.CrawlerProtect
+	}
+	if raw, err := json.Marshal(fc); err == nil {
+		in.ConfigJSON = string(raw)
+	}
 	in.UpdatedAt = time.Now().UTC()
 	c.Set("panel.auditModule", "website")
 	c.Set("panel.auditAction", "修改 WAF 策略")
@@ -627,19 +1227,97 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 func (m *Module) listBans(c *gin.Context) {
 	ctx := c.Request.Context()
 	now := time.Now().Unix()
+	includeExpired := c.Query("includeExpired") == "1"
 	var list []Ban
-	q := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("expires_at = 0 OR expires_at > ?", now)
-	if ip := strings.TrimSpace(c.Query("ip")); ip != "" {
-		q = q.Where("ip LIKE ?", "%"+ip+"%")
+	q := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("source != ?", "manual")
+	if !includeExpired {
+		q = q.Where("(status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", now)
 	}
-	if err := q.Order("created_at DESC").Find(&list).Error; err != nil {
+	if err := q.Order("created_at DESC").Limit(500).Find(&list).Error; err != nil {
 		response.Fail(c, response.System, "读取封禁列表失败")
 		return
 	}
-	if list == nil {
-		list = []Ban{}
+	searchQ := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	if searchQ == "" {
+		searchQ = strings.ToLower(strings.TrimSpace(c.Query("ip")))
 	}
-	response.OK(c, gin.H{"list": list})
+	ipSet := make(map[string]struct{}, len(list))
+	ips := make([]string, 0, len(list))
+	for _, b := range list {
+		if _, ok := ipSet[b.IP]; !ok {
+			ipSet[b.IP] = struct{}{}
+			ips = append(ips, b.IP)
+		}
+	}
+	latestEvByIP := make(map[string]Event, len(ips))
+	if len(ips) > 0 {
+		var evs []Event
+		_ = m.wafDB.WithContext(ctx).
+			Where("id IN (?)", m.wafDB.WithContext(ctx).Model(&Event{}).Select("MAX(id)").Where("client_ip IN ?", ips).Group("client_ip")).
+			Find(&evs).Error
+		for _, ev := range evs {
+			latestEvByIP[ev.ClientIP] = ev
+		}
+	}
+	type banItem struct {
+		Ban
+		Domain      string `json:"domain"`
+		URI         string `json:"uri"`
+		Method      string `json:"method"`
+		UserAgent   string `json:"userAgent"`
+		RuleGroup   string `json:"ruleGroup"`
+		RuleName    string `json:"ruleName"`
+		MatchedData string `json:"matchedData"`
+		StatusCode  int    `json:"statusCode"`
+		RawRequest  string `json:"rawRequest"`
+		EventID     int64  `json:"eventId"`
+		Duration    int64  `json:"duration"`
+		Active      bool   `json:"active"`
+	}
+	out := make([]banItem, 0, len(list))
+	for _, b := range list {
+		dur := b.Duration
+		if dur == 0 && b.ExpiresAt > 0 && b.ExpiresAt > b.CreatedAt {
+			dur = b.ExpiresAt - b.CreatedAt
+		}
+		effStatus := b.Status
+		if effStatus == "" {
+			effStatus = "active"
+		}
+		if effStatus == "active" && b.ExpiresAt > 0 && b.ExpiresAt <= now {
+			effStatus = "expired"
+		}
+		b.Status = effStatus
+		item := banItem{
+			Ban:      b,
+			Duration: dur,
+			Active:   effStatus == "active",
+		}
+		if ev, ok := latestEvByIP[b.IP]; ok {
+			item.Domain = ev.Domain
+			item.URI = ev.URI
+			item.Method = ev.Method
+			item.UserAgent = ev.UserAgent
+			item.RuleGroup = ev.RuleGroup
+			item.RuleName = ev.RuleName
+			item.MatchedData = ev.MatchedData
+			item.StatusCode = ev.StatusCode
+			item.RawRequest = ev.RawRequest
+			item.EventID = ev.ID
+		}
+		if searchQ != "" {
+			matched := strings.Contains(strings.ToLower(item.IP), searchQ) ||
+				strings.Contains(strings.ToLower(item.Domain), searchQ) ||
+				strings.Contains(strings.ToLower(item.URI), searchQ) ||
+				strings.Contains(strings.ToLower(item.Reason), searchQ) ||
+				strings.Contains(strings.ToLower(item.Location), searchQ)
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, item)
+	}
+	response.OK(c, gin.H{"list": out})
 }
 
 func (m *Module) createBan(c *gin.Context) {
@@ -654,21 +1332,78 @@ func (m *Module) createBan(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	addr, err := netip.ParseAddr(strings.TrimSpace(in.IP))
-	if err != nil || addr.Zone() != "" {
-		response.Fail(c, response.Invalid, "请输入有效的 IPv4 或 IPv6 地址")
-		return
+	rawTarget := strings.TrimSpace(in.IP)
+	var normalized string
+	var geoTarget string
+	if strings.Contains(rawTarget, "/") {
+		prefix, err := netip.ParsePrefix(rawTarget)
+		if err != nil {
+			response.Fail(c, response.Invalid, "请输入有效的 IP 或 CIDR 网段")
+			return
+		}
+		prefix = prefix.Masked()
+		normalized = prefix.String()
+		geoTarget = prefix.Addr().Unmap().String()
+	} else {
+		addr, err := netip.ParseAddr(rawTarget)
+		if err != nil || addr.Zone() != "" {
+			response.Fail(c, response.Invalid, "请输入有效的 IPv4 或 IPv6 地址")
+			return
+		}
+		normalized = addr.Unmap().String()
+		geoTarget = normalized
 	}
-	ip := addr.Unmap().String()
 	if in.Duration < 0 || in.Duration > 86400*3650 {
 		response.Fail(c, response.Invalid, "封禁时长无效")
 		return
 	}
-	now := time.Now().Unix()
-	var expiresAt int64
-	if in.Duration > 0 {
-		expiresAt = now + int64(in.Duration)
+	// 永久拉黑直接写入全局 IP 黑名单并联动系统防火墙，不进入 IP 临时拉黑记录。
+	if in.Duration == 0 {
+		cfg, err := m.loadGlobalConfig(ctx)
+		if err != nil {
+			response.Fail(c, response.System, "读取全局配置失败")
+			return
+		}
+		exists := false
+		for _, item := range cfg.DenyIPs {
+			if strings.TrimSpace(item) == normalized {
+				exists = true
+				break
+			}
+		}
+		reason := strings.TrimSpace(in.Reason)
+		if reason == "" {
+			reason = "管理员手动永久拉黑"
+		}
+		if cfg.ListRemarks == nil {
+			cfg.ListRemarks = map[string]map[string]string{}
+		}
+		if cfg.ListRemarks["deny_ip"] == nil {
+			cfg.ListRemarks["deny_ip"] = map[string]string{}
+		}
+		cfg.ListRemarks["deny_ip"][normalized] = reason
+		if !exists {
+			cfg.DenyIPs = append(cfg.DenyIPs, normalized)
+		}
+		if err := m.persistGlobalConfig(ctx, &cfg); err != nil {
+			response.Fail(c, response.System, "保存 IP 黑名单失败："+err.Error())
+			return
+		}
+		if m.firewall != nil {
+			if err := m.firewall.SyncWAFDenyIPs(ctx, cfg.DenyIPs); err != nil {
+				slog.Warn("WAF 永久拉黑同步系统防火墙失败", "ip", normalized, "error", err)
+			}
+		}
+		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+			response.Fail(c, response.System, err.Error())
+			return
+		}
+		response.OK(c, gin.H{"ip": normalized, "permanent": true})
+		return
 	}
+
+	now := time.Now().Unix()
+	expiresAt := now + int64(in.Duration)
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
 		reason = "管理员手动封禁"
@@ -678,11 +1413,13 @@ func (m *Module) createBan(c *gin.Context) {
 		return
 	}
 	ban := Ban{
-		IP:        ip,
+		IP:        normalized,
 		SiteID:    strings.TrimSpace(in.SiteID),
-		Location:  geoip.Location(ip),
+		Location:  geoip.Location(geoTarget),
 		Reason:    reason,
 		Source:    "manual",
+		Status:    "active",
+		Duration:  int64(in.Duration),
 		NFTSynced: in.SyncFirewall,
 		ExpiresAt: expiresAt,
 		CreatedAt: now,
@@ -705,12 +1442,16 @@ func (m *Module) deleteBan(c *gin.Context) {
 		response.Fail(c, response.Invalid, "封禁 ID 无效")
 		return
 	}
+	now := time.Now().Unix()
 	if err := m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var ban Ban
 		if err := tx.First(&ban, id).Error; err != nil {
 			return err
 		}
-		if err := tx.Delete(&ban).Error; err != nil || !ban.NFTSynced {
+		if err := tx.Model(&ban).Updates(map[string]any{
+			"status":      "unbanned",
+			"unbanned_at": now,
+		}).Error; err != nil || !ban.NFTSynced {
 			return err
 		}
 		return m.reconcileFirewallBan(ctx, tx, ban.IP)
@@ -770,13 +1511,17 @@ func (m *Module) syncBanToFirewall(c *gin.Context) {
 }
 
 func (m *Module) saveBan(ctx context.Context, ban *Ban) error {
+	if ban.Status == "" {
+		ban.Status = "active"
+	}
+	now := time.Now().Unix()
 	return m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var previous Ban
-		err := tx.Where("ip = ? AND site_id = ?", ban.IP, ban.SiteID).First(&previous).Error
+		err := tx.Where("ip = ? AND site_id = ? AND (status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", ban.IP, ban.SiteID, now).First(&previous).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if ban.Source == "auto" && previous.ID != 0 && (previous.ExpiresAt == 0 || previous.ExpiresAt > time.Now().Unix()) {
+		if (ban.Source == "auto" || ban.Source == "cc") && previous.ID != 0 {
 			return nil
 		}
 		ban.ID = previous.ID
@@ -793,7 +1538,7 @@ func (m *Module) reconcileFirewallBan(ctx context.Context, tx *gorm.DB, ip strin
 		return nil
 	}
 	var ban Ban
-	err := tx.Where("ip = ? AND nft_synced = ? AND (expires_at = 0 OR expires_at > ?)", ip, true, time.Now().Unix()).
+	err := tx.Where("ip = ? AND nft_synced = ? AND (status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", ip, true, time.Now().Unix()).
 		Order("CASE WHEN expires_at = 0 THEN 0 ELSE 1 END, expires_at DESC, id DESC").First(&ban).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return m.firewall.UnblockIPFromWAF(ctx, ip)
@@ -829,38 +1574,176 @@ func (m *Module) listEvents(c *gin.Context) {
 		pageSize = 20
 	}
 
-	q := m.wafDB.WithContext(ctx).Model(&Event{})
+	var conds []string
+	var args []any
 	if siteID := strings.TrimSpace(c.Query("siteId")); siteID != "" {
-		q = q.Where("site_id = ?", siteID)
+		conds = append(conds, "site_id = ?")
+		args = append(args, siteID)
 	}
 	if ip := strings.TrimSpace(c.Query("ip")); ip != "" {
-		q = q.Where("client_ip LIKE ? ESCAPE '\\'", "%"+escapeLike(ip)+"%")
+		conds = append(conds, "client_ip LIKE ? ESCAPE '\\'")
+		args = append(args, "%"+escapeLike(ip)+"%")
 	}
 	if group := strings.TrimSpace(c.Query("ruleGroup")); group != "" {
-		q = q.Where("rule_group = ?", group)
+		conds = append(conds, "rule_group = ?")
+		args = append(args, group)
 	}
 	if action := strings.TrimSpace(c.Query("action")); action != "" {
-		q = q.Where("action = ?", action)
+		conds = append(conds, "action = ?")
+		args = append(args, action)
 	}
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 		like := "%" + escapeLike(kw) + "%"
-		q = q.Where("uri LIKE ? ESCAPE '\\' OR domain LIKE ? ESCAPE '\\' OR rule_name LIKE ? ESCAPE '\\' OR matched_data LIKE ? ESCAPE '\\'", like, like, like, like)
+		conds = append(conds, "(uri LIKE ? ESCAPE '\\' OR domain LIKE ? ESCAPE '\\' OR rule_name LIKE ? ESCAPE '\\' OR matched_data LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like, like)
+	}
+	whereSQL := ""
+	if len(conds) > 0 {
+		whereSQL = "WHERE " + strings.Join(conds, " AND ")
 	}
 
+	// 按 (client_ip, uri) 聚合去重，仅返回每组最新一条事件并附带命中次数
 	var total int64
-	if err := q.Count(&total).Error; err != nil {
+	countSQL := "SELECT COUNT(*) FROM (SELECT 1 FROM waf_events " + whereSQL + " GROUP BY client_ip, uri)"
+	if err := m.wafDB.WithContext(ctx).Raw(countSQL, args...).Scan(&total).Error; err != nil {
 		response.Fail(c, response.System, "查询攻击日志失败")
 		return
 	}
-	var list []Event
-	if err := q.Order("occurred_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list).Error; err != nil {
+
+	type groupedID struct {
+		MaxID    int64
+		HitCount int64
+	}
+	var groups []groupedID
+	groupSQL := "SELECT MAX(id) AS max_id, COUNT(*) AS hit_count FROM waf_events " + whereSQL + " GROUP BY client_ip, uri ORDER BY MAX(occurred_at) DESC, max_id DESC LIMIT ? OFFSET ?"
+	groupArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
+	if err := m.wafDB.WithContext(ctx).Raw(groupSQL, groupArgs...).Scan(&groups).Error; err != nil {
 		response.Fail(c, response.System, "查询攻击日志失败")
 		return
 	}
-	if list == nil {
-		list = []Event{}
+
+	list := make([]Event, 0, len(groups))
+	if len(groups) > 0 {
+		ids := make([]int64, 0, len(groups))
+		hitsByID := make(map[int64]int64, len(groups))
+		for _, g := range groups {
+			ids = append(ids, g.MaxID)
+			hitsByID[g.MaxID] = g.HitCount
+		}
+		var rows []Event
+		if err := m.wafDB.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+			response.Fail(c, response.System, "查询攻击日志失败")
+			return
+		}
+		rowByID := make(map[int64]Event, len(rows))
+		for _, r := range rows {
+			r.HitCount = hitsByID[r.ID]
+			rowByID[r.ID] = r
+		}
+		for _, id := range ids {
+			if ev, ok := rowByID[id]; ok {
+				list = append(list, ev)
+			}
+		}
 	}
 	response.OK(c, gin.H{"list": list, "total": total, "page": page, "pageSize": pageSize})
+}
+
+func (m *Module) getSiteConfig(c *gin.Context) {
+	ctx := c.Request.Context()
+	siteID := c.Param("id")
+	global, _ := m.loadGlobalConfig(ctx)
+	var p SitePolicy
+	err := m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error
+	inheritGlobal := true
+	cfg := global
+	if err == nil {
+		inheritGlobal = p.InheritGlobal
+		if !p.InheritGlobal {
+			if p.ConfigJSON != "" {
+				var parsed GlobalConfig
+				if json.Unmarshal([]byte(p.ConfigJSON), &parsed) == nil {
+					cfg = parsed
+				}
+			}
+			cfg.Enabled = p.Mode != "off"
+			if p.Mode == "observe" || p.Mode == "block" {
+				cfg.Mode = p.Mode
+			}
+			cfg.CCEnabled = p.CCEnabled
+			cfg.GeoBlockForeign.Enabled = p.GeoBlockForeign
+			cfg.GeoBlockDomestic.Enabled = p.GeoBlockDomestic
+			cfg.RealIP.Enabled = p.CDNEnabled
+			cfg.SpiderPool.Enabled = p.CrawlerProtect
+		}
+	}
+	response.OK(c, gin.H{
+		"inheritGlobal": inheritGlobal,
+		"config":        cfg,
+		"engine":        m.engineStatus(ctx),
+	})
+}
+
+func (m *Module) saveSiteConfig(c *gin.Context) {
+	ctx := c.Request.Context()
+	siteID := c.Param("id")
+	var site store.Website
+	if err := m.db.WithContext(ctx).Select("id").First(&site, "id = ?", siteID).Error; err != nil {
+		response.Fail(c, response.NotFound, "站点不存在")
+		return
+	}
+	var in struct {
+		InheritGlobal bool         `json:"inheritGlobal"`
+		Config        GlobalConfig `json:"config"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	if err := validateGlobalConfig(&in.Config); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	raw, err := json.Marshal(in.Config)
+	if err != nil {
+		response.Fail(c, response.Invalid, "站点配置序列化失败")
+		return
+	}
+	var existing SitePolicy
+	if err := m.db.WithContext(ctx).First(&existing, "site_id = ?", siteID).Error; err != nil {
+		existing = defaultSitePolicy(siteID, in.Config)
+	}
+	existing.InheritGlobal = in.InheritGlobal
+	existing.ConfigJSON = string(raw)
+	if !in.InheritGlobal {
+		if !in.Config.Enabled {
+			existing.Mode = "off"
+		} else if in.Config.Mode == "observe" {
+			existing.Mode = "observe"
+		} else {
+			existing.Mode = "block"
+		}
+		existing.CCEnabled = in.Config.CCEnabled
+		existing.CCWindowSeconds = in.Config.CCWindowSeconds
+		existing.CCMaxRequests = in.Config.CCMaxRequests
+		existing.GeoBlockForeign = in.Config.GeoBlockForeign.Enabled
+		existing.GeoBlockDomestic = in.Config.GeoBlockDomestic.Enabled
+		existing.CDNEnabled = in.Config.RealIP.Enabled
+		existing.CrawlerProtect = in.Config.SpiderPool.Enabled
+	}
+	existing.UpdatedAt = time.Now().UTC()
+	if err := m.db.WithContext(ctx).Save(&existing).Error; err != nil {
+		response.Fail(c, response.System, "保存站点配置失败")
+		return
+	}
+	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, gin.H{
+		"inheritGlobal": existing.InheritGlobal,
+		"config":        in.Config,
+		"engine":        m.engineStatus(ctx),
+	})
 }
 
 func (m *Module) clearEvents(c *gin.Context) {

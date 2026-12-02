@@ -21,6 +21,31 @@ const FileEditor = lazy(() => import('./FileEditor'));
 type DirectoryTab = { id: string; path: string };
 type Workspace = { tabs: DirectoryTab[]; active: string };
 
+const FILE_CLIPBOARD_STORAGE_KEY = 'ezpanel:file-clipboard';
+
+function loadSavedClipboard(): Clipboard {
+  try {
+    const raw = window.localStorage.getItem(FILE_CLIPBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'type' in parsed &&
+      'paths' in parsed &&
+      (parsed.type === 'copy' || parsed.type === 'move') &&
+      Array.isArray(parsed.paths) &&
+      parsed.paths.length > 0 &&
+      parsed.paths.every((p) => typeof p === 'string' && p.startsWith('/'))
+    ) {
+      return { type: parsed.type, paths: parsed.paths };
+    }
+  } catch {
+    // ignore malformed clipboard cache
+  }
+  return null;
+}
+
 export default function FilePage() {
   const username = useAuth((state) => state.user!.username);
   const query = useQuery({
@@ -81,7 +106,21 @@ function FileWorkspace({ initial }: { initial: Workspace }) {
   const [saveError, setSaveError] = useState('');
   const saved = useRef(JSON.stringify(initial));
   const next = useRef(workspace.tabs.length + 1);
-  const [clipboard, setClipboard] = useState<Clipboard>(null);
+  const [clipboard, setClipboard] = useState<Clipboard>(loadSavedClipboard);
+  useEffect(() => {
+    try {
+      if (clipboard && clipboard.paths.length > 0) {
+        window.localStorage.setItem(
+          FILE_CLIPBOARD_STORAGE_KEY,
+          JSON.stringify(clipboard),
+        );
+      } else {
+        window.localStorage.removeItem(FILE_CLIPBOARD_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage write errors
+    }
+  }, [clipboard]);
   const [editorRequest, setEditorRequest] = useState<{
     path: string;
     line?: number;

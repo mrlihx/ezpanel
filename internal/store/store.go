@@ -47,8 +47,69 @@ func Open(path string) (*gorm.DB, error) {
 	if e = db.Exec("PRAGMA foreign_keys=ON").Error; e != nil {
 		return fail(e)
 	}
+	if e = db.Exec("PRAGMA busy_timeout=5000").Error; e != nil {
+		return fail(e)
+	}
 	if e = db.Exec(schema).Error; e != nil {
 		return fail(e)
+	}
+	if !db.Migrator().HasColumn(&DockerComposeProject{}, "app_store_id") {
+		if e = db.Exec("ALTER TABLE docker_compose_projects ADD COLUMN app_store_id TEXT NOT NULL DEFAULT ''").Error; e != nil {
+			return fail(e)
+		}
+	}
+	if !db.Migrator().HasColumn(&Website{}, "ssl_bindings") {
+		if e = db.Migrator().AddColumn(&Website{}, "ssl_bindings"); e != nil {
+			return fail(e)
+		}
+	}
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"geo_block_foreign", "ALTER TABLE waf_site_policies ADD COLUMN geo_block_foreign BOOLEAN NOT NULL DEFAULT 0"},
+		{"geo_block_domestic", "ALTER TABLE waf_site_policies ADD COLUMN geo_block_domestic BOOLEAN NOT NULL DEFAULT 0"},
+		{"cdn_enabled", "ALTER TABLE waf_site_policies ADD COLUMN cdn_enabled BOOLEAN NOT NULL DEFAULT 0"},
+		{"crawler_protect", "ALTER TABLE waf_site_policies ADD COLUMN crawler_protect BOOLEAN NOT NULL DEFAULT 0"},
+		{"config_json", "ALTER TABLE waf_site_policies ADD COLUMN config_json TEXT NOT NULL DEFAULT ''"},
+	} {
+		if !db.Migrator().HasColumn("waf_site_policies", col.name) {
+			if e = db.Exec(col.ddl).Error; e != nil {
+				return fail(e)
+			}
+		}
+	}
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"role", "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'"},
+		{"permissions", "ALTER TABLE users ADD COLUMN permissions TEXT NOT NULL DEFAULT '*'"},
+		{"disabled", "ALTER TABLE users ADD COLUMN disabled BOOLEAN NOT NULL DEFAULT 0"},
+		{"is_system", "ALTER TABLE users ADD COLUMN is_system BOOLEAN NOT NULL DEFAULT 0"},
+	} {
+		if !db.Migrator().HasColumn(&User{}, col.name) {
+			if e = db.Exec(col.ddl).Error; e != nil {
+				return fail(e)
+			}
+		}
+	}
+	if e = db.AutoMigrate(&APIToken{}); e != nil {
+		return fail(e)
+	}
+	var sysCount int64
+	if e = db.Model(&User{}).Where("is_system = ?", true).Count(&sysCount).Error; e != nil {
+		return fail(e)
+	}
+	if sysCount == 0 {
+		var first User
+		if err := db.Order("id ASC").First(&first).Error; err == nil {
+			if e = db.Model(&first).Updates(map[string]any{"is_system": true, "role": "admin"}).Error; e != nil {
+				return fail(e)
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(err)
+		}
 	}
 	registerOpLogCallbacks(db, path)
 	return db, nil

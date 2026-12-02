@@ -259,6 +259,7 @@ func (m *Module) finishUpload(c *gin.Context) {
 			return err
 		}
 		_ = os.RemoveAll(staging)
+		setAudit(c, "upload", fmt.Sprintf("上传文件 %s", target))
 		response.OK(c, nil)
 		return nil
 	})

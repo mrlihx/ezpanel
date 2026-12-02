@@ -6,6 +6,7 @@ import RouteNotFound from '../../router/RouteNotFound';
 import AlertChannels from './AlertChannels';
 import AlertLogs from './AlertLogs';
 import AlertRules from './AlertRules';
+import AlertUptime from './AlertUptime';
 
 export default function AlertNotifications({ active }: { active: boolean }) {
   const [params] = useSearchParams();
@@ -15,7 +16,7 @@ export default function AlertNotifications({ active }: { active: boolean }) {
     'alerts',
     '/settings/alerts',
     active ? alertTab : undefined,
-    ['rules', 'channels', 'logs'],
+    ['rules', 'uptime', 'channels', 'logs'],
     { keys: ['alertTab'], tab: active ? params.get('alertTab') : null },
     !active,
   );
@@ -43,6 +44,11 @@ export default function AlertNotifications({ active }: { active: boolean }) {
               openChannels={() => selectTab('channels')}
             />
           ),
+        },
+        {
+          key: 'uptime',
+          label: '可用性拨测',
+          children: <AlertUptime active={active && tab === 'uptime'} />,
         },
         { key: 'channels', label: '告警设置', children: <AlertChannels /> },
         {

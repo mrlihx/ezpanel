@@ -43,6 +43,11 @@ func (m *Manager) ensureManagedNetwork(ctx context.Context) error {
 	return nil
 }
 
+// EnsureManagedNetwork 供面板编排应用在首次安装时创建共享内网。
+func (m *Manager) EnsureManagedNetwork(ctx context.Context) error {
+	return m.ensureManagedNetwork(ctx)
+}
+
 func (info containerInfo) managedAddress() string {
 	if ip := info.NetworkSettings.Networks[ManagedNetwork].IPAddress; ip != "" {
 		return ip

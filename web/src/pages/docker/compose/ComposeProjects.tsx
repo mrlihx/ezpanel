@@ -43,6 +43,7 @@ import {
   type ComposeProject,
   type ComposeProjectAction,
 } from '../../../api/composeProjects';
+import { upgradeComposeProject } from '../../../api/docker';
 import { formatTime } from '../../../utils/format';
 import { ComposeSaveTemplateModal } from '../ComposeTemplates';
 import ComposeCreateModal from './ComposeCreateModal';
@@ -551,6 +552,30 @@ export default function ComposeProjects({
                     {row.running > 0 && row.running === row.total
                       ? '停止'
                       : '启动'}
+                  </Button>
+                  <Button
+                    disabled={!online || busy || row.missingComposeFile}
+                    onClick={() =>
+                      modal.confirm({
+                        title: `拉取并重建 ${row.name}？`,
+                        content:
+                          '将执行 docker compose pull 并重新创建更新的容器，服务会短暂中断。',
+                        onOk: async () => {
+                          setBusy(true);
+                          try {
+                            const { taskId } = await upgradeComposeProject(
+                              row.name,
+                            );
+                            onTask(taskId);
+                            onChanged();
+                          } finally {
+                            setBusy(false);
+                          }
+                        },
+                      })
+                    }
+                  >
+                    拉取并重建
                   </Button>
                   {row.workDir && (
                     <Link

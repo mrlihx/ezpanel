@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS websites (
   log_directory TEXT NOT NULL DEFAULT '',
   certificate_id TEXT NOT NULL DEFAULT '',
   ssl_allow_mismatch INTEGER NOT NULL DEFAULT 0,
+  ssl_bindings TEXT NOT NULL DEFAULT '[]',
   project_type TEXT NOT NULL DEFAULT 'php',
   runtime_version TEXT NOT NULL DEFAULT '',
   runtime_command TEXT NOT NULL DEFAULT '',
@@ -373,6 +374,7 @@ CREATE TABLE IF NOT EXISTS docker_compose_projects (
   env_file TEXT NOT NULL,
   remark TEXT NOT NULL,
   template_id TEXT NOT NULL,
+  app_store_id TEXT NOT NULL DEFAULT '',
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL
 );
@@ -487,15 +489,20 @@ CREATE TABLE IF NOT EXISTS waf_site_policies (
   site_id TEXT PRIMARY KEY,
   inherit_global BOOLEAN NOT NULL DEFAULT 1,
   mode TEXT NOT NULL DEFAULT 'block',
-  cc_enabled BOOLEAN NOT NULL DEFAULT 1,
+  cc_enabled BOOLEAN NOT NULL DEFAULT 0,
   cc_window_seconds INTEGER NOT NULL DEFAULT 60,
   cc_max_requests INTEGER NOT NULL DEFAULT 120,
   cc_action TEXT NOT NULL DEFAULT 'block',
+  geo_block_foreign BOOLEAN NOT NULL DEFAULT 0,
+  geo_block_domestic BOOLEAN NOT NULL DEFAULT 0,
+  cdn_enabled BOOLEAN NOT NULL DEFAULT 0,
+  crawler_protect BOOLEAN NOT NULL DEFAULT 0,
   allow_ips TEXT NOT NULL DEFAULT '[]',
   deny_ips TEXT NOT NULL DEFAULT '[]',
   allow_paths TEXT NOT NULL DEFAULT '[]',
   deny_paths TEXT NOT NULL DEFAULT '[]',
   disabled_groups TEXT NOT NULL DEFAULT '[]',
+  config_json TEXT NOT NULL DEFAULT '',
   updated_at DATETIME NOT NULL
 );
 

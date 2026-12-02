@@ -7,9 +7,13 @@ import {
   Form,
   Input,
   InputNumber,
+  Radio,
   Select,
   Skeleton,
   Space,
+  Switch,
+  Tag,
+  Typography,
   theme,
 } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
@@ -52,6 +56,15 @@ function scheduleFields(expression?: string) {
   const parts = expression.trim().split(/\s+/);
   if (parts.length !== 5) return fields;
   const [minute, hour, day, month, week] = parts;
+  if (
+    minute === '*' &&
+    hour === '*' &&
+    day === '*' &&
+    month === '*' &&
+    week === '*'
+  ) {
+    return { ...fields, cycle: 'every_minute' };
+  }
   const between = (value: string, min: number, max: number) =>
     /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
   const stepOf = (value: string) =>
@@ -88,6 +101,105 @@ function scheduleFields(expression?: string) {
   if (week === '*' && between(day, 1, 31))
     return { ...fields, cycle: 'monthly', day: Number(day) };
   return fields;
+}
+
+function parseCronField(
+  token: string,
+  min: number,
+  max: number,
+  isDow = false,
+): Set<number> | null {
+  const out = new Set<number>();
+  for (const part of token.split(',')) {
+    const seg = part.trim();
+    if (!seg) return null;
+    const [rangePart, stepPart] = seg.split('/');
+    const step = stepPart !== undefined ? Number(stepPart) : 1;
+    if (!Number.isInteger(step) || step <= 0) return null;
+
+    let start = min;
+    let end = max;
+    if (rangePart !== '*') {
+      if (rangePart.includes('-')) {
+        const [a, b] = rangePart.split('-').map(Number);
+        if (!Number.isInteger(a) || !Number.isInteger(b)) return null;
+        start = a;
+        end = b;
+      } else {
+        const v = Number(rangePart);
+        if (!Number.isInteger(v)) return null;
+        start = v;
+        end = stepPart !== undefined ? max : v;
+      }
+    }
+    if (isDow) {
+      if (start === 7) start = 0;
+      if (end === 7) end = 0;
+    }
+    if (start < min || end > max || start > end) return null;
+    for (let v = start; v <= end; v += step) {
+      out.add(isDow && v === 7 ? 0 : v);
+    }
+  }
+  return out.size > 0 ? out : null;
+}
+
+function computeNextRuns(expression: string, count = 5): string[] | null {
+  const parts = expression.trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+  const mins = parseCronField(parts[0], 0, 59);
+  const hours = parseCronField(parts[1], 0, 23);
+  const doms = parseCronField(parts[2], 1, 31);
+  const months = parseCronField(parts[3], 1, 12);
+  const dows = parseCronField(parts[4], 0, 7, true);
+  if (!mins || !hours || !doms || !months || !dows) return null;
+
+  const domWild = parts[2] === '*';
+  const dowWild = parts[4] === '*';
+
+  const results: string[] = [];
+  const cursor = new Date();
+  cursor.setSeconds(0, 0);
+  cursor.setMinutes(cursor.getMinutes() + 1);
+
+  const maxIter = 60 * 24 * 366;
+  for (let i = 0; i < maxIter && results.length < count; i++) {
+    const m = cursor.getMonth() + 1;
+    if (!months.has(m)) {
+      cursor.setMonth(cursor.getMonth() + 1, 1);
+      cursor.setHours(0, 0, 0, 0);
+      continue;
+    }
+    const d = cursor.getDate();
+    const dow = cursor.getDay();
+    const dayMatch =
+      domWild && dowWild
+        ? true
+        : domWild
+          ? dows.has(dow)
+          : dowWild
+            ? doms.has(d)
+            : doms.has(d) || dows.has(dow);
+    if (!dayMatch) {
+      cursor.setDate(cursor.getDate() + 1);
+      cursor.setHours(0, 0, 0, 0);
+      continue;
+    }
+    const h = cursor.getHours();
+    if (!hours.has(h)) {
+      cursor.setHours(h + 1, 0, 0, 0);
+      continue;
+    }
+    const min = cursor.getMinutes();
+    if (mins.has(min)) {
+      const pad = (n: number) => String(n).padStart(2, '0');
+      results.push(
+        `${cursor.getFullYear()}-${pad(m)}-${pad(d)} ${pad(h)}:${pad(min)}:00`,
+      );
+    }
+    cursor.setMinutes(min + 1);
+  }
+  return results;
 }
 export default function CronForm({
   initial,
@@ -126,6 +238,8 @@ export default function CronForm({
     'local';
   const keepLocal =
     Form.useWatch('keepLocal', form) ?? initial?.keepLocal ?? false;
+  const retentionMode =
+    Form.useWatch('retentionMode', form) ?? initial?.retentionMode ?? 'count';
   const showLocalBackup = storage === 'local' || keepLocal;
   const isBackup = ['backup_site', 'backup_db', 'backup_directory'].includes(
     type,
@@ -167,6 +281,8 @@ export default function CronForm({
   });
   const expression = useMemo(() => {
     switch (cycle) {
+      case 'every_minute':
+        return '* * * * *';
       case 'daily':
         return `${minute} ${hour} * * *`;
       case 'days':
@@ -185,6 +301,7 @@ export default function CronForm({
         return custom;
     }
   }, [cycle, minute, hour, step, week, day, custom]);
+  const nextRuns = useMemo(() => computeNextRuns(expression, 5), [expression]);
   const submit = async (values: CronInput) => {
     setBusy(true);
     try {
@@ -192,6 +309,8 @@ export default function CronForm({
         name: values.name,
         type: values.type,
         schedule: expression,
+        retryCount: values.retryCount ?? 0,
+        alertOnFailure: Boolean(values.alertOnFailure),
       };
       if (type === 'shell') {
         data.script = script;
@@ -199,6 +318,7 @@ export default function CronForm({
       } else if (type === 'backup_site') {
         data.allSites = values.targetId === 'all';
         if (!data.allSites) data.targetId = values.targetId;
+        data.skipDisabledSite = Boolean(values.skipDisabledSite);
         data.keepCount = values.keepCount;
       } else if (type === 'backup_db') {
         data.targetId = values.targetId;
@@ -223,6 +343,12 @@ export default function CronForm({
         if (values.backupStorageId === 'local' || data.keepLocal)
           data.backupDirectory = values.backupDirectory;
         if (type !== 'backup_db') data.excludeRules = values.excludeRules;
+        data.retentionMode = values.retentionMode ?? 'count';
+        if (data.retentionMode === 'gfs') {
+          data.keepDaily = values.keepDaily ?? 7;
+          data.keepWeekly = values.keepWeekly ?? 4;
+          data.keepMonthly = values.keepMonthly ?? 6;
+        }
       }
       await saveCron(initial?.id, data);
       onSaved();
@@ -232,11 +358,11 @@ export default function CronForm({
   };
   return (
     <Form
+      className="cron-form"
       form={form}
       layout="horizontal"
-      labelCol={{ flex: LAYOUT.formLabelWidth }}
+      labelCol={{ flex: '100px' }}
       wrapperCol={{ flex: 1, style: { minWidth: 0 } }}
-      labelWrap
       colon={false}
       scrollToFirstError={{ block: 'nearest' }}
       style={{
@@ -258,6 +384,13 @@ export default function CronForm({
               backupStorageId: initial.backupStorageId || 'local',
               urlMethod: initial.urlMethod || 'GET',
               urlParams: initial.urlParams ?? [],
+              retryCount: initial.retryCount ?? 0,
+              alertOnFailure: initial.alertOnFailure ?? false,
+              skipDisabledSite: initial.skipDisabledSite ?? false,
+              retentionMode: initial.retentionMode ?? 'count',
+              keepDaily: initial.keepDaily ?? 7,
+              keepWeekly: initial.keepWeekly ?? 4,
+              keepMonthly: initial.keepMonthly ?? 6,
             }
           : {
               type: project ? 'restart_project' : 'shell',
@@ -271,6 +404,13 @@ export default function CronForm({
               backupStorageId: 'local',
               urlMethod: 'GET',
               urlParams: [],
+              retryCount: 0,
+              alertOnFailure: false,
+              skipDisabledSite: false,
+              retentionMode: 'count',
+              keepDaily: 7,
+              keepWeekly: 4,
+              keepMonthly: 6,
             }
       }
     >
@@ -302,6 +442,7 @@ export default function CronForm({
                   errors: [],
                 },
                 { name: 'keepLocal', value: false, errors: [] },
+                { name: 'skipDisabledSite', value: false, errors: [] },
                 { name: 'excludeRules', value: undefined, errors: [] },
                 { name: 'keepCount', value: 3, errors: [] },
                 { name: 'timeoutSec', value: 3600, errors: [] },
@@ -332,13 +473,14 @@ export default function CronForm({
                 aria-label="执行周期"
                 className="cron-cycle-select"
                 options={[
-                  { value: 'daily', label: '每天' },
-                  { value: 'days', label: 'N 天' },
+                  { value: 'every_minute', label: '每分钟' },
                   { value: 'hourly', label: '每小时' },
-                  { value: 'hours', label: 'N 小时' },
-                  { value: 'minutes', label: 'N 分钟' },
+                  { value: 'daily', label: '每天' },
                   { value: 'weekly', label: '每周' },
                   { value: 'monthly', label: '每月' },
+                  { value: 'minutes', label: 'N 分钟' },
+                  { value: 'hours', label: 'N 小时' },
+                  { value: 'days', label: 'N 天' },
                   { value: 'custom', label: '自定义' },
                 ]}
                 onChange={(value) => {
@@ -428,18 +570,20 @@ export default function CronForm({
                   suffix="时"
                 />
               )}
-              {cycle !== 'custom' && cycle !== 'minutes' && (
-                <InputNumber
-                  aria-label="分钟"
-                  className="cron-cycle-number"
-                  min={0}
-                  max={59}
-                  precision={0}
-                  value={minute}
-                  onChange={(value) => setMinute(value ?? 0)}
-                  suffix="分"
-                />
-              )}
+              {cycle !== 'custom' &&
+                cycle !== 'minutes' &&
+                cycle !== 'every_minute' && (
+                  <InputNumber
+                    aria-label="分钟"
+                    className="cron-cycle-number"
+                    min={0}
+                    max={59}
+                    precision={0}
+                    value={minute}
+                    onChange={(value) => setMinute(value ?? 0)}
+                    suffix="分"
+                  />
+                )}
               {cycle === 'custom' && (
                 <Input
                   aria-label="Cron 表达式"
@@ -450,6 +594,38 @@ export default function CronForm({
                 />
               )}
             </Flex>
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: token.borderRadius,
+                background: token.colorFillAlter,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                fontSize: 12,
+              }}
+            >
+              <Space size={6} wrap style={{ marginBottom: 4 }}>
+                <Typography.Text type="secondary">表达式：</Typography.Text>
+                <Tag color="blue" style={{ margin: 0 }}>
+                  {expression}
+                </Tag>
+                <Typography.Text type="secondary">
+                  未来 5 次执行时间：
+                </Typography.Text>
+              </Space>
+              {nextRuns && nextRuns.length > 0 ? (
+                <Flex gap={6} wrap>
+                  {nextRuns.map((timeStr, idx) => (
+                    <Tag key={idx} style={{ margin: 0 }}>
+                      {timeStr}
+                    </Tag>
+                  ))}
+                </Flex>
+              ) : (
+                <Typography.Text type="danger">
+                  Cron 表达式格式无效，请检查（5 位：分 时 日 月 周）
+                </Typography.Text>
+              )}
+            </div>
             {cycle === 'monthly' && day >= 29 && (
               <Alert
                 type="warning"
@@ -491,29 +667,38 @@ export default function CronForm({
           </>
         )}
         {type === 'backup_site' && (
-          <Form.Item
-            name="targetId"
-            label="静态网站"
-            rules={[{ required: true }]}
-          >
-            <Select
-              placeholder="请选择要备份的网站"
-              loading={sites.isFetching}
-              options={[
-                { value: 'all', label: '所有静态网站' },
-                ...(sites.data ?? []).map((site) => ({
-                  value: site.id,
-                  label: site.name,
-                })),
-              ]}
-              onChange={(value) =>
-                form.setFieldValue(
-                  'name',
-                  `备份网站[${value === 'all' ? '所有静态网站' : (sites.data?.find((s) => s.id === value)?.name ?? value)}]`,
-                )
-              }
-            />
-          </Form.Item>
+          <>
+            <Form.Item
+              name="targetId"
+              label="静态网站"
+              rules={[{ required: true }]}
+            >
+              <Select
+                placeholder="请选择要备份的网站"
+                loading={sites.isFetching}
+                options={[
+                  { value: 'all', label: '所有静态网站' },
+                  ...(sites.data ?? []).map((site) => ({
+                    value: site.id,
+                    label: site.name,
+                  })),
+                ]}
+                onChange={(value) =>
+                  form.setFieldValue(
+                    'name',
+                    `备份网站[${value === 'all' ? '所有静态网站' : (sites.data?.find((s) => s.id === value)?.name ?? value)}]`,
+                  )
+                }
+              />
+            </Form.Item>
+            <Form.Item
+              name="skipDisabledSite"
+              label="停用处理"
+              valuePropName="checked"
+            >
+              <Checkbox>网站停用时停止备份</Checkbox>
+            </Form.Item>
+          </>
         )}
         {type === 'restart_project' && (
           <Form.Item name="targetId" label="项目" rules={[{ required: true }]}>
@@ -676,15 +861,78 @@ export default function CronForm({
           </Form.Item>
         )}
         {isBackup && (
-          <Form.Item
-            name="keepCount"
-            label="保留份数"
-            extra="仅保留本计划、本目标最新备份份数"
-            rules={[{ required: true, message: '请输入保留份数' }]}
-          >
-            <InputNumber min={1} max={100} precision={0} suffix="份" />
-          </Form.Item>
+          <>
+            <Form.Item name="retentionMode" label="保留策略">
+              <Radio.Group
+                options={[
+                  { label: '按份数保留', value: 'count' },
+                  { label: 'GFS 轮转保留', value: 'gfs' },
+                ]}
+                optionType="button"
+                buttonStyle="solid"
+              />
+            </Form.Item>
+            {retentionMode === 'gfs' ? (
+              <>
+                <Form.Item
+                  name="keepDaily"
+                  label="每日保留"
+                  extra="按自然日保留最近 N 天的最新备份"
+                  rules={[{ required: true, message: '请输入每日保留份数' }]}
+                >
+                  <InputNumber min={0} max={365} precision={0} suffix="天" />
+                </Form.Item>
+                <Form.Item
+                  name="keepWeekly"
+                  label="每周保留"
+                  extra="按自然周保留最近 N 周的最新备份"
+                  rules={[{ required: true, message: '请输入每周保留份数' }]}
+                >
+                  <InputNumber min={0} max={104} precision={0} suffix="周" />
+                </Form.Item>
+                <Form.Item
+                  name="keepMonthly"
+                  label="每月保留"
+                  extra="按自然月保留最近 N 月的最新备份"
+                  rules={[{ required: true, message: '请输入每月保留份数' }]}
+                >
+                  <InputNumber min={0} max={60} precision={0} suffix="月" />
+                </Form.Item>
+              </>
+            ) : (
+              <Form.Item
+                name="keepCount"
+                label="保留份数"
+                extra="仅保留本计划、本目标最新备份份数"
+                rules={[{ required: true, message: '请输入保留份数' }]}
+              >
+                <InputNumber min={1} max={100} precision={0} suffix="份" />
+              </Form.Item>
+            )}
+          </>
         )}
+        <Form.Item
+          label="失败告警"
+          extra="任务执行失败后可发送告警通知并自动重试（0 表示不重试，最多 5 次）"
+        >
+          <Flex align="center" gap={SPACING.lg} wrap="nowrap">
+            <Form.Item name="alertOnFailure" valuePropName="checked" noStyle>
+              <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+            </Form.Item>
+            <Space size={8} align="center">
+              <span>失败重试</span>
+              <Form.Item name="retryCount" noStyle>
+                <InputNumber
+                  min={0}
+                  max={5}
+                  precision={0}
+                  suffix="次"
+                  style={{ width: 96 }}
+                />
+              </Form.Item>
+            </Space>
+          </Flex>
+        </Form.Item>
         {type === 'backup_db' && (
           <Form.Item label=" ">
             <Alert

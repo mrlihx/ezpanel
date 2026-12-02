@@ -38,7 +38,60 @@ type Module struct {
 	closed bool
 }
 
+const (
+	defaultCommandsSettingKey = "toolbox.commands"
+	defaultCommandsSeededKey  = "toolbox.commands.default_install_seeded"
+	defaultInstallCommandName = "面板一键安装脚本"
+	defaultInstallCommand     = "curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install.sh -o ezpanel-install.sh && sudo bash ezpanel-install.sh"
+)
+
+type savedQuickCommand struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+}
+
+func seedDefaultCommands(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	var marker store.Setting
+	if err := db.Where("key = ?", defaultCommandsSeededKey).First(&marker).Error; err == nil {
+		return
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return
+	}
+
+	var list []savedQuickCommand
+	var row store.Setting
+	err := db.Where("key = ?", defaultCommandsSettingKey).First(&row).Error
+	if err == nil {
+		_ = json.Unmarshal([]byte(row.Value), &list)
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return
+	}
+
+	exists := false
+	for _, item := range list {
+		if strings.TrimSpace(item.Name) == defaultInstallCommandName ||
+			strings.TrimSpace(item.Command) == defaultInstallCommand {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		list = append(list, savedQuickCommand{
+			Name:    defaultInstallCommandName,
+			Command: defaultInstallCommand,
+		})
+		if b, marshalErr := json.Marshal(list); marshalErr == nil {
+			_ = db.Save(&store.Setting{Key: defaultCommandsSettingKey, Value: string(b)}).Error
+		}
+	}
+	_ = db.Save(&store.Setting{Key: defaultCommandsSeededKey, Value: "1"}).Error
+}
+
 func New(ctx context.Context, db *gorm.DB, a *auth.Service, key string) *Module {
+	seedDefaultCommands(db)
 	ctx, cancel := context.WithCancel(ctx)
 	return &Module{ctx: ctx, cancel: cancel, db: db, auth: a, key: key, active: make(map[string]int)}
 }

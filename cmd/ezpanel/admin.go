@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -23,7 +26,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const panelUnit = "ezpanel.service"
+const (
+	panelUnit        = "ezpanel.service"
+	installScriptURL = "https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install.sh"
+)
 
 type adminOptions struct {
 	port                int
@@ -51,6 +57,11 @@ var panelCommands = []panelCommand{
 	{"reset-username", "--username <name>", "修改管理员用户名并注销旧会话", true},
 	{"reset-password", "", "交互式重置管理员密码并注销旧会话", true},
 	{"unlock-login", "--ip <address>", "清除指定来源 IP 的登录锁定", true},
+	{"clear-ua", "", "一键移除面板 User-Agent 访问限制", true},
+	{"disable-totp", "", "关闭并清除面板动态口令（TOTP）认证", true},
+	{"clear-domain", "", "移除面板域名绑定并恢复直连访问", true},
+	{"disable-ssl", "", "关闭面板 HTTPS/SSL 访问", true},
+	{"upgrade", "", "下载并运行官方升级脚本升级面板", false},
 	{"ready", "", "检查面板入口和匿名会话拦截是否就绪", true},
 	{"upgrade-check", "", "检查面板是否有阻止升级的活动任务", true},
 	{"hardening-recover", "", "关闭系统加固并解除本功能添加的保护，运行中的面板会短暂停止后恢复", true},
@@ -162,12 +173,30 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 			}
 			next.Entry = entry
 		}
+	case "clear-domain":
+		next = applyClearDomain(old)
+	case "disable-ssl":
+		next = applyDisableSSL(old)
 	}
 	if err := config.Validate(next); err != nil {
 		return err
 	}
 	portChanged := next.Port != old.Port
-	if !portChanged && next.Entry == old.Entry && next.ListenAddr == old.ListenAddr && next.PublicURL == old.PublicURL {
+	if !portChanged &&
+		next.Entry == old.Entry &&
+		next.ListenAddr == old.ListenAddr &&
+		next.PublicURL == old.PublicURL &&
+		next.BoundDomain == old.BoundDomain &&
+		next.UnboundURL == old.UnboundURL &&
+		next.TLSCert == old.TLSCert &&
+		next.TLSKey == old.TLSKey &&
+		next.PanelCertificateID == old.PanelCertificateID {
+		switch command {
+		case "clear-domain":
+			fmt.Println("当前未绑定面板域名。")
+		case "disable-ssl":
+			fmt.Println("当前未开启面板 SSL。")
+		}
 		printPanelAddress(old)
 		return nil
 	}
@@ -248,8 +277,38 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 		}
 		return fmt.Errorf("修改失败，已恢复原面板配置：%w", err)
 	}
+	switch command {
+	case "clear-domain":
+		fmt.Println("面板域名绑定已移除。")
+	case "disable-ssl":
+		fmt.Println("面板 SSL 已关闭。")
+	}
 	printPanelAddress(next)
 	return nil
+}
+
+func applyClearDomain(old config.Config) config.Config {
+	next := old
+	next.BoundDomain = ""
+	next.PublicURL = ""
+	next.UnboundURL = ""
+	return next
+}
+
+func applyDisableSSL(old config.Config) config.Config {
+	next := old
+	next.TLSCert = ""
+	next.TLSKey = ""
+	next.PanelCertificateID = ""
+	if u, err := url.Parse(next.PublicURL); err == nil && u.Scheme == "https" {
+		u.Scheme = "http"
+		next.PublicURL = u.String()
+	}
+	if u, err := url.Parse(next.UnboundURL); err == nil && u.Scheme == "https" {
+		u.Scheme = "http"
+		next.UnboundURL = u.String()
+	}
+	return next
 }
 
 func replaceDirectPort(raw string, oldPort, newPort int) string {
@@ -344,4 +403,153 @@ func resetPanelAccount(command string, cfg config.Config, options adminOptions) 
 	}
 	fmt.Println("管理员凭据已更新，请重新登录")
 	return nil
+}
+
+func isPanelServiceActive() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	res, err := executor.Run(context.Background(), 2*time.Second, "systemctl", "is-active", panelUnit)
+	return err == nil && strings.TrimSpace(res.Stdout) == "active"
+}
+
+func resetPanelSecurity(command string, cfg config.Config) error {
+	if !cfg.Dev && os.Geteuid() != 0 {
+		return errors.New("修改面板安全策略需要本机 root")
+	}
+	switch command {
+	case "clear-ua":
+		if err := clearUserAgentRestriction(cfg); err != nil {
+			return err
+		}
+		fmt.Println("已移除面板 User-Agent 访问限制。")
+		if !cfg.Dev && runtime.GOOS == "linux" && isPanelServiceActive() {
+			if err := panelServiceCommand("restart", false); err != nil {
+				return fmt.Errorf("策略已保存，但重启面板服务失败：%w", err)
+			}
+			fmt.Println("面板服务已重启，新策略已生效。")
+		}
+		return nil
+	case "disable-totp":
+		if err := disablePanelTOTP(cfg); err != nil {
+			return err
+		}
+		fmt.Println("已关闭面板动态口令（TOTP）认证并清除绑定密钥。")
+		return nil
+	default:
+		return fmt.Errorf("未知安全命令 %q", command)
+	}
+}
+
+func clearUserAgentRestriction(cfg config.Config) error {
+	db, err := openPanelDatabase(cfg, "rw")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	policy, err := auth.ReadSecurityPolicy(ctx, db)
+	if err != nil {
+		return fmt.Errorf("无法读取安全访问策略：%w", err)
+	}
+	policy.UserAgentEnabled = false
+	policy.UserAgentAllow = ""
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(
+		ctx,
+		`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		"panel.security_policy",
+		string(raw),
+	)
+	if err != nil {
+		return fmt.Errorf("无法更新安全访问策略：%w", err)
+	}
+	return nil
+}
+
+func disablePanelTOTP(cfg config.Config) error {
+	db, err := openPanelDatabase(cfg, "rw")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", "auth.totp.config"); err != nil {
+		return fmt.Errorf("无法清除动态口令配置：%w", err)
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM auth_totp_uses"); err != nil {
+		return fmt.Errorf("无法清除动态口令记录：%w", err)
+	}
+	return tx.Commit()
+}
+
+func upgradePanel(installDir string) error {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		return errors.New("升级面板需要 Linux 本机 root")
+	}
+	bashPath, err := executor.LookPath("bash")
+	if err != nil {
+		return fmt.Errorf("找不到 bash：%w", err)
+	}
+	fmt.Println("正在获取官方升级脚本...")
+	scriptPath, cleanup, err := downloadInstallScript()
+	if err != nil {
+		localScript := filepath.Join(installDir, "scripts", "install.sh")
+		if info, statErr := os.Stat(localScript); statErr == nil && !info.IsDir() {
+			fmt.Printf("下载官方脚本失败（%v），改用本地脚本：%s\n", err, localScript)
+			scriptPath = localScript
+			cleanup = func() {}
+		} else {
+			return fmt.Errorf("无法下载官方升级脚本：%w", err)
+		}
+	}
+	defer cleanup()
+
+	fmt.Println("正在执行面板升级...")
+	cmd := exec.Command(bashPath, scriptPath, "upgrade", "--install-dir", installDir)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+func downloadInstallScript() (string, func(), error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Get(installScriptURL)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	tmp, err := os.CreateTemp("", "ezpanel-install-*.sh")
+	if err != nil {
+		return "", nil, err
+	}
+	path := tmp.Name()
+	cleanup := func() { _ = os.Remove(path) }
+	if _, err = io.Copy(tmp, io.LimitReader(resp.Body, 4<<20)); err != nil {
+		tmp.Close()
+		cleanup()
+		return "", nil, err
+	}
+	if err = tmp.Chmod(0700); err != nil {
+		tmp.Close()
+		cleanup()
+		return "", nil, err
+	}
+	if err = tmp.Close(); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
 }

@@ -272,6 +272,9 @@ export default function Dashboard() {
       progress: root?.usedPercent,
     },
   ];
+  const diskHighUsage =
+    (root?.usedPercent ?? 0) >= 85 ||
+    (data.disks ?? []).some((diskItem) => (diskItem.usedPercent ?? 0) >= 85);
   const summaryItems: {
     key: keyof Summary;
     title: string;
@@ -285,7 +288,12 @@ export default function Dashboard() {
       route: '/databases',
       note: '已登记数据库服务器的业务库总数，不含系统库',
     },
-    { key: 'docker', title: 'Docker 容器', note: '包含运行中与已停止的容器' },
+    {
+      key: 'docker',
+      title: 'Docker 容器',
+      route: '/docker/containers',
+      note: '包含运行中与已停止的容器',
+    },
     { key: 'crons', title: '计划任务', route: '/crons' },
   ];
   const selectedNetwork = latest?.networks.find(
@@ -442,6 +450,20 @@ export default function Dashboard() {
                         >
                           {item.title}
                         </Typography.Text>
+                        {item.kind === 'disk' && diskHighUsage && (
+                          <Link
+                            to="/tools/cleanup"
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 500,
+                              color: token.colorError,
+                              marginLeft: 2,
+                            }}
+                          >
+                            去清理
+                          </Link>
+                        )}
                       </Flex>
                       <Typography.Text
                         strong

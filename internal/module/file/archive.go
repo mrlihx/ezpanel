@@ -11,6 +11,7 @@ import (
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	securezip "github.com/yeka/zip"
 	"io"
@@ -202,6 +203,7 @@ func (m *Module) compress(c *gin.Context) {
 		fail(c, errConflict)
 		return
 	}
+	setAudit(c, "compress", fmt.Sprintf("压缩文件 %s 到 %s", summarizePaths(paths), dst))
 	m.submit(c, "compress", []string{dst}, func(ctx context.Context, _ string) error {
 		for _, p := range paths {
 			if e := m.policy.CheckTree(p); e != nil {
@@ -273,6 +275,7 @@ func (m *Module) compress(c *gin.Context) {
 }
 func (m *Module) download(c *gin.Context) {
 	success := false
+	downloadTarget := c.Query("path")
 	if c.Request.Method != http.MethodHead && m.auth != nil {
 		defer func() {
 			session := auth.Current(c)
@@ -282,7 +285,11 @@ func (m *Module) download(c *gin.Context) {
 			if success {
 				code = 0
 			}
-			m.db.Create(&store.OpLog{Username: &name, IP: m.auth.ClientIP(c), Module: "file", Action: "download", Target: "/api/files/download", Phase: "completed", Success: success, ErrorCode: code, CreatedAt: time.Now().UTC()})
+			target := "/api/files/download"
+			if downloadTarget != "" {
+				target = fmt.Sprintf("下载文件 %s", downloadTarget)
+			}
+			m.db.Create(&store.OpLog{Username: &name, IP: m.auth.ClientIP(c), Module: "file", Action: "download", Target: target, Phase: "completed", Success: success, ErrorCode: code, CreatedAt: time.Now().UTC()})
 		}()
 	}
 
@@ -291,6 +298,7 @@ func (m *Module) download(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	downloadTarget = p
 	info, e := os.Stat(p)
 	if e != nil {
 		fail(c, e)

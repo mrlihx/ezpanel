@@ -32,23 +32,50 @@ type engineConfig struct {
 	AutoBan            engineAutoBan               `json:"autoBan"`
 	AllowIPs           []string                    `json:"allowIPs"`
 	DenyIPs            []string                    `json:"denyIPs"`
+	AllowUAs           []string                    `json:"allowUAs"`
+	DenyUAs            []string                    `json:"denyUAs"`
 	AllowPaths         []string                    `json:"allowPaths"`
+	DenyPaths          []string                    `json:"denyPaths"`
 	DisabledRuleGroups []string                    `json:"disabledRuleGroups"`
 	BlockHTML          string                      `json:"blockHtml"`
 	ChallengeSecret    string                      `json:"challengeSecret"`
+	RealIP             RealIPConfig                `json:"realIP"`
+	StaticProtect      StaticProtectConfig         `json:"staticProtect"`
+	SingleURLCC        SingleURLCCConfig           `json:"singleURLCC"`
+	URLEnhanced        URLEnhancedConfig           `json:"urlEnhanced"`
+	ChallengeWhitelist ChallengeWhitelistConfig    `json:"challengeWhitelist"`
+	NonBrowser         NonBrowserConfig            `json:"nonBrowser"`
+	HTTPFilter         HTTPFilterConfig            `json:"httpFilter"`
+	GeoBlockForeign    GeoBlockConfig              `json:"geoBlockForeign"`
+	GeoBlockDomestic   GeoBlockConfig              `json:"geoBlockDomestic"`
+	CNRanges           [][2]uint32                 `json:"cnRanges,omitempty"`
+	URLTypeBlock       URLTypeBlockConfig          `json:"urlTypeBlock"`
+	APIProtect         APIProtectConfig            `json:"apiProtect"`
+	SpiderPool         SpiderPoolConfig            `json:"spiderPool"`
+	VulnDefense        VulnDefenseConfig           `json:"vulnDefense"`
+	SensitiveReplace   SensitiveReplaceConfig      `json:"sensitiveReplace"`
+	URLKeywords        KeywordBlockConfig          `json:"urlKeywords"`
+	ForbiddenWords     KeywordBlockConfig          `json:"forbiddenWords"`
 	BuiltinRules       []BuiltinRule               `json:"builtinRules"`
 	CustomRules        []CustomRule                `json:"customRules"`
 	Exemptions         []Exemption                 `json:"exemptions"`
 	Bans               []engineBan                 `json:"bans"`
+	Unbanned           map[string]int64            `json:"unbanned,omitempty"`
 	Sites              map[string]engineSitePolicy `json:"sites"`
 	HostToSite         map[string]string           `json:"hostToSite"`
 }
 
 type engineCC struct {
-	Enabled       bool   `json:"enabled"`
-	WindowSeconds int    `json:"windowSeconds"`
-	MaxRequests   int    `json:"maxRequests"`
-	Action        string `json:"action"`
+	Enabled           bool   `json:"enabled"`
+	WindowSeconds     int    `json:"windowSeconds"`
+	MaxRequests       int    `json:"maxRequests"`
+	BlockSeconds      int    `json:"blockSeconds"`
+	URLLevel          bool   `json:"urlLevel"`
+	SingleIPEnabled   bool   `json:"singleIPEnabled"`
+	DailyMaxRequests  int    `json:"dailyMaxRequests"`
+	DailyMaxTrafficMB int    `json:"dailyMaxTrafficMB"`
+	VerifyMode        string `json:"verifyMode"`
+	Action            string `json:"action"`
 }
 
 type engineAutoBan struct {
@@ -65,17 +92,22 @@ type engineBan struct {
 }
 
 type engineSitePolicy struct {
-	InheritGlobal   bool     `json:"inheritGlobal"`
-	Mode            string   `json:"mode"`
-	CCEnabled       bool     `json:"ccEnabled"`
-	CCWindowSeconds int      `json:"ccWindowSeconds"`
-	CCMaxRequests   int      `json:"ccMaxRequests"`
-	CCAction        string   `json:"ccAction"`
-	AllowIPs        []string `json:"allowIPs"`
-	DenyIPs         []string `json:"denyIPs"`
-	AllowPaths      []string `json:"allowPaths"`
-	DenyPaths       []string `json:"denyPaths"`
-	DisabledGroups  []string `json:"disabledGroups"`
+	InheritGlobal    bool     `json:"inheritGlobal"`
+	Mode             string   `json:"mode"`
+	CCEnabled        bool     `json:"ccEnabled"`
+	CCWindowSeconds  int      `json:"ccWindowSeconds"`
+	CCMaxRequests    int      `json:"ccMaxRequests"`
+	CCAction         string   `json:"ccAction"`
+	GeoBlockForeign  bool     `json:"geoBlockForeign"`
+	GeoBlockDomestic bool     `json:"geoBlockDomestic"`
+	CDNEnabled       bool     `json:"cdnEnabled"`
+	CrawlerProtect   bool     `json:"crawlerProtect"`
+	AllowIPs         []string `json:"allowIPs"`
+	DenyIPs          []string `json:"denyIPs"`
+	AllowPaths       []string `json:"allowPaths"`
+	DenyPaths        []string      `json:"denyPaths"`
+	DisabledGroups   []string      `json:"disabledGroups"`
+	FullConfig       *GlobalConfig `json:"fullConfig,omitempty"`
 }
 
 type EngineStatus struct {
@@ -114,25 +146,27 @@ func (m *Module) SyncEngine(ctx context.Context, forceReload bool) error {
 	}
 
 	confPath := m.wafConfPath()
-	confExists := fileExists(confPath)
-	needMount := !confExists
+	expectedConf := openRestyWAFConf(m.wafLuaDir())
+	existingConf, readErr := os.ReadFile(confPath)
+	confMissing := readErr != nil
+	needMount := confMissing || string(existingConf) != expectedConf
 	if needMount {
 		if err := os.MkdirAll(filepath.Dir(confPath), 0755); err != nil {
 			return err
 		}
-		if err := atomicWriteFile(confPath, []byte(openRestyWAFConf(m.wafLuaDir())), 0644); err != nil {
+		if err := atomicWriteFile(confPath, []byte(expectedConf), 0644); err != nil {
 			return err
 		}
 	}
 
-	if forceReload || needMount || scriptsChanged {
+	if (forceReload || needMount || scriptsChanged) && m.packages != nil {
 		status, err := m.packages.Status(ctx, "openresty")
 		if forceReload && err != nil {
 			return err
 		}
 		if err == nil && status.Installed && status.Manageable {
 			if res, err := m.packages.OpenRestyCommand(ctx, "-t"); err != nil {
-				if needMount {
+				if confMissing {
 					_ = os.Remove(confPath)
 				}
 				return fmt.Errorf("WAF 配置语法检查失败：%s", strings.TrimSpace(res.Stderr+" "+res.Stdout))
@@ -166,10 +200,13 @@ func (m *Module) ensureEngineFiles() (bool, error) {
 		return false, err
 	}
 	files := map[string]string{
-		filepath.Join(luaDir, "core.lua"):   luaCoreScript(luaDir),
-		filepath.Join(luaDir, "init.lua"):   luaInitScript(luaDir),
-		filepath.Join(luaDir, "worker.lua"): luaWorkerScript,
-		filepath.Join(luaDir, "access.lua"): luaAccessScript,
+		filepath.Join(luaDir, "core.lua"):          luaCoreScript(luaDir),
+		filepath.Join(luaDir, "init.lua"):          luaInitScript(luaDir),
+		filepath.Join(luaDir, "worker.lua"):        luaWorkerScript,
+		filepath.Join(luaDir, "access.lua"):        luaAccessScript,
+		filepath.Join(luaDir, "header_filter.lua"): luaHeaderFilterScript,
+		filepath.Join(luaDir, "body_filter.lua"):   luaBodyFilterScript,
+		filepath.Join(luaDir, "log.lua"):           luaLogScript,
 	}
 	changed := false
 	for p, content := range files {
@@ -203,14 +240,13 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 	}
 	var bans []Ban
 	now := time.Now().Unix()
-	if err := m.wafDB.WithContext(ctx).Where("expires_at = 0 OR expires_at > ?", now).Find(&bans).Error; err != nil {
+	if err := m.wafDB.WithContext(ctx).Where("(status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", now).Find(&bans).Error; err != nil {
 		return engineConfig{}, err
 	}
 	engineBans := make([]engineBan, 0, len(bans))
 	for _, b := range bans {
 		engineBans = append(engineBans, engineBan{IP: b.IP, SiteID: b.SiteID, ExpiresAt: b.ExpiresAt})
 	}
-
 	var websites []store.Website
 	if err := m.db.WithContext(ctx).Select("id, domains, enabled").Find(&websites).Error; err != nil {
 		return engineConfig{}, err
@@ -225,35 +261,89 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 	}
 
 	sites := make(map[string]engineSitePolicy, len(websites))
-	hostToSite := make(map[string]string, len(websites))
+	hostToSite := make(map[string]string, len(websites)*2)
+	maxSiteCCBlock := int64(0)
+	anySiteGeo := false
 	for _, w := range websites {
 		if w.Enabled {
+			// 先写入带端口的精确匹配（如 example.com:9990），再写入裸域名作为回退。
+			for _, d := range extractSiteDisplayDomains(w.Domains) {
+				hostToSite[d] = w.ID
+			}
 			for _, host := range extractSiteHosts(w.Domains) {
-				hostToSite[host] = w.ID
+				if _, exists := hostToSite[host]; !exists {
+					hostToSite[host] = w.ID
+				}
 			}
 		}
 		p, ok := policyMap[w.ID]
 		if !ok {
 			p = defaultSitePolicy(w.ID, global)
 		}
-		sites[w.ID] = engineSitePolicy{
+		if p.GeoBlockForeign || p.GeoBlockDomestic {
+			anySiteGeo = true
+		}
+		sp := engineSitePolicy{
 			InheritGlobal: p.InheritGlobal, Mode: p.Mode,
 			CCEnabled: p.CCEnabled, CCWindowSeconds: p.CCWindowSeconds,
 			CCMaxRequests: p.CCMaxRequests, CCAction: p.CCAction,
+			GeoBlockForeign: p.GeoBlockForeign, GeoBlockDomestic: p.GeoBlockDomestic,
+			CDNEnabled: p.CDNEnabled, CrawlerProtect: p.CrawlerProtect,
 			AllowIPs: nonNilSlice(p.AllowIPs), DenyIPs: nonNilSlice(p.DenyIPs),
 			AllowPaths: nonNilSlice(p.AllowPaths), DenyPaths: nonNilSlice(p.DenyPaths),
 			DisabledGroups: nonNilSlice(p.DisabledGroups),
 		}
+		if !p.InheritGlobal && p.ConfigJSON != "" {
+			var fc GlobalConfig
+			if json.Unmarshal([]byte(p.ConfigJSON), &fc) == nil {
+				sp.FullConfig = &fc
+				if int64(fc.CCBlockSeconds) > maxSiteCCBlock {
+					maxSiteCCBlock = int64(fc.CCBlockSeconds)
+				}
+				if fc.GeoBlockForeign.Enabled || fc.GeoBlockDomestic.Enabled {
+					anySiteGeo = true
+				}
+			}
+		}
+		sites[w.ID] = sp
+	}
+
+	unbanned := make(map[string]int64)
+	lookback := int64(86400)
+	if int64(global.CCBlockSeconds) > lookback {
+		lookback = int64(global.CCBlockSeconds)
+	}
+	if maxSiteCCBlock > lookback {
+		lookback = maxSiteCCBlock
+	}
+	var unbannedRows []Ban
+	if err := m.wafDB.WithContext(ctx).Where("status = 'unbanned' AND unbanned_at >= ?", now-lookback).Find(&unbannedRows).Error; err == nil {
+		for _, b := range unbannedRows {
+			if b.UnbannedAt > unbanned[b.IP] {
+				unbanned[b.IP] = b.UnbannedAt
+			}
+		}
+	}
+
+	var cnRanges [][2]uint32
+	if global.GeoBlockForeign.Enabled || global.GeoBlockDomestic.Enabled || anySiteGeo {
+		cnRanges = chinaIPv4Ranges()
 	}
 
 	return engineConfig{
 		Enabled: global.Enabled,
 		Mode:    global.Mode,
 		CC: engineCC{
-			Enabled:       global.CCEnabled,
-			WindowSeconds: global.CCWindowSeconds,
-			MaxRequests:   global.CCMaxRequests,
-			Action:        global.CCAction,
+			Enabled:           global.CCEnabled,
+			WindowSeconds:     global.CCWindowSeconds,
+			MaxRequests:       global.CCMaxRequests,
+			BlockSeconds:      global.CCBlockSeconds,
+			URLLevel:          global.CCURLLevel,
+			SingleIPEnabled:   global.CCSingleIPEnabled,
+			DailyMaxRequests:  global.CCDailyMaxRequests,
+			DailyMaxTrafficMB: global.CCDailyMaxTrafficMB,
+			VerifyMode:        global.CCVerifyMode,
+			Action:            global.CCAction,
 		},
 		AutoBan: engineAutoBan{
 			Enabled:   global.AutoBanEnabled,
@@ -263,14 +353,35 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 		},
 		AllowIPs:           nonNilSlice(global.AllowIPs),
 		DenyIPs:            nonNilSlice(global.DenyIPs),
+		AllowUAs:           nonNilSlice(global.AllowUAs),
+		DenyUAs:            nonNilSlice(global.DenyUAs),
 		AllowPaths:         nonNilSlice(global.AllowPaths),
+		DenyPaths:          nonNilSlice(global.DenyPaths),
 		DisabledRuleGroups: nonNilSlice(global.DisabledRuleGroups),
 		BlockHTML:          global.BlockHTML,
 		ChallengeSecret:    m.challengeSecret,
+		RealIP:             global.RealIP,
+		StaticProtect:      global.StaticProtect,
+		SingleURLCC:        global.SingleURLCC,
+		URLEnhanced:        global.URLEnhanced,
+		ChallengeWhitelist: global.ChallengeWhitelist,
+		NonBrowser:         global.NonBrowser,
+		HTTPFilter:         global.HTTPFilter,
+		GeoBlockForeign:    global.GeoBlockForeign,
+		GeoBlockDomestic:   global.GeoBlockDomestic,
+		CNRanges:           cnRanges,
+		URLTypeBlock:       global.URLTypeBlock,
+		APIProtect:         global.APIProtect,
+		SpiderPool:         global.SpiderPool,
+		VulnDefense:        global.VulnDefense,
+		SensitiveReplace:   global.SensitiveReplace,
+		URLKeywords:        global.URLKeywords,
+		ForbiddenWords:     global.ForbiddenWords,
 		BuiltinRules:       builtins,
 		CustomRules:        customs,
 		Exemptions:         exemptions,
 		Bans:               engineBans,
+		Unbanned:           unbanned,
 		Sites:              sites,
 		HostToSite:         hostToSite,
 	}, nil
@@ -284,9 +395,11 @@ func (m *Module) engineStatus(ctx context.Context) EngineStatus {
 	if data, err := os.ReadFile(m.wafVersionFile()); err == nil {
 		st.ConfigVersion = strings.TrimSpace(string(data))
 	}
-	if app, err := m.packages.Status(ctx, "openresty"); err == nil {
-		st.OpenRestyInstalled = app.Installed
-		st.OpenRestyRunning = app.Running != nil && *app.Running
+	if m.packages != nil {
+		if app, err := m.packages.Status(ctx, "openresty"); err == nil {
+			st.OpenRestyInstalled = app.Installed
+			st.OpenRestyRunning = app.Running != nil && *app.Running
+		}
 	}
 	return st
 }
@@ -304,6 +417,20 @@ func extractSiteHosts(domains string) []string {
 			host = host[:idx]
 		}
 		out = append(out, strings.ToLower(host))
+	}
+	return out
+}
+
+func extractSiteDisplayDomains(domains string) []string {
+	var bindings []string
+	_ = json.Unmarshal([]byte(domains), &bindings)
+	out := make([]string, 0, len(bindings))
+	for _, b := range bindings {
+		d := strings.ToLower(strings.TrimSpace(b))
+		d = strings.TrimSuffix(d, ":80")
+		if d != "" {
+			out = append(out, d)
+		}
 	}
 	return out
 }

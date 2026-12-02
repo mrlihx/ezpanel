@@ -14,7 +14,6 @@ import (
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 func (m *Manager) subscribe(key string) (<-chan struct{}, func()) {
@@ -72,13 +71,8 @@ func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 	defer unsubscribe()
 
 	ctx := c.Request.Context()
-	var row store.Task
-	if err := m.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "任务不存在")
-		} else {
-			response.Fail(c, response.Internal, "")
-		}
+	row, ok := m.taskForRequest(c)
+	if !ok {
 		return
 	}
 	var offset int64
@@ -91,7 +85,7 @@ func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 		}
 	}
 	first := true
-	eventstream.Serve(c, service, m.Done(), changes, func(s eventstream.Stream) bool {
+	eventstream.ServeModule(c, service, taskOrigin(row), m.Done(), changes, func(s eventstream.Stream) bool {
 		initial := first
 		first = false
 		if !initial {

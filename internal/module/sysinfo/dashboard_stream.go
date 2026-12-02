@@ -72,7 +72,7 @@ func (m *Module) populateDashboard(frame *dashboardFrame, filter *dashboardProce
 	}
 }
 
-func (m *Module) dashboardNetwork(ctx context.Context, filter dashboardNetworkFilter) dashboardNetwork {
+func (m *Module) dashboardNetwork(ctx context.Context, filter dashboardNetworkFilter, allowDetail bool) dashboardNetwork {
 	payload := dashboardNetwork{Filter: filter}
 	snapshot, err := m.networkSnapshot(ctx)
 	if err != nil {
@@ -81,6 +81,10 @@ func (m *Module) dashboardNetwork(ctx context.Context, filter dashboardNetworkFi
 	}
 	payload.List = networkRows(snapshot, filter.Keyword, filter.Page, filter.PageSize)
 	if filter.PID > 0 {
+		if !allowDetail {
+			payload.DetailError = "仅管理员可以查看进程网络详情"
+			return payload
+		}
 		payload.Detail, err = networkConnectionRows(ctx, snapshot, filter.PID, filter.Started, filter.DetailPage, filter.DetailPageSize)
 		if err != nil {
 			payload.DetailError = err.Error()

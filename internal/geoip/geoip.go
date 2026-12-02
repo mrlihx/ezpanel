@@ -150,19 +150,31 @@ func (n names) display() string {
 	return n["en"]
 }
 
+type Detail struct {
+	Country  string `json:"country"`
+	Province string `json:"province"`
+	City     string `json:"city"`
+	ISP      string `json:"isp"`
+	Display  string `json:"display"`
+}
+
 func Location(value string) string {
+	return LookupDetail(value).Display
+}
+
+func LookupDetail(value string) Detail {
 	ip, err := netip.ParseAddr(value)
 	if err != nil {
-		return ""
+		return Detail{}
 	}
 	ip = ip.Unmap()
 	switch {
 	case ip.IsLoopback():
-		return "本机"
+		return Detail{Country: "本机", Province: "本机", Display: "本机"}
 	case ip.IsPrivate(), ip.IsLinkLocalUnicast():
-		return "内网"
+		return Detail{Country: "内网", Province: "内网", Display: "内网"}
 	case !ip.IsGlobalUnicast():
-		return ""
+		return Detail{}
 	}
 
 	databases.RLock()
@@ -187,31 +199,71 @@ func Location(value string) string {
 		}
 		result := mmdbReader.Lookup(ip)
 		if result.Found() && result.Decode(&record) == nil {
-			parts := []string{record.Country.Names.display()}
+			country := strings.TrimSpace(record.Country.Names.display())
+			var province string
+			if len(record.Subdivisions) > 0 {
+				province = strings.TrimSpace(record.Subdivisions[0].Names.display())
+			}
+			city := strings.TrimSpace(record.City.Names.display())
+			parts := []string{country}
 			for _, subdivision := range record.Subdivisions {
 				parts = append(parts, subdivision.Names.display())
 			}
-			if location := formatLocation(append(parts, record.City.Names.display())); location != "" {
-				return location
+			if location := formatLocation(append(parts, city)); location != "" {
+				return Detail{
+					Country:  country,
+					Province: province,
+					City:     city,
+					Display:  location,
+				}
 			}
 		}
 	}
 
 	if xdbReader == nil {
-		return ""
+		return Detail{}
 	}
 	xdbReader.mu.Lock()
 	region, err := xdbReader.Search(ip.AsSlice())
 	xdbReader.mu.Unlock()
 	if err != nil {
-		return ""
+		return Detail{}
 	}
 	parts := strings.Split(region, "|")
 	// XDB 末尾的 ISO 国家代码已有中文国家名，无需重复显示。
 	if len(parts) > 1 && len(parts[len(parts)-1]) == 2 {
 		parts = parts[:len(parts)-1]
 	}
-	return formatLocation(parts)
+	cleanPart := func(idx int) string {
+		if idx >= len(parts) {
+			return ""
+		}
+		v := strings.TrimSpace(parts[idx])
+		if v == "0" {
+			return ""
+		}
+		return v
+	}
+	// ip2region 标准格式: 国家|区域|省份|城市|ISP (部分库无区域列)
+	var country, province, city, isp string
+	if len(parts) >= 5 {
+		country = cleanPart(0)
+		province = cleanPart(2)
+		city = cleanPart(3)
+		isp = cleanPart(4)
+	} else {
+		country = cleanPart(0)
+		province = cleanPart(1)
+		city = cleanPart(2)
+		isp = cleanPart(3)
+	}
+	return Detail{
+		Country:  country,
+		Province: province,
+		City:     city,
+		ISP:      isp,
+		Display:  formatLocation(parts),
+	}
 }
 
 func formatLocation(parts []string) string {

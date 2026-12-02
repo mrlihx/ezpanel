@@ -46,6 +46,10 @@ export default function Session({
   initialInput,
   commands,
   getPopupContainer,
+  externalInput,
+  onUserInput,
+  onOutput,
+  paneLabel,
 }: {
   cwd?: string;
   hostId?: string;
@@ -55,6 +59,10 @@ export default function Session({
   initialInput?: string;
   commands?: SavedCommand[];
   getPopupContainer?: () => HTMLElement;
+  externalInput?: { seq: number; data: string };
+  onUserInput?: (data: string) => void;
+  onOutput?: (text: string) => void;
+  paneLabel?: string;
 }) {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
@@ -72,6 +80,13 @@ export default function Session({
   const [status, setStatus] = useState('连接中');
   const [disconnected, setDisconnected] = useState(false);
   const [commandDraft, setCommandDraft] = useState('');
+  const onUserInputRef = useRef(onUserInput);
+  const onOutputRef = useRef(onOutput);
+  useEffect(() => {
+    onUserInputRef.current = onUserInput;
+    onOutputRef.current = onOutput;
+  }, [onUserInput, onOutput]);
+  const lastExternalSeq = useRef(0);
 
   const sendRaw = useCallback((data: string) => {
     const ws = socket.current;
@@ -254,11 +269,16 @@ export default function Session({
       }
     };
     if (!hostId) ws.onopen = ready;
+    const decoder = new TextDecoder('utf-8', { fatal: false });
     ws.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
       if (stopped) return;
-      if (event.data instanceof ArrayBuffer)
-        terminal.write(new Uint8Array(event.data));
-      else {
+      if (event.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(event.data);
+        terminal.write(bytes);
+        if (onOutputRef.current) {
+          onOutputRef.current(decoder.decode(bytes, { stream: true }));
+        }
+      } else {
         let frame: { type: string; code?: number; warning?: string };
         try {
           frame = JSON.parse(event.data) as {
@@ -301,6 +321,7 @@ export default function Session({
     };
     const input = terminal.onData((data) => {
       sendRaw(data);
+      onUserInputRef.current?.(data);
     });
     const resize = terminal.onResize(({ cols, rows }) => {
       if (ws.readyState === WebSocket.OPEN)
@@ -337,6 +358,17 @@ export default function Session({
   useEffect(() => {
     if (clearCount) term.current?.clear();
   }, [clearCount]);
+
+  useEffect(() => {
+    if (
+      externalInput &&
+      externalInput.seq > lastExternalSeq.current &&
+      externalInput.data
+    ) {
+      lastExternalSeq.current = externalInput.seq;
+      sendRaw(externalInput.data);
+    }
+  }, [externalInput, sendRaw]);
 
   useEffect(() => {
     const observer = new ResizeObserver(() => {
@@ -383,7 +415,7 @@ export default function Session({
                 : 'processing'
           }
         />
-        <span>{status}</span>
+        <span>{paneLabel ? `${paneLabel} · ${status}` : status}</span>
       </Space>
       <div
         ref={host}

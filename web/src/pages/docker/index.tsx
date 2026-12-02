@@ -13,6 +13,7 @@ const ImageTaskModal = lazy(() => import('./ImageTaskModal'));
 const DockerOperationForm = lazy(() => import('./DockerOperationForm'));
 const TerminalModal = lazy(() => import('../file/TerminalModal'));
 const DockerOverviewPanel = lazy(() => import('./DockerOverviewPanel'));
+const DockerAppStore = lazy(() => import('./DockerAppStore'));
 const DockerContainersPanel = lazy(() => import('./DockerContainersPanel'));
 const DockerImagesPanel = lazy(() => import('./DockerImagesPanel'));
 const DockerNetworksPanel = lazy(() => import('./DockerNetworksPanel'));
@@ -189,6 +190,15 @@ export default function DockerPage() {
                   usage={usage}
                   volumeBytes={volumeBytes}
                 />
+              </Suspense>
+            ),
+          },
+          {
+            key: 'appstore',
+            label: '应用商店',
+            children: (
+              <Suspense fallback={<Skeleton active />}>
+                <DockerAppStore />
               </Suspense>
             ),
           },

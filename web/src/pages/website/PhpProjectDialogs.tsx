@@ -48,8 +48,11 @@ export function PhpSettingsModal(props: ProjectSettingsProps) {
     'ssl',
     'rewrite',
     'redirect',
+    'extras',
     'logs',
     'config',
+    'snapshots',
+    'clone',
   ].map((key) => ({ key }));
   return (
     <Modal {...dialog.modalProps}>

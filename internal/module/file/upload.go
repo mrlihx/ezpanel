@@ -4,6 +4,7 @@ import (
 	"errors"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"io"
 	"mime"
@@ -23,6 +24,7 @@ func (m *Module) upload(c *gin.Context) {
 	dir := ""
 	overwrite := false
 	count := 0
+	uploaded := []string{}
 	result := task.BatchResult{Results: []task.ItemResult{}}
 	for {
 		part, e := reader.NextPart()
@@ -113,11 +115,17 @@ func (m *Module) upload(c *gin.Context) {
 			}
 		} else {
 			result.SuccessCount++
+			uploaded = append(uploaded, dst)
 		}
 	}
 	if count == 0 {
 		response.Fail(c, response.Invalid, "请选择上传文件")
 		return
+	}
+	if len(uploaded) > 0 {
+		setAudit(c, "upload", fmt.Sprintf("上传文件 %s", summarizePaths(uploaded)))
+	} else {
+		setAudit(c, "upload", fmt.Sprintf("上传文件到 %s", dir))
 	}
 	response.OK(c, result)
 }

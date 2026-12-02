@@ -227,6 +227,7 @@ export default function MainLayout() {
   }>({ routeMarker: '', keys: [] });
   const navigate = useNavigate();
   const user = useAuth((s) => s.user);
+  const isAdmin = user?.role === 'admin';
   const setUser = useAuth((s) => s.setUser);
 
   // 移动端弹窗或抽屉内多行文本框 / 日志框 / 代码编辑器独立上下滑动保护，阻止滚动链穿透到底层页面
@@ -1050,23 +1051,27 @@ export default function MainLayout() {
               </svg>
               <span>GitHub ↗</span>
             </a>
-            <span className="panel-footer__dot" aria-hidden="true">
-              ·
-            </span>
-            <Badge
-              dot={Boolean(panelStatusQuery.data?.hasUpdate)}
-              offset={[-2, 2]}
-            >
-              <button
-                type="button"
-                className="panel-footer__update"
-                onClick={() => setUpdateModalOpen(true)}
-              >
-                {panelStatusQuery.data?.hasUpdate
-                  ? `发现新版 v${panelStatusQuery.data.latestVersion}`
-                  : '检查更新'}
-              </button>
-            </Badge>
+            {isAdmin && (
+              <>
+                <span className="panel-footer__dot" aria-hidden="true">
+                  ·
+                </span>
+                <Badge
+                  dot={Boolean(panelStatusQuery.data?.hasUpdate)}
+                  offset={[-2, 2]}
+                >
+                  <button
+                    type="button"
+                    className="panel-footer__update"
+                    onClick={() => setUpdateModalOpen(true)}
+                  >
+                    {panelStatusQuery.data?.hasUpdate
+                      ? `发现新版 v${panelStatusQuery.data.latestVersion}`
+                      : '检查更新'}
+                  </button>
+                </Badge>
+              </>
+            )}
           </div>
         </footer>
       </Layout>
@@ -1125,7 +1130,7 @@ export default function MainLayout() {
         </nav>
       )}
       <MessageBox running={softwareTasks} />
-      {updateModalOpen && (
+      {isAdmin && updateModalOpen && (
         <PanelUpdateModal
           open={updateModalOpen}
           onClose={() => setUpdateModalOpen(false)}

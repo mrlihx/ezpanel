@@ -1,27 +1,36 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   App,
   Button,
   Card,
+  Checkbox,
   Descriptions,
-  Drawer,
   Input,
+  InputNumber,
+  Modal,
   Popconfirm,
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
+import { RefreshCw } from 'lucide-react';
 import {
-  allowWAFEvent,
   clearWAFEvents,
   createWAFBan,
+  deleteWAFBan,
+  importWAFList,
+  listWAFBans,
   listWAFEvents,
   listWAFSites,
+  type WAFBan,
   type WAFEvent,
 } from '../../api/waf';
 import { LAYOUT, MONO_FONT } from '../../styles/tokens';
@@ -39,24 +48,97 @@ const GROUP_OPTIONS = [
   { label: 'CC 频率限制', value: 'cc' },
   { label: '动态封禁', value: 'ban' },
   { label: 'IP 黑名单', value: 'ip_deny' },
+  { label: 'UA 黑名单', value: 'ua_deny' },
+  { label: '地域访问控制', value: 'geo' },
+  { label: '恶意蜘蛛拦截', value: 'spider' },
+  { label: 'HTTP 请求过滤', value: 'http_filter' },
+  { label: 'URL 请求类型拦截', value: 'url_type' },
+  { label: '静态资源防护', value: 'static' },
+  { label: '非浏览器拦截', value: 'non_browser' },
+  { label: 'API 接口防护', value: 'api' },
+  { label: '敏感词/关键词拦截', value: 'sensitive_word' },
   { label: '自定义规则', value: 'custom' },
 ];
+
+type DetailPayload = {
+  eventId?: number;
+  occurredAt: number;
+  clientIP: string;
+  domain: string;
+  method: string;
+  uri: string;
+  queryString?: string;
+  userAgent: string;
+  ruleGroup: string;
+  ruleName: string;
+  matchedData: string;
+  rawRequest?: string;
+};
+
+function formatDuration(sec?: number): string {
+  if (!sec || sec <= 0) return '永久';
+  if (sec >= 86400 && sec % 86400 === 0) return `${sec / 86400} 天`;
+  if (sec >= 3600 && sec % 3600 === 0) return `${sec / 3600} 小时`;
+  return `${sec} 秒`;
+}
+
+function isRootURI(uri?: string): boolean {
+  const path = (uri ?? '').split('?')[0].trim();
+  return path === '' || path === '/';
+}
+
+function ipToCIDR(ip: string): string {
+  const clean = ip.trim();
+  if (clean.includes('/')) return clean;
+  const parts = clean.split('.');
+  if (parts.length === 4) {
+    return `${parts[0]}.${parts[1]}.${parts[2]}.0/24`;
+  }
+  if (clean.includes(':')) {
+    const segs = clean.split(':').slice(0, 4);
+    while (segs.length < 4) segs.push('0');
+    return `${segs.join(':')}::/64`;
+  }
+  return clean;
+}
+
+function buildHTTPPreview(d: DetailPayload): string[] {
+  if (d.rawRequest && d.rawRequest.trim() !== '') {
+    return d.rawRequest.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  }
+  const path = d.queryString ? `${d.uri}?${d.queryString}` : d.uri || '/';
+  const lines = [`${d.method || 'GET'} ${path} HTTP/1.1`];
+  if (d.domain) lines.push(`host: ${d.domain}`);
+  if (d.userAgent) lines.push(`user-agent: ${d.userAgent}`);
+  if (d.clientIP) lines.push(`x-forwarded-for: ${d.clientIP}`);
+  if (d.matchedData) lines.push(`x-waf-matched: ${d.matchedData}`);
+  lines.push('connection: keep-alive');
+  return lines;
+}
 
 export default function Events({
   fixedSiteId,
   manageable = true,
 }: { fixedSiteId?: string; manageable?: boolean } = {}) {
   const { message } = App.useApp();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const [subTab, setSubTab] = useState<'events' | 'bans'>('events');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [siteFilter, setSiteId] = useState('');
+  const [siteFilter, setSiteId] = useState(
+    () => searchParams.get('siteId') ?? '',
+  );
   const siteId = fixedSiteId ?? siteFilter;
   const [ruleGroup, setRuleGroup] = useState('');
   const [action, setAction] = useState('');
   const [ip, setIP] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [detail, setDetail] = useState<WAFEvent | null>(null);
+  const [banIPSearch, setBanIPSearch] = useState('');
+  const [detail, setDetail] = useState<DetailPayload | null>(null);
+  const [banTarget, setBanTarget] = useState<WAFEvent | null>(null);
+  const [banMinutes, setBanMinutes] = useState<number>(0);
+  const [banSegment, setBanSegment] = useState(false);
 
   const sitesQuery = useQuery({
     queryKey: ['waf-sites'],
@@ -85,27 +167,54 @@ export default function Events({
         ip: ip || undefined,
         keyword: keyword || undefined,
       }),
+    enabled: subTab === 'events',
   });
 
-  const allowMutation = useMutation({
-    mutationFn: allowWAFEvent,
+  const bansQuery = useQuery({
+    queryKey: ['waf-bans-history', banIPSearch],
+    queryFn: () =>
+      listWAFBans({ q: banIPSearch || undefined, includeExpired: true }),
+    enabled: !fixedSiteId && subTab === 'bans',
+  });
+
+  const allowURLMutation = useMutation({
+    mutationFn: (uri: string) => importWAFList('allow_url', [uri]),
     onSuccess: () => {
-      message.success('已添加误报放行并热更新至 WAF 引擎');
-      void queryClient.invalidateQueries({ queryKey: ['waf-exemptions'] });
+      void message.success('已将该 URL 加入全局白名单');
+      void queryClient.invalidateQueries({ queryKey: ['waf-list'] });
+    },
+  });
+
+  const unbanMutation = useMutation({
+    mutationFn: deleteWAFBan,
+    onSuccess: () => {
+      void message.success('已解封该 IP');
+      void queryClient.invalidateQueries({ queryKey: ['waf-bans-history'] });
+      void queryClient.invalidateQueries({ queryKey: ['waf-bans'] });
+      void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
     },
   });
 
   const banMutation = useMutation({
-    mutationFn: (ev: WAFEvent) =>
+    mutationFn: (payload: {
+      ip: string;
+      reason: string;
+      durationSec: number;
+    }) =>
       createWAFBan({
-        ip: ev.clientIP,
+        ip: payload.ip,
         siteId: fixedSiteId,
-        reason: `攻击日志手动封禁（${ev.ruleName || ev.ruleId}）`,
-        duration: 86400,
+        reason: payload.reason,
+        duration: payload.durationSec,
       }),
-    onSuccess: () => {
-      message.success('已封禁该 IP（24 小时）');
-      void queryClient.invalidateQueries({ queryKey: ['waf-bans'] });
+    onSuccess: (_, vars) => {
+      void message.success(
+        vars.durationSec === 0
+          ? `已将 ${vars.ip} 加入永久 IP 黑名单`
+          : `已临时封禁 ${vars.ip}`,
+      );
+      setBanTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ['waf-list'] });
       void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
     },
   });
@@ -113,7 +222,7 @@ export default function Events({
   const clearMutation = useMutation({
     mutationFn: clearWAFEvents,
     onSuccess: () => {
-      message.success('攻击日志已清空');
+      void message.success('攻击日志已清空');
       setPage(1);
       void queryClient.invalidateQueries({ queryKey: ['waf-events'] });
       void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
@@ -128,8 +237,41 @@ export default function Events({
     })),
   ];
 
-  return (
-    <Card>
+  const openEventDetail = (row: WAFEvent) => {
+    setDetail({
+      eventId: row.id,
+      occurredAt: row.occurredAt,
+      clientIP: row.clientIP,
+      domain: row.domain || '-',
+      method: row.method || 'GET',
+      uri: row.uri || '/',
+      queryString: row.queryString,
+      userAgent: row.userAgent || '-',
+      ruleGroup: row.ruleGroup || '-',
+      ruleName: row.ruleName || row.ruleId || '-',
+      matchedData: row.matchedData || '',
+      rawRequest: row.rawRequest,
+    });
+  };
+
+  const openBanDetail = (row: WAFBan) => {
+    setDetail({
+      eventId: row.eventId,
+      occurredAt: row.createdAt,
+      clientIP: row.ip,
+      domain: row.domain || '-',
+      method: row.method || 'GET',
+      uri: row.uri || '/',
+      userAgent: row.userAgent || '-',
+      ruleGroup: row.ruleGroup || 'ban',
+      ruleName: row.reason || row.ruleName || '动态封禁',
+      matchedData: row.matchedData || '',
+      rawRequest: row.rawRequest,
+    });
+  };
+
+  const eventsPanel = (
+    <>
       <div className="waf-toolbar">
         {!fixedSiteId && (
           <Select
@@ -186,7 +328,6 @@ export default function Events({
           }}
         />
         <div className="waf-toolbar-right">
-          <Button onClick={() => void eventsQuery.refetch()}>刷新</Button>
           {!fixedSiteId && (
             <Popconfirm
               title="确认清空全部攻击日志？"
@@ -197,6 +338,11 @@ export default function Events({
               </Button>
             </Popconfirm>
           )}
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={eventsQuery.isFetching}
+            onClick={() => void eventsQuery.refetch()}
+          />
         </div>
       </div>
 
@@ -222,7 +368,7 @@ export default function Events({
           {
             title: '时间',
             dataIndex: 'occurredAt',
-            width: 170,
+            width: 175,
             render: (ts: number) =>
               dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss'),
           },
@@ -245,12 +391,13 @@ export default function Events({
           },
           {
             title: '站点 / 请求',
+            width: 220,
             render: (_, row) => (
               <Space direction="vertical" size={0}>
                 <Typography.Text strong>{row.domain || '-'}</Typography.Text>
                 <Typography.Text
                   ellipsis
-                  style={{ fontFamily: MONO_FONT, maxWidth: 320 }}
+                  style={{ fontFamily: MONO_FONT, maxWidth: 200 }}
                 >
                   {row.method} {row.uri}
                 </Typography.Text>
@@ -259,10 +406,19 @@ export default function Events({
           },
           {
             title: '命中规则',
-            width: 200,
+            width: 220,
             render: (_, row) => (
               <Space direction="vertical" size={0}>
-                <Typography.Text>{row.ruleName || row.ruleId}</Typography.Text>
+                <Space size={6}>
+                  <Typography.Text>
+                    {row.ruleName || row.ruleId}
+                  </Typography.Text>
+                  {(row.hitCount ?? 1) > 1 && (
+                    <Tag color="volcano" style={{ marginRight: 0 }}>
+                      ×{row.hitCount}
+                    </Tag>
+                  )}
+                </Space>
                 <Typography.Text type="secondary">
                   {row.ruleGroup}
                 </Typography.Text>
@@ -293,107 +449,470 @@ export default function Events({
           },
           {
             title: '操作',
-            width: 190,
+            width: 215,
             fixed: 'right',
-            render: (_, row) => (
-              <Space size={4}>
-                <Button type="link" size="small" onClick={() => setDetail(row)}>
-                  详情
-                </Button>
-                <Popconfirm
-                  title="将该站点 + URI + 规则加入误报放行？"
-                  onConfirm={() => allowMutation.mutate(row.id)}
-                >
-                  <Button type="link" size="small" disabled={!manageable}>
-                    误报加白
-                  </Button>
-                </Popconfirm>
-                <Popconfirm
-                  title={`封禁 ${row.clientIP} 24 小时？`}
-                  onConfirm={() => banMutation.mutate(row)}
-                >
+            render: (_, row) => {
+              const rootUri = isRootURI(row.uri);
+              return (
+                <Space size={6}>
                   <Button
                     type="link"
                     size="small"
                     danger
+                    style={{ padding: 0 }}
                     disabled={!manageable}
+                    onClick={() => {
+                      setBanTarget(row);
+                      setBanMinutes(0);
+                      setBanSegment(false);
+                    }}
                   >
                     拉黑
                   </Button>
-                </Popconfirm>
-              </Space>
-            ),
+                  {rootUri ? (
+                    <Tooltip title="访问网站根目录禁止加白">
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled
+                        style={{ padding: 0 }}
+                      >
+                        URL加白
+                      </Button>
+                    </Tooltip>
+                  ) : (
+                    <Popconfirm
+                      title={`将 ${row.uri} 加入全局 URL 白名单？`}
+                      onConfirm={() => allowURLMutation.mutate(row.uri)}
+                    >
+                      <Button
+                        type="link"
+                        size="small"
+                        style={{ padding: 0 }}
+                        disabled={!manageable}
+                      >
+                        URL加白
+                      </Button>
+                    </Popconfirm>
+                  )}
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0 }}
+                    onClick={() => openEventDetail(row)}
+                  >
+                    详情
+                  </Button>
+                </Space>
+              );
+            },
           },
         ]}
       />
+    </>
+  );
 
-      <Drawer
-        title="攻击事件详情"
-        width={LAYOUT.drawerWidth}
-        open={detail != null}
-        onClose={() => setDetail(null)}
-        extra={
-          detail ? (
-            <Space>
-              <Button
-                loading={allowMutation.isPending}
-                onClick={() => allowMutation.mutate(detail.id)}
-              >
-                误报加白
-              </Button>
-              <Button
-                danger
-                loading={banMutation.isPending}
-                onClick={() => banMutation.mutate(detail)}
-              >
-                拉黑 IP
-              </Button>
-            </Space>
-          ) : null
-        }
-      >
-        {detail ? (
-          <Descriptions column={1} bordered size="small">
-            <Descriptions.Item label="发生时间">
-              {dayjs.unix(detail.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
-            </Descriptions.Item>
-            <Descriptions.Item label="来源 IP">
-              <span style={{ fontFamily: MONO_FONT }}>{detail.clientIP}</span>{' '}
-              {detail.location ? `(${detail.location})` : ''}
-            </Descriptions.Item>
-            <Descriptions.Item label="目标域名">
-              {detail.domain || '-'}
-            </Descriptions.Item>
-            <Descriptions.Item label="请求方法与 URI">
-              <span style={{ fontFamily: MONO_FONT, wordBreak: 'break-all' }}>
-                {detail.method} {detail.uri}
+  const bansPanel = (
+    <>
+      <div className="waf-toolbar">
+        <Input
+          allowClear
+          placeholder="搜索 IP / 域名 / URL / 原因 / 归属地"
+          style={{ width: 280 }}
+          value={banIPSearch}
+          onChange={(e) => setBanIPSearch(e.target.value)}
+        />
+        <div className="waf-toolbar-right">
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={bansQuery.isFetching}
+            onClick={() => void bansQuery.refetch()}
+          />
+        </div>
+      </div>
+
+      <Table
+        rowKey="id"
+        loading={bansQuery.isLoading}
+        dataSource={bansQuery.data?.list ?? []}
+        pagination={{ pageSize: 20, showSizeChanger: true }}
+        columns={[
+          {
+            title: '时间',
+            dataIndex: 'createdAt',
+            width: 155,
+            render: (ts: number) => (
+              <span style={{ whiteSpace: 'nowrap' }}>
+                {dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss')}
               </span>
-            </Descriptions.Item>
-            <Descriptions.Item label="查询参数">
-              <span style={{ fontFamily: MONO_FONT, wordBreak: 'break-all' }}>
-                {detail.queryString || '-'}
-              </span>
-            </Descriptions.Item>
-            <Descriptions.Item label="User-Agent">
-              <span style={{ wordBreak: 'break-all' }}>
-                {detail.userAgent || '-'}
-              </span>
-            </Descriptions.Item>
-            <Descriptions.Item label="命中规则">
-              {detail.ruleName || detail.ruleId} ({detail.ruleGroup} /{' '}
-              {detail.ruleId})
-            </Descriptions.Item>
-            <Descriptions.Item label="命中片段">
-              <Typography.Text code style={{ wordBreak: 'break-all' }}>
-                {detail.matchedData || '-'}
+            ),
+          },
+          {
+            title: 'IP',
+            dataIndex: 'ip',
+            width: 125,
+            render: (v: string) => (
+              <Typography.Text style={{ fontFamily: MONO_FONT }}>
+                {v}
               </Typography.Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="处置动作 / 状态码">
-              {detail.action} / HTTP {detail.statusCode}
-            </Descriptions.Item>
-          </Descriptions>
-        ) : null}
-      </Drawer>
+            ),
+          },
+          {
+            title: '域名',
+            dataIndex: 'domain',
+            width: 120,
+            ellipsis: true,
+            render: (v: string) => v || '-',
+          },
+          {
+            title: 'URL',
+            dataIndex: 'uri',
+            width: 130,
+            ellipsis: true,
+            render: (v: string) => (
+              <Typography.Text style={{ fontFamily: MONO_FONT }}>
+                {v || '-'}
+              </Typography.Text>
+            ),
+          },
+          {
+            title: '封锁原因',
+            dataIndex: 'reason',
+            ellipsis: true,
+          },
+          {
+            title: '封锁时长',
+            dataIndex: 'duration',
+            width: 82,
+            render: (sec: number) => formatDuration(sec),
+          },
+          {
+            title: '状态',
+            dataIndex: 'status',
+            width: 76,
+            render: (status: string | undefined, row) => {
+              const s = status || (row.active ? 'active' : 'expired');
+              if (s === 'active') return <Tag color="red">封锁中</Tag>;
+              if (s === 'unbanned') return <Tag color="blue">已解封</Tag>;
+              return <Tag color="default">已过期</Tag>;
+            },
+          },
+          {
+            title: 'IP归属地',
+            dataIndex: 'location',
+            width: 90,
+            ellipsis: true,
+            render: (v: string) => v || '-',
+          },
+          {
+            title: '操作',
+            width: 110,
+            render: (_, row) => {
+              const isActive =
+                row.status === 'active' || (!row.status && row.active);
+              return (
+                <Space size={8}>
+                  <Popconfirm
+                    title={`解封 ${row.ip}？`}
+                    disabled={!isActive}
+                    onConfirm={() => unbanMutation.mutate(row.id)}
+                  >
+                    <Button
+                      type="link"
+                      size="small"
+                      disabled={!isActive}
+                      style={{ padding: 0 }}
+                    >
+                      解封IP
+                    </Button>
+                  </Popconfirm>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0 }}
+                    onClick={() => openBanDetail(row)}
+                  >
+                    详情
+                  </Button>
+                </Space>
+              );
+            },
+          },
+        ]}
+      />
+    </>
+  );
+
+  const httpLines = detail ? buildHTTPPreview(detail) : [];
+
+  return (
+    <Card>
+      {fixedSiteId ? (
+        eventsPanel
+      ) : (
+        <Tabs
+          activeKey={subTab}
+          onChange={(k) => setSubTab(k as 'events' | 'bans')}
+          items={[
+            { key: 'events', label: '拦截记录', children: eventsPanel },
+            { key: 'bans', label: 'IP临时拉黑记录', children: bansPanel },
+          ]}
+        />
+      )}
+
+      <Modal
+        title="拦截详情"
+        width={760}
+        footer={null}
+        open={detail != null}
+        onCancel={() => setDetail(null)}
+      >
+        {detail && (
+          <Space direction="vertical" size={14} style={{ width: '100%' }}>
+            <Descriptions bordered size="small" column={2}>
+              <Descriptions.Item label="时间">
+                {dayjs.unix(detail.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
+              </Descriptions.Item>
+              <Descriptions.Item label="攻击IP">
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Typography.Text
+                    strong
+                    style={{ fontFamily: MONO_FONT, color: '#1677ff' }}
+                  >
+                    {detail.clientIP}
+                  </Typography.Text>
+                  <Space size={8}>
+                    <Button
+                      type="link"
+                      size="small"
+                      danger
+                      style={{ padding: 0 }}
+                      disabled={!manageable}
+                      onClick={() => {
+                        setBanTarget({
+                          id: detail.eventId ?? 0,
+                          occurredAt: detail.occurredAt,
+                          siteId: '',
+                          domain: detail.domain,
+                          clientIP: detail.clientIP,
+                          location: '',
+                          method: detail.method,
+                          uri: detail.uri,
+                          queryString: detail.queryString ?? '',
+                          userAgent: detail.userAgent,
+                          ruleGroup: detail.ruleGroup,
+                          ruleId: detail.ruleName,
+                          ruleName: detail.ruleName,
+                          action: 'block',
+                          matchedData: detail.matchedData,
+                          statusCode: 403,
+                        });
+                        setBanMinutes(0);
+                        setBanSegment(false);
+                      }}
+                    >
+                      拉黑 IP
+                    </Button>
+                    {detail.clientIP.split('.').length === 4 && (
+                      <Popconfirm
+                        title={`封禁 /24 网段（${ipToCIDR(detail.clientIP)}）？`}
+                        description="将永久加入 IP 黑名单并同步至系统防火墙"
+                        disabled={!manageable}
+                        onConfirm={() =>
+                          banMutation.mutate({
+                            ip: ipToCIDR(detail.clientIP),
+                            reason: `攻击日志一键封禁 /24 网段（${detail.ruleName || detail.ruleGroup}）`,
+                            durationSec: 0,
+                          })
+                        }
+                      >
+                        <Button
+                          type="link"
+                          size="small"
+                          danger
+                          style={{ padding: 0 }}
+                          disabled={!manageable}
+                        >
+                          封禁 /24 网段
+                        </Button>
+                      </Popconfirm>
+                    )}
+                  </Space>
+                </div>
+              </Descriptions.Item>
+              <Descriptions.Item label="类型">
+                {detail.method}
+              </Descriptions.Item>
+              <Descriptions.Item label="过滤器">
+                {detail.ruleGroup}
+              </Descriptions.Item>
+              <Descriptions.Item label="URI地址" span={2}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}
+                >
+                  <Typography.Text
+                    style={{ fontFamily: MONO_FONT, wordBreak: 'break-all' }}
+                  >
+                    {detail.uri}
+                  </Typography.Text>
+                  {isRootURI(detail.uri) ? (
+                    <Tooltip title="访问网站根目录禁止加白">
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled
+                        style={{ padding: 0, flexShrink: 0 }}
+                      >
+                        URL加白
+                      </Button>
+                    </Tooltip>
+                  ) : (
+                    <Popconfirm
+                      title={`将 ${detail.uri} 加入 URL 白名单？`}
+                      onConfirm={() => allowURLMutation.mutate(detail.uri)}
+                    >
+                      <Button
+                        type="link"
+                        size="small"
+                        style={{ color: '#1677ff', padding: 0, flexShrink: 0 }}
+                      >
+                        URL加白
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </div>
+              </Descriptions.Item>
+              <Descriptions.Item label="User-Agent" span={2}>
+                <Typography.Text style={{ wordBreak: 'break-all' }}>
+                  {detail.userAgent}
+                </Typography.Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="过滤规则" span={2}>
+                <span>{detail.ruleName}</span>
+              </Descriptions.Item>
+              <Descriptions.Item label="传入值" span={2}>
+                {detail.queryString || '空'}
+              </Descriptions.Item>
+              <Descriptions.Item label="风险值" span={2}>
+                {detail.matchedData || '空'}
+              </Descriptions.Item>
+            </Descriptions>
+
+            <div>
+              <Typography.Text
+                strong
+                style={{ display: 'block', marginBottom: 8 }}
+              >
+                HTTP
+              </Typography.Text>
+              <div
+                style={{
+                  background: '#1e1e1e',
+                  color: '#d4d4d4',
+                  borderRadius: 6,
+                  padding: '10px 12px',
+                  fontFamily: MONO_FONT,
+                  fontSize: 12.5,
+                  lineHeight: 1.65,
+                  maxHeight: 240,
+                  overflow: 'auto',
+                }}
+              >
+                {httpLines.map((line, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: 12 }}>
+                    <span
+                      style={{
+                        color: '#6b7280',
+                        userSelect: 'none',
+                        minWidth: 20,
+                        textAlign: 'right',
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
+                    <span style={{ wordBreak: 'break-all' }}>{line}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Space>
+        )}
+      </Modal>
+
+      <Modal
+        title="拉黑 IP"
+        width={480}
+        open={banTarget != null}
+        confirmLoading={banMutation.isPending}
+        onCancel={() => setBanTarget(null)}
+        onOk={() => {
+          if (!banTarget) return;
+          const targetIP = banSegment
+            ? ipToCIDR(banTarget.clientIP)
+            : banTarget.clientIP;
+          banMutation.mutate({
+            ip: targetIP,
+            reason: `攻击日志手动拉黑（${banTarget.ruleName || banTarget.ruleId}）`,
+            durationSec: Math.max(0, Math.round(banMinutes * 60)),
+          });
+        }}
+      >
+        {banTarget && (
+          <Space
+            direction="vertical"
+            size={14}
+            style={{ width: '100%', paddingTop: 6 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ width: 80, flexShrink: 0, color: '#666' }}>
+                目标对象
+              </span>
+              <Typography.Text strong style={{ fontFamily: MONO_FONT }}>
+                {banSegment ? ipToCIDR(banTarget.clientIP) : banTarget.clientIP}
+              </Typography.Text>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ width: 80, flexShrink: 0, color: '#666' }}>
+                拉黑时间
+              </span>
+              <Space>
+                <InputNumber
+                  min={0}
+                  max={5256000}
+                  value={banMinutes}
+                  onChange={(v) => setBanMinutes(v ?? 0)}
+                  style={{ width: 130 }}
+                  addonAfter="分钟"
+                />
+                <Typography.Text type="secondary">0 为永久拉黑</Typography.Text>
+              </Space>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ width: 80, flexShrink: 0, color: '#666' }}>
+                拉黑范围
+              </span>
+              <Checkbox
+                checked={banSegment}
+                onChange={(e) => setBanSegment(e.target.checked)}
+              >
+                拉黑整个 IP 段（{ipToCIDR(banTarget.clientIP)}）
+              </Checkbox>
+            </div>
+          </Space>
+        )}
+      </Modal>
     </Card>
   );
 }

@@ -9,7 +9,7 @@ export default function SiteRuntimeLogsPanel({
   tab,
 }: Pick<SiteSettingsState, 'projectLogs' | 'tab'>) {
   return tab === 'runtime-logs' ? (
-    <Space direction="vertical" style={{ width: '100%' }}>
+    <div className="website-settings-fill-panel">
       <Space>
         <Typography.Text>
           {projectLogs.data?.running ? '运行中' : '已停止'}
@@ -28,12 +28,13 @@ export default function SiteRuntimeLogsPanel({
         <Alert type="error" message={errorText(projectLogs.error)} />
       ) : (
         <WebsiteLogContent
+          fill
           content={projectLogs.data?.content}
           loading={projectLogs.isFetching}
         >
           {!projectLogs.isPending && '暂无日志'}
         </WebsiteLogContent>
       )}
-    </Space>
+    </div>
   ) : null;
 }

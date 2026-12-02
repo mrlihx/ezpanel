@@ -12,6 +12,7 @@ type DockerComposeProject struct {
 	EnvFile      string    `json:"envFile"`
 	Remark       string    `json:"remark"`
 	TemplateID   string    `json:"templateId"`
+	AppStoreID   string    `json:"-"`
 	CreatedAt    time.Time `json:"createdAt,omitzero"`
 	UpdatedAt    time.Time `json:"updatedAt,omitzero"`
 }

@@ -74,6 +74,7 @@ import DatabaseBatchModal, {
 } from './DatabaseBatchModal';
 import DatabaseSelectAll from './DatabaseSelectAll';
 import DatabaseInstancesStatus from './DatabaseInstancesStatus';
+import TableBackupModal from './TableBackupModal';
 type Operation = { kind: 'database' | 'user' | 'password'; user?: DBUser };
 export default function DatabasePage() {
   const { engine: requested, section } = useParams();
@@ -139,6 +140,10 @@ function MySQLPage() {
   const client = useQueryClient();
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [tableBackupTarget, setTableBackupTarget] = useState<{
+    serverId: string;
+    database: string;
+  }>();
   const [deleting, setDeleting] = useState<{
     name: string;
     serverId: string;
@@ -554,6 +559,16 @@ function MySQLPage() {
             </Button>
             <Button
               type="link"
+              style={{ padding: 0 }}
+              disabled={row.system}
+              onClick={() =>
+                setTableBackupTarget({ serverId: rowSid, database: row.name })
+              }
+            >
+              表级备份
+            </Button>
+            <Button
+              type="link"
               danger
               style={{ padding: 0 }}
               disabled={row.system}
@@ -662,6 +677,7 @@ function MySQLPage() {
                     key={id}
                     engine="mysql"
                     instanceId={dockerInstance}
+                    serverId={selected.id}
                     name={selected.name}
                     version={
                       selected.version ?? localApplication?.version ?? undefined
@@ -1266,6 +1282,14 @@ function MySQLPage() {
           onChange={(e) => setConfirmName(e.target.value)}
         />
       </Modal>
+      {tableBackupTarget && (
+        <TableBackupModal
+          serverId={tableBackupTarget.serverId}
+          database={tableBackupTarget.database}
+          onClose={() => setTableBackupTarget(undefined)}
+          onBackedUp={refresh}
+        />
+      )}
       <TaskDrawer
         taskId={task?.id ?? null}
         title={task?.title ?? '数据库任务'}

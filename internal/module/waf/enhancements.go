@@ -1,0 +1,703 @@
+package waf
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"ezpanel/internal/geoip"
+	"ezpanel/internal/response"
+	"ezpanel/internal/store"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const settingWAFDigestLastSent = "waf_digest_last_sent"
+
+type SimulateRequest struct {
+	SiteID    string `json:"siteId"`
+	Method    string `json:"method"`
+	URI       string `json:"uri"`
+	Query     string `json:"query"`
+	UserAgent string `json:"userAgent"`
+	IP        string `json:"ip"`
+	Body      string `json:"body"`
+}
+
+type SimulateResponse struct {
+	Matched   bool   `json:"matched"`
+	Action    string `json:"action"`
+	RuleGroup string `json:"ruleGroup"`
+	RuleID    string `json:"ruleId"`
+	RuleName  string `json:"ruleName"`
+	Detail    string `json:"detail"`
+}
+
+func (req SimulateRequest) hasInput() bool {
+	return strings.TrimSpace(req.SiteID) != "" ||
+		strings.TrimSpace(req.Method) != "" ||
+		strings.TrimSpace(req.URI) != "" ||
+		strings.TrimSpace(req.Query) != "" ||
+		strings.TrimSpace(req.UserAgent) != "" ||
+		strings.TrimSpace(req.IP) != "" ||
+		strings.TrimSpace(req.Body) != ""
+}
+
+func matchIPRuleList(ipStr string, list []string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil {
+		return "", false
+	}
+	addr = addr.Unmap()
+	for _, entry := range list {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if prefix, err := netip.ParsePrefix(entry); err == nil && prefix.Contains(addr) {
+				return entry, true
+			}
+		} else if strings.Contains(entry, "-") {
+			parts := strings.SplitN(entry, "-", 2)
+			a, errA := netip.ParseAddr(strings.TrimSpace(parts[0]))
+			b, errB := netip.ParseAddr(strings.TrimSpace(parts[1]))
+			if errA == nil && errB == nil && a.Unmap().Compare(addr) <= 0 && addr.Compare(b.Unmap()) <= 0 {
+				return entry, true
+			}
+		} else if target, err := netip.ParseAddr(entry); err == nil && target.Unmap() == addr {
+			return entry, true
+		}
+	}
+	return "", false
+}
+
+func matchPathPrefixList(uri string, list []string) (string, bool) {
+	for _, p := range list {
+		p = strings.TrimSpace(p)
+		if p != "" && strings.HasPrefix(uri, p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+func matchUASubstringList(ua string, list []string) (string, bool) {
+	uaLower := strings.ToLower(ua)
+	for _, item := range list {
+		item = strings.TrimSpace(item)
+		if item != "" && strings.Contains(uaLower, strings.ToLower(item)) {
+			return item, true
+		}
+	}
+	return "", false
+}
+
+func isChinaIPAddr(ipStr string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsPrivate() {
+		return true
+	}
+	for _, cidr := range chinaCIDRs {
+		if prefix, err := netip.ParsePrefix(cidr); err == nil && prefix.Contains(addr) {
+			return true
+		}
+	}
+	loc := geoip.Location(addr.String())
+	return strings.Contains(loc, "中国") && !strings.Contains(loc, "香港") && !strings.Contains(loc, "澳门") && !strings.Contains(loc, "台湾")
+}
+
+func matchCustomOperator(operator, value, target string) bool {
+	switch strings.ToLower(operator) {
+	case "exact":
+		return target == value
+	case "prefix":
+		return strings.HasPrefix(target, value)
+	case "regex":
+		re, err := regexp.Compile("(?i)" + value)
+		return err == nil && re.MatchString(target)
+	default: // contains
+		return strings.Contains(strings.ToLower(target), strings.ToLower(value))
+	}
+}
+
+func resolveAction(cfg GlobalConfig, specific string) string {
+	if specific == "allow" {
+		return "allow"
+	}
+	if cfg.Mode == "observe" {
+		return "observe"
+	}
+	if specific != "" {
+		return specific
+	}
+	return "block"
+}
+
+func (m *Module) evaluateSimulationRequest(ctx context.Context, req SimulateRequest) (SimulateResponse, error) {
+	globalCfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		return SimulateResponse{}, err
+	}
+	cfg := globalCfg
+	if strings.TrimSpace(req.SiteID) != "" {
+		cfg = m.loadEffectiveSiteConfig(ctx, strings.TrimSpace(req.SiteID), globalCfg)
+	}
+	if !cfg.Enabled {
+		return SimulateResponse{
+			Matched: false,
+			Action:  "allow",
+			Detail:  "当前 WAF 防护未启用，请求将直接放行",
+		}, nil
+	}
+
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	if method == "" {
+		method = "GET"
+	}
+	uri := strings.TrimSpace(req.URI)
+	if uri == "" {
+		uri = "/"
+	}
+	query := strings.TrimPrefix(strings.TrimSpace(req.Query), "?")
+	ua := strings.TrimSpace(req.UserAgent)
+	ip := strings.TrimSpace(req.IP)
+	body := req.Body
+	fullTarget := uri
+	if query != "" {
+		fullTarget = uri + "?" + query
+	}
+
+	// 1. Allowlists
+	if ip != "" {
+		if hit, ok := matchIPRuleList(ip, cfg.AllowIPs); ok {
+			return SimulateResponse{
+				Matched: true, Action: "allow", RuleGroup: "allowlist",
+				RuleID: "allow-ip", RuleName: "IP 白名单",
+				Detail: fmt.Sprintf("IP %s 命中白名单规则 %s", ip, hit),
+			}, nil
+		}
+	}
+	if ua != "" {
+		if hit, ok := matchUASubstringList(ua, cfg.AllowUAs); ok {
+			return SimulateResponse{
+				Matched: true, Action: "allow", RuleGroup: "allowlist",
+				RuleID: "allow-ua", RuleName: "User-Agent 白名单",
+				Detail: fmt.Sprintf("User-Agent 命中白名单 %s", hit),
+			}, nil
+		}
+	}
+	if hit, ok := matchPathPrefixList(uri, cfg.AllowPaths); ok {
+		return SimulateResponse{
+			Matched: true, Action: "allow", RuleGroup: "allowlist",
+			RuleID: "allow-path", RuleName: "URL 白名单",
+			Detail: fmt.Sprintf("URI %s 命中白名单前缀 %s", uri, hit),
+		}, nil
+	}
+
+	// 2. Denylists
+	if ip != "" {
+		if hit, ok := matchIPRuleList(ip, cfg.DenyIPs); ok {
+			return SimulateResponse{
+				Matched: true, Action: resolveAction(cfg, "block"), RuleGroup: "denylist",
+				RuleID: "deny-ip", RuleName: "IP 黑名单",
+				Detail: fmt.Sprintf("IP %s 命中黑名单规则 %s", ip, hit),
+			}, nil
+		}
+	}
+	if ua != "" {
+		if hit, ok := matchUASubstringList(ua, cfg.DenyUAs); ok {
+			return SimulateResponse{
+				Matched: true, Action: resolveAction(cfg, "block"), RuleGroup: "denylist",
+				RuleID: "deny-ua", RuleName: "User-Agent 黑名单",
+				Detail: fmt.Sprintf("User-Agent 命中黑名单 %s", hit),
+			}, nil
+		}
+	}
+	if hit, ok := matchPathPrefixList(uri, cfg.DenyPaths); ok {
+		return SimulateResponse{
+			Matched: true, Action: resolveAction(cfg, "block"), RuleGroup: "denylist",
+			RuleID: "deny-path", RuleName: "URL 黑名单",
+			Detail: fmt.Sprintf("URI %s 命中黑名单前缀 %s", uri, hit),
+		}, nil
+	}
+
+	// 3. Geo blocking
+	if ip != "" {
+		if cfg.GeoBlockForeign.Enabled {
+			if _, excluded := matchPathPrefixList(uri, cfg.GeoBlockForeign.ExcludePaths); !excluded && !isChinaIPAddr(ip) {
+				return SimulateResponse{
+					Matched: true, Action: resolveAction(cfg, cfg.GeoBlockForeign.Action), RuleGroup: "geo",
+					RuleID: "geo-foreign", RuleName: "禁止境外访问",
+					Detail: fmt.Sprintf("IP %s 判定为非中国大陆地址", ip),
+				}, nil
+			}
+		}
+		if cfg.GeoBlockDomestic.Enabled {
+			if _, excluded := matchPathPrefixList(uri, cfg.GeoBlockDomestic.ExcludePaths); !excluded && isChinaIPAddr(ip) {
+				return SimulateResponse{
+					Matched: true, Action: resolveAction(cfg, cfg.GeoBlockDomestic.Action), RuleGroup: "geo",
+					RuleID: "geo-domestic", RuleName: "禁止境内访问",
+					Detail: fmt.Sprintf("IP %s 判定为中国大陆地址", ip),
+				}, nil
+			}
+		}
+	}
+
+	// 4. Spider pool
+	if cfg.SpiderPool.Enabled && ua != "" {
+		if hit, ok := matchUASubstringList(ua, cfg.SpiderPool.BlockedBots); ok {
+			return SimulateResponse{
+				Matched: true, Action: resolveAction(cfg, cfg.SpiderPool.Action), RuleGroup: "spider",
+				RuleID: "spider-block", RuleName: "恶意爬虫拦截",
+				Detail: fmt.Sprintf("User-Agent 命中爬虫黑名单 %s", hit),
+			}, nil
+		}
+		if cfg.SpiderPool.AllowSearchBots {
+			if hit, ok := matchUASubstringList(ua, cfg.SpiderPool.AllowedBots); ok {
+				return SimulateResponse{
+					Matched: true, Action: "allow", RuleGroup: "spider",
+					RuleID: "spider-allow", RuleName: "搜索引擎爬虫放行",
+					Detail: fmt.Sprintf("User-Agent 命中允许爬虫 %s", hit),
+				}, nil
+			}
+		}
+	}
+
+	// 5. HTTP filter
+	if cfg.HTTPFilter.Enabled {
+		if len(cfg.HTTPFilter.AllowedMethods) > 0 && !slices.Contains(cfg.HTTPFilter.AllowedMethods, method) {
+			return SimulateResponse{
+				Matched: true, Action: resolveAction(cfg, cfg.HTTPFilter.Action), RuleGroup: "http_filter",
+				RuleID: "http-method", RuleName: "HTTP 请求方法过滤",
+				Detail: fmt.Sprintf("方法 %s 不在允许列表 %v 中", method, cfg.HTTPFilter.AllowedMethods),
+			}, nil
+		}
+		if cfg.HTTPFilter.MaxURILength > 0 && len(fullTarget) > cfg.HTTPFilter.MaxURILength {
+			return SimulateResponse{
+				Matched: true, Action: resolveAction(cfg, cfg.HTTPFilter.Action), RuleGroup: "http_filter",
+				RuleID: "http-uri-len", RuleName: "URI 长度超限",
+				Detail: fmt.Sprintf("URI 长度 %d 超过上限 %d", len(fullTarget), cfg.HTTPFilter.MaxURILength),
+			}, nil
+		}
+		if cfg.HTTPFilter.MaxContentLength > 0 && len(body) > cfg.HTTPFilter.MaxContentLength {
+			return SimulateResponse{
+				Matched: true, Action: resolveAction(cfg, cfg.HTTPFilter.Action), RuleGroup: "http_filter",
+				RuleID: "http-body-len", RuleName: "请求体大小超限",
+				Detail: fmt.Sprintf("Body 长度 %d 超过上限 %d", len(body), cfg.HTTPFilter.MaxContentLength),
+			}, nil
+		}
+	}
+
+	// 6. Custom rules
+	if cfg.VulnDefense.CustomRulesEnabled {
+		var customRules []CustomRule
+		_ = m.db.WithContext(ctx).Where("enabled = ?", true).Order("priority ASC, created_at ASC").Find(&customRules).Error
+		for _, rule := range customRules {
+			if rule.SiteID != "" && req.SiteID != "" && rule.SiteID != req.SiteID {
+				continue
+			}
+			var fieldVal string
+			switch rule.MatchField {
+			case "uri":
+				fieldVal = uri
+			case "query", "args":
+				fieldVal = query
+			case "user_agent":
+				fieldVal = ua
+			case "method":
+				fieldVal = method
+			case "ip":
+				fieldVal = ip
+			case "body":
+				fieldVal = body
+			default:
+				fieldVal = fullTarget
+			}
+			if matchCustomOperator(rule.MatchOperator, rule.MatchValue, fieldVal) {
+				return SimulateResponse{
+					Matched: true, Action: resolveAction(cfg, rule.Action), RuleGroup: "custom",
+					RuleID: rule.ID, RuleName: rule.Name,
+					Detail: fmt.Sprintf("字段 %s 命中自定义规则（%s %s）", rule.MatchField, rule.MatchOperator, rule.MatchValue),
+				}, nil
+			}
+		}
+	}
+
+	// 7. Builtin rules
+	builtins, err := m.mergedBuiltinRules(ctx)
+	if err == nil {
+		groupAllowed := func(group string) bool {
+			if slices.Contains(cfg.DisabledRuleGroups, group) {
+				return false
+			}
+			switch group {
+			case "sqli":
+				return cfg.VulnDefense.SQLiEnabled
+			case "xss":
+				return cfg.VulnDefense.XSSEnabled
+			case "rce":
+				return cfg.VulnDefense.RCEEnabled
+			case "sensitive", "traversal":
+				return cfg.VulnDefense.SensitiveEnabled
+			case "scanner":
+				return cfg.VulnDefense.ScannerEnabled
+			default:
+				return true
+			}
+		}
+		for _, r := range builtins {
+			if !r.Enabled || !groupAllowed(r.Group) {
+				continue
+			}
+			re, err := regexp.Compile("(?i)" + r.Pattern)
+			if err != nil {
+				continue
+			}
+			var inspect string
+			switch r.Target {
+			case "user_agent":
+				inspect = ua
+			case "uri":
+				inspect = uri
+			case "query":
+				inspect = query
+			case "body":
+				inspect = body
+			default:
+				inspect = fullTarget + "\n" + ua + "\n" + body
+			}
+			if loc := re.FindString(inspect); loc != "" {
+				return SimulateResponse{
+					Matched: true, Action: resolveAction(cfg, r.Action), RuleGroup: r.Group,
+					RuleID: r.ID, RuleName: r.Name,
+					Detail: fmt.Sprintf("命中内置规则片段：%s", loc),
+				}, nil
+			}
+		}
+	}
+
+	// 8. Keyword rules (URLKeywords & ForbiddenWords)
+	checkKeywords := func(kc KeywordBlockConfig, group, ruleID, ruleName string) *SimulateResponse {
+		if !kc.Enabled || len(kc.Keywords) == 0 {
+			return nil
+		}
+		target := fullTarget
+		if kc.CheckBody && body != "" {
+			target += "\n" + body
+		}
+		targetLower := strings.ToLower(target)
+		for _, kw := range kc.Keywords {
+			kw = strings.TrimSpace(kw)
+			if kw == "" {
+				continue
+			}
+			matched := false
+			if kc.IsRegex {
+				if re, err := regexp.Compile("(?i)" + kw); err == nil {
+					matched = re.MatchString(target)
+				}
+			} else {
+				matched = strings.Contains(targetLower, strings.ToLower(kw))
+			}
+			if matched {
+				return &SimulateResponse{
+					Matched: true, Action: resolveAction(cfg, kc.Action), RuleGroup: group,
+					RuleID: ruleID, RuleName: ruleName,
+					Detail: fmt.Sprintf("命中敏感词/关键词：%s", kw),
+				}
+			}
+		}
+		return nil
+	}
+	if hit := checkKeywords(cfg.URLKeywords, "keyword", "url-keywords", "URL 关键词拦截"); hit != nil {
+		return *hit, nil
+	}
+	if hit := checkKeywords(cfg.ForbiddenWords, "keyword", "forbidden-words", "违禁词拦截"); hit != nil {
+		return *hit, nil
+	}
+
+	return SimulateResponse{
+		Matched: false,
+		Action:  "allow",
+		Detail:  "未命中任何拦截规则，请求将正常放行",
+	}, nil
+}
+
+func (m *Module) buildAttackDigest(ctx context.Context, freq string) (string, string, error) {
+	if freq != "weekly" {
+		freq = "daily"
+	}
+	now := time.Now()
+	window := 24 * time.Hour
+	label := "每日"
+	if freq == "weekly" {
+		window = 7 * 24 * time.Hour
+		label = "每周"
+	}
+	since := now.Add(-window).Unix()
+
+	var totalBlocked int64
+	if err := m.wafDB.WithContext(ctx).Model(&Event{}).
+		Where("occurred_at >= ? AND action != 'observe'", since).
+		Count(&totalBlocked).Error; err != nil {
+		return "", "", err
+	}
+
+	type siteRow struct {
+		Domain string
+		Count  int64
+	}
+	var topSites []siteRow
+	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+		Select("domain, COUNT(*) AS count").
+		Where("occurred_at >= ? AND action != 'observe' AND domain != ''", since).
+		Group("domain").Order("count DESC").Limit(5).Scan(&topSites).Error
+
+	type ipRow struct {
+		ClientIP string
+		Count    int64
+	}
+	var topIPs []ipRow
+	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+		Select("client_ip, COUNT(*) AS count").
+		Where("occurred_at >= ? AND action != 'observe' AND client_ip != ''", since).
+		Group("client_ip").Order("count DESC").Limit(5).Scan(&topIPs).Error
+
+	type groupRow struct {
+		RuleGroup string
+		Count     int64
+	}
+	var topGroups []groupRow
+	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+		Select("rule_group, COUNT(*) AS count").
+		Where("occurred_at >= ? AND action != 'observe' AND rule_group != ''", since).
+		Group("rule_group").Order("count DESC").Limit(5).Scan(&topGroups).Error
+
+	title := fmt.Sprintf("WAF %s攻击摘要报告（%s）", label, now.Format("2006-01-02"))
+	var b strings.Builder
+	fmt.Fprintf(&b, "统计周期：近 %s\n", map[string]string{"daily": "24 小时", "weekly": "7 天"}[freq])
+	fmt.Fprintf(&b, "总拦截次数：%d\n", totalBlocked)
+	if len(topSites) > 0 {
+		b.WriteString("\n受攻击 Top 站点：\n")
+		for i, s := range topSites {
+			fmt.Fprintf(&b, "  %d. %s（%d 次）\n", i+1, s.Domain, s.Count)
+		}
+	}
+	if len(topIPs) > 0 {
+		b.WriteString("\n高频攻击来源 IP：\n")
+		for i, ip := range topIPs {
+			fmt.Fprintf(&b, "  %d. %s（%d 次）\n", i+1, ip.ClientIP, ip.Count)
+		}
+	}
+	if len(topGroups) > 0 {
+		b.WriteString("\n主要攻击类型：\n")
+		for i, g := range topGroups {
+			fmt.Fprintf(&b, "  %d. %s（%d 次）\n", i+1, g.RuleGroup, g.Count)
+		}
+	}
+	return title, b.String(), nil
+}
+
+// POST /api/waf/digest/test
+func (m *Module) testDigest(c *gin.Context) {
+	ctx := c.Request.Context()
+	cfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		response.Fail(c, response.System, "读取配置失败")
+		return
+	}
+	freq := cfg.AttackAlert.DigestFrequency
+	if freq != "weekly" {
+		freq = "daily"
+	}
+	title, body, err := m.buildAttackDigest(ctx, freq)
+	if err != nil {
+		response.Fail(c, response.System, "生成攻击摘要失败："+err.Error())
+		return
+	}
+	if m.alertSender == nil {
+		response.Fail(c, response.System, "告警发送服务未初始化")
+		return
+	}
+	channels := cfg.AttackAlert.DigestChannelIDs
+	if len(channels) == 0 {
+		channels = cfg.AttackAlert.ChannelIDs
+	}
+	if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-digest", channels, title, body); err != nil {
+		response.Fail(c, response.System, "发送摘要失败："+err.Error())
+		return
+	}
+	response.OK(c, gin.H{"sent": true, "title": title, "summary": body})
+}
+
+func (m *Module) maybeSendDigest(ctx context.Context) {
+	if m.alertSender == nil {
+		return
+	}
+	cfg, err := m.loadGlobalConfig(ctx)
+	if err != nil || !cfg.AttackAlert.DigestEnabled {
+		return
+	}
+	freq := cfg.AttackAlert.DigestFrequency
+	if freq != "weekly" {
+		freq = "daily"
+	}
+	now := time.Now()
+	var periodKey string
+	if freq == "weekly" {
+		year, week := now.ISOWeek()
+		periodKey = fmt.Sprintf("weekly-%04d-W%02d", year, week)
+	} else {
+		periodKey = fmt.Sprintf("daily-%s", now.Format("2006-01-02"))
+	}
+
+	var setting store.Setting
+	err = m.db.WithContext(ctx).First(&setting, "key = ?", settingWAFDigestLastSent).Error
+	if err == nil && setting.Value == periodKey {
+		return
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return
+	}
+
+	title, body, err := m.buildAttackDigest(ctx, freq)
+	if err != nil {
+		slog.Warn("生成 WAF 定期攻击摘要失败", "error", err)
+		return
+	}
+	channels := cfg.AttackAlert.DigestChannelIDs
+	if len(channels) == 0 {
+		channels = cfg.AttackAlert.ChannelIDs
+	}
+	if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-digest", channels, title, body); err != nil {
+		slog.Warn("发送 WAF 定期攻击摘要失败", "error", err)
+		return
+	}
+	_ = m.db.WithContext(ctx).Save(&store.Setting{Key: settingWAFDigestLastSent, Value: periodKey}).Error
+}
+
+// CleanupHistory purges old WAF events and hourly stats using the module's own wafDB connection pool.
+func (m *Module) CleanupHistory(ctx context.Context, retentionDays int) (int64, int64, error) {
+	if m == nil || m.wafDB == nil {
+		return 0, 0, nil
+	}
+	if retentionDays < 1 {
+		retentionDays = 7
+	}
+	dbPath := filepath.Join(m.cfg.DataDir(), "waf.db")
+	var beforeSize int64
+	if fi, err := os.Stat(dbPath); err == nil {
+		beforeSize = fi.Size()
+	}
+	cutoff := time.Now().AddDate(0, 0, -retentionDays).Unix()
+	res := m.wafDB.WithContext(ctx).Exec("DELETE FROM waf_events WHERE occurred_at < ?", cutoff)
+	if res.Error != nil {
+		return 0, 0, res.Error
+	}
+	deleted := res.RowsAffected
+	_ = m.wafDB.WithContext(ctx).Exec("DELETE FROM waf_hourly_stats WHERE hour_ts < ?", cutoff)
+	_ = m.wafDB.WithContext(ctx).Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	_ = m.wafDB.WithContext(ctx).Exec("VACUUM")
+	afterSize := beforeSize
+	if fi, err := os.Stat(dbPath); err == nil {
+		afterSize = fi.Size()
+	}
+	freed := beforeSize - afterSize
+	if freed < 0 {
+		freed = 0
+	}
+	return freed, deleted, nil
+}
+
+// MCPReadOverview returns WAF summary stats via the module's existing wafDB connection pool.
+func (m *Module) MCPReadOverview(ctx context.Context) (map[string]any, error) {
+	if m == nil || m.wafDB == nil {
+		return map[string]any{"available": false, "message": "waf.db not initialized"}, nil
+	}
+	since24h := time.Now().Add(-24 * time.Hour).Unix()
+	var totalEvents, events24h, activeBans int64
+	_ = m.wafDB.WithContext(ctx).Table("waf_events").Count(&totalEvents).Error
+	_ = m.wafDB.WithContext(ctx).Table("waf_events").Where("occurred_at >= ?", since24h).Count(&events24h).Error
+	_ = m.wafDB.WithContext(ctx).Table("waf_bans").Where("status = ? AND (expires_at = 0 OR expires_at > ?)", "active", time.Now().Unix()).Count(&activeBans).Error
+	type groupCount struct {
+		RuleGroup string `json:"ruleGroup" gorm:"column:rule_group"`
+		Count     int64  `json:"count" gorm:"column:cnt"`
+	}
+	topGroups := make([]groupCount, 0)
+	_ = m.wafDB.WithContext(ctx).
+		Table("waf_events").
+		Select("rule_group, COUNT(*) AS cnt").
+		Where("occurred_at >= ?", since24h).
+		Group("rule_group").
+		Order("cnt DESC").
+		Limit(10).
+		Scan(&topGroups).Error
+	return map[string]any{
+		"available":     true,
+		"totalEvents":   totalEvents,
+		"eventsLast24h": events24h,
+		"activeBans":    activeBans,
+		"topRuleGroups": topGroups,
+	}, nil
+}
+
+// MCPListEvents returns recent WAF events via the module's existing wafDB connection pool.
+func (m *Module) MCPListEvents(ctx context.Context, limit int, domain, clientIP string) ([]map[string]any, error) {
+	if m == nil || m.wafDB == nil {
+		return []map[string]any{}, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	type wafEventRow struct {
+		ID         int64  `json:"id" gorm:"column:id"`
+		OccurredAt int64  `json:"occurredAt" gorm:"column:occurred_at"`
+		Domain     string `json:"domain" gorm:"column:domain"`
+		ClientIP   string `json:"clientIp" gorm:"column:client_ip"`
+		Location   string `json:"location" gorm:"column:location"`
+		Method     string `json:"method" gorm:"column:method"`
+		URI        string `json:"uri" gorm:"column:uri"`
+		RuleGroup  string `json:"ruleGroup" gorm:"column:rule_group"`
+		RuleID     string `json:"ruleId" gorm:"column:rule_id"`
+		RuleName   string `json:"ruleName" gorm:"column:rule_name"`
+		Action     string `json:"action" gorm:"column:action"`
+		StatusCode int    `json:"statusCode" gorm:"column:status_code"`
+	}
+	q := m.wafDB.WithContext(ctx).Table("waf_events")
+	if d := strings.TrimSpace(domain); d != "" {
+		q = q.Where("domain = ?", d)
+	}
+	if ip := strings.TrimSpace(clientIP); ip != "" {
+		q = q.Where("client_ip = ?", ip)
+	}
+	rows := make([]wafEventRow, 0)
+	if err := q.Order("occurred_at DESC, id DESC").Limit(limit).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, map[string]any{
+			"id": r.ID, "occurredAt": r.OccurredAt, "domain": r.Domain, "clientIp": r.ClientIP,
+			"location": r.Location, "method": r.Method, "uri": r.URI, "ruleGroup": r.RuleGroup,
+			"ruleId": r.RuleID, "ruleName": r.RuleName, "action": r.Action, "statusCode": r.StatusCode,
+		})
+	}
+	return out, nil
+}

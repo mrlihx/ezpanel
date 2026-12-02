@@ -398,3 +398,29 @@ func (m *Module) dialDelivery(ctx context.Context, network, address string) (net
 	}
 	return nil, errors.New("投递目标连接失败")
 }
+
+// SendSystemNotice sends a system alert (such as WAF attack alerts) to enabled panel notification channels.
+func (m *Module) SendSystemNotice(ctx context.Context, ruleID string, channelIDs []string, title, message string) error {
+	q := m.db.WithContext(ctx).Where("enabled = ?", true)
+	if len(channelIDs) > 0 {
+		q = q.Where("id IN ?", channelIDs)
+	}
+	var items []channel
+	if err := q.Order("name, id").Find(&items).Error; err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	var errs []error
+	for _, item := range items {
+		sendErr := m.send(ctx, item, title, message)
+		if logErr := m.writeDelivery(ruleID, title, item, sendErr); logErr != nil {
+			errs = append(errs, logErr)
+		}
+		if sendErr != nil {
+			errs = append(errs, sendErr)
+		}
+	}
+	return errors.Join(errs...)
+}

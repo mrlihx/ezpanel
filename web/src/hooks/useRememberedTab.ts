@@ -9,6 +9,7 @@ export type Section =
   | 'dockerImages'
   | 'security'
   | 'waf'
+  | 'site-monitor'
   | 'databases'
   | 'mysqlInstance'
   | 'postgresqlInstance'

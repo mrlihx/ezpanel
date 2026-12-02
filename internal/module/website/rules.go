@@ -1,10 +1,13 @@
 package website
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -250,4 +253,50 @@ func (m *Module) sslCertificate(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{"certificate": certificate, "privateKey": privateKey})
+}
+
+func (m *Module) sslBindingCertificate(c *gin.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.row(c)
+	if !ok {
+		return
+	}
+	bindingID := c.Param("bindingId")
+	if !slices.ContainsFunc(m.effectiveSSLBindings(row), func(binding store.SSLBinding) bool {
+		return binding.ID == bindingID
+	}) {
+		response.Fail(c, response.NotFound, "证书绑定记录不存在")
+		return
+	}
+	certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
+	cert, err := os.ReadFile(certPath)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	block, _ := pem.Decode(cert)
+	if block == nil {
+		failure(c, errors.New("无法读取已绑定证书"))
+		return
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		failure(c, errors.New("无法解析已绑定证书"))
+		return
+	}
+	issuer := strings.Join(leaf.Issuer.Organization, "、")
+	if issuer == "" {
+		issuer = leaf.Issuer.CommonName
+	}
+	c.Header("Cache-Control", "no-store")
+	response.OK(c, gin.H{
+		"certificate": string(cert), "privateKey": string(key), "issuer": issuer,
+		"domains": extractCertSANs(leaf), "expireAt": leaf.NotAfter,
+	})
 }

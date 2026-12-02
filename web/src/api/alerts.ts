@@ -4,7 +4,7 @@ const alerts = '/api/settings/alerts';
 
 export type AlertChannelKind = 'email' | 'webhook' | `plugin:${string}`;
 
-export const alertChannelNames = {
+const alertChannelNames = {
   email: '邮箱',
   webhook: 'Webhook',
 };
@@ -151,6 +151,74 @@ export function alertLogs(params: {
 }) {
   return request<{ list: AlertLog[]; total: number }>(`${alerts}/logs`, {
     params,
+    silentError: true,
+  });
+}
+
+export type UptimeTargetType = 'http' | 'tcp' | 'ping';
+
+export type UptimeTargetInput = {
+  name: string;
+  type: UptimeTargetType;
+  target: string;
+  intervalSeconds: number;
+  timeoutSeconds: number;
+  expectedStatus: number;
+  certWarnDays: number;
+  enabled: boolean;
+  channelIds: string[];
+};
+
+export type UptimeTarget = UptimeTargetInput & {
+  id: string;
+  lastStatus: 'up' | 'down' | 'unknown';
+  lastLatencyMs: number;
+  lastCertDays: number | null;
+  lastError: string;
+  lastCheckedAt: string | null;
+  createdAt: string;
+};
+
+export type UptimeCheck = {
+  id: string;
+  targetId: string;
+  status: 'up' | 'down';
+  statusCode: number;
+  latencyMs: number;
+  certDays: number | null;
+  error?: string;
+  checkedAt: string;
+};
+
+export function uptimeTargets() {
+  return request<{ list: UptimeTarget[] }>('/api/alerts/uptime', {
+    silentError: true,
+  });
+}
+
+export function saveUptimeTarget(
+  id: string | undefined,
+  data: UptimeTargetInput,
+) {
+  return request<UptimeTarget>(`/api/alerts/uptime${id ? `/${id}` : ''}`, {
+    method: id ? 'PUT' : 'POST',
+    data,
+  });
+}
+
+export function deleteUptimeTarget(id: string) {
+  return request(`/api/alerts/uptime/${id}`, { method: 'DELETE' });
+}
+
+export function checkUptimeTarget(id: string) {
+  return request<UptimeCheck>(`/api/alerts/uptime/${id}/check`, {
+    method: 'POST',
+  });
+}
+
+export function uptimeTargetHistory(id: string, limit = 100) {
+  return request<{ list: UptimeCheck[] }>(`/api/alerts/uptime/${id}/history`, {
+    params: { limit },
     silentError: true,
   });
 }

@@ -45,3 +45,30 @@ export const manualBackup = (scope: BackupScope) =>
             data: { database: scope.database },
           },
         );
+
+export const PANEL_CONFIG_EXPORT_URL = '/api/backup/panel/export';
+
+export type PanelConfigImportResult = {
+  version: string;
+  overwrite: boolean;
+  preview: boolean;
+  warnings: string[];
+  imported: Record<string, number>;
+  skipped: Record<string, number>;
+  total: number;
+};
+
+export const importPanelConfig = (
+  file: File,
+  overwrite: boolean,
+  preview: boolean,
+) => {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('overwrite', String(overwrite));
+  return request<PanelConfigImportResult>('/api/backup/panel/import', {
+    method: 'POST',
+    params: { preview },
+    data: form,
+  });
+};

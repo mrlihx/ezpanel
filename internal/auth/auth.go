@@ -10,6 +10,7 @@ import (
 	"ezpanel/internal/config"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -41,10 +42,17 @@ type Claims struct {
 	AuthVersion uint   `json:"authVersion"`
 	Purpose     string `json:"purpose"`
 }
+type LoginAlertSender interface {
+	SendSystemNotice(ctx context.Context, eventKey string, channelIDs []string, title, message string) error
+}
+
 type Session struct {
-	User      store.User
-	Token     string
-	ExpiresAt time.Time
+	User        store.User
+	Token       string
+	ExpiresAt   time.Time
+	IsAPIToken  bool
+	APITokenID  string
+	TokenScopes string
 }
 type Service struct {
 	db           *gorm.DB
@@ -54,13 +62,53 @@ type Service struct {
 	now          func() time.Time
 	ssoPlugin    func(string) (title string, available bool)
 	publicIP     func(context.Context) string
+	alertSender  LoginAlertSender
 	policyMu     sync.RWMutex
 	policyLoaded bool
 	policyCache  SecurityPolicy
 }
 
 func (s *Service) SetPublicIP(fn func(context.Context) string) { s.publicIP = fn }
-func (s *Service) CurrentConfig() config.Config               { return s.cfg.Current() }
+func (s *Service) SetAlertSender(sender LoginAlertSender)      { s.alertSender = sender }
+func (s *Service) CurrentConfig() config.Config                { return s.cfg.Current() }
+
+func (s *Service) userProfile(u store.User) gin.H {
+	info := s.userInfo(u)
+	info["id"] = u.ID
+	info["role"] = effectiveRole(u)
+	info["permissions"] = effectivePermissions(u)
+	info["isSystem"] = u.IsSystem
+	return info
+}
+
+func (s *Service) sendLoginAlert(eventKey, title, message string) {
+	sender := s.alertSender
+	if sender == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = sender.SendSystemNotice(ctx, eventKey, nil, title, message)
+	}()
+}
+
+func (s *Service) trackLoginIP(u store.User, ip string) {
+	if s.db == nil || u.ID == 0 || ip == "" {
+		return
+	}
+	key := fmt.Sprintf("auth_last_login_ip_%d", u.ID)
+	var prev store.Setting
+	err := s.db.Take(&prev, "key = ?", key).Error
+	if err == nil && prev.Value != "" && prev.Value != ip {
+		s.sendLoginAlert(
+			fmt.Sprintf("auth.login.new_ip.%d", u.ID),
+			"面板新 IP 登录提醒",
+			fmt.Sprintf("账号 %s 从新 IP %s 登录面板（上次登录 IP：%s，时间：%s）", u.Username, ip, prev.Value, s.now().Format("2006-01-02 15:04:05")),
+		)
+	}
+	_ = s.db.Save(&store.Setting{Key: key, Value: ip}).Error
+}
 
 func New(db *gorm.DB, cfg config.Config) (*Service, error) {
 	key, e := base64.StdEncoding.DecodeString(cfg.JWTSecret)
@@ -135,7 +183,7 @@ func (s *Service) CheckSession(raw string) (Session, error) {
 		return Session{}, ErrCredentials
 	}
 	var u store.User
-	if s.db.First(&u, id).Error != nil || u.AuthVersion != c.AuthVersion {
+	if s.db.First(&u, id).Error != nil || u.AuthVersion != c.AuthVersion || u.Disabled {
 		return Session{}, ErrCredentials
 	}
 	var active store.AuthSession
@@ -146,13 +194,29 @@ func (s *Service) CheckSession(raw string) (Session, error) {
 }
 func Current(c *gin.Context) Session { v, _ := c.Get("panel.session"); s, _ := v.(Session); return s }
 
+// RecheckSession 保持最初的凭据类型，流式连接也能感知令牌吊销。
+func (s *Service) RecheckSession(session Session) (Session, error) {
+	if session.IsAPIToken {
+		return s.CheckAPIToken(session.Token)
+	}
+	return s.CheckSession(session.Token)
+}
+
 func (s *Service) requestSession(c *gin.Context) Session {
 	if _, checked := c.Get("panel.session"); checked {
 		return Current(c)
 	}
 	var session Session
-	if raw, err := c.Cookie("panel_token"); err == nil {
-		session, _ = s.CheckSession(raw)
+	if authz := strings.TrimSpace(c.GetHeader("Authorization")); strings.HasPrefix(authz, "Bearer ") {
+		raw := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+		if strings.HasPrefix(raw, apiTokenPrefix) {
+			session, _ = s.CheckAPIToken(raw)
+		}
+	}
+	if session.Token == "" {
+		if raw, err := c.Cookie("panel_token"); err == nil {
+			session, _ = s.CheckSession(raw)
+		}
 	}
 	c.Set("panel.session", session)
 	return session
@@ -180,6 +244,7 @@ func (s *Service) entryMAC(value string) string {
 
 const PluginWebhookPath = "/plugin-webhooks/:id/:job"
 const PluginFramePath = "/plugin-frame/:id/:version/:expires/:signature/*asset"
+const ShareUnlockPath = "/share/:token/unlock"
 
 // 隔离页的只读资源使用独立签名和匿名 CORS，面板 API 仍要求正常认证。
 func PluginFrameAssetRequest(c *gin.Context) bool {
@@ -209,22 +274,42 @@ func (s *Service) EntryGuard() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		if c.FullPath() == ShareUnlockPath && c.Request.Method == http.MethodPost {
+			c.Next()
+			return
+		}
+		if strings.HasPrefix(c.Request.URL.Path, "/share/") && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) {
+			c.Next()
+			return
+		}
 		policy := s.SecurityPolicy()
 		if policy.UserAgentEnabled && policy.UserAgentAllow != "" && !matchesUserAgent(c.Request.UserAgent(), policy.UserAgentAllow) {
 			s.abortUnauthenticated(c, policy)
 			return
 		}
+		cfg := s.cfg.Current()
 		if s.requestSession(c).Token != "" {
+			if cfg.Entry != "" && c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/"+cfg.Entry || c.Request.URL.Path == "/"+cfg.Entry+"/") {
+				c.Header("Cache-Control", "no-store")
+				c.Redirect(http.StatusFound, "/")
+				c.Abort()
+				return
+			}
 			c.Next()
 			return
 		}
-		cfg := s.cfg.Current()
 		v, _ := c.Cookie("panel_entry")
 		parts := strings.Split(v, ".")
 		if len(parts) == 3 && parts[0] == cfg.Entry {
 			expiry, e := strconv.ParseInt(parts[1], 10, 64)
 			expected := s.entryMAC(parts[0] + "." + parts[1])
 			if e == nil && expiry > s.now().Unix() && hmac.Equal([]byte(expected), []byte(parts[2])) {
+				if cfg.Entry != "" && cfg.Entry != "login" && c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/"+cfg.Entry || c.Request.URL.Path == "/"+cfg.Entry+"/") {
+					c.Header("Cache-Control", "no-store")
+					c.Redirect(http.StatusFound, "/")
+					c.Abort()
+					return
+				}
 				c.Next()
 				return
 			}
@@ -342,7 +427,9 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 		pmaForm := strings.HasPrefix(c.Request.URL.Path, "/api/phpmyadmin/view/") && origin == allowed
 		frameAsset := origin == "null" && PluginFrameAssetRequest(c)
 		pluginWebhook := c.FullPath() == PluginWebhookPath && c.Request.Method == http.MethodPost
-		if (origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook) {
+		shareUnlock := c.FullPath() == ShareUnlockPath && c.Request.Method == http.MethodPost
+		apiToken := s.requestSession(c).IsAPIToken
+		if shareUnlock && origin != allowed || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook)) {
 			response.Fail(c, 1003, "请求来源不被允许")
 			return
 		}
@@ -390,6 +477,13 @@ func (s *Service) recordLoginFailure(ip string) error {
 	err := s.db.Raw(`INSERT INTO login_attempts (ip, count, expires_at) VALUES (?, 1, ?)
 		ON CONFLICT(ip) DO UPDATE SET count = count + 1, expires_at = excluded.expires_at
 		WHERE count < ? RETURNING count`, ip, now.Add(passwordLockDuration).Unix(), passwordAttemptLimit).Row().Scan(&count)
+	if err == nil && count >= passwordAttemptLimit {
+		s.sendLoginAlert(
+			"auth.login.locked."+ip,
+			"面板登录异常锁定告警",
+			fmt.Sprintf("来源 IP %s 连续 %d 次登录失败，已自动锁定 1 小时（时间：%s）", ip, passwordAttemptLimit, now.Format("2006-01-02 15:04:05")),
+		)
+	}
 	if errors.Is(err, sql.ErrNoRows) || count >= passwordAttemptLimit {
 		return ErrLocked
 	}
@@ -427,19 +521,29 @@ func (s *Service) Routes(g *gin.RouterGroup) {
 	g.GET("/api/auth/branding", s.branding)
 	g.GET(ssoPath+"start", s.startSSO)
 	g.GET(ssoCallbackPath, s.finishSSO)
-	secured := g.Group("")
-	secured.GET("/api/auth/sso/config", s.getSSOConfig)
-	secured.PUT("/api/auth/sso/config", s.saveSSOConfig)
-	secured.GET("/api/auth/totp", s.getTOTPStatus)
-	secured.POST("/api/auth/totp/setup", s.setupTOTP)
-	secured.POST("/api/auth/totp/enable", s.enableTOTP)
-	secured.POST("/api/auth/totp/disable", s.disableTOTP)
-	secured.GET("/api/auth/me", func(c *gin.Context) {
-		response.OK(c, s.userInfo(Current(c).User))
+	admin := g.Group("/api/auth", adminSession)
+	admin.GET("/sso/config", s.getSSOConfig)
+	admin.PUT("/sso/config", s.saveSSOConfig)
+	admin.GET("/totp", s.getTOTPStatus)
+	admin.POST("/totp/setup", s.setupTOTP)
+	admin.POST("/totp/enable", s.enableTOTP)
+	admin.POST("/totp/disable", s.disableTOTP)
+	admin.GET("/users", s.listUsers)
+	admin.POST("/users", s.createUser)
+	admin.PUT("/users/:id/status", s.updateUserStatus)
+	admin.PUT("/users/:id/password", s.updateUserPassword)
+	admin.PUT("/users/:id/permissions", s.updateUserPermissions)
+	admin.DELETE("/users/:id", s.deleteUser)
+	personal := g.Group("/api/auth", interactiveSession)
+	personal.GET("/me", func(c *gin.Context) {
+		response.OK(c, s.userProfile(Current(c).User))
 	})
-	secured.POST("/api/auth/logout", s.logout)
-	secured.POST("/api/auth/activity", s.activity)
-	secured.POST("/api/auth/password", s.password)
+	personal.POST("/logout", s.logout)
+	personal.POST("/activity", s.activity)
+	personal.POST("/password", s.password)
+	personal.GET("/tokens", s.listAPITokens)
+	personal.POST("/tokens", s.createAPIToken)
+	personal.DELETE("/tokens/:id", s.deleteAPIToken)
 }
 func (s *Service) login(c *gin.Context) {
 	var p struct {
@@ -475,6 +579,11 @@ func (s *Service) login(c *gin.Context) {
 		}
 		s.audit(c, "login", false, code)
 		response.Fail(c, code, message)
+		return
+	}
+	if u.Disabled {
+		s.audit(c, "login", false, response.Forbidden)
+		response.Fail(c, response.Forbidden, "该账号已被停用")
 		return
 	}
 	if cfg, err := s.totpSettings(c.Request.Context()); err != nil {
@@ -514,8 +623,9 @@ func (s *Service) login(c *gin.Context) {
 	c.Set("panel.session", Session{User: u})
 	s.cookie(c, "panel_token", raw, int(sessionLifetime/time.Second))
 	s.cookie(c, "panel_entry", "", -1)
+	s.trackLoginIP(u, ip)
 	s.audit(c, "login", true, 0)
-	response.OK(c, s.userInfo(u))
+	response.OK(c, s.userProfile(u))
 }
 func (s *Service) logout(c *gin.Context) {
 	if e := s.db.Where("token_hash = ?", tokenHash(Current(c).Token)).Delete(&store.AuthSession{}).Error; e != nil {
@@ -566,6 +676,19 @@ func (s *Service) password(c *gin.Context) {
 
 // Audit 记录已注册模块的写操作；记录路由模板及处理器确认的资源标识，不采集查询串、正文和实际文件路径。
 func (s *Service) Audit(module string) gin.HandlerFunc {
+	record := s.auditModule(module)
+	return func(c *gin.Context) {
+		if Current(c).User.ID != 0 && !RequireModule(c, module) {
+			return
+		}
+		record(c)
+	}
+}
+
+// AuditTask 记录已经由任务来源模块授权的操作。
+func (s *Service) AuditTask() gin.HandlerFunc { return s.auditModule("task") }
+
+func (s *Service) auditModule(module string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
 		method := c.Request.Method

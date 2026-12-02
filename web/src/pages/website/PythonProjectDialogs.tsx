@@ -46,6 +46,7 @@ export function PythonSettingsModal(props: ProjectSettingsProps) {
     { key: 'domains', label: '域名管理' },
     { key: 'ssl' },
     { key: 'redirect' },
+    { key: 'extras' },
     ...(launch === 'uwsgi' || launch === 'gunicorn'
       ? [
           {
@@ -59,6 +60,8 @@ export function PythonSettingsModal(props: ProjectSettingsProps) {
     { key: 'runtime-service' },
     { key: 'runtime-logs', label: '项目日志' },
     { key: 'logs', label: '网站日志' },
+    { key: 'snapshots' },
+    { key: 'clone' },
   ];
   return (
     <Modal {...dialog.modalProps}>

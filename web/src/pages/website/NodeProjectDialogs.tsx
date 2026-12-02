@@ -46,11 +46,14 @@ export function NodeSettingsModal(props: ProjectSettingsProps) {
     { key: 'rewrite' },
     { key: 'ssl' },
     { key: 'redirect' },
+    { key: 'extras' },
     { key: 'dependencies', label: '模块管理' },
     { key: 'runtime-load' },
     { key: 'runtime-service' },
     { key: 'runtime-logs', label: '项目日志' },
     { key: 'logs', label: '网站日志' },
+    { key: 'snapshots' },
+    { key: 'clone' },
   ];
   return (
     <Modal {...dialog.modalProps}>

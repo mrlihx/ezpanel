@@ -54,7 +54,7 @@ type Config struct {
 
 func (c Config) DataDir() string { return filepath.Join(c.InstallDir, "data") }
 func defaults(install string) Config {
-	return Config{TerminalFontSize: 14, Alias: "ezpanel", IdleMinutes: 60, SiteRoot: "/www/wwwroot", BackupRoot: "/www/backup", SoftwareSources: map[string]string{}, InstallDir: install, ListenAddr: "127.0.0.1", Timezone: "Asia/Shanghai", TrashMaxBytes: 10 << 30, ExtractMaxBytes: 10 << 30, ExtractMaxEntries: 100000, TaskLogMaxBytes: 10 << 20, TaskRetentionDays: 30, OpLogRetentionDays: 90}
+	return Config{TerminalFontSize: 14, Alias: "Ezpanel", IdleMinutes: 60, SiteRoot: "/www/wwwroot", BackupRoot: "/www/backup", SoftwareSources: map[string]string{}, InstallDir: install, ListenAddr: "127.0.0.1", Timezone: "Asia/Shanghai", TrashMaxBytes: 10 << 30, ExtractMaxBytes: 10 << 30, ExtractMaxEntries: 100000, TaskLogMaxBytes: 10 << 20, TaskRetentionDays: 30, OpLogRetentionDays: 90}
 }
 func New(installDir string) (Config, error) {
 	c := defaults(installDir)
@@ -71,7 +71,7 @@ func New(installDir string) (Config, error) {
 		return c, e
 	}
 	c.Entry = entry
-	n, e := rand.Int(rand.Reader, big.NewInt(55536))
+	n, e := rand.Int(rand.Reader, big.NewInt(50001))
 	if e != nil {
 		return c, e
 	}

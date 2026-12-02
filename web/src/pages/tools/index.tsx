@@ -6,6 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Alert, App, Button, Form, Card, Skeleton, Space } from 'antd';
 import SectionTabs from '../../components/SectionTabs';
 import {
+  listSystemdServices,
+  scanCleanup,
   toolboxData,
   saveToolbox,
   type DNSResult,
@@ -14,27 +16,26 @@ import {
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import TaskDrawer from '../../components/TaskDrawer';
 import './tools.css';
-const TerminalModal = lazy(() => import('../file/TerminalModal'));
 const sections = [
-  ['ip', 'IP 设置'],
-  ['swap', 'Swap/虚拟内存'],
-  ['time', '时区设置'],
-  ['password', '系统密码'],
-  ['disks', '磁盘挂载'],
+  ['cleanup', '磁盘清理'],
+  ['systemd', 'Systemd 服务'],
   ['hosts', 'hosts'],
+  ['ip', 'IP 设置'],
+  ['time', '时区设置'],
+  ['disks', '磁盘挂载'],
   ['mirrors', '镜像源'],
-  ['commands', '常用命令'],
   ['audit', '命令审计'],
+  ['swap', 'Swap/虚拟内存'],
 ] as const;
 const ToolIpPanel = lazy(() => import('./ToolIpPanel'));
 const ToolSwapPanel = lazy(() => import('./ToolSwapPanel'));
 const ToolTimePanel = lazy(() => import('./ToolTimePanel'));
-const ToolPasswordPanel = lazy(() => import('./ToolPasswordPanel'));
 const ToolDisksPanel = lazy(() => import('./ToolDisksPanel'));
+const ToolCleanupPanel = lazy(() => import('./ToolCleanupPanel'));
 const ToolHostsPanel = lazy(() => import('./ToolHostsPanel'));
 const ToolMirrorsPanel = lazy(() => import('./ToolMirrorsPanel'));
-const ToolCommandsPanel = lazy(() => import('./ToolCommandsPanel'));
 const ToolAuditPanel = lazy(() => import('./ToolAuditPanel'));
+const ToolSystemdPanel = lazy(() => import('./ToolSystemdPanel'));
 function useToolboxPage() {
   const { message, modal } = App.useApp();
   const [params] = useSearchParams();
@@ -52,16 +53,15 @@ function useToolboxPage() {
   const section = route.tab;
   const [busy, setBusy] = useState(false);
   const [dnsForm] = Form.useForm();
-  const [passwordForm] = Form.useForm();
   const [dnsRows, setDNSRows] = useState<DNSResult[]>();
   const [mirrorKind, setMirrorKind] = useState('apt');
   const [mirrorRows, setMirrorRows] = useState<MirrorResult[]>();
   const [mirrorNotice, setMirrorNotice] = useState('');
   const [hostsDraft, setHostsDraft] = useState<string>();
   const [auditPage, setAuditPage] = useState(1);
+  const [cleanupRetention, setCleanupRetention] = useState(7);
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [terminal, setTerminal] = useState<string>();
-  const [editingCommand, setEditingCommand] = useState<number | 'new'>();
+  const [taskTitle, setTaskTitle] = useState('安装命令审计组件');
   const dns = useQuery({
     queryKey: ['toolbox', 'dns'],
     queryFn: () => toolboxData('dns'),
@@ -83,15 +83,15 @@ function useToolboxPage() {
     queryFn: () => toolboxData('time'),
     enabled: section === 'time',
   });
-  const password = useQuery({
-    queryKey: ['toolbox', 'password'],
-    queryFn: () => toolboxData('password'),
-    enabled: section === 'password',
-  });
   const disks = useQuery({
     queryKey: ['toolbox', 'disks'],
     queryFn: () => toolboxData('disks'),
     enabled: section === 'disks',
+  });
+  const cleanup = useQuery({
+    queryKey: ['toolbox', 'cleanup', cleanupRetention],
+    queryFn: () => scanCleanup(cleanupRetention),
+    enabled: section === 'cleanup',
   });
   const hosts = useQuery({
     queryKey: ['toolbox', 'hosts'],
@@ -117,15 +117,15 @@ function useToolboxPage() {
       : [mirrors.data?.pipIndex].filter(Boolean);
   const selectedMirror =
     currentMirror || (mirrorAddresses?.length ? 'current' : undefined);
-  const commands = useQuery({
-    queryKey: ['toolbox', 'commands'],
-    queryFn: () => toolboxData('commands'),
-    enabled: section === 'commands',
-  });
   const audit = useQuery({
     queryKey: ['toolbox', 'audit', auditPage],
     queryFn: () => toolboxData('audit', auditPage),
     enabled: section === 'audit',
+  });
+  const systemd = useQuery({
+    queryKey: ['toolbox', 'systemd'],
+    queryFn: () => listSystemdServices(),
+    enabled: section === 'systemd',
   });
   const queries: Record<
     string,
@@ -135,12 +135,12 @@ function useToolboxPage() {
     ip,
     swap,
     time,
-    password,
     disks,
+    cleanup,
     hosts,
     mirrors,
-    commands,
     audit,
+    systemd,
   };
   const formProps = {
     layout: 'horizontal' as const,
@@ -170,14 +170,14 @@ function useToolboxPage() {
     audit,
     auditPage,
     busy,
-    commands,
+    cleanup,
+    cleanupRetention,
     confirm,
     currentMirror,
     disks,
     dns,
     dnsForm,
     dnsRows,
-    editingCommand,
     formProps,
     hosts,
     hostsDraft,
@@ -190,26 +190,25 @@ function useToolboxPage() {
     mirrorRows,
     mirrors,
     modal,
-    password,
-    passwordForm,
     queries,
     save,
     section,
     selectedMirror,
     setAuditPage,
     setBusy,
+    setCleanupRetention,
     setDNSRows,
-    setEditingCommand,
     setHostsDraft,
     setMirrorKind,
     setMirrorNotice,
     setMirrorRows,
 
     setTaskId,
-    setTerminal,
+    setTaskTitle,
     swap,
+    systemd,
     taskId,
-    terminal,
+    taskTitle,
     time,
   };
 }
@@ -219,14 +218,14 @@ export default function ToolsPage() {
     audit,
     auditPage,
     busy,
-    commands,
+    cleanup,
+    cleanupRetention,
     confirm,
     currentMirror,
     disks,
     dns,
     dnsForm,
     dnsRows,
-    editingCommand,
     formProps,
     hosts,
     hostsDraft,
@@ -239,26 +238,25 @@ export default function ToolsPage() {
     mirrorRows,
     mirrors,
     modal,
-    password,
-    passwordForm,
     queries,
     save,
     section,
     selectedMirror,
     setAuditPage,
     setBusy,
+    setCleanupRetention,
     setDNSRows,
-    setEditingCommand,
     setHostsDraft,
     setMirrorKind,
     setMirrorNotice,
     setMirrorRows,
 
     setTaskId,
-    setTerminal,
+    setTaskTitle,
     swap,
+    systemd,
     taskId,
-    terminal,
+    taskTitle,
     time,
   } = useToolboxPage();
   if (route.invalid) return <RouteNotFound back="/tools" />;
@@ -298,17 +296,18 @@ export default function ToolsPage() {
         time={time}
       />
     ),
-    password: (
-      <ToolPasswordPanel
-        busy={busy}
-        confirm={confirm}
-        formProps={formProps}
-        password={password}
-        passwordForm={passwordForm}
-        save={save}
+    disks: <ToolDisksPanel disks={disks} />,
+    cleanup: (
+      <ToolCleanupPanel
+        cleanup={cleanup}
+        retentionDays={cleanupRetention}
+        onRetentionChange={setCleanupRetention}
+        onStartTask={(id) => {
+          setTaskTitle('执行磁盘清理');
+          setTaskId(id);
+        }}
       />
     ),
-    disks: <ToolDisksPanel disks={disks} />,
     hosts: (
       <ToolHostsPanel
         busy={busy}
@@ -337,17 +336,6 @@ export default function ToolsPage() {
         setMirrorRows={setMirrorRows}
       />
     ),
-    commands: (
-      <ToolCommandsPanel
-        busy={busy}
-        commands={commands}
-        confirm={confirm}
-        editingCommand={editingCommand}
-        save={save}
-        setEditingCommand={setEditingCommand}
-        setTerminal={setTerminal}
-      />
-    ),
     audit: (
       <ToolAuditPanel
         audit={audit}
@@ -356,9 +344,13 @@ export default function ToolsPage() {
         confirm={confirm}
         save={save}
         setAuditPage={setAuditPage}
-        setTaskId={setTaskId}
+        setTaskId={(id) => {
+          setTaskTitle('安装命令审计组件');
+          setTaskId(id);
+        }}
       />
     ),
+    systemd: <ToolSystemdPanel systemd={systemd} />,
   };
   return (
     <div
@@ -406,26 +398,28 @@ export default function ToolsPage() {
           return {
             key,
             label,
-            children: key === 'ip' ? content : <Card>{content}</Card>,
+            children:
+              key === 'ip' || key === 'cleanup' ? (
+                content
+              ) : (
+                <Card>{content}</Card>
+              ),
           };
         })}
       />
       <TaskDrawer
         taskId={taskId}
         open={!!taskId}
-        title="安装命令审计组件"
+        title={taskTitle}
         onClose={() => setTaskId(null)}
-        onSettled={() => void audit.refetch()}
+        onSettled={() => {
+          if (section === 'cleanup') {
+            void cleanup.refetch();
+          } else {
+            void audit.refetch();
+          }
+        }}
       />
-      {terminal !== undefined && (
-        <Suspense fallback={null}>
-          <TerminalModal
-            cwd="/root"
-            initialInput={terminal}
-            onClose={() => setTerminal(undefined)}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }

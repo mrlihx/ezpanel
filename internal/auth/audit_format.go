@@ -61,24 +61,70 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "website", withBracket("创建网站", site), false
 		case method == "DELETE" && path == "/api/websites/:id":
 			return "website", withBracket("删除网站", site), false
+		case method == "PUT" && path == "/api/websites/:id":
+			return "website", withBracket("修改网站基础设置", site), false
 		case strings.HasSuffix(path, "/remark"):
 			return "website", withBracket("修改网站备注", site), false
+		case strings.HasSuffix(path, "/enable"):
+			return "website", withBracket("启用网站", site), false
+		case strings.HasSuffix(path, "/disable"):
+			return "website", withBracket("停用网站", site), false
+		case strings.HasSuffix(path, "/start"):
+			return "website", withBracket("启动网站", site), false
+		case strings.HasSuffix(path, "/stop"):
+			return "website", withBracket("停止网站", site), false
+		case strings.HasSuffix(path, "/restart"):
+			return "website", withBracket("重启网站", site), false
+		case strings.HasSuffix(path, "/runtime-restart"):
+			return "website", withBracket("重启项目运行环境", site), false
+		case strings.HasSuffix(path, "/runtime-registry"):
+			return "website", withBracket("修改项目镜像源配置", site), false
+		case strings.HasSuffix(path, "/python-packages"):
+			return "website", withBracket("管理 Python 依赖包", site), false
+		case strings.HasSuffix(path, "/node-packages"):
+			return "website", withBracket("管理 Node.js 依赖包", site), false
+		case strings.HasSuffix(path, "/ssl") && method == "DELETE":
+			return "website", withBracket("关闭网站 SSL", site), false
+		case strings.HasSuffix(path, "/ssl/check"):
+			return "website", withBracket("检测网站 SSL 证书", site), false
+		case strings.Contains(path, "/ssl/bindings"):
+			return "website", withBracket(defaultVerb(method)+"网站 SSL 证书绑定", site), false
 		case strings.HasSuffix(path, "/ssl") || strings.Contains(path, "/ssl/"):
 			return "website", withBracket("配置网站 SSL", site), false
 		case strings.HasSuffix(path, "/rewrite"):
-			return "website", withBracket("修改伪静态规则", site), false
+			return "website", withBracket("修改网站伪静态规则", site), false
 		case strings.HasSuffix(path, "/redirect"):
-			return "website", withBracket("修改网站重定向", site), false
+			return "website", withBracket("修改网站重定向规则", site), false
+		case strings.HasSuffix(path, "/extras"):
+			return "website", withBracket("修改网站高级与维护设置", site), false
+		case strings.HasSuffix(path, "/fix-permissions"):
+			return "website", withBracket("修复网站目录权限", site), false
+		case strings.HasSuffix(path, "/logs") && method == "DELETE":
+			return "website", withBracket("清空网站日志", site), false
+		case strings.HasSuffix(path, "/clone"):
+			return "website", withBracket("克隆网站", site), false
+		case strings.Contains(path, "/snapshots") && strings.HasSuffix(path, "/restore"):
+			return "website", withBracket("恢复网站配置快照", site), false
+		case strings.Contains(path, "/snapshots"):
+			return "website", withBracket("创建网站配置快照", site), false
+		case strings.Contains(path, "/advanced/pages"):
+			return "website", withBracket("修改网站默认页配置", firstNonEmpty(name, c.Param("kind"))), false
+		case strings.HasSuffix(path, "/advanced/default-site"):
+			return "website", "修改默认站点配置", false
+		case strings.HasSuffix(path, "/advanced/tls"):
+			return "website", "修改全局 TLS 协议设置", false
+		case strings.HasSuffix(path, "/nginx/reload"):
+			return "website", "重载 OpenResty/Nginx 配置", false
+		case strings.HasSuffix(path, "/columns"):
+			return "website", "保存网站列表显示列", false
 		case strings.HasSuffix(path, "/proxy") || strings.Contains(path, "/proxy/"):
-			return "website", withBracket("修改反向代理", site), false
+			return "website", withBracket("修改网站反向代理", site), false
 		case strings.HasSuffix(path, "/php"):
 			return "website", withBracket("切换网站 PHP 版本", site), false
 		case strings.HasSuffix(path, "/waf"):
 			return "waf", withBracket("修改站点 WAF 配置", site), false
-		case strings.HasSuffix(path, "/start") || strings.HasSuffix(path, "/stop") || strings.HasSuffix(path, "/restart"):
-			return "website", withBracket("控制网站运行状态", site), false
 		default:
-			if action != "" && name != "" {
+			if !isHTTPMethod(action) && action != "" && name != "" {
 				return "website", action + "[" + name + "]", false
 			}
 			return "website", withBracket(defaultVerb(method)+"网站配置", site), false
@@ -87,8 +133,18 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 
 	// 5. 数据库管理
 	if module == "database" {
-		dbName := firstNonEmpty(name, c.Param("name"), c.Param("table"), c.Param("id"))
+		dbName := firstNonEmpty(name, c.Param("name"), c.Param("table"), c.Param("database"), c.Param("id"))
 		switch {
+		case strings.Contains(path, "/sessions/") && strings.HasSuffix(path, "/kill"):
+			return "database", withBracket("终止数据库会话", firstNonEmpty(c.Param("pid"), dbName)), false
+		case strings.HasSuffix(path, "/backup-tables"):
+			return "database", withBracket("按表备份数据库", dbName), false
+		case strings.HasSuffix(path, "/trash/empty"):
+			return "database", "清空数据库回收站", false
+		case strings.Contains(path, "/trash/") && strings.HasSuffix(path, "/restore"):
+			return "database", withBracket("从回收站恢复数据库", dbName), false
+		case strings.Contains(path, "/trash/") && method == "DELETE":
+			return "database", withBracket("彻底删除回收站数据库", dbName), false
 		case strings.Contains(path, "/sqlite/files") && strings.Contains(path, "/backups"):
 			if method == "POST" && strings.HasSuffix(path, "/restore") {
 				return "database", withBracket("恢复 SQLite 备份", c.Param("filename")), false
@@ -105,13 +161,21 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "database", withBracket("添加 SQLite 数据库", dbName), false
 		case path == "/api/db/sqlite/files/:id" && method == "DELETE":
 			return "database", withBracket("移除 SQLite 数据库", dbName), false
+		case strings.HasSuffix(path, "/backups/batch"):
+			return "database", "批量备份数据库", false
+		case strings.Contains(path, "/backups") && strings.HasSuffix(path, "/restore"):
+			return "database", withBracket("恢复数据库备份", dbName), false
 		case strings.Contains(path, "/backups"):
 			if method == "DELETE" {
 				return "database", withBracket("删除数据库备份", firstNonEmpty(c.Param("filename"), dbName)), false
 			}
 			return "database", withBracket("备份数据库", dbName), false
-		case strings.HasSuffix(path, "/password/reveal"):
+		case strings.HasSuffix(path, "/password/reveal") || strings.HasSuffix(path, "/root-password/reveal"):
 			return "database", "", true
+		case strings.HasSuffix(path, "/root-password/reset"):
+			return "database", withBracket("重置数据库 Root 密码", dbName), false
+		case strings.Contains(path, "/root-password"):
+			return "database", withBracket("修改数据库 Root 密码", dbName), false
 		case strings.Contains(path, "/password"):
 			return "database", withBracket("修改数据库密码", dbName), false
 		case strings.HasSuffix(path, "/metadata") || strings.HasSuffix(path, "/remark"):
@@ -120,14 +184,26 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "database", withBracket("修改数据库访问权限", dbName), false
 		case strings.HasSuffix(path, "/query"):
 			return "database", withBracket("执行 SQL 查询", dbName), false
+		case strings.HasSuffix(path, "/databases/batch"):
+			return "database", "批量操作数据库", false
 		case strings.HasSuffix(path, "/databases") && method == "POST":
 			return "database", withBracket("新建数据库", dbName), false
-		case strings.HasSuffix(path, "/databases/:name") && method == "DELETE":
+		case (strings.HasSuffix(path, "/databases/:name") || strings.HasSuffix(path, "/databases/:database")) && method == "DELETE":
 			return "database", withBracket("删除数据库", dbName), false
+		case strings.HasSuffix(path, "/users") && method == "POST":
+			return "database", withBracket("新建数据库用户", dbName), false
+		case strings.HasSuffix(path, "/users") && method == "DELETE":
+			return "database", withBracket("删除数据库用户", dbName), false
+		case strings.HasSuffix(path, "/import/run") || strings.HasSuffix(path, "/run"):
+			return "database", withBracket("导入数据库文件", dbName), false
+		case strings.HasSuffix(path, "/servers/test"):
+			return "database", "测试远程数据库连接", false
+		case strings.HasSuffix(path, "/columns"):
+			return "database", "保存数据库列表显示列", false
 		case strings.Contains(path, "/servers"):
 			return "database", withBracket(defaultVerb(method)+"远程数据库配置", dbName), false
 		default:
-			if action != "" && name != "" {
+			if !isHTTPMethod(action) && action != "" && name != "" {
 				return "database", action + "[" + name + "]", false
 			}
 			return "database", withBracket(defaultVerb(method)+"数据库", dbName), false
@@ -168,22 +244,113 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 
 	// 7. 面板设置
 	if module == "settings" {
-		return "settings", firstNonEmpty(withBracket(action, name), "修改面板设置"), false
+		switch {
+		case strings.HasSuffix(path, "/basic"):
+			return "settings", "修改面板基础设置", false
+		case strings.HasSuffix(path, "/menus"):
+			return "settings", "修改面板菜单设置", false
+		case strings.HasSuffix(path, "/account"):
+			return "settings", "修改面板账号与安全设置", false
+		case strings.HasSuffix(path, "/network"):
+			return "settings", "修改面板网络与端口设置", false
+		case strings.HasSuffix(path, "/terminal"):
+			return "settings", "修改面板终端设置", false
+		case strings.HasSuffix(path, "/navigation"):
+			return "settings", "修改面板导航设置", false
+		case strings.Contains(path, "/security"):
+			return "settings", "修改面板安全设置", false
+		default:
+			if !isHTTPMethod(action) && action != "" {
+				return "settings", withBracket(action, name), false
+			}
+			return "settings", withBracket("修改面板设置", name), false
+		}
+	}
+
+	// 7.5 认证 / 用户 / API 令牌管理
+	if module == "auth" {
+		targetID := firstNonEmpty(name, c.Param("id"))
+		switch {
+		case strings.HasSuffix(path, "/activity"):
+			return "auth", "", true
+		case strings.Contains(path, "/users") && method == "POST":
+			return "auth", withBracket("新增面板用户", targetID), false
+		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/status"):
+			return "auth", withBracket("修改用户状态", targetID), false
+		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/password"):
+			return "auth", withBracket("重置用户密码", targetID), false
+		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/permissions"):
+			return "auth", withBracket("修改用户模块权限", targetID), false
+		case strings.Contains(path, "/users") && method == "DELETE":
+			return "auth", withBracket("删除面板用户", targetID), false
+		case strings.Contains(path, "/tokens") && method == "POST":
+			return "auth", withBracket("创建 API 访问令牌", targetID), false
+		case strings.Contains(path, "/tokens") && method == "DELETE":
+			return "auth", withBracket("撤销 API 访问令牌", targetID), false
+		case strings.HasSuffix(path, "/totp/setup"):
+			return "auth", "初始化双因素认证(2FA)", false
+		case strings.HasSuffix(path, "/totp/enable"):
+			return "auth", "启用双因素认证(2FA)", false
+		case strings.HasSuffix(path, "/totp/disable"):
+			return "auth", "关闭双因素认证(2FA)", false
+		case strings.Contains(path, "/sso/config"):
+			return "auth", "修改单点登录(SSO)配置", false
+		case strings.HasSuffix(path, "/password"):
+			return "auth", "修改当前账号密码", false
+		default:
+			if !isHTTPMethod(action) && action != "" {
+				return "auth", withBracket(action, targetID), false
+			}
+			return "auth", withBracket(defaultVerb(method)+"账号安全配置", targetID), false
+		}
 	}
 
 	// 8. WAF
 	if module == "waf" {
+		targetID := firstNonEmpty(name, c.Param("id"), c.Param("kind"))
 		switch {
+		case strings.HasSuffix(path, "/config/reset"):
+			return "waf", "重置 WAF 全局配置", false
+		case strings.HasSuffix(path, "/config/import"):
+			return "waf", "导入 WAF 配置", false
 		case strings.HasSuffix(path, "/config"):
 			return "waf", "修改 WAF 全局配置", false
+		case strings.Contains(path, "/lists/") && strings.HasSuffix(path, "/import"):
+			return "waf", withBracket("导入 WAF 名单", targetID), false
+		case strings.Contains(path, "/lists/") && method == "DELETE":
+			return "waf", withBracket("清空 WAF 名单", targetID), false
+		case strings.Contains(path, "/lists/"):
+			return "waf", withBracket("修改 WAF 名单", targetID), false
+		case strings.Contains(path, "/rules/builtin"):
+			return "waf", withBracket("修改 WAF 内置规则", targetID), false
+		case strings.Contains(path, "/rules/custom"):
+			return "waf", withBracket(defaultVerb(method)+" WAF 自定义规则", targetID), false
 		case strings.Contains(path, "/rules"):
-			return "waf", withBracket(defaultVerb(method)+" WAF 规则", firstNonEmpty(name, c.Param("id"))), false
+			return "waf", withBracket(defaultVerb(method)+" WAF 规则", targetID), false
+		case strings.Contains(path, "/bans") && strings.HasSuffix(path, "/firewall"):
+			return "waf", withBracket("同步 WAF 封禁至防火墙", targetID), false
+		case strings.Contains(path, "/bans") && method == "DELETE":
+			return "waf", withBracket("解除 WAF IP 封禁", targetID), false
+		case strings.Contains(path, "/bans"):
+			return "waf", withBracket("添加 WAF IP 封禁", targetID), false
+		case strings.Contains(path, "/events") && strings.HasSuffix(path, "/allow"):
+			return "waf", withBracket("从拦截日志添加 WAF 白名单", targetID), false
+		case strings.Contains(path, "/events") && method == "DELETE":
+			return "waf", "清空 WAF 拦截日志", false
 		case strings.Contains(path, "/exemptions"):
-			return "waf", withBracket(defaultVerb(method)+" WAF 白名单", firstNonEmpty(name, c.Param("id"))), false
+			return "waf", withBracket(defaultVerb(method)+" WAF 白名单", targetID), false
 		case strings.Contains(path, "/sites"):
 			return "waf", withBracket("修改站点 WAF 策略", firstNonEmpty(name, c.Param("siteId"), c.Param("id"))), false
+		case strings.HasSuffix(path, "/engine/sync"):
+			return "waf", "同步 WAF 引擎配置", false
+		case strings.HasSuffix(path, "/geoip/sync"):
+			return "waf", "同步 WAF GeoIP 数据库", false
+		case strings.HasSuffix(path, "/simulate"):
+			return "waf", "执行 WAF 规则模拟测试", false
+		case strings.HasSuffix(path, "/digest/test"):
+			return "waf", "测试 WAF 摘要通知", false
 		default:
-			return "waf", withBracket(defaultVerb(method)+" WAF 配置", name), false
+			return "waf", withBracket(defaultVerb(method)+" WAF 配置", targetID), false
 		}
 	}
 
@@ -191,26 +358,59 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	if module == "docker" {
 		targetID := firstNonEmpty(name, c.Param("id"), c.Param("name"))
 		switch {
+		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/action"):
+			verbs := map[string]string{
+				"start": "启动容器", "stop": "停止容器", "restart": "重启容器",
+				"pause": "暂停容器", "unpause": "恢复容器", "kill": "强制终止容器",
+			}
+			if verb := verbs[strings.ToLower(action)]; verb != "" {
+				return "docker", withBracket(verb, targetID), false
+			}
+			return "docker", withBracket("控制容器状态", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/start"):
 			return "docker", withBracket("启动容器", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/stop"):
 			return "docker", withBracket("停止容器", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/restart"):
 			return "docker", withBracket("重启容器", targetID), false
+		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/update"):
+			return "docker", withBracket("更新容器配置", targetID), false
+		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/recreate"):
+			return "docker", withBracket("重建容器", targetID), false
+		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/commit"):
+			return "docker", withBracket("提交容器为镜像", targetID), false
+		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/exec"):
+			return "docker", withBracket("在容器中执行命令", targetID), false
+		case strings.Contains(path, "/containers") && strings.Contains(path, "/files/"):
+			return "docker", withBracket("操作容器文件", targetID), false
 		case strings.Contains(path, "/containers") && method == "DELETE":
 			return "docker", withBracket("删除容器", targetID), false
 		case strings.Contains(path, "/containers") && method == "POST":
 			return "docker", withBracket("创建容器", targetID), false
 		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/pull"):
-			return "docker", withBracket("拉取镜像", targetID), false
+			return "docker", withBracket("拉取 Docker 镜像", targetID), false
+		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/push"):
+			return "docker", withBracket("推送 Docker 镜像", targetID), false
+		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/load"):
+			return "docker", withBracket("导入 Docker 镜像", targetID), false
+		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/build"):
+			return "docker", withBracket("构建 Docker 镜像", targetID), false
+		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/tag"):
+			return "docker", withBracket("标记 Docker 镜像", targetID), false
 		case strings.Contains(path, "/images") && method == "DELETE":
-			return "docker", withBracket("删除镜像", targetID), false
+			return "docker", withBracket("删除 Docker 镜像", targetID), false
+		case strings.Contains(path, "/networks") && strings.HasSuffix(path, "/connect"):
+			return "docker", withBracket("连接 Docker 网络", targetID), false
 		case strings.Contains(path, "/networks"):
 			return "docker", withBracket(defaultVerb(method)+" Docker 网络", targetID), false
 		case strings.Contains(path, "/volumes"):
 			return "docker", withBracket(defaultVerb(method)+" Docker 存储卷", targetID), false
 		case strings.Contains(path, "/compose"):
 			return "docker", withBracket(defaultVerb(method)+" Compose 编排", targetID), false
+		case strings.Contains(path, "/prune"):
+			return "docker", withBracket("清理闲置 Docker 资源", firstNonEmpty(c.Param("kind"), targetID)), false
+		case strings.Contains(path, "/appstore/deploy"):
+			return "docker", withBracket("部署 Docker 应用", targetID), false
 		default:
 			return "docker", withBracket(defaultVerb(method)+" Docker 资源", targetID), false
 		}
@@ -218,7 +418,7 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 
 	// 10. 安全管理
 	if module == "security" {
-		targetID := firstNonEmpty(name, c.Param("id"))
+		targetID := firstNonEmpty(name, c.Param("name"), c.Param("id"))
 		switch {
 		case strings.Contains(path, "/hardening"):
 			labels := map[string]string{
@@ -232,8 +432,26 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 				return "security", withBracket(label, targetID), false
 			}
 			return "security", withBracket(defaultVerb(method)+"加固规则", targetID), false
+		case strings.HasSuffix(path, "/firewall") && method == "PUT":
+			return "security", "修改防火墙全局设置", false
+		case strings.HasSuffix(path, "/firewall/rules/batch"):
+			return "security", "批量操作防火墙规则", false
+		case strings.HasSuffix(path, "/firewall/import"):
+			return "security", "导入防火墙规则", false
+		case strings.HasSuffix(path, "/firewall/ip-pools/update"):
+			return "security", "更新防火墙 IP 规则库", false
+		case strings.Contains(path, "/firewall/rules") && method == "POST":
+			return "security", withBracket("添加防火墙规则", targetID), false
 		case strings.Contains(path, "/firewall"):
 			return "security", withBracket(defaultVerb(method)+"防火墙规则", targetID), false
+		case strings.HasSuffix(path, "/ssh/service"):
+			return "security", "控制 SSH 服务状态", false
+		case strings.Contains(path, "/ssh/users") && strings.HasSuffix(path, "/password"):
+			return "security", withBracket("修改 SSH 用户密码", targetID), false
+		case strings.Contains(path, "/ssh/users") && strings.HasSuffix(path, "/keys"):
+			return "security", withBracket("配置 SSH 公钥", targetID), false
+		case strings.Contains(path, "/ssh/users"):
+			return "security", withBracket(defaultVerb(method)+" SSH 用户", targetID), false
 		case strings.Contains(path, "/ssh"):
 			return "security", "修改 SSH 安全设置", false
 		case strings.Contains(path, "/fail2ban"):
@@ -296,10 +514,25 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 
 	// 14. 系统工具
 	if module == "toolbox" {
-		tool := firstNonEmpty(name, c.Param("tool"), c.Param("id"))
+		tool := firstNonEmpty(name, c.Param("name"), c.Param("section"), c.Param("tool"), c.Param("id"))
 		switch {
+		case strings.Contains(path, "/systemd/services/") && strings.HasSuffix(path, "/action"):
+			verbs := map[string]string{
+				"start":   "启动 Systemd 服务",
+				"stop":    "停止 Systemd 服务",
+				"restart": "重启 Systemd 服务",
+				"reload":  "重载 Systemd 服务",
+				"enable":  "启用 Systemd 开机自启",
+				"disable": "禁用 Systemd 开机自启",
+			}
+			if verb := verbs[strings.ToLower(action)]; verb != "" {
+				return "toolbox", withBracket(verb, tool), false
+			}
+			return "toolbox", withBracket("操作 Systemd 服务", tool), false
 		case strings.Contains(path, "/swap"):
 			return "toolbox", "调整 Swap 虚拟内存", false
+		case strings.Contains(path, "/dns/test"):
+			return "toolbox", "测试系统 DNS 延迟", false
 		case strings.Contains(path, "/dns"):
 			return "toolbox", "修改系统 DNS 设置", false
 		case strings.Contains(path, "/timezone") || strings.Contains(path, "/time"):
@@ -308,8 +541,18 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "toolbox", "修改主机名", false
 		case strings.Contains(path, "/kernel"):
 			return "toolbox", "修改内核参数", false
+		case strings.Contains(path, "/ip"):
+			return "toolbox", "修改系统网络 IP 设置", false
+		case strings.Contains(path, "/mirrors"):
+			return "toolbox", "修改系统软件源镜像", false
+		case strings.Contains(path, "/hosts"):
+			return "toolbox", "修改系统 Hosts 文件", false
+		case strings.Contains(path, "/commands"):
+			return "toolbox", "修改常用命令", false
 		case strings.Contains(path, "/disk") || strings.Contains(path, "/mount"):
 			return "toolbox", withBracket("磁盘挂载操作", tool), false
+		case strings.Contains(path, "/cleanup/schedule"):
+			return "toolbox", "修改系统定时清理计划", false
 		case strings.Contains(path, "/clean"):
 			return "toolbox", "执行系统垃圾清理", false
 		default:
@@ -318,13 +561,22 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	}
 
 	// 15. 默认回退
-	if action != "" && name != "" {
+	if !isHTTPMethod(action) && action != "" && name != "" {
 		return auditModule, action + "[" + name + "]", false
 	}
 	if name != "" {
-		return auditModule, path + " [" + name + "]", false
+		return auditModule, withBracket(defaultVerb(method)+"配置", name), false
 	}
 	return auditModule, path, false
+}
+
+func isHTTPMethod(v string) bool {
+	switch strings.ToUpper(strings.TrimSpace(v)) {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		return true
+	default:
+		return false
+	}
 }
 
 func isAppConfigRoute(module, path string) bool {

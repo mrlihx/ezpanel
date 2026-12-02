@@ -95,7 +95,7 @@ func TestTOTPVerifyAndLogin(t *testing.T) {
 	// 关闭后应保留原密钥，不重置时 setup 返回原有密钥，reset=true 时生成新密钥
 	authed := gin.New()
 	authed.Use(func(c *gin.Context) {
-		c.Set("panel.session", Session{User: user})
+		c.Set("panel.session", Session{User: user, Token: "interactive-session"})
 	})
 	svc.Routes(authed.Group(""))
 

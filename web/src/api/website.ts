@@ -6,6 +6,8 @@ export type ProxyRoute = {
   target: string;
   host: string;
   enabled: boolean;
+  tlsVerify?: boolean;
+  tlsCaPem?: string;
   webSocket?: boolean;
   cacheTTL?: number;
   headers?: {
@@ -18,6 +20,16 @@ export type ProxyRoute = {
 export type ProjectRuntime = 'nodejs' | 'python' | 'go';
 export type RuntimeLaunch =
   'command' | 'uwsgi' | 'gunicorn' | 'script' | 'file';
+export type SSLBinding = {
+  id: string;
+  certificateId: string;
+  domains: string[];
+  coveredDomains: string[];
+  sans: string[];
+  forceHttps: boolean;
+  allowMismatch: boolean;
+  expireAt: string;
+};
 export type Website = {
   backupCount: number;
   dailyTraffic: number | null;
@@ -60,6 +72,8 @@ export type Website = {
   redirectCode: number;
   redirectKeepUri: boolean;
   sslExpireAt: string | null;
+  sslBindings?: SSLBinding[];
+  uncoveredDomains?: string[];
   canDeleteFiles: boolean;
   deleteFilesDisabledReason: string;
   createdAt: string;
@@ -163,38 +177,47 @@ export const deleteWebsite = (
     params: { deleteFiles, confirmName },
     silentError: true,
   });
-export const saveSSL = (
+export const saveSSLBinding = (
   id: string,
-  cert: string,
-  key: string,
-  forceHttps: boolean,
-  certificateId?: string,
-  allowDomainMismatch = false,
+  data: {
+    bindingId?: string;
+    certificateId?: string;
+    cert?: string;
+    key?: string;
+    domains?: string[];
+    forceHttps: boolean;
+    allowDomainMismatch?: boolean;
+  },
 ) =>
-  request<Website>(`/api/websites/${encodeURIComponent(id)}/ssl`, {
+  request<Website>(`/api/websites/${encodeURIComponent(id)}/ssl/bindings`, {
     method: 'POST',
-    data: { cert, key, forceHttps, certificateId, allowDomainMismatch },
+    data,
     silentError: true,
   });
-export const checkSSLCertificate = (id: string, certificateId: string) =>
-  request<{ uncoveredDomains: string[] }>(
-    `/api/websites/${encodeURIComponent(id)}/ssl/check`,
-    { method: 'POST', data: { certificateId }, silentError: true },
+export const deleteSSLBinding = (id: string, bindingId: string) =>
+  request<Website>(
+    `/api/websites/${encodeURIComponent(id)}/ssl/bindings/${encodeURIComponent(bindingId)}`,
+    { method: 'DELETE', silentError: true },
   );
-export const disableSSL = (id: string) =>
-  request<Website>(`/api/websites/${encodeURIComponent(id)}/ssl`, {
-    method: 'DELETE',
-    silentError: true,
-  });
 export const siteConfig = (id: string) =>
   request<{ content: string }>(
     `/api/websites/${encodeURIComponent(id)}/config`,
     { silentError: true },
   );
-export const siteCertificate = (id: string) =>
-  request<{ certificate: string; privateKey: string }>(
-    `/api/websites/${encodeURIComponent(id)}/ssl`,
-    { silentError: true },
+export const sslBindingCertificate = (
+  id: string,
+  bindingId: string,
+  signal?: AbortSignal,
+) =>
+  request<{
+    certificate: string;
+    privateKey: string;
+    issuer: string;
+    domains: string[];
+    expireAt: string;
+  }>(
+    `/api/websites/${encodeURIComponent(id)}/ssl/bindings/${encodeURIComponent(bindingId)}`,
+    { signal, silentError: true },
   );
 export const fixWebsitePermissions = (id: string) =>
   request<{ owner: string; mode: string }>(
@@ -234,24 +257,6 @@ export const clearSiteLog = (id: string, type: 'access' | 'error') =>
   request(`/api/websites/${encodeURIComponent(id)}/logs`, {
     method: 'DELETE',
     params: { type },
-    silentError: true,
-  });
-
-type Visits = { day: string; requests: number; errors: number; bytes: number };
-export const websiteStatistics = (
-  id: string,
-  days: number,
-  signal?: AbortSignal,
-) =>
-  request<{
-    total: Visits;
-    uniqueIPs: number;
-    days: Visits[];
-    topPaths: { path: string; requests: number }[];
-    partial: boolean;
-  }>(`/api/websites/${id}/statistics`, {
-    params: { days },
-    signal,
     silentError: true,
   });
 
@@ -406,4 +411,87 @@ export const saveWebsiteTLSProtocols = (protocols: string[]) =>
   request<{ tlsProtocols: string[] }>('/api/websites/advanced/tls', {
     method: 'PUT',
     data: { protocols },
+  });
+
+export const cloneWebsite = (
+  id: string,
+  data: { name: string; domains: string[]; root: string },
+) =>
+  request<Website>(`/api/websites/${encodeURIComponent(id)}/clone`, {
+    method: 'POST',
+    data,
+    silentError: true,
+  });
+
+export type SiteSnapshot = {
+  id: string;
+  createdAt: string;
+  size: number;
+  note: string;
+};
+
+export const siteSnapshots = (id: string) =>
+  request<{ list: SiteSnapshot[] }>(
+    `/api/websites/${encodeURIComponent(id)}/snapshots`,
+    { silentError: true },
+  );
+
+export const createSiteSnapshot = (id: string, note: string) =>
+  request<SiteSnapshot>(`/api/websites/${encodeURIComponent(id)}/snapshots`, {
+    method: 'POST',
+    data: { note },
+  });
+
+export const restoreSiteSnapshot = (id: string, snapId: string) =>
+  request<{ restored: string }>(
+    `/api/websites/${encodeURIComponent(id)}/snapshots/${encodeURIComponent(snapId)}/restore`,
+    { method: 'POST' },
+  );
+
+export type DiagnoseItem = {
+  name: string;
+  status: 'ok' | 'warn' | 'error';
+  detail: string;
+};
+
+export type SiteDiagnoseResult = {
+  siteId: string;
+  siteName: string;
+  domain: string;
+  checkedAt: string;
+  checks: DiagnoseItem[];
+};
+
+export const diagnoseWebsite = (id: string) =>
+  request<SiteDiagnoseResult>(
+    `/api/websites/${encodeURIComponent(id)}/diagnose`,
+    { silentError: true },
+  );
+
+export type WebsiteExtras = {
+  maintenanceEnabled: boolean;
+  maintenanceHtml: string;
+  maintenanceAllowIPs: string[];
+  basicAuthEnabled: boolean;
+  basicAuthUser: string;
+  hasBasicAuthPassword: boolean;
+  gzipEnabled: boolean;
+  staticCacheDays: number;
+};
+
+export const siteExtras = (id: string) =>
+  request<WebsiteExtras>(`/api/websites/${encodeURIComponent(id)}/extras`, {
+    silentError: true,
+  });
+
+export const saveSiteExtras = (
+  id: string,
+  data: Omit<WebsiteExtras, 'hasBasicAuthPassword'> & {
+    basicAuthPassword?: string;
+  },
+) =>
+  request<WebsiteExtras>(`/api/websites/${encodeURIComponent(id)}/extras`, {
+    method: 'PUT',
+    data,
+    silentError: true,
   });

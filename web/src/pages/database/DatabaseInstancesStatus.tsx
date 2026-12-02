@@ -112,6 +112,11 @@ export default function DatabaseInstancesStatus({
                       link
                       engine={engine}
                       instanceId={instance.instanceId}
+                      serverId={
+                        engine === 'postgresql'
+                          ? `pg:${instance.id}`
+                          : instance.id
+                      }
                       name={instance.name}
                       version={instance.version}
                       running={!!instance.running}

@@ -26,6 +26,41 @@ func visitEntry(t *testing.T, router http.Handler, origin, entry string) *http.C
 	return cookies[0]
 }
 
+func TestPublicShareUnlockAcceptsSameOriginForm(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
+	svc, err := auth.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := New(Options{Auth: svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.POST(auth.ShareUnlockPath, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	origin := cfg.PanelOrigin("").String()
+	for _, tc := range []struct {
+		origin string
+		status int
+	}{{origin, http.StatusNoContent}, {"", http.StatusForbidden}} {
+		req := httptest.NewRequest(http.MethodPost, origin+"/share/example/unlock", nil)
+		req.Header.Set("Origin", tc.origin)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("unlock form: got %d, want %d", w.Code, tc.status)
+		}
+	}
+}
+
 func TestStaticShellAndFallback(t *testing.T) {
 	cfg, _ := config.New(t.TempDir())
 	cfg.Dev = true

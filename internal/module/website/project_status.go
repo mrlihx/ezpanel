@@ -2,6 +2,7 @@ package website
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -59,6 +60,9 @@ func (m *Module) projectService(c *gin.Context) {
 }
 
 func (m *Module) StartProjectsOnBoot(ctx context.Context) {
+	if err := m.recoverWebsiteAssets(ctx); err != nil && !errors.Is(err, pkgmgr.ErrUnsupported) {
+		slog.Warn("恢复 OpenResty 站点扩展文件失败", "error", err)
+	}
 	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return

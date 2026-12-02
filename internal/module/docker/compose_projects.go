@@ -177,6 +177,7 @@ func (p *composeProjectView) setContainerStatus(containers []composeContainer) {
 	p.Total = len(containers)
 	p.Running = 0
 	failed := false
+	initialized := 0
 	for _, item := range containers {
 		switch item.State {
 		case "running":
@@ -185,13 +186,16 @@ func (p *composeProjectView) setContainerStatus(containers []composeContainer) {
 		case "dead", "restarting":
 			failed = true
 		case "exited":
+			if item.Labels[storeInitLabel] == "true" && strings.HasPrefix(item.Status, "Exited (0)") {
+				initialized++
+			}
 			failed = failed || (strings.HasPrefix(item.Status, "Exited (") && !strings.HasPrefix(item.Status, "Exited (0)"))
 		}
 	}
 	switch {
 	case failed:
 		p.Status = "error"
-	case p.Running > 0 && p.Running == p.Total:
+	case p.Running > 0 && p.Running+initialized == p.Total:
 		p.Status = "running"
 	case p.Running > 0:
 		p.Status = "partial"

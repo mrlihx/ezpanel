@@ -1,3 +1,16 @@
+.cron-form .ant-form-item-row {
+  flex-wrap: nowrap;
+}
+
+.cron-form .ant-form-item-label {
+  flex: 0 0 100px;
+  text-align: right;
+}
+
+.cron-form .ant-form-item-control {
+  min-width: 0;
+}
+
 .cron-list-card .ant-card-head {
   min-height: 48px;
 }

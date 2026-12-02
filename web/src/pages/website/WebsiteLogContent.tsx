@@ -40,6 +40,17 @@ export default function WebsiteLogContent({
       ]
         .filter(Boolean)
         .join(' ')}
+      style={
+        fillPage
+          ? {
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              minHeight: 0,
+              height: '100%',
+            }
+          : undefined
+      }
     >
       {(!md || fullscreen) && (
         <button
@@ -65,11 +76,11 @@ export default function WebsiteLogContent({
         className="panel-scroll-box"
         onScroll={onScroll}
         style={{
-          height: fullscreen ? '100%' : fillPage ? 0 : height,
+          height: fullscreen || fillPage ? '100%' : height,
           flex: fullscreen || fillPage ? 1 : undefined,
-          minHeight: fullscreen ? 0 : fillPage ? 200 : undefined,
+          minHeight: fullscreen || fillPage ? 0 : undefined,
           overflow: 'auto',
-          overscrollBehavior: fillPage ? 'auto' : 'contain',
+          overscrollBehavior: 'contain',
           WebkitOverflowScrolling: 'touch',
           touchAction: 'pan-y',
           borderRadius: fullscreen ? 0 : 12,

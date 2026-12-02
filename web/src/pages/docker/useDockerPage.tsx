@@ -49,6 +49,7 @@ export default function useDockerPage() {
     section,
     [
       'overview',
+      'appstore',
       'containers',
       'images',
       'networks',
@@ -222,6 +223,7 @@ export default function useDockerPage() {
       ['compose-project-detail'],
       ['compose-project-logs'],
       ['compose-project-revisions'],
+      ['docker-appstore'],
       ['app-guard', 'docker'],
     ])
       void client.invalidateQueries({ queryKey });

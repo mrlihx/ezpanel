@@ -15,7 +15,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +34,11 @@ type Module struct {
 	swapMu     sync.Mutex
 	ipMu       sync.Mutex
 	ipTry      *ipTrial
+	wafCleanup func(ctx context.Context, retentionDays int) (int64, int64, error)
+}
+
+func (m *Module) SetWAFCleanup(fn func(ctx context.Context, retentionDays int) (int64, int64, error)) {
+	m.wafCleanup = fn
 }
 
 func New(db *gorm.DB, tasks *task.Manager, a *auth.Service, installDir string) *Module {
@@ -54,6 +58,14 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/mirrors/test", m.testMirrors)
 	r.POST("/time/sync", m.syncTime)
 	r.POST("/audit/setup", m.setupAudit)
+	r.GET("/cleanup/scan", m.scanCleanup)
+	r.POST("/cleanup/run", m.runCleanup)
+	r.POST("/cleanup/large-files", m.scanLargeFiles)
+	r.GET("/cleanup/schedule", m.getCleanupSchedule)
+	r.PUT("/cleanup/schedule", m.saveCleanupSchedule)
+	r.GET("/systemd/services", m.listSystemdServices)
+	r.POST("/systemd/services/:name/action", m.systemdServiceAction)
+	r.GET("/systemd/services/:name/logs", m.systemdServiceLogs)
 }
 func fail(c *gin.Context, e error) { response.Fail(c, response.System, response.Summary(e.Error())) }
 func command(ctx context.Context, name string, args ...string) (string, error) {
@@ -177,20 +189,6 @@ func (m *Module) read(c *gin.Context) {
 			zones, e = command(ctx, "timedatectl", "list-timezones")
 			data = gin.H{"now": time.Now().UTC().Format(time.RFC3339), "zone": status.Zone, "zones": strings.Fields(zones), "synchronized": status.Synchronized, "service": status.Service, "serviceActive": status.ServiceActive}
 		}
-	case "password":
-		b, err := os.ReadFile("/etc/passwd")
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		users := []string{}
-		for _, line := range strings.Split(string(b), "\n") {
-			f := strings.Split(line, ":")
-			if len(f) == 7 && (f[0] == "root" || (!strings.HasSuffix(f[6], "nologin") && !strings.HasSuffix(f[6], "false"))) {
-				users = append(users, f[0])
-			}
-		}
-		data = gin.H{"users": users}
 	case "ramdisk":
 		b, err := os.ReadFile("/proc/mounts")
 		if err != nil {
@@ -267,8 +265,6 @@ type settingInput struct {
 	Servers  []string       `json:"servers"`
 	SizeMB   int            `json:"sizeMB"`
 	Zone     string         `json:"zone"`
-	Username string         `json:"username"`
-	Password string         `json:"password"`
 	Content  string         `json:"content"`
 	Revision string         `json:"revision"`
 	List     []savedCommand `json:"list"`
@@ -329,33 +325,6 @@ func (m *Module) save(c *gin.Context) {
 			return
 		}
 		_, e = command(ctx, "timedatectl", "set-timezone", in.Zone)
-	case "password":
-		if !regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`).MatchString(in.Username) || len(in.Password) < 12 || len(in.Password) > 256 || strings.ContainsAny(in.Password, "\x00\r\n") {
-			response.Fail(c, response.Invalid, "密码须为12至256字符，不含换行或空字符")
-			return
-		}
-		b, err := os.ReadFile("/etc/passwd")
-		if err != nil {
-			e = err
-			break
-		}
-		valid := false
-		for _, line := range strings.Split(string(b), "\n") {
-			f := strings.Split(line, ":")
-			if len(f) == 7 && f[0] == in.Username && (f[0] == "root" || (!strings.HasSuffix(f[6], "nologin") && !strings.HasSuffix(f[6], "false"))) {
-				valid = true
-			}
-		}
-		if !valid {
-			response.Fail(c, response.Invalid, "只能修改已有登录用户的密码")
-			return
-		}
-		bin, err := executor.LookPath("chpasswd")
-		if err != nil {
-			e = err
-			break
-		}
-		_, e = executor.Pipe(ctx, 30*time.Second, nil, strings.NewReader(in.Username+":"+in.Password+"\n"), nil, bin)
 	case "ramdisk":
 		if in.SizeMB < 0 || int64(in.SizeMB) > (memory()["MemTotal"]/2)>>20 {
 			response.Fail(c, response.Invalid, "内存盘容量不能超过物理内存的一半")

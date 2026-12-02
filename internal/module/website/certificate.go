@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -63,7 +65,7 @@ func (m *Module) checkSSL(c *gin.Context) {
 // 仅替换当前仍绑定此证书的站点，沿用站点配置检查与失败回滚。
 func (m *Module) ApplyRenewedCertificate(ctx context.Context, id string) error {
 	var sites []store.Website
-	if err := m.db.Where("certificate_id = ? AND ssl_enabled = ?", id, true).Order("id").Find(&sites).Error; err != nil {
+	if err := m.db.Where("ssl_enabled = ?", true).Order("id").Find(&sites).Error; err != nil {
 		return err
 	}
 	cert, key, err := certificates.ReadPEM(m.db, m.cfg, id)
@@ -83,17 +85,36 @@ func (m *Module) ApplyRenewedCertificate(ctx context.Context, id string) error {
 			if err = m.db.First(&site, "id = ?", site.ID).Error; err != nil {
 				return err
 			}
-			if !site.SSLEnabled || site.CertificateID != id {
+			if !site.SSLEnabled {
 				return nil
 			}
-			domains := websiteDomains(site)
-			if site.SSLAllowMismatch {
-				domains = nil
+			matchedLegacy := site.CertificateID == id
+			matchedBindings := []int{}
+			for i, b := range site.SSLBindings {
+				if b.CertificateID == id {
+					matchedBindings = append(matchedBindings, i)
+				}
 			}
-			if _, err = certificate(cert, key, domains); err != nil {
-				return err
+			if !matchedLegacy && len(matchedBindings) == 0 {
+				return nil
 			}
-			err = m.change(ctx, site, false, &cert, &key, func() error { return nil })
+			for _, idx := range matchedBindings {
+				certPath, keyPath := m.bindingCertPaths(site.ID, site.SSLBindings[idx].ID)
+				if err := os.MkdirAll(filepath.Dir(certPath), 0700); err != nil {
+					return err
+				}
+				if err := os.WriteFile(certPath, []byte(cert), 0600); err != nil {
+					return err
+				}
+				if err := os.WriteFile(keyPath, []byte(key), 0600); err != nil {
+					return err
+				}
+			}
+			var certPtr, keyPtr *string
+			if matchedLegacy && len(site.SSLBindings) == 0 {
+				certPtr, keyPtr = &cert, &key
+			}
+			err = m.change(ctx, site, false, certPtr, keyPtr, func() error { return nil })
 			entry := store.OpLog{
 				Module: "website", Action: "部署续签证书", ResourceID: site.ID, Phase: "completed",
 				Target:  "「" + site.Name + "」\n绑定域名 " + strings.Join(websiteDomains(site), "、") + "\n证书 ID " + id,

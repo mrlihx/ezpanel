@@ -430,7 +430,11 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 		if !ok {
 			return
 		}
-		query := m.db.Model(&store.Task{})
+		query := m.db.WithContext(c.Request.Context()).Model(&store.Task{})
+		session := auth.Current(c)
+		if !session.IsAdminSession() {
+			query = query.Where(m.accessibleTaskOrigins(session))
+		}
 		for _, field := range []struct{ param, column string }{{"module", "module"}, {"status", "status"}, {"resourceId", "resource_id"}} {
 			if s := c.Query(field.param); s != "" {
 				if field.param == "status" && s == "finished" {
@@ -465,13 +469,22 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 			response.Fail(c, response.Invalid, "任务模块无效")
 			return
 		}
+		if !auth.RequireModule(c, module) {
+			return
+		}
 		changes, close := m.subscribe("module:" + module)
 		defer close()
-		eventstream.Serve(c, service, m.Done(), changes, func(s eventstream.Stream) bool {
+		eventstream.ServeModule(c, service, module, m.Done(), changes, func(s eventstream.Stream) bool {
 			return s.Send("changed", "", nil)
 		})
 	})
-	g.POST("/api/tasks/:taskId/cancel", service.Audit("task"), func(c *gin.Context) {
+	g.POST("/api/tasks/:taskId/cancel", func(c *gin.Context) {
+		row, ok := m.taskForRequest(c)
+		if !ok {
+			return
+		}
+		c.Set("panel.auditResource", row.ResourceID)
+	}, service.AuditTask(), func(c *gin.Context) {
 		m.mu.Lock()
 		cancel := m.composeCancels[c.Param("taskId")]
 		if cancel != nil {
@@ -484,6 +497,56 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 		}
 		response.OK(c, gin.H{"cancelled": true})
 	})
+}
+
+// 旧版从备份管理提交的网站备份仍保留原来的展示分类。
+func taskOrigin(row store.Task) string {
+	if row.Module == "website" && row.Action == "backup" {
+		return "backup"
+	}
+	if strings.HasPrefix(row.Module, "plugin:") {
+		return "plugins"
+	}
+	return row.Module
+}
+
+func (m *Manager) accessibleTaskOrigins(session auth.Session) *gorm.DB {
+	allowed := m.db.Where("1 = 0")
+	var modules []string
+	for _, module := range []string{"software", "apps", "toolbox", "tools", "site-monitor", "sitemonitor", "database", "file", "cron", "docker", "certificate", "alerts", "plugins", "backup"} {
+		if session.CanAccessModule(module) {
+			modules = append(modules, module)
+		}
+	}
+	if len(modules) > 0 {
+		allowed = allowed.Or("module IN ?", modules)
+	}
+	if session.CanAccessModule("backup") {
+		allowed = allowed.Or("(module = ? AND action = ?)", "website", "backup")
+	}
+	if session.CanAccessModule("website") {
+		allowed = allowed.Or("(module = ? AND COALESCE(action, '') <> ?)", "website", "backup")
+	}
+	if session.CanAccessModule("plugins") {
+		allowed = allowed.Or("module LIKE ?", "plugin:%")
+	}
+	return allowed
+}
+
+func (m *Manager) taskForRequest(c *gin.Context) (store.Task, bool) {
+	var row store.Task
+	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", c.Param("taskId")).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.NotFound, "任务不存在")
+		} else {
+			response.Fail(c, response.Internal, "")
+		}
+		return row, false
+	}
+	if !auth.RequireModule(c, taskOrigin(row)) {
+		return row, false
+	}
+	return row, true
 }
 
 // Detail 供模块别名复用同一份任务及日志，不复制任务记录。
@@ -503,13 +566,8 @@ func (m *Manager) Detail(c *gin.Context, module string) {
 			*p.dst = v
 		}
 	}
-	var row store.Task
-	if e := m.db.First(&row, "id = ?", c.Param("taskId")).Error; e != nil {
-		if errors.Is(e, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "任务不存在")
-		} else {
-			response.Fail(c, response.Internal, "")
-		}
+	row, ok := m.taskForRequest(c)
+	if !ok {
 		return
 	}
 	if module != "" && row.Module != module {

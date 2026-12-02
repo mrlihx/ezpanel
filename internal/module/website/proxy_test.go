@@ -31,9 +31,30 @@ func TestProxyRoutesRenderForPHPAndProxySites(t *testing.T) {
 			t.Error("停用规则被写入配置")
 		}
 	}
-	check(module.render(site), "location ^~ /api/", "location ^~ /assets/", "proxy_pass https://api.example.com/v1/;", "proxy_set_header Host upstream.example.com;", "proxy_ssl_server_name on;", "fastcgi_pass unix:", "location / {")
+	check(module.render(site), "location ^~ /api/", "location ^~ /assets/", "proxy_pass https://api.example.com/v1/;", "proxy_set_header Host upstream.example.com;", "proxy_ssl_server_name on;", "proxy_ssl_verify on;", "proxy_ssl_trusted_certificate", "fastcgi_pass unix:", "location / {")
 	site.Type = "proxy"
 	check(module.render(site), "location ^~ /api/", "location ^~ /assets/", "location / { return 404; }")
+}
+
+func TestUneditedLegacyHTTPSRouteKeepsInheritedVerification(t *testing.T) {
+	route := store.ProxyRoute{Name: "Legacy", Path: "/", Target: "https://api.example.com", Enabled: true}
+	routes, err := validateProxyRoutes([]store.ProxyRoute{route}, []store.ProxyRoute{route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := store.Website{ID: "site", Domains: `["example.com"]`, Type: "proxy", ProxyRoutes: routes}
+	if strings.Contains((&Module{}).render(site), "proxy_ssl_verify ") {
+		t.Fatal("legacy route no longer inherits the configured verification policy")
+	}
+	routes[0].Target = "https://new.example.com"
+	routes, err = validateProxyRoutes(routes, []store.ProxyRoute{route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.ProxyRoutes = routes
+	if !strings.Contains((&Module{}).render(site), "proxy_ssl_verify on;") {
+		t.Fatal("new HTTPS upstream does not enable verification")
+	}
 }
 
 func TestProxyRoutesRejectDuplicateAndReservedDirectories(t *testing.T) {
