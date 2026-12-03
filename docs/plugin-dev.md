@@ -184,14 +184,13 @@ sandbox:
 
 ## 4. Go SDK 与 Host API
 
-Go SDK 模块为 `github.com/mrlihx/ezpanel/sdk/go`（仅依赖标准库）。开发时可使用面板源码中的 SDK。将以下路径替换为当前检出的绝对路径。
+Go SDK 模块为 `github.com/mrlihx/ezpanel/sdk/go`，仅依赖标准库。演示插件和独立项目都可以直接引用已发布的版本。
 
 ```sh
-go mod edit -replace github.com/mrlihx/ezpanel/sdk/go=/path/to/ezpanel/sdk/go
-go get github.com/mrlihx/ezpanel/sdk/go/panelsdk
+go get github.com/mrlihx/ezpanel/sdk/go/panelsdk@v1.0.0
 ```
 
-独立项目也可以在 `go get` 时使用含 SDK 的提交哈希来固定版本。使用发布标签时，Go 子模块的标签格式为 `sdk/go/vX.Y.Z`，需以远端实际发布的标签为准。
+Go SDK 的标签格式是 `sdk/go/vX.Y.Z`，版本独立于面板发行版。调试本地 SDK 改动时，可临时用 `go mod edit -replace github.com/mrlihx/ezpanel/sdk/go=/path/to/ezpanel/sdk/go` 指向源码。
 
 最小后端示例：
 
