@@ -47,8 +47,10 @@ func (m *Module) SetAlertSender(sender AlertSender) {
 }
 
 func New(db *gorm.DB, cfg config.Config, packages *pkgmgr.Manager, firewall *security.Module) (*Module, error) {
-	if err := migrateInheritedCDN(db); err != nil {
-		return nil, err
+	if db != nil {
+		if err := migrateInheritedCDN(db); err != nil {
+			return nil, err
+		}
 	}
 	wafDB, err := openWAFDB(filepath.Join(cfg.DataDir(), "waf.db"))
 	if err != nil {

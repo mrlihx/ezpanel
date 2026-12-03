@@ -11,15 +11,14 @@ import (
 	"time"
 
 	"ezpanel/internal/config"
+	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestSiteMonitorCollectorAndEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tmp := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

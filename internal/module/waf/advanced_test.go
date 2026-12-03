@@ -11,9 +11,6 @@ import (
 	"ezpanel/internal/store"
 
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestIPRangeValidationAndGeoCN(t *testing.T) {
@@ -43,11 +40,8 @@ func TestIPRangeValidationAndGeoCN(t *testing.T) {
 
 func TestWAFAdvancedEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	db, err := store.Open(":memory:")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&wafConfigRow{}, &BuiltinOverride{}, &CustomRule{}, &SitePolicy{}, &Exemption{}, &store.Website{}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Config{InstallDir: t.TempDir(), Dev: true}
