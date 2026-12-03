@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,6 +28,10 @@ type AppFiles struct {
 
 func appPath(revision uint64, id string) string {
 	return path.Join("revisions", strconv.FormatUint(revision, 10), "docker", id)
+}
+
+func packedAppPath(revision uint64) string {
+	return path.Join("revisions", strconv.FormatUint(revision, 10), "files.json")
 }
 
 func validateAppFiles(revision uint64, app App, files AppFiles) error {
@@ -58,10 +63,12 @@ func WriteOfficialIndex(b *Bundle, source fs.FS, dir, privateKey string) error {
 		Schema: b.Schema, Revision: b.Revision, DockerMirrors: b.DockerMirrors,
 		Files: make(map[string]AppFiles, len(b.Apps)),
 	}
+	packed := make(map[string][]byte, 2*len(b.Apps))
 	for _, app := range b.Apps {
 		output := appPath(b.Revision, app.ID)
 		write := func(name string, data []byte) (SignedFile, error) {
 			target := path.Join(output, name)
+			packed[target] = data
 			err := saveCache(filepath.Join(dir, filepath.FromSlash(target)), data)
 			return SignedFile{Path: target, Hash: hashFile(data)}, err
 		}
@@ -85,6 +92,13 @@ func WriteOfficialIndex(b *Bundle, source fs.FS, dir, privateKey string) error {
 		app.ComposeTemplate, app.PublicURLKey = "", ""
 		app.EnvFields, app.PostgresExtensions = nil, nil
 		index.Apps = append(index.Apps, app)
+	}
+	data, err := json.Marshal(packed)
+	if err != nil {
+		return err
+	}
+	if err := saveCache(filepath.Join(dir, filepath.FromSlash(packedAppPath(b.Revision))), data); err != nil {
+		return err
 	}
 	signed, err := SignOfficial(&index, privateKey)
 	if err != nil {
@@ -113,6 +127,45 @@ func (s *Store) fetchOfficial(ctx context.Context, name, expected string) ([]byt
 	return nil, err
 }
 
+func (s *Store) appCacheFile(hash string) string {
+	return filepath.Join(filepath.Dir(s.cacheFile), "files", hash)
+}
+
+// CacheApps 批量下载配置，全部比对签名清单后再写入按摘要寻址的缓存。
+func (s *Store) CacheApps(ctx context.Context) error {
+	b := s.Snapshot()
+	if b.Files == nil {
+		return nil
+	}
+	data, err := s.fetchOfficial(ctx, packedAppPath(b.Revision), "")
+	if err != nil {
+		return err
+	}
+	var packed map[string][]byte
+	if err := decodeJSON(data, &packed); err != nil {
+		return err
+	}
+	verified := make(map[string][]byte, len(packed))
+	for _, app := range b.Files {
+		for _, file := range [2]*SignedFile{&app.Config, app.Compose} {
+			if file == nil {
+				continue
+			}
+			raw, ok := packed[file.Path]
+			if !ok || hashFile(raw) != file.Hash {
+				return fmt.Errorf("应用配置 SHA-256 校验失败：%s", file.Path)
+			}
+			verified[file.Hash] = raw
+		}
+	}
+	for hash, raw := range verified {
+		if err := saveCache(s.appCacheFile(hash), raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // LoadApp 只从本次验签的目录版本读取应用，防止更新期间混用不同批次的配置。
 func (s *Store) LoadApp(ctx context.Context, b *Bundle, app App) (App, error) {
 	if b.Files == nil {
@@ -120,7 +173,7 @@ func (s *Store) LoadApp(ctx context.Context, b *Bundle, app App) (App, error) {
 	}
 	files := b.Files[app.ID]
 	read := func(f SignedFile) ([]byte, error) {
-		cache := filepath.Join(filepath.Dir(s.cacheFile), "files", f.Hash)
+		cache := s.appCacheFile(f.Hash)
 		if data, err := readLimitedFile(cache); err == nil && hashFile(data) == f.Hash {
 			return data, nil
 		}

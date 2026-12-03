@@ -81,8 +81,13 @@ func (m *Module) saveDockerAppStoreSource(c *gin.Context) {
 
 func (m *Module) refreshDockerAppStore(c *gin.Context) {
 	c.Set("panel.auditAction", "刷新 Docker 应用目录")
-	if err := m.appCatalog.Refresh(c.Request.Context()); err != nil {
+	ctx := c.Request.Context()
+	if err := m.appCatalog.Refresh(ctx); err != nil {
 		response.Fail(c, response.System, "同步应用目录失败，继续使用当前目录："+response.Summary(err.Error()))
+		return
+	}
+	if err := m.appCatalog.CacheApps(ctx); err != nil {
+		response.Fail(c, response.System, "应用列表已刷新，缓存部署配置失败："+response.Summary(err.Error()))
 		return
 	}
 	response.OK(c, nil)

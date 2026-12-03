@@ -155,7 +155,10 @@ export default function DockerAppStore() {
     mutationFn: refreshDockerAppStore,
     onSuccess: async () => {
       const result = await query.refetch();
-      if (result.isSuccess) void message.success('应用列表已刷新');
+      if (result.isSuccess) void message.success('应用列表和部署配置已更新');
+    },
+    onError: () => {
+      void query.refetch();
     },
   });
   const instances = useQuery({
