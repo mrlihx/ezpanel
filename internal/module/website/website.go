@@ -55,11 +55,13 @@ func (m *Module) Name() string { return "website" }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/websites", auditWebsiteRoute)
 	r.GET("/env", m.environment)
+	r.GET("/tomcat-runtimes", m.tomcatRuntimes)
 	r.GET("/columns", m.columns)
 	r.PUT("/columns", m.columns)
 	r.GET("/:id/runtime-logs", m.runtimeLogs)
 	r.GET("/:id/runtime-load", m.projectLoad)
 	r.GET("/:id/runtime-service", m.projectService)
+	r.GET("/:id/java-artifacts", m.javaArtifacts)
 	r.POST("/:id/runtime-restart", m.restartProject)
 	r.GET("/:id/runtime-registry", m.runtimeRegistry)
 	r.PUT("/:id/runtime-registry", m.saveRuntimeRegistry)
@@ -153,7 +155,7 @@ func (m *Module) view(row store.Website, running bool, preloadedRoots ...[]store
 		}
 	}
 	command := row.RuntimeCommand
-	if row.RuntimeLaunch == "uwsgi" || row.RuntimeLaunch == "gunicorn" || row.RuntimeLaunch == "script" || row.RuntimeLaunch == "file" {
+	if row.RuntimeLaunch == "uwsgi" || row.RuntimeLaunch == "gunicorn" || row.RuntimeLaunch == "script" || row.RuntimeLaunch == "file" || row.RuntimeLaunch == "tomcat" {
 		command = ""
 	}
 	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "sslBindings": bindingViews, "uncoveredDomains": uncoveredDomains, "canDeleteFiles": allowed, "deleteFilesDisabledReason": reason, "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
@@ -202,10 +204,10 @@ func (m *Module) list(c *gin.Context) {
 		backups[count.WebsiteID] = count.Count
 	}
 	running := m.running(c.Request.Context())
-	var runningProjects map[string]bool
+	var projectStates map[string]pkgmgr.ProjectContainerState
 	for _, row := range rows {
 		if row.RuntimeVersion != "" {
-			runningProjects = m.packages.RunningProjects(c.Request.Context())
+			projectStates = m.packages.ProjectContainerStates(c.Request.Context())
 			break
 		}
 	}
@@ -215,9 +217,10 @@ func (m *Module) list(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		item := m.view(row, running && (row.RuntimeVersion == "" || runningProjects[row.ID]), allRoots)
+		projectRunning := projectStates[row.ID].Running
+		item := m.view(row, running && (row.RuntimeVersion == "" || projectRunning), allRoots)
 		if row.RuntimeVersion != "" {
-			item["runtimeRunning"] = runningProjects[row.ID]
+			item["runtimeRunning"] = projectRunning
 		}
 		item["backupCount"] = backups[row.ID]
 		item["dailyTraffic"], item["trafficNotice"] = m.dailyTraffic(row.ID, siteLogDirectory(row))
@@ -247,7 +250,13 @@ func (m *Module) detail(c *gin.Context) {
 		if row.RuntimeVersion != "" {
 			c.Header("Cache-Control", "no-store")
 			out["runtimeEnv"] = m.runtimeEnv(row)
-			out["effectiveRunning"] = out["effectiveRunning"] == true && m.packages.ProjectRunning(c.Request.Context(), row.ID)
+			service, _ := m.packages.ProjectService(c.Request.Context(), row.ID)
+			out["effectiveRunning"] = out["effectiveRunning"] == true && service.Running
+			if service.ID != "" {
+				out["runtimeAccessPath"] = service.ContextPath
+			} else if row.RuntimeLaunch == "tomcat" {
+				out["runtimeAccessPath"] = row.RuntimeEntry
+			}
 			if row.ProjectType == "python" && (row.RuntimeLaunch == "uwsgi" || row.RuntimeLaunch == "gunicorn") {
 				out["runtimeConfig"] = wsgiConfig(row.RuntimeLaunch, row.RuntimeEntry, row.RuntimePort, row.RuntimeWorkers, row.RuntimeThreads, row.RuntimeTimeout)
 			}
@@ -355,6 +364,16 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 	}
 	return cleanup, nil
 }
+func (m *Module) createSiteRecord(row *store.Website) error {
+	return m.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(row).Error; err != nil {
+			return err
+		}
+		// 新站点的日志默认关闭 CDN 取址，防护仍按 WAF 策略运行。
+		return tx.Exec("INSERT INTO website_cdn (site_id, enabled, header, trusted_proxies) VALUES (?, 0, '', '[]')", row.ID).Error
+	})
+}
+
 func (m *Module) create(c *gin.Context) {
 	var in input
 	if !response.Bind(c, &in) {
@@ -385,7 +404,7 @@ func (m *Module) create(c *gin.Context) {
 		details = append(details, "PHP 版本 "+row.PHPVersion)
 	}
 	auditSite(c, "", details...)
-	e = m.changeProject(c.Request.Context(), &row, store.Website{}, false, func() error { return m.db.Create(&row).Error })
+	e = m.changeProject(c.Request.Context(), &row, store.Website{}, false, func() error { return m.createSiteRecord(&row) })
 	if e != nil {
 		cleanup()
 		failure(c, e)
@@ -436,8 +455,17 @@ func (m *Module) update(c *gin.Context) {
 	}
 	commit := func() error { return m.db.Save(&row).Error }
 	if row.RuntimeEnvironment != "" {
-		if row.RuntimeEnvironment != old.RuntimeEnvironment || row.RuntimeVersion == "" {
-			environment, err := m.packages.RuntimeEnvironment(row.ProjectType, row.RuntimeEnvironment)
+		if row.RuntimeEnvironment != old.RuntimeEnvironment || row.RuntimeLaunch != old.RuntimeLaunch || row.RuntimeVersion == "" {
+			if row.RuntimeLaunch == "tomcat" {
+				release, err := m.tasks.Acquire("software-install:tomcat")
+				if err != nil {
+					cleanup()
+					failure(c, err)
+					return
+				}
+				defer release()
+			}
+			environment, err := m.configuredProjectRuntime(row)
 			if err != nil {
 				cleanup()
 				failure(c, err)
@@ -469,13 +497,24 @@ func (m *Module) update(c *gin.Context) {
 	response.OK(c, m.view(row, m.running(c.Request.Context())))
 }
 func (m *Module) toggle(c *gin.Context) {
+	enabled := strings.HasSuffix(c.FullPath(), "/enable")
+	if enabled {
+		row, ok := m.row(c)
+		if !ok {
+			return
+		}
+		if row.RuntimeLaunch == "tomcat" && row.RuntimeCommand != "" {
+			m.submitTomcatAction(c, row, task.TomcatStart)
+			return
+		}
+	}
 	release, e := m.tasks.Acquire("website:" + c.Param("id"))
 	if e != nil {
 		failure(c, e)
 		return
 	}
 	defer release()
-	row, e := m.SetSiteEnabled(c.Request.Context(), c.Param("id"), strings.HasSuffix(c.FullPath(), "/enable"))
+	row, e := m.SetSiteEnabled(c.Request.Context(), c.Param("id"), enabled, nil)
 	if e != nil {
 		if invalid, ok := e.(siteToggleValidationError); ok {
 			response.Fail(c, response.Invalid, invalid.Error())
@@ -488,9 +527,7 @@ func (m *Module) toggle(c *gin.Context) {
 }
 
 // SetSiteEnabled 由面板和插件共用。调用方先取得网站任务锁。
-func (m *Module) SetSiteEnabled(ctx context.Context, id string, enabled bool) (store.Website, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Module) SetSiteEnabled(ctx context.Context, id string, enabled bool, log func(string)) (store.Website, error) {
 	var row store.Website
 	if err := m.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -498,15 +535,22 @@ func (m *Module) SetSiteEnabled(ctx context.Context, id string, enabled bool) (s
 		}
 		return row, errStorage
 	}
+	if enabled {
+		if row.RuntimeEnvironment != "" && row.RuntimeCommand == "" {
+			return row, siteToggleValidationError{errors.New("请先在运行设置中保存启动配置")}
+		}
+		if err := m.prepareProjectImage(ctx, &row, log); err != nil {
+			return row, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	old := row
 	row.Enabled = enabled
-	if row.Enabled && row.RuntimeEnvironment != "" && row.RuntimeCommand == "" {
-		return row, siteToggleValidationError{errors.New("请先在运行设置中保存启动配置")}
-	}
 	if err := m.validateSites(row); err != nil {
 		return row, siteToggleValidationError{err}
 	}
-	return row, m.changeProject(ctx, &row, old, false, func() error { return m.db.Save(&row).Error })
+	return row, m.changeProject(ctx, &row, old, false, func() error { return m.saveProjectState(&row) })
 }
 func (m *Module) ssl(c *gin.Context) {
 	var in struct {

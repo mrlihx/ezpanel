@@ -67,7 +67,7 @@ const EXCLUDE_META: {
   {
     key: 'excludeIps',
     title: '排除 IP',
-    placeholder: '每行一个 IP，如 127.0.0.1',
+    placeholder: '每行一个源站连接 IP，如 127.0.0.1',
   },
 ];
 

@@ -129,21 +129,26 @@ func (m *Module) catalog(c *gin.Context) {
 	ctx := c.Request.Context()
 	var projects []store.Website
 	if err := m.db.WithContext(ctx).
-		Select("id", "project_type").
-		Where("project_type IN ? AND runtime_version <> '' AND proxy_target <> ''", []string{"python", "nodejs", "go"}).
+		Select("id", "project_type", "runtime_launch").
+		Where("project_type IN ? AND runtime_version <> '' AND proxy_target <> ''", pkgmgr.ProjectRuntimes()).
 		Find(&projects).Error; err != nil {
 		response.Fail(c, response.Internal, "")
 		return
 	}
 	instanceCounts, runningCounts := map[string]int{}, map[string]int{}
-	var runningProjects map[string]bool
+	var projectStates map[string]pkgmgr.ProjectContainerState
 	if len(projects) > 0 {
-		runningProjects = m.packages.RunningProjects(ctx)
+		projectStates = m.packages.ProjectContainerStates(ctx)
 	}
 	for _, row := range projects {
-		instanceCounts[row.ProjectType]++
-		if runningProjects[row.ID] {
-			runningCounts[row.ProjectType]++
+		id := row.ProjectType
+		state, hasContainer := projectStates[row.ID]
+		if state.Tomcat || (!hasContainer && row.RuntimeLaunch == "tomcat") {
+			id = "tomcat"
+		}
+		instanceCounts[id]++
+		if state.Running {
+			runningCounts[id]++
 		}
 	}
 	list := m.packages.Catalog(ctx)
@@ -227,8 +232,8 @@ func (m *Module) change(c *gin.Context, action string) {
 		response.Fail(c, response.Invalid, "请输入完整软件名称以确认卸载")
 		return
 	}
-	projectRuntime := pkgmgr.IsProjectRuntime(in.ID)
-	if uninstall && projectRuntime && in.EnvironmentID == "" {
+	runtimeEnvironment := pkgmgr.IsRuntimeEnvironment(in.ID)
+	if uninstall && runtimeEnvironment && in.EnvironmentID == "" {
 		response.Fail(c, response.Invalid, "请选择要卸载的运行环境")
 		return
 	}
@@ -291,18 +296,19 @@ func (m *Module) change(c *gin.Context, action string) {
 	id, e := m.tasks.Submit(task.Meta{Module: "software", Action: action, Target: targetDesc, ResourceID: in.ID, LockKey: "software-install:" + lockID, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
 		var state pkgmgr.State
 		var e error
-		if uninstall && projectRuntime {
-			query := m.db.Model(&store.Website{}).Where("project_type = ? AND runtime_environment = ?", in.ID, in.EnvironmentID)
+		if uninstall && runtimeEnvironment {
+			query := runtimeProjects(m.db.WithContext(ctx), in.ID).Where("runtime_environment = ?", in.EnvironmentID)
 			var count int64
 			if e = query.Count(&count).Error; e != nil {
 				return state, e
 			}
 			if count > 0 {
+				log.Line("该运行环境仍被网站使用")
 				return state, errors.New("该运行环境仍被网站使用")
 			}
 			return nil, m.packages.RemoveRuntimeEnvironment(in.ID, in.EnvironmentID)
 		}
-		if action == "install" && projectRuntime {
+		if action == "install" && runtimeEnvironment {
 			item, err := m.packages.InstallRuntimeEnvironment(ctx, in.ID, in.Version, log.Line, choice)
 			return gin.H{"environmentId": item.ID, "version": item.Version}, err
 		}
@@ -390,7 +396,7 @@ func (m *Module) versions(c *gin.Context) {
 		return
 	}
 	refresh := c.Query("refresh") == "true"
-	if !refresh && pkgmgr.UsesDocker(id) && !pkgmgr.IsProjectRuntime(id) {
+	if !refresh && pkgmgr.UsesDocker(id) && !pkgmgr.IsRuntimeEnvironment(id) {
 		m.packages.RefreshContainerIfEmpty(c.Request.Context(), id)
 	}
 	rows, e := m.packages.Releases(c.Request.Context(), id, refresh, choice)
@@ -429,6 +435,9 @@ func (m *Module) settings(c *gin.Context) {
 	response.OK(c, data)
 }
 func (m *Module) saveSettings(c *gin.Context) {
+	if c.Param("id") == "docker" && !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		Content  string `json:"content"`
 		Revision string `json:"revision"`

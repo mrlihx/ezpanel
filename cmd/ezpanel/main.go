@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/catalog"
 	"ezpanel/internal/config"
 	"ezpanel/internal/geoip"
 	"ezpanel/internal/logview"
@@ -222,6 +223,13 @@ func run(args []string) error {
 	router.RegisterModule(terminals)
 	packages := pkgmgr.New()
 	packages.Configure(cfg)
+	catalogSource, e := catalog.ParseSource(cfg.CatalogURL, cfg.CatalogPublicKey)
+	if e != nil {
+		return e
+	}
+	appCatalog := catalog.Open(catalogSource, filepath.Join(cfg.DataDir(), "catalog", "catalog.json"), filepath.Join(cfg.DataDir(), "panel-release-source"))
+	packages.SetCatalog(appCatalog)
+	go appCatalog.Run(ctx)
 	packages.EnsureDefaultDockerMirrors(ctx)
 	packages.EnsureManagedHosts()
 	go func() { _, _ = packages.PHPCLIStatus(ctx) }()
@@ -248,7 +256,9 @@ func run(args []string) error {
 	router.RegisterModule(databases)
 	router.RegisterModule(phpmyadmin.New(db, cfg, packages, a))
 	docker := dockermodule.New(db, cfg, tasks, packages, a)
+	docker.SetCatalog(appCatalog)
 	docker.SetAppDatabaseCreator(databases.CreateMySQLAppDatabase)
+	docker.SetPublicIP(metrics.PublicIP)
 	router.RegisterModule(docker)
 	backups := backupmodule.New(db, cfg, tasks, a, nil)
 	router.RegisterModule(backups)
@@ -350,6 +360,9 @@ func run(args []string) error {
 	crons.SetProjectRestarter(websites.RestartProject)
 	if e = applyListeners(cfg); e != nil {
 		return e
+	}
+	if err := websites.UpgradeAccessLogs(ctx); err != nil {
+		slog.Warn("升级网站访问日志配置失败", "error", err)
 	}
 	go websites.StartProjectsOnBoot(ctx)
 	go packages.RunDatabaseLogRotation(ctx)

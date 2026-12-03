@@ -73,14 +73,14 @@ func TestProjectContainerNameAndRollback(t *testing.T) {
 	}
 }
 
-func TestRunningProjectsIncludesLegacyAndShortNames(t *testing.T) {
+func TestProjectContainerStatesIncludesLegacyAndShortNames(t *testing.T) {
 	m := New()
 	m.LookPath = func(string) (string, error) { return "/usr/bin/docker", nil }
 	m.Run = func(context.Context, time.Duration, []string, string, ...string) (executor.Result, error) {
-		return executor.Result{Stdout: "go-abcd23\tgo-site\nezpanel-site-legacy\t\npython-bcde34-previous\told-site\n"}, nil
+		return executor.Result{Stdout: "go-abcd23\tgo-site\trunning\t\nezpanel-site-legacy\t\trunning\t\npython-bcde34-previous\told-site\trunning\t\n"}, nil
 	}
-	rows := m.RunningProjects(context.Background())
-	if len(rows) != 2 || !rows["go-site"] || !rows["legacy"] {
+	rows := m.ProjectContainerStates(context.Background())
+	if len(rows) != 2 || !rows["go-site"].Running || !rows["legacy"].Running {
 		t.Fatalf("运行中项目归属错误：%v", rows)
 	}
 }

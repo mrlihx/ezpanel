@@ -45,7 +45,7 @@ type Module struct {
 	running           map[string]bool
 	blockedPorts      func() []int
 	renewCertificates func(context.Context, int, *task.Log) (any, error)
-	restartProject    func(context.Context, string) error
+	restartProject    func(context.Context, string, func(string)) error
 	alertSender       AlertSender
 	retryBackoff      func(attempt int) time.Duration
 	policy            *pathsafe.Policy
@@ -171,7 +171,7 @@ func (m *Module) SetCertificateRenewer(f func(context.Context, int, *task.Log) (
 	m.renewCertificates = f
 	m.mu.Unlock()
 }
-func (m *Module) SetProjectRestarter(f func(context.Context, string) error) {
+func (m *Module) SetProjectRestarter(f func(context.Context, string, func(string)) error) {
 	m.mu.Lock()
 	m.restartProject = f
 	m.mu.Unlock()
@@ -195,12 +195,36 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/:id/enable", m.toggle)
 	r.POST("/:id/disable", m.toggle)
 	r.POST("/:id/run", m.runHandler)
-	r.GET("/:id/runs", m.runs)
-	r.GET("/:id/logs", m.logs)
-	r.GET("/:id/log-view", m.logView)
-	r.GET("/:id/log-view/stream", m.logView)
-	r.DELETE("/:id/logs", m.clearLogs)
+	history := r.Group("/:id", m.requireJobHistory)
+	history.GET("/runs", m.runs)
+	history.GET("/logs", m.logs)
+	history.GET("/log-view", m.logView)
+	history.GET("/log-view/stream", m.logView)
+	history.DELETE("/logs", m.clearLogs)
 }
+func (m *Module) requireJobHistory(c *gin.Context) {
+	if auth.Current(c).IsAdminSession() {
+		return
+	}
+	id := c.Param("id")
+	job, err := m.row(id)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	if auth.CronRequiresAdmin(job.Type) {
+		auth.RequireAdminSession(c)
+		return
+	}
+	var matches int64
+	err = m.db.Model(&store.Task{}).Where("cron_job_id = ? AND action IN ?", id, auth.AdminCronTypes()).Count(&matches).Error
+	if err != nil {
+		failure(c, err)
+	} else if matches > 0 {
+		auth.RequireAdminSession(c)
+	}
+}
+
 func (m *Module) preview(expression string) (robcron.Schedule, []time.Time, error) {
 	if len(strings.Fields(expression)) != 5 || strings.Contains(expression, "CRON_TZ") || strings.Contains(expression, "TZ=") || strings.Contains(expression, "@") {
 		return nil, nil, errors.New("仅支持五段Cron（分 时 日 月 周）")
@@ -270,7 +294,7 @@ func (m *Module) schedule(r store.CronJob) error {
 	if !r.Enabled {
 		return nil
 	}
-	id, e := m.engine.AddFunc(r.Schedule, func() { _, _ = m.submit(r.ID, "", "", true) })
+	id, e := m.engine.AddFunc(r.Schedule, func() { _, _ = m.submit(r.ID, "", "", true, true) })
 	if e == nil {
 		m.entries[r.ID] = id
 	}
@@ -343,6 +367,9 @@ func (m *Module) list(c *gin.Context) {
 		return
 	}
 	q := m.db.Model(&store.CronJob{})
+	if !auth.Current(c).IsAdminSession() {
+		q = q.Where("type NOT IN ?", auth.AdminCronTypes())
+	}
 	if keyword := c.Query("keyword"); keyword != "" {
 		q = q.Where("instr(name, ?) > 0", keyword)
 	}
@@ -377,6 +404,9 @@ func (m *Module) detail(c *gin.Context) {
 	r, e := m.row(c.Param("id"))
 	if e != nil {
 		failure(c, e)
+		return
+	}
+	if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
 		return
 	}
 	cfg := decode(r)
@@ -627,6 +657,9 @@ func (m *Module) save(c *gin.Context) {
 	if !response.Bind(c, &p) {
 		return
 	}
+	if auth.CronRequiresAdmin(p.Type) && !auth.RequireAdminSession(c) {
+		return
+	}
 	cfg, e := m.validate(&p)
 	if e != nil {
 		response.Fail(c, response.Invalid, e.Error())
@@ -641,6 +674,9 @@ func (m *Module) save(c *gin.Context) {
 		r, e = m.row(id)
 		if e != nil {
 			failure(c, e)
+			return
+		}
+		if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
 			return
 		}
 		if m.running[id] || m.hasRunning(id) {
@@ -703,6 +739,9 @@ func (m *Module) toggle(c *gin.Context) {
 		failure(c, e)
 		return
 	}
+	if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
+		return
+	}
 	r.Enabled = strings.HasSuffix(c.FullPath(), "/enable")
 	if r.Enabled {
 		if r.DisabledReason == store.MigratedCronNeedsReview {
@@ -752,6 +791,9 @@ func (m *Module) delete(c *gin.Context) {
 		failure(c, e)
 		return
 	}
+	if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
+		return
+	}
 	if m.running[r.ID] || m.hasRunning(r.ID) {
 		failure(c, task.ErrBusy)
 		return
@@ -776,7 +818,12 @@ func (m *Module) delete(c *gin.Context) {
 	response.OK(c, nil)
 }
 func (m *Module) runHandler(c *gin.Context) {
-	id, e := m.submit(c.Param("id"), auth.Current(c).User.Username, m.auth.ClientIP(c), false)
+	session := auth.Current(c)
+	id, e := m.submit(c.Param("id"), session.User.Username, m.auth.ClientIP(c), false, session.IsAdminSession())
+	if errors.Is(e, errCronAdminRequired) {
+		auth.RequireAdminSession(c)
+		return
+	}
 	if e != nil {
 		failure(c, e)
 		return
@@ -784,12 +831,18 @@ func (m *Module) runHandler(c *gin.Context) {
 	c.Set("panel.taskSubmitted", true)
 	response.OK(c, gin.H{"runId": id})
 }
-func (m *Module) submit(id, user, ip string, auto bool) (string, error) {
+
+var errCronAdminRequired = errors.New("计划任务需要管理员权限")
+
+func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, e := m.row(id)
 	if e != nil {
 		return "", e
+	}
+	if auth.CronRequiresAdmin(r.Type) && !admin {
+		return "", errCronAdminRequired
 	}
 	if auto {
 		user = "system"

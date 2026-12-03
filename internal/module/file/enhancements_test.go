@@ -21,7 +21,7 @@ import (
 
 func TestDiskUsageEndpoint(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 
 	dir := filepath.Join(root, "usage")
@@ -60,7 +60,7 @@ func TestDiskUsageEndpoint(t *testing.T) {
 
 func TestDiffFilesEndpoint(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 
 	fileA := filepath.Join(root, "a.txt")
@@ -109,7 +109,7 @@ func shareDownloadRequest(r http.Handler, path string, cookies []*http.Cookie) *
 
 func TestFileSharesFlow(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 	m.RegisterPublicRoutes(r)
 
@@ -179,7 +179,7 @@ func TestFileSharesFlow(t *testing.T) {
 
 func TestFolderShareFlow(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 	m.RegisterPublicRoutes(r)
 
@@ -295,6 +295,38 @@ func TestFolderShareFlow(t *testing.T) {
 	}
 }
 
+func TestPublicShareRequiresOriginalObject(t *testing.T) {
+	m, root := fixture(t)
+	r := fileAdminRouter()
+	m.Routes(r.Group(""))
+	m.RegisterPublicRoutes(r)
+	path := filepath.Join(root, "original.txt")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	request, _ := json.Marshal(map[string]string{"path": path})
+	w := fileFeatureRequest(r, http.MethodPost, "/api/files/shares", string(request))
+	var created struct{ Data FileShare }
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || w.Code != http.StatusOK || created.Data.Token == "" {
+		t.Fatalf("share creation failed: %s", w.Body.String())
+	}
+	if err := os.Rename(path, filepath.Join(root, "original.saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := shareDownloadRequest(r, "/share/"+created.Data.Token, nil); w.Code != http.StatusGone {
+		t.Fatalf("replacement must require a new share, got %d", w.Code)
+	}
+	if err := m.db.Create(&FileShare{Token: "legacy-share", FilePath: path, FileName: "original.txt"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if w := shareDownloadRequest(r, "/share/legacy-share", nil); w.Code != http.StatusGone {
+		t.Fatalf("legacy path-only share must require a new share, got %d", w.Code)
+	}
+}
+
 func TestFileOpLogsEndpoint(t *testing.T) {
 	m, root := fixture(t)
 	cfg := m.cfg
@@ -304,7 +336,7 @@ func TestFileOpLogsEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.auth = authSvc
-	r := gin.New()
+	r := fileAdminRouter()
 	r.Use(authSvc.Audit("file"))
 	m.Routes(r.Group(""))
 
@@ -347,4 +379,14 @@ func TestFileOpLogsEndpoint(t *testing.T) {
 	if !strings.Contains(resp.Data.List[0].Target, "保存成功") || !strings.Contains(resp.Data.List[1].Target, "创建文件") {
 		t.Fatalf("unexpected oplog targets: [0]=%q [1]=%q", resp.Data.List[0].Target, resp.Data.List[1].Target)
 	}
+}
+
+func fileAdminRouter() *gin.Engine {
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/files/") {
+			c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Role: "admin"}})
+		}
+	})
+	return r
 }

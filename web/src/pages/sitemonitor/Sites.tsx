@@ -28,16 +28,21 @@ import {
   updateMonitorSite,
   type MonitorSiteItem,
 } from '../../api/siteMonitor';
+import { saveSiteCDN } from '../../api/website';
+import { useIsAdmin } from '../../stores/auth';
 import { SPACING } from '../../styles/tokens';
+import SiteCDNModal from '../website/SiteCDNModal';
 import { formatBytes, formatTrafficRate } from './shared';
 
 export default function Sites() {
   const { message } = App.useApp();
+  const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [range, setRange] = useState('today');
   const [date, setDate] = useState('');
   const [editing, setEditing] = useState<MonitorSiteItem | null>(null);
+  const [cdnSetupSiteId, setCDNSetupSiteId] = useState<string>();
   const [form] = Form.useForm();
 
   const { data, isLoading, isFetching, refetch } = useQuery({
@@ -58,6 +63,21 @@ export default function Sites() {
       void queryClient.invalidateQueries({ queryKey: ['monitor-sites'] });
       void message.success('已更新站点监控状态');
     },
+  });
+
+  const cdnMutation = useMutation({
+    mutationFn: ({ siteId, enabled }: { siteId: string; enabled: boolean }) =>
+      saveSiteCDN(siteId, { enabled }),
+    onSuccess: async (_, { siteId }) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['monitor-sites'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['website-log-cdn', siteId],
+        }),
+      ]);
+      void message.success('已更新 CDN 来源 IP 设置');
+    },
+    onError: (error) => void message.error(error.message),
   });
 
   const saveSiteMutation = useMutation({
@@ -171,7 +191,7 @@ export default function Sites() {
           dataSource={data?.items ?? []}
           locale={{ emptyText: <Empty description="暂无网站" /> }}
           pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条` }}
-          scroll={{ x: 960 }}
+          scroll={{ x: 1070 }}
           columns={[
             {
               title: '网站',
@@ -227,6 +247,29 @@ export default function Sites() {
                       enabled: checked,
                     })
                   }
+                />
+              ),
+            },
+            {
+              title: 'CDN 来源 IP',
+              width: 110,
+              render: (_, row) => (
+                <Switch
+                  aria-label={`${row.name} CDN 来源 IP`}
+                  size="small"
+                  checked={row.cdnEnabled}
+                  disabled={!isAdmin || cdnMutation.isPending}
+                  loading={
+                    cdnMutation.isPending &&
+                    cdnMutation.variables?.siteId === row.siteId
+                  }
+                  onChange={(enabled) => {
+                    if (enabled && !row.cdnConfigured) {
+                      setCDNSetupSiteId(row.siteId);
+                      return;
+                    }
+                    cdnMutation.mutate({ siteId: row.siteId, enabled });
+                  }}
                 />
               ),
             },
@@ -295,6 +338,13 @@ export default function Sites() {
           </Form.Item>
         </Form>
       </Modal>
+      {isAdmin && cdnSetupSiteId && (
+        <SiteCDNModal
+          id={cdnSetupSiteId}
+          enableOnOpen
+          onClose={() => setCDNSetupSiteId(undefined)}
+        />
+      )}
     </Flex>
   );
 }

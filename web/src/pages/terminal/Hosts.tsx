@@ -74,7 +74,7 @@ export function HostList({
                   </Tooltip>
                 ) : (
                   <Typography.Text type="secondary">
-                    首次连接自动记录
+                    首次连接时确认
                   </Typography.Text>
                 ),
             },
@@ -149,7 +149,6 @@ export function HostForm({
           port: port ?? 22,
           username: username ?? 'root',
           authType: host?.authType ?? 'password',
-          fingerprint: host?.fingerprint,
         }}
         labelCol={{ flex: LAYOUT.formLabelWidth }}
         wrapperCol={{ flex: 1 }}

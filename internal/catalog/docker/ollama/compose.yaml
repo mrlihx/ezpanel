@@ -1,0 +1,20 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:{{PORT}}:11434"
+    environment:
+      OLLAMA_HOST: ${OLLAMA_HOST}
+      OLLAMA_ORIGINS: ${OLLAMA_ORIGINS}
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      default:
+        aliases: ["{{PROJECT_NAME}}-ollama"]
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  ollama_data:

@@ -1,0 +1,26 @@
+services:
+  onedev:
+    image: 1dev/server:17.2.6
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:6610"
+      - "${SSH_PORT}:6611"
+    environment:
+      initial_user: ${ONEDEV_ADMIN_USER}
+      initial_email: ${ONEDEV_ADMIN_EMAIL}
+      initial_password: ${ONEDEV_ADMIN_PASSWORD}
+      initial_server_url: ${ONEDEV_EXTERNAL_URL}
+      initial_ssh_root_url: ${ONEDEV_SSH_URL}
+      hibernate_dialect: io.onedev.server.persistence.PostgreSQLDialect
+      hibernate_connection_driver_class: org.postgresql.Driver
+      hibernate_connection_url: jdbc:postgresql://${PG_HOST}:${PG_PORT}/${PG_DATABASE}
+      hibernate_connection_username: ${PG_USER}
+      hibernate_connection_password: ${PG_PASSWORD}
+    volumes:
+      - onedev_data:/opt/onedev
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  onedev_data:

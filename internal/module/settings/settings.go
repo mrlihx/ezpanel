@@ -135,8 +135,8 @@ func (m *Module) read(c *gin.Context) {
 			failed(c, errors.New("无法读取当前面板证书"))
 			return
 		}
-		cert = string(b)
-		if block, _ := pem.Decode(b); block != nil {
+		cert = certificate.PublicPEM(b)
+		if block, _ := pem.Decode([]byte(cert)); block != nil {
 			if leaf, err := x509.ParseCertificate(block.Bytes); err == nil {
 				domains := append([]string{}, leaf.DNSNames...)
 				for _, ip := range leaf.IPAddresses {
@@ -146,16 +146,10 @@ func (m *Module) read(c *gin.Context) {
 			}
 		}
 	}
-	privateKey := ""
-	if s.TLSKey != "" {
-		if b, e := os.ReadFile(s.TLSKey); e == nil {
-			privateKey = string(b)
-		}
-	}
 	policy := m.auth.SecurityPolicy()
 	groups := m.readMenuGroups()
 	c.Header("Cache-Control", "no-store")
-	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "hiddenMenus": m.readHiddenMenus(), "menuOrder": m.readMenuOrder(groups), "menuGroups": groups, "username": auth.Current(c).User.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "privateKey": privateKey, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
+	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "hiddenMenus": m.readHiddenMenus(), "menuOrder": m.readMenuOrder(groups), "menuGroups": groups, "username": auth.Current(c).User.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
 }
 
 func validHideableMenuKey(key string) bool {
@@ -382,6 +376,9 @@ func (m *Module) menus(c *gin.Context) {
 	m.read(c)
 }
 func (m *Module) basic(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		Alias       string `json:"alias"`
 		IdleMinutes int    `json:"idleMinutes"`
@@ -426,6 +423,9 @@ func (m *Module) basic(c *gin.Context) {
 	m.read(c)
 }
 func (m *Module) account(c *gin.Context) {
+	if !auth.RequireInteractiveSession(c) {
+		return
+	}
 	var in struct {
 		Username        string `json:"username"`
 		CurrentPassword string `json:"currentPassword"`
@@ -472,6 +472,9 @@ func (m *Module) account(c *gin.Context) {
 	response.OK(c, gin.H{"loginRequired": true, "loginUrl": m.auth.RequestOrigin(c).String() + "/" + m.cfg.Current().Entry})
 }
 func (m *Module) network(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	m.networkMu.Lock()
 	defer m.networkMu.Unlock()
 	var in struct {

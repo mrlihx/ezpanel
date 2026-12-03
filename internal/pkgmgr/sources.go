@@ -203,6 +203,7 @@ func (m *Manager) fileURL(address string) string {
 	}
 	return address
 }
+
 var sharedSourceTransport = &http.Transport{
 	MaxIdleConns:        20,
 	MaxIdleConnsPerHost: 5,
@@ -273,7 +274,7 @@ func (m *Manager) cachePath(id string, r repository) string {
 	return filepath.Join(m.cfg.DataDir(), "source-catalog", id+"-"+r.key+".json")
 }
 func (m *Manager) VersionInfo(id string, selected ...SourceSelection) versionCache {
-	if UsesDocker(id) && !IsProjectRuntime(id) {
+	if UsesDocker(id) && !IsRuntimeEnvironment(id) {
 		return m.containerVersionInfo(id)
 	}
 	r := m.repository(id, selected...)
@@ -291,14 +292,17 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 			return nil, err
 		}
 		if refresh && sys.Manager == "apt-get" {
-			m.packageMu.Lock()
+			release, err := m.acquirePackageLock(ctx)
+			if err != nil {
+				return nil, err
+			}
 			if time.Since(m.lastAptUpdate) >= time.Minute {
 				_, err = m.Run(ctx, time.Minute, nil, sys.Command, "update")
 				if err == nil {
 					m.lastAptUpdate = time.Now()
 				}
 			}
-			m.packageMu.Unlock()
+			release()
 			if err != nil {
 				return nil, fmt.Errorf("刷新系统软件源失败：%w", err)
 			}
@@ -319,7 +323,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 		if err != nil {
 			return nil, err
 		}
-		if id == "mysql" && runtime.GOARCH != "amd64" {
+		if (id == "mysql" || id == "java") && runtime.GOARCH != "amd64" {
 			status, _ := m.ReadFile("/proc/sys/fs/binfmt_misc/qemu-x86_64")
 			if !strings.HasPrefix(string(status), "enabled\n") {
 				for i := range rows {

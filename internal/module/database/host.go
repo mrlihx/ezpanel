@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"ezpanel/internal/store"
@@ -64,6 +66,34 @@ func normalizeAccessHost(raw string) (string, error) {
 	return "", errors.New("请选择本地服务器、所有人或填写有效IP地址或IPv4网段（如 192.168.1.0/24）")
 }
 
+func normalizeAccessHosts(raw string) ([]string, error) {
+	if !strings.Contains(strings.TrimSpace(raw), "\n") {
+		host, err := normalizeAccessHost(raw)
+		return []string{host}, err
+	}
+	var hosts []string
+	for i, line := range strings.Split(raw, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		host, err := normalizeAccessHost(line)
+		if err != nil || host == "%" || host == "localhost" {
+			return nil, fmt.Errorf("第 %d 行请输入有效的 IP 地址或 IPv4 网段", i+1)
+		}
+		if !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, nil
+}
+
+func metadataHosts(row store.DatabaseMetadata) []string {
+	if row.AdditionalHosts == "" {
+		return []string{row.Host}
+	}
+	return append([]string{row.Host}, strings.Split(row.AdditionalHosts, "\n")...)
+}
+
 // containerLocalSubnet 返回容器化 MySQL 实例对应的 ezpanel-network 子网（IP/Netmask 格式）。
 // 非容器实例返回 ("localhost", false, nil)。
 func (m *Module) containerLocalSubnet(ctx context.Context, s store.DBServer) (string, bool, error) {
@@ -82,11 +112,7 @@ func (m *Module) containerLocalSubnet(ctx context.Context, s store.DBServer) (st
 //   - companion：容器化 MySQL 在「指定IP」模式下自动维护的伴生容器内网 host（保证宿主机与同机容器始终可连）；
 //   - localSubnet：容器内网子网（非容器时为 "localhost"）；
 //   - isContainer：是否为容器化 MySQL 实例。
-func (m *Module) resolveAccessTargets(ctx context.Context, s store.DBServer, requested string) (primary, companion, localSubnet string, isContainer bool, err error) {
-	norm, err := normalizeAccessHost(requested)
-	if err != nil {
-		return "", "", "", false, err
-	}
+func (m *Module) resolveAccessTargets(ctx context.Context, s store.DBServer, norm string) (primary, companion, localSubnet string, isContainer bool, err error) {
 	localSubnet, isContainer, err = m.containerLocalSubnet(ctx, s)
 	if err != nil {
 		return "", "", "", true, err

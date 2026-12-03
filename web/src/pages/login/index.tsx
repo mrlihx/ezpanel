@@ -187,7 +187,6 @@ export default function Login() {
                 name="totpCode"
                 label="动态口令验证码"
                 rules={[
-                  { required: true, message: '请输入 6 位动态验证码' },
                   { pattern: /^\d{6}$/, message: '请输入 6 位数字验证码' },
                 ]}
               >
@@ -202,7 +201,7 @@ export default function Login() {
                       style={{ color: token.colorTextTertiary }}
                     />
                   }
-                  placeholder="请输入 6 位动态验证码"
+                  placeholder="已开启动态口令的账号请填写"
                   size="large"
                 />
               </Form.Item>

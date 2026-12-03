@@ -73,7 +73,7 @@ export default function DatabaseAccessModal({
             database.userHost === 'localhost' ||
             database.userHost === '%'
               ? ''
-              : database.userHost,
+              : (database.userHosts ?? [database.userHost]).join('\n'),
         }}
       >
         <Form.Item
@@ -93,6 +93,7 @@ export default function DatabaseAccessModal({
           <Form.Item
             name="ip"
             label="指定IP"
+            extra="每行一个，支持 IPv4、IPv6 和 IPv4 网段。"
             rules={[
               {
                 required: true,
@@ -101,7 +102,10 @@ export default function DatabaseAccessModal({
               },
             ]}
           >
-            <Input placeholder="IPv4/IPv6 地址或 IPv4 网段（如 192.168.1.0/24）" />
+            <Input.TextArea
+              autoSize={{ minRows: 3, maxRows: 8 }}
+              placeholder={'192.168.1.10\n192.168.2.0/24'}
+            />
           </Form.Item>
         )}
       </Form>

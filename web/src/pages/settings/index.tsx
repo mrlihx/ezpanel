@@ -222,7 +222,7 @@ export default function SettingsPage() {
                   name="alias"
                   rules={[{ required: true, max: 32 }]}
                 >
-                  <Input maxLength={32} />
+                  <Input maxLength={32} readOnly={!isAdmin} />
                 </Form.Item>
                 <Form.Item label="面板主题">
                   <Select
@@ -247,6 +247,7 @@ export default function SettingsPage() {
                   extra="超过指定时间没有操作面板，自动退出登录；监控刷新不计入操作。支持1–168小时，按整小时设置；单次登录最长30天，到期需重新登录。"
                 >
                   <InputNumber
+                    readOnly={!isAdmin}
                     min={1}
                     max={168}
                     precision={0}
@@ -265,10 +266,11 @@ export default function SettingsPage() {
                       noStyle
                       rules={[{ required: true }]}
                     >
-                      <Input placeholder="/www/wwwroot" />
+                      <Input placeholder="/www/wwwroot" readOnly={!isAdmin} />
                     </Form.Item>
                     <Button
                       icon={<FolderOpenOutlined />}
+                      disabled={!isAdmin}
                       aria-label="选择默认建站目录"
                       onClick={() => setChoosingDir('siteRoot')}
                     />
@@ -285,10 +287,11 @@ export default function SettingsPage() {
                       noStyle
                       rules={[{ required: true }]}
                     >
-                      <Input placeholder="/www/backup" />
+                      <Input placeholder="/www/backup" readOnly={!isAdmin} />
                     </Form.Item>
                     <Button
                       icon={<FolderOpenOutlined />}
+                      disabled={!isAdmin}
                       aria-label="选择默认备份目录"
                       onClick={() => setChoosingDir('backupRoot')}
                     />
@@ -305,11 +308,13 @@ export default function SettingsPage() {
                     <Button onClick={() => setMenuModalOpen(true)}>设置</Button>
                   </Space.Compact>
                 </Form.Item>
-                <Form.Item label=" ">
-                  <Button type="primary" htmlType="submit" loading={business}>
-                    保存
-                  </Button>
-                </Form.Item>
+                {isAdmin && (
+                  <Form.Item label=" ">
+                    <Button type="primary" htmlType="submit" loading={business}>
+                      保存
+                    </Button>
+                  </Form.Item>
+                )}
               </Form>
             ),
           },
@@ -532,7 +537,7 @@ export default function SettingsPage() {
                     </Form.Item>
                     <Form.Item
                       label="绑定域名"
-                      extra="不含协议、端口或路径。绑定后使用该域名访问；留空解除绑定。"
+                      extra="请使用面板专用的 HTTPS 域名隔离登录会话。填写域名即可，留空解除绑定。"
                     >
                       <Space.Compact style={{ width: '100%' }}>
                         <Form.Item name="boundDomain" noStyle>

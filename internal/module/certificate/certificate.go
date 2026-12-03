@@ -67,6 +67,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.DELETE("/:id", m.delete)
 	r.GET("/:id/download", m.download)
 }
+
 var errInvalidCertificate = errors.New("invalid certificate")
 
 func fail(c *gin.Context, err error) {
@@ -97,6 +98,22 @@ func keyAlgorithm(key any) string {
 	default:
 		return ""
 	}
+}
+
+// PublicPEM 只保留证书块，兼容把证书和私钥放在同一文件的旧配置。
+func PublicPEM(data []byte) string {
+	var public strings.Builder
+	for {
+		block, rest := pem.Decode(data)
+		if block == nil {
+			break
+		}
+		if block.Type == "CERTIFICATE" {
+			public.Write(pem.EncodeToMemory(block))
+		}
+		data = rest
+	}
+	return public.String()
 }
 func certificateAlgorithm(row store.Certificate) string {
 	if row.Algorithm != "" {
@@ -160,7 +177,7 @@ func Store(db *gorm.DB, cfg config.Config, cert, key, source, method, email, rep
 		return row, err
 	}
 	row.Domains = string(data)
-	row.Certificate = cert
+	row.Certificate = PublicPEM([]byte(cert))
 	row.KeyEnc = encrypted
 	row.Fingerprint = digest
 	row.Issuer = leaf.Issuer.CommonName
@@ -244,9 +261,9 @@ func (m *Module) detail(c *gin.Context) {
 		return
 	}
 	out := view(row)
-	out["certificate"] = row.Certificate
+	out["certificate"] = PublicPEM([]byte(row.Certificate))
 	out["keyConfigured"] = row.KeyEnc != ""
-	if row.KeyEnc != "" {
+	if row.KeyEnc != "" && auth.Current(c).IsAdminSession() {
 		if key, err := store.Decrypt(m.cfg.AESKey, row.KeyEnc); err == nil {
 			out["privateKey"] = key
 		}
@@ -290,6 +307,9 @@ func (m *Module) delete(c *gin.Context) {
 	response.OK(c, nil)
 }
 func (m *Module) download(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	row, ok := m.row(c)
 	if !ok {
 		return
@@ -321,7 +341,7 @@ func (m *Module) download(c *gin.Context) {
 	}
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
-	for _, file := range []struct{ name, content string }{{"fullchain.pem", row.Certificate}, {"private.key", key}} {
+	for _, file := range []struct{ name, content string }{{"fullchain.pem", PublicPEM([]byte(row.Certificate))}, {"private.key", key}} {
 		header := &zip.FileHeader{Name: file.name, Method: zip.Deflate}
 		header.SetMode(0600)
 		writer, e := archive.CreateHeader(header)

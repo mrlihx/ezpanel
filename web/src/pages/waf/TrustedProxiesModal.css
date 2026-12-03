@@ -1,0 +1,18 @@
+.ant-form-horizontal.waf-trusted-proxies-form .ant-form-item-row {
+  flex-flow: row nowrap;
+  align-items: flex-start;
+}
+
+.ant-form-horizontal.waf-trusted-proxies-form .ant-form-item-label {
+  flex: 0 0 clamp(108px, 25%, 132px) !important;
+  padding: 0 8px 0 0;
+}
+
+.waf-trusted-proxies-form .ant-form-item-label > label {
+  min-height: var(--ant-control-height, 32px);
+}
+
+.ant-form-horizontal.waf-trusted-proxies-form .ant-form-item-control {
+  flex: 1 1 0 !important;
+  min-width: 0;
+}

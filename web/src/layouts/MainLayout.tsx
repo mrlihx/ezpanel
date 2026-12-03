@@ -100,10 +100,16 @@ export default function MainLayout() {
   useIdleSession();
   const { token } = theme.useToken();
   const messageBox = useMessageBox();
-  const softwareTasks = useQuery({
-    queryKey: ['software-tasks', 'running'],
+  const user = useAuth((s) => s.user);
+  const isAdmin = user?.role === 'admin';
+  const canViewWebsiteTasks =
+    isAdmin ||
+    user?.permissions === '*' ||
+    Boolean(user?.permissions?.split(',').includes('website'));
+  const messageBoxTasks = useQuery({
+    queryKey: ['message-box-tasks', 'running'],
     queryFn: ({ signal }) =>
-      listTasks({ module: 'software', status: 'running' }, signal),
+      listTasks({ scope: 'message-box', status: 'running' }, signal),
   });
   const client = useQueryClient();
   useEffect(
@@ -112,10 +118,17 @@ export default function MainLayout() {
         void client.invalidateQueries({
           queryKey: ['software-tasks', 'running'],
         });
+        void client.invalidateQueries({ queryKey: ['message-box-tasks'] });
         void client.invalidateQueries({ queryKey: ['clamav-history'] });
       }),
     [client],
   );
+  useEffect(() => {
+    if (!canViewWebsiteTasks) return;
+    return subscribeTaskChanges('website', () => {
+      void client.invalidateQueries({ queryKey: ['message-box-tasks'] });
+    });
+  }, [canViewWebsiteTasks, client]);
   const { modal, message } = App.useApp();
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const panelStatusQuery = useQuery({
@@ -149,12 +162,13 @@ export default function MainLayout() {
   });
   const hiddenMenuSet = useMemo(
     () =>
-      new Set(
-        (settingsQuery.data?.hiddenMenus ?? []).filter(
+      new Set([
+        ...(settingsQuery.data?.hiddenMenus ?? []).filter(
           (key) => !lockedMenuKeys.has(key),
         ),
-      ),
-    [settingsQuery.data?.hiddenMenus],
+        ...(!isAdmin ? ['/files', '/docker'] : []),
+      ]),
+    [settingsQuery.data?.hiddenMenus, isAdmin],
   );
   const menuOrder = useMemo(
     () => settingsQuery.data?.menuOrder ?? [],
@@ -226,8 +240,6 @@ export default function MainLayout() {
     keys: string[];
   }>({ routeMarker: '', keys: [] });
   const navigate = useNavigate();
-  const user = useAuth((s) => s.user);
-  const isAdmin = user?.role === 'admin';
   const setUser = useAuth((s) => s.setUser);
 
   // 移动端弹窗或抽屉内多行文本框 / 日志框 / 代码编辑器独立上下滑动保护，阻止滚动链穿透到底层页面
@@ -754,9 +766,9 @@ export default function MainLayout() {
             }}
           >
             <Badge
-              count={softwareTasks.data?.total ?? 0}
+              count={messageBoxTasks.data?.total ?? 0}
               size="small"
-              dot={!!softwareTasks.error}
+              dot={!!messageBoxTasks.error}
             >
               <Bell
                 size={17}
@@ -948,9 +960,9 @@ export default function MainLayout() {
                 onClick={() => messageBox.show()}
               >
                 <Badge
-                  count={softwareTasks.data?.total ?? 0}
+                  count={messageBoxTasks.data?.total ?? 0}
                   size="small"
-                  dot={!!softwareTasks.error}
+                  dot={!!messageBoxTasks.error}
                 >
                   <Bell
                     size={18}
@@ -1129,7 +1141,7 @@ export default function MainLayout() {
           </div>
         </nav>
       )}
-      <MessageBox running={softwareTasks} />
+      <MessageBox running={messageBoxTasks} />
       {isAdmin && updateModalOpen && (
         <PanelUpdateModal
           open={updateModalOpen}

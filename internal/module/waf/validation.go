@@ -47,14 +47,14 @@ func normalizeIPOrCIDRList(list []string, maxLen int) ([]string, error) {
 			normalized = a1.String() + "-" + a2.String()
 		} else if strings.Contains(item, "/") {
 			prefix, err := netip.ParsePrefix(item)
-			if err != nil || !prefix.Addr().Is4() {
-				return nil, errors.New("网段仅支持标准 IPv4 CIDR（如 192.168.1.0/24）")
+			if err != nil || prefix.Addr().Is4In6() {
+				return nil, errors.New("请输入标准 IPv4 或 IPv6 CIDR 网段")
 			}
 			normalized = prefix.Masked().String()
 		} else {
 			addr, err := netip.ParseAddr(item)
 			if err != nil || addr.Zone() != "" {
-				return nil, errors.New("IP 名单每行须填写有效的 IPv4、IPv6、IPv4 CIDR 或 IPv4 段")
+				return nil, errors.New("IP 名单每行须填写有效的 IP、CIDR 或 IPv4 起止地址")
 			}
 			normalized = addr.Unmap().String()
 		}
@@ -210,20 +210,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 	}
 	cfg.DisabledRuleGroups = nonNilSlice(cfg.DisabledRuleGroups)
 
-	// Real IP
-	if len(cfg.RealIP.Headers) == 0 {
-		cfg.RealIP.Headers = []string{"CF-Connecting-IP", "True-Client-IP", "X-Real-IP", "X-Forwarded-For"}
-	} else {
-		if cfg.RealIP.Headers, err = normalizeStringList(cfg.RealIP.Headers, 16, 64); err != nil {
-			return err
-		}
-		for _, h := range cfg.RealIP.Headers {
-			if !validHeaderName.MatchString(h) {
-				return errors.New("真实 IP 请求头名称无效")
-			}
-		}
-	}
-	if cfg.RealIP.TrustedProxies, err = normalizeIPOrCIDRList(cfg.RealIP.TrustedProxies, 256); err != nil {
+	if err = normalizeRealIP(&cfg.RealIP); err != nil {
 		return err
 	}
 
@@ -560,6 +547,24 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 		}
 	}
 	return nil
+}
+
+func normalizeRealIP(cfg *RealIPConfig) error {
+	var err error
+	if len(cfg.Headers) == 0 {
+		cfg.Headers = []string{"CF-Connecting-IP", "True-Client-IP", "X-Real-IP", "X-Forwarded-For"}
+	} else {
+		if cfg.Headers, err = normalizeStringList(cfg.Headers, 16, 64); err != nil {
+			return err
+		}
+		for _, header := range cfg.Headers {
+			if !validHeaderName.MatchString(header) {
+				return errors.New("真实 IP 请求头名称无效")
+			}
+		}
+	}
+	cfg.TrustedProxies, err = normalizeIPOrCIDRList(cfg.TrustedProxies, 256)
+	return err
 }
 
 func validateSitePolicy(p *SitePolicy) error {

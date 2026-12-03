@@ -113,6 +113,7 @@ export default function SiteForm({
         initialValues={{
           type,
           projectType,
+          runtimeLaunch: projectType === 'java' ? 'file' : undefined,
           domains: '',
           root: '',
           proxyTarget: '',

@@ -1,0 +1,17 @@
+id: kafka
+name: Kafka
+category: 中间件
+description: 事件流和消息队列服务，使用单节点 KRaft 模式。
+image: apache/kafka:4.3.0
+defaultPort: 9092
+envFields:
+- label: 客户端访问的域名或 IPv4 地址
+  key: KAFKA_ADVERTISED_HOST
+  address: host
+  required: true
+- label: 客户端认证账号
+  key: KAFKA_CLIENT_USER
+- label: 客户端认证密码
+  key: KAFKA_CLIENT_PASSWORD
+  secret: true
+requirements: 填写客户端能解析的域名或 IPv4 地址。设置账号密码后，客户端使用 SASL_PLAINTEXT 和 PLAIN。连接仍为明文，仅用于受信网络。

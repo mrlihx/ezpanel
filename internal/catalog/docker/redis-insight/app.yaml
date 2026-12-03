@@ -1,0 +1,6 @@
+id: redis-insight
+name: Redis Insight
+category: 开发/运维
+description: Redis 官方可视化管理工具，支持键值浏览、性能分析与慢日志排查。
+image: redis/redisinsight:latest
+defaultPort: 5540

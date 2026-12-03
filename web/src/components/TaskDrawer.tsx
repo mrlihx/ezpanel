@@ -52,6 +52,35 @@ export default function TaskDrawer(props: Props) {
     </Drawer>
   );
 }
+export function TaskCancelButton({
+  taskId,
+  link = false,
+}: {
+  taskId: string;
+  link?: boolean;
+}) {
+  const cancel = useMutation({ mutationFn: () => cancelTask(taskId) });
+  return (
+    <Popconfirm
+      title="取消当前任务？"
+      description="已完成的更改可能保留。"
+      okText="取消任务"
+      okButtonProps={{ danger: true }}
+      cancelText="继续执行"
+      onConfirm={() => cancel.mutate()}
+    >
+      <Button
+        type={link ? 'link' : 'default'}
+        size="small"
+        danger
+        loading={cancel.isPending}
+        disabled={cancel.isSuccess}
+      >
+        {cancel.isSuccess ? '正在取消' : link ? '取消' : '取消任务'}
+      </Button>
+    </Popconfirm>
+  );
+}
 export function TaskContent({
   taskId,
   onSuccess,
@@ -71,7 +100,6 @@ export function TaskContent({
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
-  const cancel = useMutation({ mutationFn: () => cancelTask(taskId) });
   const { md } = Grid.useBreakpoint();
   const { ref: logRef, onScroll, reset } = useLogScroll<HTMLPreElement>(logs);
   const callbacks = useRef({ onSuccess, onSettled });
@@ -214,34 +242,13 @@ export function TaskContent({
     );
   }
   const status = task ? states[task.status] : undefined;
-  const cancellable =
-    task?.status === 'running' &&
-    task.module === 'docker' &&
-    task.action.startsWith('compose-');
   return (
     <Flex vertical gap={SPACING.lg}>
       <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
         <Typography.Text type="secondary">
           关闭窗口后任务继续执行
         </Typography.Text>
-        {cancellable && (
-          <Popconfirm
-            title="取消当前任务？"
-            okText="取消任务"
-            okButtonProps={{ danger: true }}
-            cancelText="继续执行"
-            onConfirm={() => cancel.mutate()}
-          >
-            <Button
-              size="small"
-              danger
-              loading={cancel.isPending}
-              disabled={cancel.isSuccess}
-            >
-              {cancel.isSuccess ? '正在取消' : '取消任务'}
-            </Button>
-          </Popconfirm>
-        )}
+        {task?.cancellable && <TaskCancelButton taskId={taskId} />}
       </Flex>
       {status && <Tag color={status.color}>{status.label}</Tag>}
       {task && (

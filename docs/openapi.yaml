@@ -3,7 +3,7 @@ info:
   {
     title: EzPanel OpenAPI,
     version: 1.0.0,
-    description: 面向 API 令牌的常用业务接口。x-ezpanel-module 表示所需模块权限。接入方式参见 openapi.md。
+    description: 常用业务接口，管理员会话专用操作单独标注。x-ezpanel-module 表示所需模块权限。接入方式参见 openapi.md。
   }
 servers:
   - url: "{scheme}://{host}"
@@ -30,7 +30,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [ php, proxy, go, python, nodejs ]
+            enum: [ php, proxy, go, python, nodejs, java ]
       responses:
         "200":
           description: 调用成功。
@@ -84,14 +84,17 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: 调用成功。
+          description: 启用成功，或已提交 Tomcat 项目部署任务。
           content:
             application/json:
               schema:
                 allOf:
                   - { $ref: "#/components/schemas/Success" }
                   - properties:
-                      data: { $ref: "#/components/schemas/Website" }
+                      data:
+                        oneOf:
+                          - { $ref: "#/components/schemas/Website" }
+                          - { $ref: "#/components/schemas/TaskId" }
         default: { $ref: "#/components/responses/Error" }
   /api/websites/{id}/disable:
     post:
@@ -114,6 +117,31 @@ paths:
                   - { $ref: "#/components/schemas/Success" }
                   - properties:
                       data: { $ref: "#/components/schemas/Website" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/websites/{id}/runtime-restart:
+    post:
+      operationId: restartWebsiteRuntime
+      tags: [ website ]
+      summary: 重启项目运行环境
+      x-ezpanel-module: website
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 重启成功，或已提交 Tomcat 项目部署任务。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        oneOf:
+                          - { type: "null" }
+                          - { $ref: "#/components/schemas/TaskId" }
         default: { $ref: "#/components/responses/Error" }
   /api/certificates:
     get:
@@ -251,6 +279,9 @@ paths:
       summary: 查询 Docker 容器
       description: 返回 Docker Engine 容器摘要，包括停止的容器。
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       responses:
         "200":
           description: 调用成功。
@@ -270,6 +301,9 @@ paths:
       tags: [ docker ]
       summary: 查询 Compose 项目
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       responses:
         "200":
           description: 调用成功。
@@ -290,6 +324,9 @@ paths:
       summary: 提交 Compose 项目操作
       description: 使用 down 时可显式选择移除项目卷和镜像。
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       parameters:
         - name: name
           in: path
@@ -326,6 +363,9 @@ paths:
       tags: [ docker ]
       summary: 查询 Docker 商店应用
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       responses:
         "200":
           description: 调用成功。
@@ -343,12 +383,46 @@ paths:
                             type: array
                             items: { $ref: "#/components/schemas/AppStoreItem" }
         default: { $ref: "#/components/responses/Error" }
+  /api/docker/appstore/addresses:
+    get:
+      operationId: listDockerStoreAddressDefaults
+      tags: [ docker ]
+      summary: 查询部署表单可自动识别的宿主机地址
+      x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
+      parameters:
+        - name: appId
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 返回成功识别的字段。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ addresses ]
+                        properties:
+                          addresses:
+                            type: object
+                            additionalProperties: { type: string }
+        default: { $ref: "#/components/responses/Error" }
   /api/docker/appstore/databases:
     get:
       operationId: listDockerStoreDatabaseOptions
       tags: [ docker ]
       summary: 查询应用可用的面板数据库实例
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       parameters:
         - name: appId
           in: query
@@ -380,8 +454,11 @@ paths:
       operationId: deployDockerStoreApp
       tags: [ docker ]
       summary: 提交一键部署任务
-      description: 从商店查询应用所需的 envFields 和 databases。复用面板 Redis 或创建 MySQL 专用库需要 database 权限。
+      description: 从商店查询应用所需的 envFields 和 databases。提交 catalogRevision 可防止表单与更新后的模板不一致。复用面板 Redis 或创建 MySQL 专用库需要 database 权限。
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       requestBody:
         required: true
         content:
@@ -391,6 +468,7 @@ paths:
               required: [ appId ]
               properties:
                 appId: { type: string }
+                catalogRevision: { type: integer, minimum: 0 }
                 projectName: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" }
                 port: { type: integer, minimum: 1, maximum: 65535 }
                 env:
@@ -422,6 +500,9 @@ paths:
       tags: [ docker ]
       summary: 重试已登记的商店项目
       x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       requestBody:
         required: true
         content:
@@ -480,6 +561,9 @@ paths:
       tags: [ file ]
       summary: 查询目录内容
       x-ezpanel-module: file
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
       parameters:
         - name: path
           in: query
@@ -851,6 +935,10 @@ paths:
         - name: module
           in: query
           schema: { type: string }
+        - name: scope
+          in: query
+          description: message-box 仅包含应用任务与 Tomcat 项目部署任务。
+          schema: { type: string, enum: [ message-box ] }
         - name: status
           in: query
           schema: { type: string }
@@ -917,6 +1005,7 @@ paths:
 components:
   securitySchemes:
     BearerToken: { type: http, scheme: bearer, bearerFormat: ezp_ token }
+    PanelSession: { type: apiKey, in: cookie, name: panel_token }
   schemas:
     Error:
       type: object
@@ -941,7 +1030,7 @@ components:
           items: { type: string }
         projectType:
           type: string
-          enum: [ php, proxy, go, python, nodejs ]
+          enum: [ php, proxy, go, python, nodejs, java ]
         enabled: { type: boolean }
         effectiveRunning: { type: boolean }
         sslEnabled: { type: boolean }
@@ -982,13 +1071,14 @@ components:
       required: [ id, name, defaultPort, installed, envFields, registryUrl ]
       properties:
         id: { type: string }
+        catalogRevision: { type: integer, minimum: 0 }
         name: { type: string }
         image: { type: string }
         registryUrl: { type: string, format: uri }
         category: { type: string }
         description: { type: string }
         requirements: { type: string }
-        defaultPort: { type: integer, minimum: 1, maximum: 65535 }
+        defaultPort: { type: integer, minimum: 0, maximum: 65535 }
         databases:
           type: array
           items:
@@ -1011,9 +1101,13 @@ components:
               defaultValue: { type: string }
               secret: { type: boolean }
               externalSecret: { type: boolean }
+              autoGenerate: { type: boolean }
               secretFormat:
                 type: string
-                enum: [ base64, base64url, uuid ]
+                enum: [ base64, base64url, hex32, uuid ]
+              address:
+                type: string
+                enum: [ public, local, host ]
               required: { type: boolean }
               minLength: { type: integer, minimum: 1 }
               maxLength: { type: integer, minimum: 1 }

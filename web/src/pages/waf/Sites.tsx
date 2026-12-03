@@ -4,10 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Card, Space, Switch, Table, Tag, Typography } from 'antd';
 import {
   listWAFSites,
+  saveWAFSiteCDN,
   updateWAFSitePolicy,
   type WAFSitePolicy,
   type WAFSiteRow,
 } from '../../api/waf';
+import { useIsAdmin } from '../../stores/auth';
 import { SiteWAFConfigModal } from './GlobalSettings';
 
 const PROJECT_TYPE_LABELS: Record<string, string> = {
@@ -16,6 +18,7 @@ const PROJECT_TYPE_LABELS: Record<string, string> = {
   go: 'Go',
   python: 'Python',
   nodejs: 'Node.js',
+  java: 'Java',
   static: '静态',
 };
 
@@ -24,12 +27,14 @@ const PROJECT_TYPE_COLORS: Record<string, string> = {
   python: 'gold',
   go: 'cyan',
   nodejs: 'green',
+  java: 'geekblue',
   proxy: 'purple',
   static: 'default',
 };
 
 export default function Sites() {
   const { message } = App.useApp();
+  const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<WAFSiteRow | null>(null);
@@ -49,6 +54,17 @@ export default function Sites() {
         queryKey: ['waf-site-config', vars.siteId],
       });
       void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
+    },
+  });
+
+  const cdnToggle = useMutation({
+    mutationFn: ({ siteId, enabled }: { siteId: string; enabled: boolean }) =>
+      saveWAFSiteCDN(siteId, { enabled }),
+    onSuccess: (_, { siteId }) => {
+      void queryClient.invalidateQueries({ queryKey: ['waf-sites'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-site-config', siteId],
+      });
     },
   });
 
@@ -135,17 +151,20 @@ export default function Sites() {
             ),
           },
           {
-            title: 'CDN',
-            width: 80,
+            title: 'CDN 防护',
+            width: 100,
             render: (_, row) => (
               <Switch
+                aria-label={`${row.name} CDN 防护`}
                 size="small"
-                checked={!!row.policy.cdnEnabled}
-                loading={quickToggle.isPending}
-                onChange={(checked) =>
-                  updateRowPolicy(row, (p) => {
-                    p.cdnEnabled = checked;
-                  })
+                checked={row.policy.cdnEnabled}
+                disabled={!isAdmin}
+                loading={
+                  cdnToggle.isPending &&
+                  cdnToggle.variables?.siteId === row.siteId
+                }
+                onChange={(enabled) =>
+                  cdnToggle.mutate({ siteId: row.siteId, enabled })
                 }
               />
             ),
@@ -184,18 +203,24 @@ export default function Sites() {
           },
           {
             title: '状态',
-            width: 86,
+            width: 144,
             render: (_, row) => (
-              <Switch
-                size="small"
-                checked={row.policy.mode !== 'off'}
-                loading={quickToggle.isPending}
-                onChange={(checked) =>
-                  updateRowPolicy(row, (p) => {
-                    p.mode = checked ? 'block' : 'off';
-                  })
-                }
-              />
+              <Space size={6}>
+                <Switch
+                  size="small"
+                  aria-label="网站防护"
+                  checked={row.policy.mode !== 'off'}
+                  loading={quickToggle.isPending}
+                  onChange={(checked) =>
+                    updateRowPolicy(row, (p) => {
+                      p.mode = checked ? 'block' : 'off';
+                    })
+                  }
+                />
+                <Tag color={row.policy.inheritGlobal ? 'blue' : 'default'}>
+                  {row.policy.inheritGlobal ? '跟随全局' : '独立配置'}
+                </Tag>
+              </Space>
             ),
           },
           {

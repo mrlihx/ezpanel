@@ -113,12 +113,16 @@ func RequireAdminSession(c *gin.Context) bool {
 	return true
 }
 
-func interactiveSession(c *gin.Context) {
+func RequireInteractiveSession(c *gin.Context) bool {
 	session := Current(c)
 	if session.Token == "" || session.User.ID == 0 || session.User.Disabled || session.IsAPIToken {
 		response.Fail(c, response.Forbidden, "请登录面板后操作")
+		return false
 	}
+	return true
 }
+
+func interactiveSession(c *gin.Context) { RequireInteractiveSession(c) }
 
 func adminSession(c *gin.Context) { RequireAdminSession(c) }
 
@@ -453,3 +457,8 @@ func (s *Service) deleteUser(c *gin.Context) {
 	s.audit(c, "user-delete", true, 0)
 	response.OK(c, nil)
 }
+
+// AdminCronTypes 涉及宿主机脚本执行或任意目录读取。
+func AdminCronTypes() []string { return []string{"shell", "backup_directory"} }
+
+func CronRequiresAdmin(kind string) bool { return slices.Contains(AdminCronTypes(), kind) }

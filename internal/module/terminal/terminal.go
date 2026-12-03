@@ -112,7 +112,6 @@ type terminalIO struct {
 	close    func()
 	done     <-chan struct{}
 	exitCode func() int
-	warning  string
 }
 
 // 只读取服务器账号配置，浏览器不能选择程序或传入 shell 参数。
@@ -158,6 +157,9 @@ func (m *Module) socket(c *gin.Context) {
 			return
 		}
 	} else {
+		if !auth.RequireAdminSession(c) {
+			return
+		}
 		if cwd == "" {
 			cwd = "/root"
 		}
@@ -198,8 +200,13 @@ func (m *Module) socket(c *gin.Context) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(64 * 1024)
 	ctx, cancel := context.WithCancel(m.ctx)
 	defer cancel()
+	authorized := func() bool {
+		current, err := m.auth.RecheckSession(session)
+		return err == nil && current.CanAccessModule("terminal") && (hostID != "" || current.IsAdminSession())
+	}
 	reason := "连接断开"
 	ip := m.auth.ClientIP(c)
 	targetDesc := "连接本机终端"
@@ -211,7 +218,29 @@ func (m *Module) socket(c *gin.Context) {
 	}
 	var terminal terminalIO
 	if hostID != "" {
-		terminal, err = m.startSSH(ctx, session.User.ID, hostID, cols, rows)
+		terminal, err = m.startSSH(ctx, session.User.ID, hostID, cols, rows, func(prompt hostKeyPrompt) error {
+			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteJSON(prompt); err != nil {
+				return errors.New("无法发送 SSH 指纹确认")
+			}
+			conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+			var decision struct {
+				Type      string `json:"type"`
+				Challenge string `json:"challenge"`
+				Approve   bool   `json:"approve"`
+			}
+			if err := conn.ReadJSON(&decision); err != nil {
+				return errors.New("SSH 指纹确认超时或连接已断开")
+			}
+			conn.SetReadDeadline(time.Time{})
+			if decision.Type != "host-key-decision" || decision.Challenge != prompt.Challenge || !decision.Approve {
+				return errors.New("已取消 SSH 指纹确认")
+			}
+			if !authorized() {
+				return errors.New("会话或终端权限已失效")
+			}
+			return nil
+		})
 	} else {
 		var pty *executor.PTY
 		pty, err = executor.StartPTY(ctx, loginShell(), cwd, uint16(cols), uint16(rows))
@@ -234,16 +263,11 @@ func (m *Module) socket(c *gin.Context) {
 		terminal.close()
 	}()
 	if hostID != "" {
-		readyFrame, _ := json.Marshal(struct {
-			Type    string `json:"type"`
-			Warning string `json:"warning,omitempty"`
-		}{Type: "ready", Warning: terminal.warning})
 		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if err := conn.WriteMessage(websocket.TextMessage, readyFrame); err != nil {
+		if err := conn.WriteJSON(gin.H{"type": "ready"}); err != nil {
 			return
 		}
 	}
-	conn.SetReadLimit(64 * 1024)
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
 	var writeMu sync.Mutex
@@ -281,6 +305,10 @@ func (m *Module) socket(c *gin.Context) {
 			case "input":
 				if frame.Data == nil || frame.Cols != nil || frame.Rows != nil {
 					readDone <- "输入帧无效"
+					return
+				}
+				if !authorized() {
+					readDone <- "会话或终端权限已失效"
 					return
 				}
 				last.Store(time.Now().UnixNano())
@@ -365,8 +393,8 @@ func (m *Module) socket(c *gin.Context) {
 			closeSocket(1000, reason)
 			return
 		case <-recheck.C:
-			if _, e := m.auth.CheckSession(session.Token); e != nil {
-				reason = "会话已失效"
+			if !authorized() {
+				reason = "会话或终端权限已失效"
 				closeSocket(4001, reason)
 				return
 			}

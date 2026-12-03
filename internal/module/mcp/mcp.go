@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,18 +33,19 @@ const (
 
 // Config stores the MCP server configuration and tool permission flags.
 type Config struct {
-	Enabled            bool   `json:"enabled"`
-	Port               int    `json:"port,omitempty"`
-	Token              string `json:"token"`
-	AllowSystemRead    bool   `json:"allowSystemRead"`    // default true: CPU/mem/disk/load/uptime
-	AllowWebsiteRead   bool   `json:"allowWebsiteRead"`   // default true: list websites & SSL status
-	AllowDockerRead    bool   `json:"allowDockerRead"`    // default true: list containers
-	AllowDockerManage  bool   `json:"allowDockerManage"`  // default false: start/stop/restart container
-	AllowFileRead      bool   `json:"allowFileRead"`      // default false: list/read files (read-only, max 128KB)
-	AllowWafRead       bool   `json:"allowWafRead"`       // default true: WAF overview & recent blocked events
-	AllowServiceRead   bool   `json:"allowServiceRead"`   // default true: list systemd services & read journalctl logs
-	AllowServiceManage bool   `json:"allowServiceManage"` // default false: restart non-protected systemd service
-	AllowCronRead      bool   `json:"allowCronRead"`      // default true: list cron jobs
+	Enabled            bool     `json:"enabled"`
+	Port               int      `json:"port,omitempty"`
+	Token              string   `json:"token,omitempty"`
+	AllowSystemRead    bool     `json:"allowSystemRead"`   // default true: CPU/mem/disk/load/uptime
+	AllowWebsiteRead   bool     `json:"allowWebsiteRead"`  // default true: list websites & SSL status
+	AllowDockerRead    bool     `json:"allowDockerRead"`   // default true: list containers
+	AllowDockerManage  bool     `json:"allowDockerManage"` // default false: start/stop/restart container
+	FileRoots          []string `json:"fileRoots,omitempty"`
+	AllowFileRead      bool     `json:"allowFileRead"`      // default false: list/read files (read-only, max 128KB)
+	AllowWafRead       bool     `json:"allowWafRead"`       // default true: WAF overview & recent blocked events
+	AllowServiceRead   bool     `json:"allowServiceRead"`   // default true: list systemd services & read journalctl logs
+	AllowServiceManage bool     `json:"allowServiceManage"` // default false: restart non-protected systemd service
+	AllowCronRead      bool     `json:"allowCronRead"`      // default true: list cron jobs
 }
 
 // ConfigResponse extends Config with the public MCP endpoint path.
@@ -85,6 +85,7 @@ type Module struct {
 	listener  *server.Listener
 	bound     listenerConfig
 	listenErr string
+	initErr   error
 }
 
 // SetWAFReader injects a shared read-only WAF query provider.
@@ -100,7 +101,7 @@ func New(db *gorm.DB, cfg config.Config) *Module {
 		db:  db,
 		cfg: cfg,
 	}
-	m.ensureTables()
+	m.initErr = m.ensureTables()
 	m.listener = server.NewListener(m.publicHandler())
 	return m
 }
@@ -159,6 +160,9 @@ func generateToken() (string, error) {
 
 func (m *Module) loadConfigLocked() (Config, error) {
 	cfg := defaultConfig()
+	if m.initErr != nil {
+		return cfg, m.initErr
+	}
 	var row store.Setting
 	err := m.db.Where("key = ?", settingKey).First(&row).Error
 	if err != nil {
@@ -172,28 +176,14 @@ func (m *Module) loadConfigLocked() (Config, error) {
 			return cfg, unmarshalErr
 		}
 	}
-	const encPrefix = "enc:"
-	if strings.HasPrefix(cfg.Token, encPrefix) {
-		if m.cfg.AESKey != "" {
-			if plain, decErr := store.Decrypt(m.cfg.AESKey, strings.TrimPrefix(cfg.Token, encPrefix)); decErr == nil && plain != "" {
-				cfg.Token = plain
-			}
-		}
-	} else if strings.TrimSpace(cfg.Token) != "" && m.cfg.AESKey != "" {
-		// Smoothly migrate legacy plaintext token to encrypted storage.
-		_ = m.saveConfigLocked(cfg)
-	}
+	cfg.Token = ""
 	return cfg, nil
 }
 
 func (m *Module) saveConfigLocked(cfg Config) error {
-	toStore := cfg
-	if strings.TrimSpace(toStore.Token) != "" && !strings.HasPrefix(toStore.Token, "enc:") && m.cfg.AESKey != "" {
-		if enc, err := store.Encrypt(m.cfg.AESKey, toStore.Token); err == nil {
-			toStore.Token = "enc:" + enc
-		}
-	}
-	raw, err := json.Marshal(toStore)
+	cfg.Token = ""
+
+	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
@@ -239,7 +229,6 @@ func (m *Module) handleUpdateConfig(c *gin.Context) {
 	next := Config{
 		Enabled:            in.Enabled,
 		Port:               existing.Port,
-		Token:              strings.TrimSpace(in.Token),
 		AllowSystemRead:    in.AllowSystemRead,
 		AllowWebsiteRead:   in.AllowWebsiteRead,
 		AllowDockerRead:    in.AllowDockerRead,
@@ -250,8 +239,9 @@ func (m *Module) handleUpdateConfig(c *gin.Context) {
 		AllowServiceManage: in.AllowServiceManage,
 		AllowCronRead:      in.AllowCronRead,
 	}
-	if next.Token == "" {
-		next.Token = existing.Token
+	if strings.TrimSpace(in.Token) != "" {
+		response.Fail(c, response.Invalid, "请在 MCP 凭据列表中创建或更新密钥")
+		return
 	}
 	if in.Port != nil {
 		next.Port = *in.Port
@@ -282,12 +272,25 @@ func (m *Module) handleRotateToken(c *gin.Context) {
 		response.Fail(c, response.Internal, "生成 MCP 令牌失败")
 		return
 	}
-	cfg.Token = token
-	if err := m.saveConfigLocked(cfg); err != nil {
+	now := time.Now().UTC()
+	cred := MCPCredential{
+		ID: "legacy-managed", Name: "兼容凭据", TokenPrefix: token[:12],
+		TokenEnc: m.encryptToken(token), TokenHash: hashMCPToken(token), Enabled: true,
+		Permissions: ToolPermissions{
+			AllowSystemRead: cfg.AllowSystemRead, AllowWebsiteRead: cfg.AllowWebsiteRead,
+			AllowDockerRead: cfg.AllowDockerRead, AllowDockerManage: cfg.AllowDockerManage,
+			AllowWafRead: cfg.AllowWafRead, AllowServiceRead: cfg.AllowServiceRead,
+			AllowServiceManage: cfg.AllowServiceManage, AllowCronRead: cfg.AllowCronRead,
+		},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := m.db.Save(&cred).Error; err != nil {
 		response.Fail(c, response.Internal, "保存 MCP 令牌失败")
 		return
 	}
 
+	c.Header("Cache-Control", "no-store")
+	cfg.Token = token
 	response.OK(c, ConfigResponse{
 		Config:   cfg,
 		Endpoint: endpointPath,
@@ -336,33 +339,6 @@ func extractBearerToken(c *gin.Context) string {
 		return strings.TrimSpace(authHeader[7:])
 	}
 	return strings.TrimSpace(c.Query("token"))
-}
-
-func (m *Module) authenticate(c *gin.Context) (Config, bool) {
-	cfg, err := m.loadConfig()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, rpcResponse{
-			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32603, Message: "Internal server error"},
-		})
-		return cfg, false
-	}
-	if !cfg.Enabled {
-		c.JSON(http.StatusForbidden, rpcResponse{
-			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32000, Message: "MCP service is disabled"},
-		})
-		return cfg, false
-	}
-	provided := extractBearerToken(c)
-	if cfg.Token == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.Token)) != 1 {
-		c.JSON(http.StatusUnauthorized, rpcResponse{
-			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32001, Message: "Unauthorized"},
-		})
-		return cfg, false
-	}
-	return cfg, true
 }
 
 func (m *Module) handleMCPGet(c *gin.Context) {
@@ -507,7 +483,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 		execCtx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 		defer cancel()
 
-		text, execErr := tool.handler(execCtx, params.Arguments)
+		text, execErr := tool.handler(context.WithValue(execCtx, fileRootsKey{}, cfg.FileRoots), params.Arguments)
 		if execErr != nil {
 			m.recordCallLog(credID, credName, c.ClientIP(), "tools/call", params.Name, false, time.Since(start).Milliseconds(), execErr.Error())
 			c.JSON(http.StatusOK, rpcResponse{

@@ -199,7 +199,7 @@ func (m *Manager) refreshLock(id string) *sync.Mutex {
 // RefreshContainerIfEmpty 在容器应用版本缓存为空时按需静默拉取一次最新补丁版本，
 // 避免全新安装时选到内置静态旧版；失败或超时时静默降级，不阻塞安装流程。
 func (m *Manager) RefreshContainerIfEmpty(ctx context.Context, id string) {
-	if !UsesDocker(id) || IsProjectRuntime(id) {
+	if !UsesDocker(id) || IsRuntimeEnvironment(id) {
 		return
 	}
 	if !m.containerVersionInfo(id).SyncedAt.IsZero() {
@@ -218,7 +218,7 @@ func (m *Manager) RefreshContainerIfEmpty(ctx context.Context, id string) {
 
 func (m *Manager) publishedContainerReleases(ctx context.Context, id string, refresh bool) ([]Release, error) {
 	rows := containerReleases(id)
-	if IsProjectRuntime(id) {
+	if IsRuntimeEnvironment(id) {
 		return rows, nil
 	}
 	if refresh {

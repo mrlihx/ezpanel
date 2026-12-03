@@ -1,5 +1,6 @@
 VERSION ?= 0.0.0-dev
 RELEASE_TAG ?=
+RELEASE_BUILD_TAGS = $(if $(RELEASE_TAG),-tags remote_catalog)
 LDFLAGS = -X ezpanel/internal/version.Version=$(VERSION) -X ezpanel/internal/version.ReleaseTag=$(RELEASE_TAG)
 FRONTEND_DIR = web
 FRONTEND_INDEX = $(FRONTEND_DIR)/dist/index.html
@@ -16,8 +17,8 @@ frontend: check-node
 
 build: frontend
 	mkdir -p dist
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ezpanel-linux-amd64 ./cmd/ezpanel
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ezpanel-linux-arm64 ./cmd/ezpanel
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath $(RELEASE_BUILD_TAGS) -ldflags "$(LDFLAGS)" -o dist/ezpanel-linux-amd64 ./cmd/ezpanel
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath $(RELEASE_BUILD_TAGS) -ldflags "$(LDFLAGS)" -o dist/ezpanel-linux-arm64 ./cmd/ezpanel
 	go run ./scripts/release-hashes dist
 
 init-dev: check-node

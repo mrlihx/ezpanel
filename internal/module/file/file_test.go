@@ -288,6 +288,10 @@ func fixture(t *testing.T) (*Module, string) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	cfg.SiteRoot, e = filepath.EvalSymlinks(filepath.Join(root, ".."))
+	if e != nil {
+		t.Fatal(e)
+	}
 	os.MkdirAll(cfg.DataDir(), 0700)
 	db, e := store.Open(filepath.Join(cfg.DataDir(), "test.db"))
 	if e != nil {

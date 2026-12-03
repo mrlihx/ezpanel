@@ -33,7 +33,7 @@ type PluginChecks interface {
 
 func (m *Module) SetPluginChecks(checks PluginChecks) { m.checks = checks }
 
-var projectTypes = []string{"go", "python", "nodejs"}
+var projectTypes = pkgmgr.ProjectRuntimes()
 var databaseTypes = []string{"mysql", "postgresql", "mongodb", "redis", "memcached"}
 
 func (m *Module) targets(c *gin.Context) {

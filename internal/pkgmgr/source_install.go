@@ -405,11 +405,11 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 	if release.Method == "compile" || id == "docker" || id == "mongodb" {
 		onLine("等待系统依赖事务（其余应用的下载和构建可并行）")
 		if e = func() error {
-			m.packageMu.Lock()
-			defer m.packageMu.Unlock()
-			if err := ctx.Err(); err != nil {
+			unlockPackages, err := m.acquirePackageLock(ctx)
+			if err != nil {
 				return err
 			}
+			defer unlockPackages()
 			deps := []string{"gcc", "gcc-c++", "make", "cmake", "bison", "flex", "openssl-devel", "pcre2-devel", "zlib-devel", "ncurses-devel", "libaio-devel", "libtirpc-devel", "libevent-devel", "libudev-devel", "rpcgen", "perl", "pkgconf-pkg-config"}
 			if sys.Manager == "apt-get" {
 				deps = []string{"build-essential", "cmake", "bison", "flex", "libssl-dev", "libpcre2-dev", "zlib1g-dev", "libncurses-dev", "libaio-dev", "libtirpc-dev", "libevent-dev", "libudev-dev", "rpcsvc-proto", "perl", "pkg-config", "libnuma-dev", "liblz4-dev", "libzstd-dev"}
@@ -451,7 +451,6 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 					deps = append(deps, curl)
 				}
 			}
-			var err error
 			deps, err = m.missingPackages(ctx, sys, deps, onLine)
 			if err != nil || len(deps) == 0 {
 				return err

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/catalog"
 	"ezpanel/internal/config"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -32,7 +33,9 @@ type Module struct {
 	packages          *pkgmgr.Manager
 	auth              *auth.Service
 	client            *http.Client
+	appCatalog        *catalog.Store
 	createAppDatabase func(context.Context, string, string, string, string) error
+	publicIP          func(context.Context) string
 	deploymentHooks   func(context.Context, string, string, string, *task.Log) error
 }
 
@@ -40,6 +43,8 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.M
 	return &Module{db: db, cfg: cfg, tasks: tasks, packages: packages, auth: a, client: engineClient()}
 }
 func (m *Module) Name() string { return "docker" }
+
+func (m *Module) SetCatalog(source *catalog.Store) { m.appCatalog = source }
 
 func (m *Module) PluginContainerControl(ctx context.Context, id, action string) error {
 	return m.json(ctx, "POST", "/containers/"+id+"/"+action, nil, nil)
@@ -114,6 +119,11 @@ func fail(c *gin.Context, err error) {
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/docker")
 	r.Use(func(c *gin.Context) {
+		if c.FullPath() != "/api/docker/overview" {
+			auth.RequireAdminSession(c)
+		}
+	})
+	r.Use(func(c *gin.Context) {
 		switch c.FullPath() {
 		case "/api/docker/images/:id/archive", "/api/docker/compose/projects/:name/logs/stream", "/api/docker/containers/:id/files/download", "/api/docker/containers/:id/files/upload":
 			c.Next()
@@ -173,8 +183,12 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.DELETE("/volumes/:id", func(c *gin.Context) { m.remove(c, "volumes") })
 	r.POST("/prune/:kind", m.prune)
 	r.GET("/appstore", m.listDockerAppStore)
+	r.POST("/appstore/refresh", m.refreshDockerAppStore)
+	r.GET("/appstore/source", m.getDockerAppStoreSource)
+	r.PUT("/appstore/source", m.saveDockerAppStoreSource)
 	r.GET("/appstore/mysql", m.listDockerAppMySQL)
 	r.GET("/appstore/databases", m.listStoreDatabases)
+	r.GET("/appstore/addresses", m.listStoreAddresses)
 	r.POST("/appstore/deploy", m.deployDockerApp)
 	r.POST("/appstore/retry", m.retryDockerApp)
 	r.POST("/compose/:project/upgrade", m.upgradeComposeProject)

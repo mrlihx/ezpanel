@@ -87,8 +87,6 @@ func (m *Module) StartProjectsOnBoot(ctx context.Context) {
 			return
 		}
 		_, err := m.tasks.Submit(task.Meta{Module: "website", Action: "project-autostart", Target: site.Name, ResourceID: site.ID, LockKey: "website:" + site.ID}, func(ctx context.Context, log *task.Log) (any, error) {
-			m.mu.Lock()
-			defer m.mu.Unlock()
 			var row store.Website
 			if err := m.db.First(&row, "id = ?", site.ID).Error; err != nil {
 				return nil, err
@@ -96,9 +94,15 @@ func (m *Module) StartProjectsOnBoot(ctx context.Context) {
 			if !row.RuntimeAutoStart || !row.Enabled || m.packages.ProjectRunning(ctx, row.ID) {
 				return nil, nil
 			}
+			if err := m.prepareProjectImage(ctx, &row, log.Line); err != nil {
+				log.Line(response.Summary(err.Error()))
+				return nil, err
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
 			old := row
 			old.Enabled = false
-			return nil, m.changeProject(ctx, &row, old, false, func() error { return m.db.Save(&row).Error })
+			return nil, m.changeProject(ctx, &row, old, false, func() error { return m.saveProjectState(&row) })
 		})
 		if err != nil {
 			slog.Warn("提交项目开机启动任务失败", "site", site.Name, "error", err)

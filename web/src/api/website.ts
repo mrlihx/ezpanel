@@ -1,5 +1,7 @@
 import { request } from './client';
-import type { Application } from './software';
+import type { Application, RuntimeEnvironment } from './software';
+import { waitForTask } from './task';
+import { useMessageBox } from '../stores/messageBox';
 export type ProxyRoute = {
   name: string;
   path: string;
@@ -17,9 +19,15 @@ export type ProxyRoute = {
   }[];
   rateLimit?: { requestsPerSecond: number; burst: number };
 };
-export type ProjectRuntime = 'nodejs' | 'python' | 'go';
+export type ProjectRuntime = 'nodejs' | 'python' | 'go' | 'java';
 export type RuntimeLaunch =
-  'command' | 'uwsgi' | 'gunicorn' | 'script' | 'file';
+  'command' | 'uwsgi' | 'gunicorn' | 'script' | 'file' | 'tomcat';
+type TomcatRuntime = Pick<RuntimeEnvironment, 'id' | 'version'>;
+export const tomcatRuntimes = (signal?: AbortSignal) =>
+  request<{ installed: TomcatRuntime[]; presets: TomcatRuntime[] }>(
+    '/api/websites/tomcat-runtimes',
+    { signal, silentError: true },
+  );
 export type SSLBinding = {
   id: string;
   certificateId: string;
@@ -56,6 +64,7 @@ export type Website = {
   runtimeScript?: string;
   runtimeEnv?: string;
   runtimeConfigured: boolean;
+  runtimeAccessPath?: string;
   runtimeRunning?: boolean;
   root: string;
   proxyRoutes: ProxyRoute[];
@@ -105,7 +114,10 @@ export type SiteInput = Pick<
   | 'runtimeEnv'
 >;
 export const restartRuntime = (id: string) =>
-  request(`/api/websites/${id}/runtime-restart`, { method: 'POST' });
+  request<{ taskId: string } | null>(
+    `/api/websites/${encodeURIComponent(id)}/runtime-restart`,
+    { method: 'POST', silentError: true },
+  );
 export const projectService = (id: string, signal?: AbortSignal) =>
   request<{
     configuredPort: number;
@@ -163,10 +175,25 @@ export const saveWebsite = (id: string | undefined, data: SiteInput) =>
     { method: id ? 'PUT' : 'POST', data, silentError: true },
   );
 export const toggleWebsite = (id: string, enabled: boolean) =>
-  request<Website>(
+  request<Website | { taskId: string }>(
     `/api/websites/${encodeURIComponent(id)}/${enabled ? 'enable' : 'disable'}`,
-    { method: 'POST' },
+    { method: 'POST', silentError: true },
   );
+export async function changeWebsiteService(
+  site: Pick<Website, 'id' | 'enabled' | 'runtimeVersion'>,
+  action: 'start' | 'stop' | 'restart',
+) {
+  const result =
+    action === 'restart' ||
+    (action === 'start' && site.enabled && site.runtimeVersion)
+      ? await restartRuntime(site.id)
+      : await toggleWebsite(site.id, action === 'start');
+  if (result && 'taskId' in result) {
+    useMessageBox.getState().show(result.taskId);
+    const task = await waitForTask(result.taskId);
+    if (task.status !== 'success') throw new Error(task.errorMsg);
+  }
+}
 export const deleteWebsite = (
   id: string,
   deleteFiles: boolean,
@@ -259,6 +286,23 @@ export const clearSiteLog = (id: string, type: 'access' | 'error') =>
     params: { type },
     silentError: true,
   });
+
+export type SiteCDNConfig = {
+  enabled: boolean;
+  header: string;
+};
+const siteCDNPath = (id: string) =>
+  `/api/websites/${encodeURIComponent(id)}/logs/cdn`;
+export const siteCDNConfig = (id: string) =>
+  request<{ config: SiteCDNConfig; inherited: boolean }>(siteCDNPath(id), {
+    silentError: true,
+  });
+export const saveSiteCDN = (
+  id: string,
+  data: Pick<SiteCDNConfig, 'enabled'> & Partial<Pick<SiteCDNConfig, 'header'>>,
+) => request(siteCDNPath(id), { method: 'PUT', data, silentError: true });
+export const resetSiteCDN = (id: string) =>
+  request(siteCDNPath(id), { method: 'DELETE', silentError: true });
 
 export const websiteColumns = () =>
   request<{ columns: string[] }>('/api/websites/columns', {

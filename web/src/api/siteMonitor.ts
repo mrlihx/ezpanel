@@ -69,6 +69,8 @@ export interface MonitorSiteItem {
   errors: number;
   spiders: number;
   enabled: boolean;
+  cdnEnabled: boolean;
+  cdnConfigured: boolean;
   slowThresholdMs: number;
 }
 
@@ -130,6 +132,7 @@ export interface MonitorAccessLogItem {
   siteId: string;
   host: string;
   ip: string;
+  peerIP?: string;
   country: string;
   province: string;
   city: string;

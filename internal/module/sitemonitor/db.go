@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS monitor_access_logs (
 	site_id TEXT NOT NULL,
 	host TEXT NOT NULL,
 	ip TEXT NOT NULL,
+	peer_ip TEXT NOT NULL DEFAULT '',
 	country TEXT NOT NULL DEFAULT '',
 	province TEXT NOT NULL DEFAULT '',
 	city TEXT NOT NULL DEFAULT '',
@@ -100,6 +101,12 @@ func openMonitorDB(path string) (*gorm.DB, error) {
 	if err = db.Exec(monitorDBSchema).Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("初始化 sitemonitor.db 表结构失败: %w", err)
+	}
+	if !db.Migrator().HasColumn(&AccessLogRow{}, "peer_ip") {
+		if err = db.Exec("ALTER TABLE monitor_access_logs ADD COLUMN peer_ip TEXT NOT NULL DEFAULT ''").Error; err != nil {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("迁移网站监控连接 IP 字段失败: %w", err)
+		}
 	}
 	return db, nil
 }

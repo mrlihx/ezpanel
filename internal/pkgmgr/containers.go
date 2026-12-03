@@ -6,17 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"ezpanel/internal/catalog"
 	"ezpanel/internal/executor"
 )
 
@@ -45,39 +43,20 @@ var openRestyImageTags = map[string]string{
 	"1.29.2.4": "1.29.2.4-1-alpine",
 }
 
-func UsesDocker(id string) bool       { return len(runtimeTags[id]) != 0 }
-func IsProjectRuntime(id string) bool { return id == "nodejs" || id == "python" || id == "go" }
-
-var registryHost = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
-var registryPrefix = regexp.MustCompile(`^(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+func UsesDocker(id string) bool           { return IsRuntimeEnvironment(id) || len(runtimeTags[id]) != 0 }
+func ProjectRuntimes() []string           { return []string{"go", "python", "nodejs", "java"} }
+func IsProjectRuntime(id string) bool     { return slices.Contains(ProjectRuntimes(), id) }
+func IsRuntimeEnvironment(id string) bool { return id == "tomcat" || IsProjectRuntime(id) }
 
 func dockerMirror(address string) (string, error) {
-	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(address), "/"))
-	invalid := errors.New("请输入有效的 HTTPS 镜像加速地址，可带端口和仓库前缀")
-	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || !registryPrefix.MatchString(u.Path) {
-		return "", invalid
-	}
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
-	if net.ParseIP(host) == nil && !registryHost.MatchString(host) || (host != "localhost" && !strings.ContainsAny(host, ".:") && port == "") {
-		return "", invalid
-	}
-	if port != "" {
-		number, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || number == 0 {
-			return "", invalid
-		}
-	}
-	return "https://" + strings.ToLower(strings.TrimSuffix(u.Host, ":")) + u.Path, nil
+	return catalog.NormalizeDockerMirror(address)
 }
 
 // DefaultDockerMirrors 新安装面板默认内置的 Docker 镜像加速地址。
-var DefaultDockerMirrors = []string{
-	"https://docker.1ms.run",
-	"https://docker.m.daocloud.io",
-	"https://hub.rat.dev",
-	"https://ccr.ccs.tencentyun.com",
-	"https://docker.xuanyuan.me",
+var DefaultDockerMirrors = slices.Clone(catalog.Builtin().DockerMirrors)
+
+func (m *Manager) RecommendedDockerMirrors() []string {
+	return slices.Clone(m.appCatalog.Snapshot().DockerMirrors)
 }
 
 func DefaultDockerDaemonJSON() []byte {
@@ -183,6 +162,17 @@ func (m *Manager) DockerMirrors() []string {
 }
 
 func containerReleases(id string) []Release {
+	if id == "java" || id == "tomcat" {
+		releases := javaReleases
+		if id == "tomcat" {
+			releases = tomcatReleases
+		}
+		rows := slices.Clone(releases)
+		for i := range rows {
+			rows[i].Source, rows[i].Method = "Docker Hub", "docker"
+		}
+		return rows
+	}
 	tags := runtimeTags[id]
 	rows := make([]Release, 0, len(tags))
 	for _, tag := range tags {
@@ -218,6 +208,21 @@ func projectImage(id, version string) string {
 		return "node:" + version + "-bookworm-slim"
 	case "python":
 		return "python:" + version + "-slim-bookworm"
+	case "java":
+		for _, release := range javaReleases {
+			if release.Version == version {
+				return release.URL
+			}
+		}
+		// 兼容早期未保存镜像 ID 的 Temurin 环境。
+		return "eclipse-temurin:" + strings.ReplaceAll(version, "+", "_") + "-jdk-noble"
+	case "tomcat":
+		for _, release := range tomcatReleases {
+			if release.Version == version {
+				return release.URL
+			}
+		}
+		return "tomcat:" + version
 	default:
 		return "golang:" + version + "-bookworm"
 	}
@@ -312,7 +317,7 @@ func (m *Manager) inspectContainer(ctx context.Context, name string) (containerI
 func (m *Manager) dockerStatus(ctx context.Context, id string) (State, error) {
 	a, _ := app(id)
 	state := State{ID: id, Name: a.name, Category: a.category, Description: a.description, PkgManager: "Docker", InstallDir: m.defaultInstallRoot(id)}
-	if IsProjectRuntime(id) {
+	if IsRuntimeEnvironment(id) {
 		items, err := m.RuntimeEnvironments(id)
 		if err != nil {
 			return state, err
@@ -417,7 +422,7 @@ func releasePlatform(release Release) string {
 }
 
 func (m *Manager) installDocker(ctx context.Context, id, version string, log func(string), selected ...SourceSelection) (State, error) {
-	if IsProjectRuntime(id) {
+	if IsRuntimeEnvironment(id) {
 		if _, err := m.InstallRuntimeEnvironment(ctx, id, version, log, selected...); err != nil {
 			return State{}, err
 		}

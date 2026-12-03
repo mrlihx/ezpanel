@@ -47,6 +47,7 @@ import {
   listWAFAlertChannels,
   resetWAFConfig,
   saveWAFConfig,
+  saveWAFSiteCDN,
   saveWAFSiteConfig,
   simulateWAFAttack,
   syncWAFGeoIP,
@@ -60,6 +61,9 @@ import {
   type WAFURLMethodRule,
 } from '../../api/waf';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
+import { useIsAdmin } from '../../stores/auth';
+import { CLOUDFLARE_CIDRS } from '../../utils/cdn';
+import TrustedProxiesModal from './TrustedProxiesModal';
 
 type ModalKey =
   | 'realIP'
@@ -133,24 +137,6 @@ const RESPONSE_STATUS_OPTIONS = [
   { value: 503, label: '503 服务不可用' },
 ];
 
-const CLOUDFLARE_CIDRS = [
-  '173.245.48.0/20',
-  '103.21.244.0/22',
-  '103.22.200.0/22',
-  '103.31.4.0/22',
-  '141.101.64.0/18',
-  '108.162.192.0/18',
-  '190.93.240.0/20',
-  '188.114.96.0/20',
-  '197.234.240.0/22',
-  '198.41.128.0/17',
-  '162.158.0.0/15',
-  '104.16.0.0/13',
-  '104.24.0.0/14',
-  '172.64.0.0/13',
-  '131.0.72.0/22',
-];
-
 function splitLines(text: string): string[] {
   return (text || '')
     .split(/\r?\n/)
@@ -172,11 +158,13 @@ export default function GlobalSettings({
   siteName?: string;
 } = {}) {
   const isSiteMode = !!siteId;
+  const isAdmin = useIsAdmin();
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const queryClient = useQueryClient();
 
   const [activeModal, setActiveModal] = useState<ModalKey>(null);
+  const [trustedProxiesOpen, setTrustedProxiesOpen] = useState(false);
   const [modalForm] = Form.useForm();
   const [simResult, setSimResult] = useState<WAFSimulateResult | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -290,6 +278,27 @@ export default function GlobalSettings({
     },
   });
 
+  const saveCDNMutation = useMutation({
+    mutationFn: (values: {
+      enabled: boolean;
+      headersText: string;
+      trustedProxiesText: string;
+    }) =>
+      saveWAFSiteCDN(siteId!, {
+        enabled: values.enabled,
+        headers: splitLines(values.headersText),
+        trustedProxies: splitLines(values.trustedProxiesText),
+      }),
+    onSuccess: () => {
+      setActiveModal(null);
+      void message.success('站点 CDN 防护设置已保存');
+      void queryClient.invalidateQueries({ queryKey: ['waf-sites'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-site-config', siteId],
+      });
+    },
+  });
+
   const simulateMutation = useMutation({
     mutationFn: simulateWAFAttack,
     onSuccess: (res) => {
@@ -335,7 +344,6 @@ export default function GlobalSettings({
       case 'realIP':
         modalForm.setFieldsValue({
           enabled: cfg.realIP.enabled,
-          trustAllProxies: cfg.realIP.trustAllProxies,
           headersText: (cfg.realIP.headers ?? []).join('\n'),
           trustedProxiesText: (cfg.realIP.trustedProxies ?? []).join('\n'),
         });
@@ -527,16 +535,12 @@ export default function GlobalSettings({
     }
 
     const v = await modalForm.validateFields();
+    if (activeModal === 'realIP') {
+      saveCDNMutation.mutate(v);
+      return;
+    }
     patchAndSave((next) => {
       switch (activeModal) {
-        case 'realIP':
-          next.realIP = {
-            enabled: !!v.enabled,
-            trustAllProxies: !!v.trustAllProxies,
-            headers: splitLines(v.headersText),
-            trustedProxies: splitLines(v.trustedProxiesText),
-          };
-          break;
         case 'cc':
           next.ccWindowSeconds = v.ccWindowSeconds;
           next.ccMaxRequests = v.ccMaxRequests;
@@ -1074,18 +1078,28 @@ export default function GlobalSettings({
             <Tag color={engine.engineMounted ? 'success' : 'default'}>
               {engine.engineMounted ? '引擎已挂载' : '未挂载'}
             </Tag>
-            <Button
-              size="small"
-              icon={<Globe size={13} />}
-              onClick={() => openSettingModal('realIP')}
-            >
-              CDN 真实 IP：{cfg.realIP.enabled ? '已开启' : '未开启'}
-            </Button>
+            {isSiteMode && isAdmin && (
+              <Button
+                size="small"
+                icon={<Globe size={13} />}
+                onClick={() => openSettingModal('realIP')}
+              >
+                CDN 防护：{cfg.realIP.enabled ? '已开启' : '未开启'}
+              </Button>
+            )}
           </Space>
 
           <Space wrap>
             {!isSiteMode && (
               <>
+                {isAdmin && (
+                  <Button
+                    icon={<Globe size={14} />}
+                    onClick={() => setTrustedProxiesOpen(true)}
+                  >
+                    可信代理
+                  </Button>
+                )}
                 <Button
                   icon={<Bug size={14} />}
                   loading={simulateMutation.isPending}
@@ -1184,12 +1198,20 @@ export default function GlobalSettings({
         </Col>
       </Row>
 
+      {trustedProxiesOpen && (
+        <TrustedProxiesModal onClose={() => setTrustedProxiesOpen(false)} />
+      )}
+
       {/* 各功能设置模态框 */}
       <Modal
         open={!!activeModal}
         title={activeModal ? MODAL_TITLES[activeModal] : '规则设置'}
         okText="保存设置"
-        confirmLoading={saveMutation.isPending}
+        confirmLoading={
+          activeModal === 'realIP'
+            ? saveCDNMutation.isPending
+            : saveMutation.isPending
+        }
         onOk={() => void handleSaveModal()}
         onCancel={() => setActiveModal(null)}
         width={modalWidth}
@@ -1847,18 +1869,11 @@ export default function GlobalSettings({
                   type="info"
                   showIcon
                   style={{ marginBottom: 12 }}
-                  message="开启后，仅当直连来源 IP 在「可信代理」列表内时，才按请求头顺序提取客户端真实 IP。"
+                  message="开启后自动匹配面板的可信代理。站点单独配置可补充其他代理，WAF 按核验后的访客 IP 执行 IP 规则。"
                 />
                 <Form.Item
                   name="enabled"
-                  label="启用真实IP解析"
-                  valuePropName="checked"
-                >
-                  <Switch />
-                </Form.Item>
-                <Form.Item
-                  name="trustAllProxies"
-                  label="信任所有上游代理"
+                  label="启用 CDN 防护"
                   valuePropName="checked"
                 >
                   <Switch />

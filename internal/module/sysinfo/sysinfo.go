@@ -231,6 +231,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	admin.POST("/restart", m.restart)
 	g.GET("/api/sysinfo/panel-status", m.panelStatus)
 	admin.POST("/panel-update/check", m.panelUpdateCheck)
+	admin.PUT("/panel-update/source", m.saveReleaseSource)
 	admin.POST("/panel-update/apply", m.panelUpdateApply)
 	admin.DELETE("/panel-update/error", m.dismissPanelUpdateError)
 	g.GET("/api/sysinfo/overview", func(c *gin.Context) { m.mu.RLock(); v := m.overview; m.mu.RUnlock(); response.OK(c, v) })

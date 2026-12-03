@@ -71,9 +71,9 @@ function useSiteSettingsContent({
   const [error, setError] = useState('');
   const [rewrite, setRewrite] = useState<string | undefined>();
   const projectType = site.data?.projectType;
-  const [entryModule, runtimeCallable] = (site.data?.runtimeEntry ?? '').split(
-    ':',
-  );
+  const [entryModule, runtimeCallable] = (
+    projectType === 'python' ? (site.data?.runtimeEntry ?? '') : ''
+  ).split(':');
   const runtime =
     site.data?.runtimeVersion &&
     projectType &&
@@ -82,7 +82,8 @@ function useSiteSettingsContent({
       ? projectType
       : undefined;
   const canRewrite =
-    site.data?.type === 'static' || runtime === 'go' || runtime === 'nodejs';
+    site.data?.type === 'static' ||
+    (runtime !== undefined && runtime !== 'python');
   const projectLogs = useQuery({
     queryKey: ['project-logs', id],
     queryFn: () => runtimeLogs(id),

@@ -11,9 +11,8 @@ import {
   Tag,
 } from 'antd';
 import {
+  changeWebsiteService,
   projectService,
-  restartRuntime,
-  toggleWebsite,
   type Website,
 } from '../../api/website';
 import CronForm from '../cron/CronForm';
@@ -39,14 +38,10 @@ export default function ProjectService({
     queryFn: ({ signal }) => projectService(site.id, signal),
   });
   const action = useMutation({
-    mutationFn: async (action: keyof typeof actions) => {
-      if (action === 'restart' || (action === 'start' && site.enabled)) {
-        await restartRuntime(site.id);
-      } else {
-        await toggleWebsite(site.id, action === 'start');
-      }
-    },
+    mutationFn: (action: keyof typeof actions) =>
+      changeWebsiteService(site, action),
     onSuccess: (_, action) => void message.success(`项目已${actions[action]}`),
+    onError: (error) => void message.error(error.message),
     onSettled: async () => {
       await Promise.all([query.refetch(), onChanged()]);
     },

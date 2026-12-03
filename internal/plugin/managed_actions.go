@@ -140,7 +140,7 @@ func (m *Module) restartSite(c *gin.Context) {
 		return
 	}
 	m.submitManagedAction(c, "site-restart", id, id, "website:"+id, func(ctx context.Context, log *task.Log) (any, error) {
-		return nil, m.services.Websites.RestartProject(ctx, id)
+		return nil, m.services.Websites.RestartProject(ctx, id, log.Line)
 	})
 }
 
@@ -176,7 +176,7 @@ func (m *Module) controlSite(c *gin.Context) {
 		return
 	}
 	m.submitManagedAction(c, "site-"+in.Action, id, id, "website:"+id, func(ctx context.Context, log *task.Log) (any, error) {
-		_, err := m.services.Websites.SetSiteEnabled(ctx, id, in.Action == "start")
+		_, err := m.services.Websites.SetSiteEnabled(ctx, id, in.Action == "start", log.Line)
 		if err != nil {
 			log.Line(response.Summary(err.Error()))
 		}

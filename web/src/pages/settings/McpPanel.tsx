@@ -64,7 +64,7 @@ type Props = {
 };
 
 const PERM_OPTIONS: Array<{
-  key: keyof McpToolPermissions;
+  key: Exclude<keyof McpToolPermissions, 'fileRoots'>;
   label: string;
   danger?: boolean;
 }> = [
@@ -210,8 +210,12 @@ export default function McpPanel({ publicUrl }: Props) {
     name: string;
     expireDays: number;
     permKeys: string[];
+    fileRoots?: string;
   }>();
 
+  const fileReadEnabled = Form.useWatch('permKeys', credForm)?.includes(
+    'allowFileRead',
+  );
   const status = statusQuery.data;
   const credentials = useMemo(
     () => credsQuery.data?.list ?? [],
@@ -308,6 +312,7 @@ export default function McpPanel({ publicUrl }: Props) {
       name: '',
       expireDays: 0,
       permKeys: permsToKeys(DEFAULT_PERMS),
+      fileRoots: '',
     });
     setCredModalOpen(true);
   };
@@ -318,6 +323,7 @@ export default function McpPanel({ publicUrl }: Props) {
       name: cred.name,
       expireDays: -1,
       permKeys: permsToKeys(cred.permissions),
+      fileRoots: cred.permissions.fileRoots?.join('\n') ?? '',
     });
     setCredModalOpen(true);
   };
@@ -327,6 +333,12 @@ export default function McpPanel({ publicUrl }: Props) {
     setCredSaving(true);
     try {
       const permissions = keysToPerms(values.permKeys ?? []);
+      if (permissions.allowFileRead) {
+        permissions.fileRoots = (values.fileRoots ?? '')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+      }
       if (editingCred) {
         await updateMcpCredential(editingCred.id, {
           name: values.name.trim(),
@@ -891,6 +903,24 @@ export default function McpPanel({ publicUrl }: Props) {
               </Flex>
             </Checkbox.Group>
           </Form.Item>
+          {fileReadEnabled && (
+            <Form.Item
+              label="可读取目录"
+              name="fileRoots"
+              rules={[
+                {
+                  required: true,
+                  whitespace: true,
+                  message: '请至少填写一个绝对路径',
+                },
+              ]}
+            >
+              <Input.TextArea
+                rows={3}
+                placeholder="每行一个绝对路径，例如 /srv/www/example"
+              />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
 

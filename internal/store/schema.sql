@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS db_metadata (
   name TEXT NOT NULL,
   username TEXT NOT NULL DEFAULT '',
   host TEXT NOT NULL DEFAULT '',
+  additional_hosts TEXT NOT NULL DEFAULT '',
   password_enc TEXT NOT NULL DEFAULT '',
   remark TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (server_id, name)
@@ -375,6 +376,8 @@ CREATE TABLE IF NOT EXISTS docker_compose_projects (
   remark TEXT NOT NULL,
   template_id TEXT NOT NULL,
   app_store_id TEXT NOT NULL DEFAULT '',
+  app_store_revision INTEGER NOT NULL DEFAULT 0,
+  app_store_startup_timeout INTEGER NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL
 );
@@ -496,6 +499,7 @@ CREATE TABLE IF NOT EXISTS waf_site_policies (
   geo_block_foreign BOOLEAN NOT NULL DEFAULT 0,
   geo_block_domestic BOOLEAN NOT NULL DEFAULT 0,
   cdn_enabled BOOLEAN NOT NULL DEFAULT 0,
+  cdn_config_json TEXT NOT NULL DEFAULT '',
   crawler_protect BOOLEAN NOT NULL DEFAULT 0,
   allow_ips TEXT NOT NULL DEFAULT '[]',
   deny_ips TEXT NOT NULL DEFAULT '[]',
@@ -504,6 +508,13 @@ CREATE TABLE IF NOT EXISTS waf_site_policies (
   disabled_groups TEXT NOT NULL DEFAULT '[]',
   config_json TEXT NOT NULL DEFAULT '',
   updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS website_cdn (
+  site_id TEXT PRIMARY KEY REFERENCES websites(id) ON DELETE CASCADE,
+  enabled BOOLEAN NOT NULL,
+  header TEXT NOT NULL,
+  trusted_proxies TEXT NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS alert_channel_default ON alert_channels(kind) WHERE is_default = 1;

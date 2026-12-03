@@ -278,10 +278,15 @@ export default function FileShareModal({
               ),
             },
             {
-              title: '过期时间',
+              title: '有效期',
               dataIndex: 'expiresAt',
               width: 155,
-              render: (exp: string | null) => {
+              render: (exp: string | null, row) => {
+                if (row.needsRecreate) {
+                  return (
+                    <Typography.Text type="warning">需重新创建</Typography.Text>
+                  );
+                }
                 if (!exp) {
                   return (
                     <Typography.Text type="secondary">永久有效</Typography.Text>

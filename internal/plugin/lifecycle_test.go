@@ -55,7 +55,7 @@ func TestOfflinePluginLifecycle(t *testing.T) {
 	}
 	g := gin.New()
 	g.Use(func(c *gin.Context) {
-		c.Set("panel.session", auth.Session{User: store.User{ID: 1, Username: "test-admin"}})
+		c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Username: "test-admin", Role: "admin"}})
 	})
 	m.Routes(g.Group(""))
 	m.FrameRoutes(g)
@@ -251,7 +251,7 @@ func TestUpgradeWithoutConfigValuesAndDisabledInstall(t *testing.T) {
 	}
 	g := gin.New()
 	g.Use(func(c *gin.Context) {
-		c.Set("panel.session", auth.Session{User: store.User{ID: 1, Username: "test-admin"}})
+		c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Username: "test-admin", Role: "admin"}})
 	})
 	m.Routes(g.Group(""))
 

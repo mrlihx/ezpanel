@@ -24,7 +24,7 @@ var navigationTabs = map[string][]string{
 	"tools":          {"cleanup", "systemd", "hosts", "ip", "time", "disks", "mirrors", "audit", "swap"},
 	"settings":       {"basic", "network", "backup", "alerts", "credentials", "mcp"},
 	"alerts":         {"rules", "channels", "logs", "uptime"},
-	"websites":       {"php", "proxy", "go", "python", "nodejs"},
+	"websites":       {"php", "proxy", "go", "python", "nodejs", "java"},
 	"docker":         {"overview", "appstore", "containers", "images", "networks", "volumes", "registries", "compose", "settings"},
 	"dockerImages":   {"local", "search"},
 	"dockerCompose":  {"projects", "templates"},

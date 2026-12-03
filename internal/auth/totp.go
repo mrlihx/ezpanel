@@ -117,13 +117,18 @@ func (s *Service) consumeTOTP(ctx context.Context, cfg totpConfig, code string) 
 	return result.RowsAffected == 1, result.Error
 }
 
-func (s *Service) totpSettings(ctx context.Context) (totpConfig, error) {
+func totpUserKey(userID uint) string { return fmt.Sprintf("%s.%d", totpSettingKey, userID) }
+
+func (s *Service) totpSettings(ctx context.Context, userID uint) (totpConfig, error) {
 	var cfg totpConfig
 	if s.db == nil {
 		return cfg, nil
 	}
 	var row store.Setting
-	err := s.db.WithContext(ctx).Take(&row, "key = ?", totpSettingKey).Error
+	err := s.db.WithContext(ctx).Take(&row, "key = ?", totpUserKey(userID)).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = s.db.WithContext(ctx).Take(&row, "key = ?", totpSettingKey).Error
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return cfg, nil
 	}
@@ -135,6 +140,9 @@ func (s *Service) totpSettings(ctx context.Context) (totpConfig, error) {
 		return cfg, err
 	}
 	err = json.Unmarshal([]byte(plain), &cfg)
+	if cfg.UserID != userID {
+		cfg = totpConfig{}
+	}
 	return cfg, err
 }
 
@@ -144,16 +152,44 @@ func (s *Service) saveTOTPSettings(ctx context.Context, cfg totpConfig) error {
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Save(&store.Setting{Key: totpSettingKey, Value: cipherText}).Error
+	return s.db.WithContext(ctx).Save(&store.Setting{Key: totpUserKey(cfg.UserID), Value: cipherText}).Error
+}
+
+func (s *Service) hasEnabledTOTP(ctx context.Context) bool {
+	if s.db == nil {
+		return false
+	}
+	var rows []store.Setting
+	if s.db.WithContext(ctx).Where("key = ? OR key LIKE ?", totpSettingKey, totpSettingKey+".%").Find(&rows).Error != nil {
+		return false
+	}
+	var legacy totpConfig
+	perUser := make(map[uint]bool)
+	for _, row := range rows {
+		plain, err := store.Decrypt(s.cfg.AESKey, row.Value)
+		var cfg totpConfig
+		if err != nil || json.Unmarshal([]byte(plain), &cfg) != nil {
+			continue
+		}
+		if row.Key == totpSettingKey {
+			legacy = cfg
+		} else {
+			perUser[cfg.UserID] = true
+			if cfg.Enabled {
+				return true
+			}
+		}
+	}
+	return legacy.Enabled && !perUser[legacy.UserID]
 }
 
 func (s *Service) getTOTPStatus(c *gin.Context) {
-	cfg, err := s.totpSettings(c.Request.Context())
+	user := Current(c).User
+	cfg, err := s.totpSettings(c.Request.Context(), user.ID)
 	if err != nil {
 		response.Fail(c, response.System, "无法读取双因素认证状态")
 		return
 	}
-	user := Current(c).User
 	hasSecret := cfg.Secret != "" && cfg.UserID == user.ID
 	response.OK(c, gin.H{"enabled": cfg.Enabled && cfg.UserID == user.ID, "hasSecret": hasSecret})
 }
@@ -166,19 +202,21 @@ func (s *Service) setupTOTP(c *gin.Context) {
 		return
 	}
 	user := Current(c).User
-	cfg, err := s.totpSettings(c.Request.Context())
+	cfg, err := s.totpSettings(c.Request.Context(), user.ID)
 	if err != nil {
 		response.Fail(c, response.System, "无法读取双因素认证配置")
 		return
 	}
 	existing := !in.Reset && cfg.Secret != "" && cfg.UserID == user.ID
-	secret := cfg.Secret
-	if !existing {
-		secret, err = generateTOTPSecret()
-		if err != nil {
-			response.Fail(c, response.System, "无法生成验证密钥")
-			return
-		}
+	c.Header("Cache-Control", "no-store")
+	if existing {
+		response.OK(c, gin.H{"existing": true})
+		return
+	}
+	secret, err := generateTOTPSecret()
+	if err != nil {
+		response.Fail(c, response.System, "无法生成验证密钥")
+		return
 	}
 	ip := ""
 	if s.publicIP != nil {
@@ -193,7 +231,6 @@ func (s *Service) setupTOTP(c *gin.Context) {
 	if ip != "" {
 		issuer = "EzPanel - " + ip
 	}
-	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{
 		"secret":     secret,
 		"otpauthUrl": buildOTPAuthURL(issuer, user.Username, secret),
@@ -205,20 +242,39 @@ func (s *Service) setupTOTP(c *gin.Context) {
 
 func (s *Service) enableTOTP(c *gin.Context) {
 	var in struct {
-		Secret string `json:"secret"`
-		Code   string `json:"code"`
+		Secret      string `json:"secret"`
+		Code        string `json:"code"`
+		CurrentCode string `json:"currentCode"`
 	}
 	if !response.Bind(c, &in) {
 		return
 	}
 	user := Current(c).User
+	ctx := c.Request.Context()
+	cfg, err := s.totpSettings(ctx, user.ID)
+	if err != nil {
+		response.Fail(c, response.System, "无法读取双因素认证配置")
+		return
+	}
 	secret := strings.ToUpper(strings.TrimSpace(in.Secret))
+	if secret == "" {
+		secret = cfg.Secret
+	}
 	if !verifyTOTPCode(secret, in.Code, s.now()) {
 		s.audit(c, "totp-enable", false, 1001)
 		response.Fail(c, response.Invalid, "动态验证码错误，请确认手机时间已同步后重试")
 		return
 	}
-	if err := s.saveTOTPSettings(c.Request.Context(), totpConfig{Enabled: true, Secret: secret, UserID: user.ID}); err != nil {
+	if cfg.Enabled {
+		if secret == cfg.Secret {
+			response.OK(c, gin.H{"enabled": true})
+			return
+		}
+		if !s.confirmTOTPChange(c, cfg, in.CurrentCode) {
+			return
+		}
+	}
+	if err := s.saveTOTPSettings(ctx, totpConfig{Enabled: true, Secret: secret, UserID: user.ID}); err != nil {
 		response.Fail(c, response.System, "无法保存双因素认证配置")
 		return
 	}
@@ -227,9 +283,19 @@ func (s *Service) enableTOTP(c *gin.Context) {
 }
 
 func (s *Service) disableTOTP(c *gin.Context) {
-	cfg, err := s.totpSettings(c.Request.Context())
+	cfg, err := s.totpSettings(c.Request.Context(), Current(c).User.ID)
 	if err != nil {
 		response.Fail(c, response.System, "无法读取双因素认证配置")
+		return
+	}
+	if !cfg.Enabled {
+		response.OK(c, gin.H{"enabled": false})
+		return
+	}
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !response.Bind(c, &in) || !s.confirmTOTPChange(c, cfg, in.Code) {
 		return
 	}
 	cfg.Enabled = false
@@ -239,4 +305,26 @@ func (s *Service) disableTOTP(c *gin.Context) {
 	}
 	s.audit(c, "totp-disable", true, 0)
 	response.OK(c, gin.H{"enabled": false})
+}
+
+func (s *Service) confirmTOTPChange(c *gin.Context, cfg totpConfig, code string) bool {
+	ip := s.ClientIP(c)
+	err := s.checkLoginLock(ip)
+	valid := false
+	if err == nil {
+		valid, err = s.consumeTOTP(c.Request.Context(), cfg, code)
+		if err == nil && !valid {
+			err = s.recordLoginFailure(ip)
+		}
+	}
+	switch {
+	case errors.Is(err, ErrLocked):
+		response.Fail(c, response.Forbidden, err.Error())
+	case errors.Is(err, ErrCredentials):
+		s.audit(c, "totp-change", false, response.Unauthorized)
+		response.Fail(c, response.Invalid, "验证码错误或已使用，请等待验证器生成新验证码")
+	case err != nil:
+		response.Fail(c, response.System, "无法校验动态口令")
+	}
+	return valid && err == nil
 }

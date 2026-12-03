@@ -47,6 +47,9 @@ func (m *Module) SetAlertSender(sender AlertSender) {
 }
 
 func New(db *gorm.DB, cfg config.Config, packages *pkgmgr.Manager, firewall *security.Module) (*Module, error) {
+	if err := migrateInheritedCDN(db); err != nil {
+		return nil, err
+	}
 	wafDB, err := openWAFDB(filepath.Join(cfg.DataDir(), "waf.db"))
 	if err != nil {
 		return nil, err
@@ -72,10 +75,16 @@ func (m *Module) Close() {
 func (m *Module) Name() string { return "waf" }
 
 func (m *Module) Routes(g *gin.RouterGroup) {
+	cdn := g.Group("/api/websites/:id/logs/cdn", m.withCDNSite)
+	cdn.GET("", m.getSiteCDN)
+	cdn.PUT("", m.saveSiteCDN)
+	cdn.DELETE("", m.resetSiteCDN)
 	r := g.Group("/api/waf")
 	r.GET("/overview", m.overview)
 	r.GET("/config", m.getConfig)
 	r.PUT("/config", m.saveConfig)
+	r.GET("/trusted-proxies", m.getCDNOrigins)
+	r.PUT("/trusted-proxies", m.saveCDNOrigins)
 	r.POST("/config/reset", m.resetConfig)
 	r.GET("/config/export", m.exportConfig)
 	r.POST("/config/import", m.importConfig)
@@ -98,6 +107,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.PUT("/sites/:id", m.updateSitePolicy)
 	r.GET("/sites/:id/config", m.getSiteConfig)
 	r.PUT("/sites/:id/config", m.saveSiteConfig)
+	protectionCDN := r.Group("/sites/:id/cdn", m.withCDNSite)
+	protectionCDN.PUT("", m.saveProtectionCDN)
 	r.GET("/bans", m.listBans)
 	r.POST("/bans", m.createBan)
 	r.DELETE("/bans/:id", m.deleteBan)
@@ -1043,7 +1054,6 @@ func (m *Module) listSites(c *gin.Context) {
 	for _, p := range policies {
 		pm[p.SiteID] = p
 	}
-
 	now := time.Now()
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
 	type siteCount struct {
@@ -1095,9 +1105,11 @@ func (m *Module) listSites(c *gin.Context) {
 					p.Mode = global.Mode
 				}
 				p.CCEnabled = global.CCEnabled
+				p.CCWindowSeconds = global.CCWindowSeconds
+				p.CCMaxRequests = global.CCMaxRequests
+				p.CCAction = global.CCAction
 				p.GeoBlockForeign = global.GeoBlockForeign.Enabled
 				p.GeoBlockDomestic = global.GeoBlockDomestic.Enabled
-				p.CDNEnabled = global.RealIP.Enabled
 				p.CrawlerProtect = global.SpiderPool.Enabled
 			}
 			p.AllowIPs = nonNilSlice(p.AllowIPs)
@@ -1131,7 +1143,6 @@ func defaultSitePolicy(id string, global GlobalConfig) SitePolicy {
 		CCMaxRequests: global.CCMaxRequests, CCAction: global.CCAction,
 		GeoBlockForeign:  global.GeoBlockForeign.Enabled,
 		GeoBlockDomestic: global.GeoBlockDomestic.Enabled,
-		CDNEnabled:       global.RealIP.Enabled,
 		CrawlerProtect:   global.SpiderPool.Enabled,
 		AllowIPs:         []string{}, DenyIPs: []string{}, AllowPaths: []string{},
 		DenyPaths: []string{}, DisabledGroups: []string{},
@@ -1179,18 +1190,18 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 		return
 	}
 	var prev SitePolicy
-	var fc GlobalConfig
-	hasFC := false
-	if err := m.db.WithContext(ctx).Select("config_json").First(&prev, "site_id = ?", siteID).Error; err == nil && prev.ConfigJSON != "" {
-		if json.Unmarshal([]byte(prev.ConfigJSON), &fc) == nil {
-			hasFC = true
-		}
+	err := m.db.WithContext(ctx).Select("inherit_global", "config_json", "cdn_enabled", "cdn_config_json").First(&prev, "site_id = ?", siteID).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, response.System, "读取站点防护策略失败")
+		return
 	}
-	if !hasFC {
-		if g, err := m.loadGlobalConfig(ctx); err == nil {
-			fc = g
-		} else {
-			fc = DefaultGlobalConfig()
+	var fc GlobalConfig
+	// 跟随全局的站点改为独立配置时，以当下的全局规则为准。
+	if prev.InheritGlobal || prev.ConfigJSON == "" || json.Unmarshal([]byte(prev.ConfigJSON), &fc) != nil {
+		fc, err = m.loadGlobalConfig(ctx)
+		if err != nil {
+			response.Fail(c, response.System, "读取全局防护配置失败")
+			return
 		}
 	}
 	if !in.InheritGlobal {
@@ -1201,9 +1212,10 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 		fc.CCEnabled = in.CCEnabled
 		fc.GeoBlockForeign.Enabled = in.GeoBlockForeign
 		fc.GeoBlockDomestic.Enabled = in.GeoBlockDomestic
-		fc.RealIP.Enabled = in.CDNEnabled
 		fc.SpiderPool.Enabled = in.CrawlerProtect
 	}
+	fc.RealIP = protectionCDN(prev)
+	in.CDNEnabled = prev.CDNEnabled
 	if raw, err := json.Marshal(fc); err == nil {
 		in.ConfigJSON = string(raw)
 	}
@@ -1212,7 +1224,7 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	c.Set("panel.auditAction", "修改 WAF 策略")
 	c.Set("panel.auditName", site.Name)
 	c.Set("panel.auditResource", siteID)
-	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&in).Error; err != nil {
+	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON").Clauses(clause.OnConflict{UpdateAll: true}).Create(&in).Error; err != nil {
 		response.Fail(c, response.System, "保存站点防护策略失败")
 		return
 	}
@@ -1261,18 +1273,17 @@ func (m *Module) listBans(c *gin.Context) {
 	}
 	type banItem struct {
 		Ban
-		Domain      string `json:"domain"`
-		URI         string `json:"uri"`
-		Method      string `json:"method"`
-		UserAgent   string `json:"userAgent"`
-		RuleGroup   string `json:"ruleGroup"`
-		RuleName    string `json:"ruleName"`
-		MatchedData string `json:"matchedData"`
-		StatusCode  int    `json:"statusCode"`
-		RawRequest  string `json:"rawRequest"`
-		EventID     int64  `json:"eventId"`
-		Duration    int64  `json:"duration"`
-		Active      bool   `json:"active"`
+		Domain     string `json:"domain"`
+		URI        string `json:"uri"`
+		Method     string `json:"method"`
+		UserAgent  string `json:"userAgent"`
+		RuleGroup  string `json:"ruleGroup"`
+		RuleName   string `json:"ruleName"`
+		MatchBytes int    `json:"matchBytes,omitempty"`
+		StatusCode int    `json:"statusCode"`
+		EventID    int64  `json:"eventId"`
+		Duration   int64  `json:"duration"`
+		Active     bool   `json:"active"`
 	}
 	out := make([]banItem, 0, len(list))
 	for _, b := range list {
@@ -1300,9 +1311,8 @@ func (m *Module) listBans(c *gin.Context) {
 			item.UserAgent = ev.UserAgent
 			item.RuleGroup = ev.RuleGroup
 			item.RuleName = ev.RuleName
-			item.MatchedData = ev.MatchedData
+			item.MatchBytes = ev.MatchBytes
 			item.StatusCode = ev.StatusCode
-			item.RawRequest = ev.RawRequest
 			item.EventID = ev.ID
 		}
 		if searchQ != "" {
@@ -1581,8 +1591,9 @@ func (m *Module) listEvents(c *gin.Context) {
 		args = append(args, siteID)
 	}
 	if ip := strings.TrimSpace(c.Query("ip")); ip != "" {
-		conds = append(conds, "client_ip LIKE ? ESCAPE '\\'")
-		args = append(args, "%"+escapeLike(ip)+"%")
+		conds = append(conds, "(client_ip LIKE ? ESCAPE '\\' OR reported_ip LIKE ? ESCAPE '\\')")
+		pattern := "%" + escapeLike(ip) + "%"
+		args = append(args, pattern, pattern)
 	}
 	if group := strings.TrimSpace(c.Query("ruleGroup")); group != "" {
 		conds = append(conds, "rule_group = ?")
@@ -1594,17 +1605,18 @@ func (m *Module) listEvents(c *gin.Context) {
 	}
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 		like := "%" + escapeLike(kw) + "%"
-		conds = append(conds, "(uri LIKE ? ESCAPE '\\' OR domain LIKE ? ESCAPE '\\' OR rule_name LIKE ? ESCAPE '\\' OR matched_data LIKE ? ESCAPE '\\')")
-		args = append(args, like, like, like, like)
+		conds = append(conds, "(uri LIKE ? ESCAPE '\\' OR domain LIKE ? ESCAPE '\\' OR rule_name LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like)
 	}
 	whereSQL := ""
 	if len(conds) > 0 {
 		whereSQL = "WHERE " + strings.Join(conds, " AND ")
 	}
 
-	// 按 (client_ip, uri) 聚合去重，仅返回每组最新一条事件并附带命中次数
+	// 未匹配到站点的事件按域名区分。
+	const groupBy = " GROUP BY site_id, CASE WHEN site_id = '' THEN domain ELSE '' END, client_ip, uri"
 	var total int64
-	countSQL := "SELECT COUNT(*) FROM (SELECT 1 FROM waf_events " + whereSQL + " GROUP BY client_ip, uri)"
+	countSQL := "SELECT COUNT(*) FROM (SELECT 1 FROM waf_events " + whereSQL + groupBy + ")"
 	if err := m.wafDB.WithContext(ctx).Raw(countSQL, args...).Scan(&total).Error; err != nil {
 		response.Fail(c, response.System, "查询攻击日志失败")
 		return
@@ -1615,7 +1627,7 @@ func (m *Module) listEvents(c *gin.Context) {
 		HitCount int64
 	}
 	var groups []groupedID
-	groupSQL := "SELECT MAX(id) AS max_id, COUNT(*) AS hit_count FROM waf_events " + whereSQL + " GROUP BY client_ip, uri ORDER BY MAX(occurred_at) DESC, max_id DESC LIMIT ? OFFSET ?"
+	groupSQL := "SELECT MAX(id) AS max_id, COUNT(*) AS hit_count FROM waf_events " + whereSQL + groupBy + " ORDER BY MAX(occurred_at) DESC, max_id DESC LIMIT ? OFFSET ?"
 	groupArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	if err := m.wafDB.WithContext(ctx).Raw(groupSQL, groupArgs...).Scan(&groups).Error; err != nil {
 		response.Fail(c, response.System, "查询攻击日志失败")
@@ -1673,10 +1685,10 @@ func (m *Module) getSiteConfig(c *gin.Context) {
 			cfg.CCEnabled = p.CCEnabled
 			cfg.GeoBlockForeign.Enabled = p.GeoBlockForeign
 			cfg.GeoBlockDomestic.Enabled = p.GeoBlockDomestic
-			cfg.RealIP.Enabled = p.CDNEnabled
 			cfg.SpiderPool.Enabled = p.CrawlerProtect
 		}
 	}
+	cfg.RealIP = protectionCDN(p)
 	response.OK(c, gin.H{
 		"inheritGlobal": inheritGlobal,
 		"config":        cfg,
@@ -1703,14 +1715,18 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 		response.Fail(c, response.Invalid, err.Error())
 		return
 	}
+	var existing SitePolicy
+	if err := m.db.WithContext(ctx).First(&existing, "site_id = ?", siteID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		existing = defaultSitePolicy(siteID, in.Config)
+	} else if err != nil {
+		response.Fail(c, response.System, "读取站点防护配置失败")
+		return
+	}
+	in.Config.RealIP = protectionCDN(existing)
 	raw, err := json.Marshal(in.Config)
 	if err != nil {
 		response.Fail(c, response.Invalid, "站点配置序列化失败")
 		return
-	}
-	var existing SitePolicy
-	if err := m.db.WithContext(ctx).First(&existing, "site_id = ?", siteID).Error; err != nil {
-		existing = defaultSitePolicy(siteID, in.Config)
 	}
 	existing.InheritGlobal = in.InheritGlobal
 	existing.ConfigJSON = string(raw)
@@ -1727,11 +1743,10 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 		existing.CCMaxRequests = in.Config.CCMaxRequests
 		existing.GeoBlockForeign = in.Config.GeoBlockForeign.Enabled
 		existing.GeoBlockDomestic = in.Config.GeoBlockDomestic.Enabled
-		existing.CDNEnabled = in.Config.RealIP.Enabled
 		existing.CrawlerProtect = in.Config.SpiderPool.Enabled
 	}
 	existing.UpdatedAt = time.Now().UTC()
-	if err := m.db.WithContext(ctx).Save(&existing).Error; err != nil {
+	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON").Save(&existing).Error; err != nil {
 		response.Fail(c, response.System, "保存站点配置失败")
 		return
 	}

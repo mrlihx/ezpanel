@@ -186,6 +186,9 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 				if name == "PROJECT_FILE" && in.RuntimeFile != "" {
 					return old, errors.New("PROJECT_FILE 由项目执行文件设置")
 				}
+				if in.RuntimeLaunch == "tomcat" && (name == "CATALINA_HOME" || name == "CATALINA_BASE" || name == "EZPANEL_TOMCAT_WAR" || name == "EZPANEL_TOMCAT_PROBE") {
+					return old, fmt.Errorf("%s 由 Tomcat 部署配置设置", name)
+				}
 			}
 		}
 		old.RuntimeEnvironment, old.RuntimeCommand, old.RuntimePort = in.RuntimeEnvironment, in.RuntimeCommand, in.RuntimePort
@@ -275,7 +278,7 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		if managed {
 			target = old.ProxyTarget
 			file, label := "", ""
-			if in.RuntimeEntry != "" && (in.RuntimeEntry != previousEntry || root != old.Root) {
+			if in.ProjectType == "python" && in.RuntimeEntry != "" && (in.RuntimeEntry != previousEntry || root != old.Root) {
 				module, _, _ := strings.Cut(in.RuntimeEntry, ":")
 				file, label = strings.ReplaceAll(module, ".", "/")+".py", "入口文件"
 			} else if in.RuntimeFile != "" && (in.RuntimeFile != previousFile || root != old.Root) {

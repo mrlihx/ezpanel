@@ -7,6 +7,7 @@ export type Task = {
   target: string;
   resourceId: string;
   status: 'running' | 'success' | 'failed' | 'interrupted';
+  cancellable: boolean;
   exitCode: number | null;
   startedAt: string;
   finishedAt: string | null;
@@ -32,6 +33,7 @@ export type TaskSummary = Pick<
   | 'target'
   | 'resourceId'
   | 'status'
+  | 'cancellable'
   | 'startedAt'
   | 'finishedAt'
   | 'durationMs'
@@ -40,7 +42,8 @@ export type TaskSummary = Pick<
 >;
 export const listTasks = (
   params: {
-    module: string;
+    module?: string;
+    scope?: 'message-box';
     status?: 'running' | 'finished';
     page?: number;
     page_size?: number;
@@ -149,7 +152,7 @@ export function waitForTask(id: string, signal?: AbortSignal): Promise<Task> {
 }
 
 export function subscribeTaskChanges(
-  module: 'software' | 'cron',
+  module: 'software' | 'cron' | 'website',
   onChange: () => void,
 ) {
   return openEventStream(

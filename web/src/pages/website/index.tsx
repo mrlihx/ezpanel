@@ -51,7 +51,7 @@ import WebsiteStatus from './WebsiteStatus';
 import { LAYOUT, MONO_FONT, SPACING } from '../../styles/tokens';
 import type { SiteDatabaseInput } from './SiteForm';
 import { PhpAddModal, PhpSettingsModal } from './PhpProjectDialogs';
-import { GoAddModal, GoSettingsModal } from './GoProjectDialogs';
+import { executableProjectDialogs } from './ExecutableProjectDialogs';
 import { NodeAddModal, NodeSettingsModal } from './NodeProjectDialogs';
 import { PythonAddModal, PythonSettingsModal } from './PythonProjectDialogs';
 import { ProxyAddModal, ProxySettingsModal } from './ProxyProjectDialogs';
@@ -68,18 +68,21 @@ const projectLabels = {
   go: 'Go项目',
   python: 'Python项目',
   nodejs: 'Node.js项目',
+  java: 'Java项目',
 };
 
 const runtimeNames: Partial<Record<Website['projectType'], string>> = {
   go: 'Go',
   python: 'Python',
   nodejs: 'Node.js',
+  java: 'Java',
 };
 
 const projectDialogs = {
   php: { add: PhpAddModal, settings: PhpSettingsModal },
-  go: { add: GoAddModal, settings: GoSettingsModal },
+  go: executableProjectDialogs('go', 'Go'),
   nodejs: { add: NodeAddModal, settings: NodeSettingsModal },
+  java: executableProjectDialogs('java', 'Java'),
   python: { add: PythonAddModal, settings: PythonSettingsModal },
   proxy: { add: ProxyAddModal, settings: ProxySettingsModal },
 };
@@ -418,13 +421,15 @@ export default function WebsitePage() {
             })
           }
         >
-          {runtimeNames[row.projectType]
+          {row.runtimeLaunch === 'tomcat'
             ? row.runtimeVersion
-              ? `${runtimeNames[row.projectType]} ${row.runtimeVersion}`
-              : '—'
-            : row.type === 'proxy'
-              ? projectLabels[row.projectType]
-              : row.phpVersion || '纯静态'}
+            : runtimeNames[row.projectType]
+              ? row.runtimeVersion
+                ? `${runtimeNames[row.projectType]} ${row.runtimeVersion}`
+                : '—'
+              : row.type === 'proxy'
+                ? projectLabels[row.projectType]
+                : row.phpVersion || '纯静态'}
         </Typography.Link>
       ),
     },

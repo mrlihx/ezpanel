@@ -2,7 +2,9 @@ package docker
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -22,6 +24,8 @@ import (
 	"unicode/utf8"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/catalog"
+	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -36,10 +40,60 @@ const appStoreRemark = "Docker 应用商店："
 
 var storeUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
+type dockerAppStoreSource struct {
+	URL       string `json:"url"`
+	PublicKey string `json:"publicKey"`
+}
+
+func (m *Module) getDockerAppStoreSource(c *gin.Context) {
+	cfg := m.cfg.Current()
+	response.OK(c, dockerAppStoreSource{URL: cfg.CatalogURL, PublicKey: cfg.CatalogPublicKey})
+}
+
+func (m *Module) saveDockerAppStoreSource(c *gin.Context) {
+	var in dockerAppStoreSource
+	if !response.Bind(c, &in) {
+		return
+	}
+	in.URL = strings.TrimSpace(in.URL)
+	in.PublicKey = strings.TrimSpace(in.PublicKey)
+	if in.URL == "" {
+		in.PublicKey = ""
+	}
+	source, err := catalog.ParseSource(in.URL, in.PublicKey)
+	if err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	c.Set("panel.auditAction", "修改 Docker 应用目录地址")
+	if err := m.appCatalog.Configure(source, func() error {
+		_, err := m.cfg.Apply(func(next *config.Config) error {
+			next.CatalogURL, next.CatalogPublicKey = in.URL, in.PublicKey
+			return nil
+		})
+		return err
+	}); err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, in)
+}
+
+func (m *Module) refreshDockerAppStore(c *gin.Context) {
+	c.Set("panel.auditAction", "刷新 Docker 应用目录")
+	if err := m.appCatalog.Refresh(c.Request.Context()); err != nil {
+		response.Fail(c, response.System, "同步应用目录失败，继续使用当前目录："+response.Summary(err.Error()))
+		return
+	}
+	response.OK(c, nil)
+}
+
 func (m *Module) listDockerAppStore(c *gin.Context) {
 	ctx := c.Request.Context()
+	snapshot := m.appCatalog.Snapshot()
 	discovered, discoverErr := m.discoverComposeProjects(ctx)
 	byApp := map[string]DockerAppItem{}
+	var retired []DockerAppItem
 	if m.db != nil {
 		var rows []store.DockerComposeProject
 		if err := m.db.WithContext(ctx).Order("created_at DESC, name ASC").Find(&rows).Error; err != nil {
@@ -47,16 +101,30 @@ func (m *Module) listDockerAppStore(c *gin.Context) {
 			return
 		}
 		for _, row := range rows {
-			app, found := findDockerApp(row.AppStoreID)
-			if !found && row.Source == composeManaged && strings.HasPrefix(row.Remark, appStoreRemark) {
-				for _, candidate := range dockerAppCatalog {
+			app, listed := lookupStoreApp(snapshot.Apps, row.AppStoreID)
+			if row.Source != composeManaged {
+				continue
+			}
+			if !listed && row.AppStoreID == "" && strings.HasPrefix(row.Remark, appStoreRemark) {
+				for _, candidate := range snapshot.Apps {
 					if row.Remark == appStoreRemark+candidate.Name {
-						app, found = candidate, true
+						app = DockerAppSpec(candidate)
+						_, listed = lookupStoreApp(snapshot.Apps, candidate.ID)
 						break
 					}
 				}
 			}
-			if !found || byApp[app.ID].Installed {
+			if !listed && row.AppStoreID != "" {
+				app, _ = findDockerApp(row.AppStoreID)
+				if app.ID == "" {
+					name := strings.TrimPrefix(row.Remark, appStoreRemark)
+					if name == "" {
+						name = row.AppStoreID
+					}
+					app = DockerAppSpec{ID: row.AppStoreID, Name: name, Category: "已下架"}
+				}
+			}
+			if app.ID == "" || byApp[app.ID].Installed {
 				continue
 			}
 			status := discovered[row.Name].Status
@@ -79,14 +147,23 @@ func (m *Module) listDockerAppStore(c *gin.Context) {
 					status = "error"
 				}
 			}
-			byApp[app.ID] = DockerAppItem{Installed: true, Status: status, ProjectName: row.Name, DataDir: row.WorkDir,
-				CanRetry:   row.AppStoreID != "" && app.Unavailable == "" && (status == "error" || status == "stopped" || status == "partial"),
+			item := DockerAppItem{Installed: true, Status: status, ProjectName: row.Name, DataDir: row.WorkDir,
+				CanRetry:   row.AppStoreID != "" && (status == "error" || status == "stopped" || status == "partial"),
 				CanConnect: row.AppStoreID == "ollama" && status == "running"}
+			byApp[app.ID] = item
+			if !listed {
+				app.Unavailable = "已从应用目录下架，原有项目仍可管理。"
+				app.ComposeTemplate = ""
+				app.EnvFields = []AppEnvField{}
+				item.DockerAppSpec = app
+				retired = append(retired, item)
+			}
 		}
 	}
 
-	list := make([]DockerAppItem, 0, len(dockerAppCatalog))
-	for _, app := range dockerAppCatalog {
+	list := make([]DockerAppItem, 0, len(snapshot.Apps)+len(retired))
+	for _, entry := range snapshot.Apps {
+		app := DockerAppSpec(entry)
 		item := byApp[app.ID]
 		if !item.Installed {
 			// 兼容早期仅通过 Docker 标签可识别的默认命名项目。
@@ -113,13 +190,12 @@ func (m *Module) listDockerAppStore(c *gin.Context) {
 			}
 		}
 		app.Unavailable = app.storeUnavailable()
-		if app.Unavailable != "" {
-			item.CanRetry = false
-		}
 		item.DockerAppSpec = app
+		item.CatalogRevision = snapshot.Revision
 		list = append(list, item)
 	}
-	response.OK(c, gin.H{"list": list})
+	list = append(list, retired...)
+	response.OK(c, gin.H{"list": list, "catalogReady": len(snapshot.Apps) > 0})
 }
 
 func (app DockerAppSpec) storeUnavailable() string {
@@ -135,6 +211,7 @@ func (app DockerAppSpec) storeUnavailable() string {
 func (m *Module) deployDockerApp(c *gin.Context) {
 	var in struct {
 		AppID             string            `json:"appId"`
+		CatalogRevision   *uint64           `json:"catalogRevision"`
 		ProjectName       string            `json:"projectName"`
 		Port              int               `json:"port"`
 		Env               map[string]string `json:"env"`
@@ -146,7 +223,12 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	app, ok := findDockerApp(strings.TrimSpace(in.AppID))
+	snapshot := m.appCatalog.Snapshot()
+	if in.CatalogRevision != nil && *in.CatalogRevision != snapshot.Revision {
+		response.Fail(c, response.Conflict, "应用目录已更新，请关闭弹窗后重新选择应用")
+		return
+	}
+	app, ok := lookupStoreApp(snapshot.Apps, strings.TrimSpace(in.AppID))
 	if !ok {
 		response.Fail(c, response.Invalid, "未找到对应的 Docker 应用模板")
 		return
@@ -173,10 +255,17 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 	}
 	timezone := pkgmgr.HostTimezone(m.cfg.Current().Timezone)
 	env := map[string]string{"PORT": strconv.Itoa(port), "EZPANEL_STORE_TZ": timezone}
+	addresses := m.storeAddresses(c.Request.Context(), app.EnvFields, in.Env)
 	for _, field := range app.deployFields() {
 		value, present := in.Env[field.Key]
 		if !present {
 			value = field.DefaultValue
+		}
+		if field.Address != "" {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				value = addresses[field.Key]
+			}
 		}
 		if len(value) > 4096 || strings.IndexFunc(value, unicode.IsControl) >= 0 || field.Required && strings.TrimSpace(value) == "" {
 			response.Fail(c, response.Invalid, "请填写有效的"+field.Label)
@@ -206,6 +295,12 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 				response.Fail(c, response.Invalid, field.Label+"至少需要 64 字节的无填充 Base64URL 编码")
 				return
 			}
+		case "hex32":
+			decoded, err := hex.DecodeString(value)
+			if err != nil || len(decoded) != 32 {
+				response.Fail(c, response.Invalid, field.Label+"须为 32 字节的十六进制编码（64 个字符）")
+				return
+			}
 		case "uuid":
 			if !storeUUID.MatchString(value) {
 				response.Fail(c, response.Invalid, field.Label+"须为标准 UUID")
@@ -213,6 +308,11 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 			}
 		}
 		env[field.Key] = value
+	}
+	if app.ID == "crossdesk-server" {
+		var nonceSecret [32]byte
+		rand.Read(nonceSecret[:])
+		env["COTURN_STATELESS_NONCE_SECRET"] = hex.EncodeToString(nonceSecret[:])
 	}
 	if (app.ID == "gitea" && strings.EqualFold(strings.TrimSpace(env["GITEA_ADMIN_USER"]), "admin")) ||
 		(app.ID == "gogs" && strings.EqualFold(strings.TrimSpace(env["GOGS_ADMIN_USER"]), "admin")) {
@@ -299,7 +399,8 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 	envText := strings.Join(lines, "\n") + "\n"
 	m.submitComposeCreate(c, composeCreateInput{
 		Name: name, Source: composeManaged, YAML: &yamlText, Env: &envText,
-		Remark: appStoreRemark + app.Name, Deploy: true, appStoreID: app.ID, storeBuild: builds,
+		Remark: appStoreRemark + app.Name, Deploy: true, appStoreID: app.ID,
+		appStoreRevision: snapshot.Revision, appStoreStartupTimeout: max(180, app.StartupTimeout), storeBuild: builds,
 		prepare: func(ctx context.Context, log *task.Log) error {
 			if strings.Contains(yamlText, "name: ezpanel-network") && m.packages != nil {
 				if err := m.packages.EnsureManagedNetwork(ctx); err != nil {
@@ -334,43 +435,23 @@ type storePortBinding struct {
 	proto string
 }
 
-var storePortVariable = regexp.MustCompile(`\$\{([A-Z0-9_]+)\}`)
-
 func storeAppBindings(appID, text string, env map[string]string, mainPort int) ([]storePortBinding, error) {
 	var config struct {
 		Services map[string]struct {
-			Ports []string `yaml:"ports"`
+			Ports []any `yaml:"ports"`
 		} `yaml:"services"`
 	}
 	if err := yaml.Unmarshal([]byte(text), &config); err != nil {
 		return nil, errors.New("应用端口模板无效")
 	}
 	var bindings []storePortBinding
-	for _, service := range config.Services {
+	for name, service := range config.Services {
 		for _, raw := range service.Ports {
-			for _, match := range storePortVariable.FindAllStringSubmatch(raw, -1) {
-				value := env[match[1]]
-				if number, err := strconv.Atoi(value); err != nil || number < 1 || number > 65535 {
-					return nil, fmt.Errorf("%s 须为 1 至 65535 的整数", match[1])
-				}
-				raw = strings.ReplaceAll(raw, match[0], value)
+			binding, err := catalog.ParsePublishedPort(raw, env)
+			if err != nil {
+				return nil, fmt.Errorf("服务 %s：%w", name, err)
 			}
-			parts := strings.Split(raw, ":")
-			if len(parts) != 2 && len(parts) != 3 {
-				return nil, errors.New("应用端口配置无效")
-			}
-			port, err := strconv.Atoi(parts[len(parts)-2])
-			if err != nil || port < 1 || port > 65535 {
-				return nil, fmt.Errorf("端口 %q 须为 1 至 65535 的整数", parts[len(parts)-2])
-			}
-			host, proto := "", "tcp"
-			if len(parts) == 3 {
-				host = parts[0]
-			}
-			if strings.HasSuffix(raw, "/udp") {
-				proto = "udp"
-			}
-			bindings = append(bindings, storePortBinding{host, port, proto})
+			bindings = append(bindings, storePortBinding{binding.Host, binding.Port, binding.Protocol})
 		}
 	}
 	if appID == "crossdesk-server" {
@@ -460,8 +541,7 @@ func (m *Module) retryDockerApp(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	app, ok := findDockerApp(in.AppID)
-	if !ok || app.storeUnavailable() != "" || !composeProjectName.MatchString(in.ProjectName) {
+	if in.AppID == "" || !validExistingComposeName(in.ProjectName) {
 		response.Fail(c, response.Invalid, "该应用项目无法从商店重试")
 		return
 	}
@@ -470,7 +550,7 @@ func (m *Module) retryDockerApp(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		if project.AppStoreID != app.ID || !project.Registered || project.Source != composeManaged {
+		if project.AppStoreID != in.AppID || !project.Registered || project.Source != composeManaged {
 			return errors.New("该项目不是此应用的商店部署")
 		}
 		project, err = m.checkComposeFiles(project, true)
@@ -511,8 +591,12 @@ func (m *Module) startStoreProject(ctx context.Context, cli composeCLI, project 
 		if cli.v2 {
 			help, err := executor.RunEnv(ctx, 5*time.Second, cli.env, cli.binary, "compose", "up", "--help")
 			if err == nil && strings.Contains(help.Stdout, "--wait-timeout") {
-				app, _ := findDockerApp(project.AppStoreID)
-				return cli.run(ctx, project, log, "up", "--detach", "--wait", "--wait-timeout", strconv.Itoa(max(180, app.StartupTimeout)))
+				timeout := project.AppStoreStartupTimeout
+				if timeout == 0 {
+					app, _ := findDockerApp(project.AppStoreID)
+					timeout = max(180, app.StartupTimeout)
+				}
+				return cli.run(ctx, project, log, "up", "--detach", "--wait", "--wait-timeout", strconv.Itoa(timeout))
 			}
 		}
 		return cli.up(ctx, project, log, false, false, false)

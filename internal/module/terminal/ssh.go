@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -15,10 +14,22 @@ import (
 	"gorm.io/gorm"
 )
 
-func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, rows int) (terminalIO, error) {
+const sshHandshakeTimeout = 15 * time.Second
+
+type hostKeyPrompt struct {
+	Type        string `json:"type"`
+	Challenge   string `json:"challenge"`
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+	Previous    string `json:"previous,omitempty"`
+}
+
+func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, rows int, confirm func(hostKeyPrompt) error) (terminalIO, error) {
 	var terminal terminalIO
 	hostKey := hostPrefix(userID) + id
-	host, err := loadHost(m.db.WithContext(ctx), hostKey)
+	db := m.db.WithContext(ctx)
+	host, original, err := loadHost(db, hostKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return terminal, errors.New("SSH 主机不存在")
 	}
@@ -40,7 +51,18 @@ func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, row
 	} else {
 		method = ssh.Password(credential.Password)
 	}
-	var actualFingerprint string
+	dialCtx, cancel := context.WithTimeout(ctx, sshHandshakeTimeout)
+	defer cancel()
+	address := net.JoinHostPort(host.Address, strconv.Itoa(host.Port))
+	conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", address)
+	if err != nil {
+		return terminal, errors.New("无法连接 SSH 服务器，请检查地址和端口")
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(sshHandshakeTimeout))
+	var keyChecked bool
+	var keyError error
 	config := &ssh.ClientConfig{
 		User: host.Username, Auth: []ssh.AuthMethod{method},
 		HostKeyAlgorithms: []string{
@@ -48,34 +70,42 @@ func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, row
 			ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256,
 		},
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			actualFingerprint = ssh.FingerprintSHA256(key)
+			actual := ssh.FingerprintSHA256(key)
+			if actual == host.Fingerprint {
+				keyChecked = true
+				return nil
+			}
+			if keyChecked {
+				return errors.New("SSH 主机指纹已变化，连接终止")
+			}
+			// 暂停认证，在原 SSH 连接上等待浏览器确认协商出的密钥。
+			_ = conn.SetDeadline(time.Time{})
+			keyError = confirm(hostKeyPrompt{
+				Type: "host-key-confirm", Challenge: store.ID(), Name: host.Name,
+				Address: address, Fingerprint: actual, Previous: host.Fingerprint,
+			})
+			if keyError != nil {
+				return keyError
+			}
+			host.Fingerprint = actual
+			raw, _ := json.Marshal(host)
+			result := db.Model(&store.Setting{}).Where("key = ? AND value = ?", hostKey, original).Update("value", string(raw))
+			if result.Error != nil || result.RowsAffected != 1 {
+				keyError = errors.New("SSH 主机配置已更新或保存失败，请重新连接")
+				return keyError
+			}
+			keyChecked = true
+			_ = conn.SetDeadline(time.Now().Add(sshHandshakeTimeout))
 			return nil
 		},
 	}
-
-	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	address := net.JoinHostPort(host.Address, strconv.Itoa(host.Port))
-	conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", address)
-	if err != nil {
-		return terminal, errors.New("无法连接 SSH 服务器，请检查地址和端口")
-	}
-	stop := context.AfterFunc(dialCtx, func() { _ = conn.Close() })
-	defer stop()
 	transport, channels, requests, err := ssh.NewClientConn(conn, address, config)
 	if err != nil {
 		conn.Close()
+		if keyError != nil {
+			return terminal, keyError
+		}
 		return terminal, errors.New("SSH 握手或认证失败")
-	}
-	var warning string
-	if actualFingerprint != "" && actualFingerprint != host.Fingerprint {
-		if host.Fingerprint != "" {
-			warning = fmt.Sprintf("远程主机「%s」的 SSH 公钥指纹已变更（原 %s → 新 %s），已自动更新记录，请确认是否为预期变更。", host.Name, host.Fingerprint, actualFingerprint)
-		}
-		host.Fingerprint = actualFingerprint
-		if raw, err := json.Marshal(host); err == nil {
-			_ = m.db.WithContext(ctx).Model(&store.Setting{Key: hostKey}).Update("value", string(raw)).Error
-		}
 	}
 	client := ssh.NewClient(transport, channels, requests)
 	session, err := client.NewSession()
@@ -100,6 +130,7 @@ func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, row
 		client.Close()
 		return terminal, errors.New("无法启动远程 Shell")
 	}
+	_ = conn.SetDeadline(time.Time{})
 	done := make(chan struct{})
 	exitCode := 0
 	go func() {
@@ -115,7 +146,7 @@ func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, row
 	}()
 
 	return terminalIO{
-		input: input, output: output, done: done, warning: warning,
+		input: input, output: output, done: done,
 		resize:   func(cols, rows uint16) error { return session.WindowChange(int(rows), int(cols)) },
 		close:    func() { output.Close(); client.Close(); <-done },
 		exitCode: func() int { return exitCode },

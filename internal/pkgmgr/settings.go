@@ -17,10 +17,11 @@ import (
 )
 
 type Settings struct {
-	Path     string `json:"path"`
-	Content  string `json:"content"`
-	Revision string `json:"revision"`
-	Missing  bool   `json:"missing,omitempty"`
+	Path             string   `json:"path"`
+	Content          string   `json:"content"`
+	Revision         string   `json:"revision"`
+	Missing          bool     `json:"missing,omitempty"`
+	MirrorCandidates []string `json:"mirrorCandidates,omitempty"`
 }
 
 func (m *Manager) configPath(id string) string {
@@ -99,6 +100,9 @@ func (m *Manager) Settings(ctx context.Context, id string, kind ...string) (Sett
 	}
 	hash := sha256.Sum256(b)
 	out := Settings{Path: path, Content: string(b), Revision: hex.EncodeToString(hash[:]), Missing: missing}
+	if id == "docker" {
+		out.MirrorCandidates = m.RecommendedDockerMirrors()
+	}
 
 	return out, nil
 }
@@ -234,7 +238,7 @@ func (m *Manager) saveSettingsUnlocked(ctx context.Context, id, content, revisio
 	return nil
 }
 func (m *Manager) Logs(ctx context.Context, id string) (string, error) {
-	if UsesDocker(id) && !IsProjectRuntime(id) {
+	if UsesDocker(id) && !IsRuntimeEnvironment(id) {
 		sources, err := m.LogSources(ctx, id)
 		if err != nil || len(sources) == 0 {
 			return "", err

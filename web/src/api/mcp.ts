@@ -6,6 +6,7 @@ export type McpToolPermissions = {
   allowDockerRead: boolean;
   allowDockerManage: boolean;
   allowFileRead: boolean;
+  fileRoots?: string[];
   allowWafRead: boolean;
   allowServiceRead: boolean;
   allowServiceManage: boolean;

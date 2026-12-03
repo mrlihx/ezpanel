@@ -1,0 +1,24 @@
+id: flarum
+name: Flarum
+category: 建站/博客
+description: 轻量的论坛系统，使用面板 MySQL，自动创建初始管理员。
+image: ghcr.io/nfrastack/container-flarum:2.0.0
+defaultPort: 8088
+envFields:
+- label: 论坛名称
+  key: SITE_TITLE
+  defaultValue: Flarum
+- label: 管理员账号
+  key: ADMIN_USER
+  defaultValue: admin
+  required: true
+- label: 管理员邮箱
+  key: ADMIN_EMAIL
+  required: true
+- label: 管理员密码
+  key: ADMIN_PASS
+  secret: true
+  required: true
+databases:
+- mysql
+publicUrlKey: FLARUM_URL

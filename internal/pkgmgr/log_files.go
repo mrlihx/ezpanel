@@ -178,7 +178,7 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 			}
 		}
 	}
-	if len(out) == 0 && state.PkgManager == "Docker" && !IsProjectRuntime(id) {
+	if len(out) == 0 && state.PkgManager == "Docker" && !IsRuntimeEnvironment(id) {
 		out = append(out, containerLogSource("ezpanel-"+id))
 	}
 	if state.Unit != "" {

@@ -30,10 +30,10 @@ export const branding = () =>
   );
 
 export type TOTPSetup = {
-  secret: string;
-  otpauthUrl: string;
-  issuer: string;
-  account: string;
+  secret?: string;
+  otpauthUrl?: string;
+  issuer?: string;
+  account?: string;
   existing?: boolean;
 };
 export const totpStatus = () =>
@@ -48,9 +48,10 @@ export const enableTOTP = (data: { secret: string; code: string }) =>
     method: 'POST',
     data,
   });
-export const disableTOTP = () =>
+export const disableTOTP = (code: string) =>
   request<{ enabled: boolean }>('/api/auth/totp/disable', {
     method: 'POST',
+    data: { code },
   });
 
 export type SSOConfig = {

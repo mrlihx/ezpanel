@@ -1,0 +1,30 @@
+services:
+  immich:
+    image: ghcr.io/immich-app/immich-server:v3.4.2
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:2283"
+    environment:
+      DB_HOSTNAME: ${PG_HOST}
+      DB_PORT: ${PG_PORT}
+      DB_USERNAME: ${PG_USER}
+      DB_PASSWORD: ${PG_PASSWORD}
+      DB_DATABASE_NAME: ${PG_DATABASE}
+      REDIS_HOSTNAME: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DBINDEX: ${REDIS_DB}
+    volumes:
+      - immich_upload:/data
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v3.4.2
+    restart: unless-stopped
+    volumes:
+      - immich_model_cache:/cache
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  immich_upload:
+  immich_model_cache:

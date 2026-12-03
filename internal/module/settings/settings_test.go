@@ -3,10 +3,13 @@ package settings
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"ezpanel/internal/auth"
@@ -14,6 +17,52 @@ import (
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 )
+
+func TestSettingsAPITokenCannotChangeSecurityOrReadTLSKey(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.TLSCert = filepath.Join(root, "combined.pem")
+	cfg.TLSKey = cfg.TLSCert
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("fixture certificate")})
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("fixture private key")})
+	if err := os.WriteFile(cfg.TLSCert, append(cert, key...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, _ := db.DB()
+	defer sql.Close()
+	svc, err := auth.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(db, cfg, svc, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "api-token", User: store.User{ID: 1, Role: "admin"}, IsAPIToken: true, TokenScopes: "settings"})
+	})
+	m.Routes(r.Group(""))
+	for _, route := range []string{"account", "network", "basic"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/settings/"+route, strings.NewReader("{}")))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected forbidden, got %d", route, w.Code)
+		}
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BEGIN CERTIFICATE") || strings.Contains(w.Body.String(), "PRIVATE KEY") || strings.Contains(w.Body.String(), "privateKey") {
+		t.Fatalf("unexpected public certificate response: status %d", w.Code)
+	}
+}
 
 func TestHiddenMenusSetting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -267,7 +316,9 @@ func TestNetworkPolicyPartialUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := gin.New()
-	m.Routes(r.Group(""))
+	m.Routes(r.Group("", func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Role: "admin"}})
+	}))
 	put := func(body string) int {
 		req := httptest.NewRequest(http.MethodPut, cfg.PublicURL+"/api/settings/network", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")

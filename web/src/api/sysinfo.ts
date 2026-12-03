@@ -243,11 +243,14 @@ export type MonitorFrame = {
   network?: MonitorNetworkFeed;
 };
 
+export type PanelReleaseSource = 'auto' | 'github' | 'gitee';
+
 export type PanelStatus = {
   panelVersion: string;
   currentTag?: string;
   publicIp: string;
   repoUrl: string;
+  releaseSource?: PanelReleaseSource;
   latestVersion: string;
   latestTag: string;
   hasUpdate: boolean;
@@ -267,6 +270,12 @@ export const panelStatus = (signal?: AbortSignal) =>
 export const checkPanelUpdate = () =>
   request<PanelStatus>('/api/sysinfo/panel-update/check', {
     method: 'POST',
+  });
+
+export const savePanelReleaseSource = (source: PanelReleaseSource) =>
+  request<PanelStatus>('/api/sysinfo/panel-update/source', {
+    method: 'PUT',
+    data: { source },
   });
 
 export const applyPanelUpdate = (tag?: string) =>

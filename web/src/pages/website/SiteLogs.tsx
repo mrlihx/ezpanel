@@ -14,6 +14,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { openEventStream } from '../../api/eventStream';
 import { clearSiteLog, siteLogs } from '../../api/website';
 import { SPACING } from '../../styles/tokens';
+import { useIsAdmin } from '../../stores/auth';
+import SiteCDNModal from './SiteCDNModal';
 import SiteLogLocation from './SiteLogLocation';
 import WebsiteLogContent from './WebsiteLogContent';
 
@@ -34,6 +36,8 @@ export default function SiteLogs({
     reconnecting: boolean;
   }>();
   const [clearing, setClearing] = useState(false);
+  const [cdnOpen, setCDNOpen] = useState(false);
+  const isAdmin = useIsAdmin();
   const { modal, message } = App.useApp();
   const client = useQueryClient();
   const queryKey = useMemo(
@@ -71,6 +75,9 @@ export default function SiteLogs({
     <div className="website-settings-fill-panel">
       <SiteLogLocation directory={directory} />
       <Flex gap={SPACING.sm} wrap align="center">
+        {isAdmin && (
+          <Button onClick={() => setCDNOpen(true)}>CDN 来源 IP</Button>
+        )}
         <Select
           aria-label="日志类型"
           value={type}
@@ -133,6 +140,9 @@ export default function SiteLogs({
           清空日志
         </Button>
       </Flex>
+      {isAdmin && cdnOpen && (
+        <SiteCDNModal id={id} onClose={() => setCDNOpen(false)} />
+      )}
       {connectionError && (
         <Alert
           showIcon

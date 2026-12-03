@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"ezpanel/internal/response"
@@ -18,13 +19,13 @@ func (m *Module) databaseAccess(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	normalized, err := normalizeAccessHost(in.Host)
+	hosts, err := normalizeAccessHosts(in.Host)
 	if err != nil {
 		response.Fail(c, response.Invalid, err.Error())
 		return
 	}
 	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
-		if err := m.setDatabaseAccess(ctx, db, c.Param("sid"), c.Param("name"), normalized); err != nil {
+		if err := m.setDatabaseAccess(ctx, db, c.Param("sid"), c.Param("name"), hosts); err != nil {
 			return err
 		}
 		response.OK(c, nil)
@@ -32,7 +33,7 @@ func (m *Module) databaseAccess(c *gin.Context) {
 	})
 }
 
-func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name, host string) error {
+func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name string, hosts []string) error {
 	row, err := m.boundAccount(ctx, db, sid, name)
 	if err != nil {
 		return err
@@ -41,13 +42,20 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name, h
 	if err != nil {
 		return err
 	}
-	targetHost, companionHost, localSubnet, isContainer, err := m.resolveAccessTargets(ctx, server, host)
+	targetHost, companionHost, localSubnet, isContainer, err := m.resolveAccessTargets(ctx, server, hosts[0])
 	if err != nil {
 		return err
 	}
 	grantName, err := dbGrantPattern(ctx, db, row.Name)
 	if err != nil {
 		return errors.New("无法确认库级授权匹配规则，未修改访问权限")
+	}
+	if len(hosts) > 1 || row.AdditionalHosts != "" {
+		requested := append([]string{targetHost}, hosts[1:]...)
+		if isContainer && len(hosts) > 1 {
+			companionHost = localSubnet
+		}
+		return m.changeAccessHosts(ctx, db, row, requested, companionHost, localSubnet, isContainer, grantName)
 	}
 	plainPassword := ""
 	if row.PasswordEnc != "" {
@@ -68,49 +76,11 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name, h
 	if shared != 0 {
 		return errors.New("该账号关联多个数据库，修改访问权限会影响其他库，请先拆分专属账号")
 	}
-	rows, err := db.QueryContext(ctx, "SHOW GRANTS FOR ?@?", row.Username, row.Host)
-	if err != nil {
-		return errors.New("账号授权读取失败，未修改访问权限")
-	}
-	// RENAME USER保留密码及授权；只允许移动当前库的专属账号。
-	for rows.Next() {
-		var grant string
-		if err = rows.Scan(&grant); err != nil {
-			break
-		}
-		upper := strings.ToUpper(grant)
-		if strings.HasPrefix(upper, "GRANT USAGE ON *.* TO ") {
-			continue
-		}
-		start, end := strings.Index(upper, " ON "), strings.LastIndex(upper, " TO ")
-		if start < 0 || end <= start+4 {
-			err = errors.New("该账号含全局权限或角色授权，请先拆分专属账号")
-			break
-		}
-		scope := grant[start+4 : end]
-		scope = strings.TrimPrefix(strings.TrimPrefix(scope, "PROCEDURE "), "FUNCTION ")
-		if scope != "`"+grantName+"`.*" && !strings.HasPrefix(scope, "`"+row.Name+"`.`") {
-			err = errors.New("该账号还持有其他库或全局权限，请先拆分专属账号")
-			break
-		}
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
+	if _, err = accessGrants(ctx, db, row, row.Host, grantName); err != nil {
 		return err
 	}
-	var definers int
-	if err = db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM information_schema.VIEWS WHERE DEFINER = ?) +
-		(SELECT COUNT(*) FROM information_schema.ROUTINES WHERE DEFINER = ?) +
-		(SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE DEFINER = ?) +
-		(SELECT COUNT(*) FROM information_schema.EVENTS WHERE DEFINER = ?)`, row.Username+"@"+row.Host, row.Username+"@"+row.Host, row.Username+"@"+row.Host, row.Username+"@"+row.Host).Scan(&definers); err != nil {
-		return errors.New("无法检查账号的视图、存储过程、触发器及事件依赖，未修改访问权限")
-	}
-	if definers != 0 {
-		return errors.New("该账号是视图、存储过程、触发器或事件的定义者，请先迁移定义者后修改访问权限")
+	if err = checkAccessDefiners(ctx, db, row.Username, row.Host); err != nil {
+		return err
 	}
 
 	// 容器化 MySQL 的权限切换：确保同机容器与宿主机始终通过 localSubnet 保持可连。
@@ -197,17 +167,21 @@ func (m *Module) setDatabasePassword(ctx context.Context, db *sql.DB, sid, name,
 	if err != nil {
 		return err
 	}
-	if _, err = db.ExecContext(ctx, "ALTER USER ?@? IDENTIFIED BY ?", row.Username, row.Host, password); err != nil {
-		return errors.New("改密失败，请检查关联账号、数据库权限及密码策略")
-	}
+	hosts := metadataHosts(row)
 	if server, err := m.server(row.ServerID); err == nil {
-		if localSubnet, isContainer, err := m.containerLocalSubnet(ctx, server); err == nil && isContainer && row.Host != "%" && row.Host != localSubnet {
+		if localSubnet, isContainer, err := m.containerLocalSubnet(ctx, server); err == nil && isContainer && row.Host != "%" && !slices.Contains(hosts, localSubnet) {
 			if exists, err := mysqlUserExists(ctx, db, row.Username, localSubnet); err == nil && exists {
-				if _, err = db.ExecContext(ctx, "ALTER USER ?@? IDENTIFIED BY ?", row.Username, localSubnet, password); err != nil {
-					return errors.New("主账号改密成功，但容器内网伴生账号密码同步失败")
-				}
+				hosts = append(hosts, localSubnet)
 			}
 		}
+	}
+	clauses, args := make([]string, 0, len(hosts)), make([]any, 0, 3*len(hosts))
+	for _, host := range hosts {
+		clauses = append(clauses, "?@? IDENTIFIED BY ?")
+		args = append(args, row.Username, host, password)
+	}
+	if _, err = db.ExecContext(ctx, "ALTER USER "+strings.Join(clauses, ", "), args...); err != nil {
+		return errors.New("改密失败，请检查关联账号、数据库权限及密码策略")
 	}
 	if err = m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND username = ? AND host = ?", row.ServerID, row.Username, row.Host).Update("password_enc", encrypted).Error; err != nil {
 		return errors.New("数据库账号密码已修改，但面板密码记录更新失败，请重新设置密码同步记录")

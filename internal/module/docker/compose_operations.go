@@ -21,22 +21,24 @@ import (
 )
 
 type composeCreateInput struct {
-	Name           string  `json:"name"`
-	Source         string  `json:"source"`
-	WorkDir        string  `json:"workDir"`
-	ComposeFile    string  `json:"composeFile"`
-	YAML           *string `json:"yaml"`
-	Env            *string `json:"env"`
-	Remark         string  `json:"remark"`
-	TemplateID     string  `json:"templateId"`
-	Deploy         bool    `json:"deploy"`
-	Pull           bool    `json:"pull"`
-	RemoveOrphans  bool    `json:"removeOrphans"`
-	ForceRecreate  bool    `json:"forceRecreate"`
-	legacyTemplate bool
-	appStoreID     string
-	storeBuild     bool
-	prepare        func(context.Context, *task.Log) error
+	Name                   string  `json:"name"`
+	Source                 string  `json:"source"`
+	WorkDir                string  `json:"workDir"`
+	ComposeFile            string  `json:"composeFile"`
+	YAML                   *string `json:"yaml"`
+	Env                    *string `json:"env"`
+	Remark                 string  `json:"remark"`
+	TemplateID             string  `json:"templateId"`
+	Deploy                 bool    `json:"deploy"`
+	Pull                   bool    `json:"pull"`
+	RemoveOrphans          bool    `json:"removeOrphans"`
+	ForceRecreate          bool    `json:"forceRecreate"`
+	legacyTemplate         bool
+	appStoreID             string
+	appStoreRevision       uint64
+	appStoreStartupTimeout int
+	storeBuild             bool
+	prepare                func(context.Context, *task.Log) error
 }
 
 func (m *Module) submitComposeTask(c *gin.Context, name, action string, fn func(context.Context, *task.Log) error) {
@@ -274,6 +276,8 @@ func (m *Module) composeInputProject(in composeCreateInput, existing composeProj
 	existing.ComposeFiles, existing.ComposeFile, existing.EnvFile = files, files[0], filepath.Join(workDir, ".env")
 	existing.Remark, existing.TemplateID = in.Remark, in.TemplateID
 	existing.AppStoreID = in.appStoreID
+	existing.AppStoreRevision = in.appStoreRevision
+	existing.AppStoreStartupTimeout = in.appStoreStartupTimeout
 	return existing, nil
 }
 

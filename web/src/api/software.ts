@@ -82,10 +82,32 @@ export const runtimeEnvironments = (id: string, signal?: AbortSignal) =>
     signal,
     silentError: true,
   });
-export function runtimeEnvironmentLabel(environment: RuntimeEnvironment) {
+export function javaMajorVersion(version: string) {
+  return /^(?:1\.)?(\d+)/.exec(version)?.[1] ?? version;
+}
+
+export function runtimeVersionLabel(runtime: string, version: string) {
+  if (runtime === 'tomcat') {
+    const major = Number(version.split('.')[0]);
+    const java = major < 9 ? 8 : major === 9 ? 17 : 21;
+    return `Tomcat ${version} · Java ${java}${major < 9 ? ' · 已停止维护' : ''}`;
+  }
+  if (runtime !== 'java') return version;
+  const legacy = /^([78])u(\d+)/.exec(version);
+  const release = legacy
+    ? `1.${legacy[1]}.0_${legacy[2]}`
+    : version.split('+')[0];
+  return `JDK ${javaMajorVersion(version)} · ${release}`;
+}
+
+export function runtimeEnvironmentLabel(
+  environment: Pick<RuntimeEnvironment, 'id' | 'version'>,
+  runtime: string,
+) {
+  const version = runtimeVersionLabel(runtime, environment.version);
   return environment.id === environment.version
-    ? `${environment.version}（原环境）`
-    : `${environment.version} · ${environment.id.slice(0, 6)}`;
+    ? `${version}（原环境）`
+    : `${version} · ${environment.id.slice(0, 6)}`;
 }
 export type DatabaseInstance = {
   id: string;
@@ -163,6 +185,7 @@ export type ApplicationSettings = {
   content: string;
   revision: string;
   missing?: boolean;
+  mirrorCandidates?: string[];
 };
 export const databaseInstanceSettings = (
   engine: string,

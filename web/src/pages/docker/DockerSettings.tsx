@@ -1,11 +1,22 @@
 import { lazy, Suspense, useState } from 'react';
-import { Alert, App, Button, Form, Input, Skeleton, Space, Tabs } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Form,
+  Input,
+  Dropdown,
+  Skeleton,
+  Space,
+  Tabs,
+} from 'antd';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { request } from '../../api/client';
 import {
   applicationSettings,
   saveApplicationSettings,
 } from '../../api/software';
+import { useIsAdmin } from '../../stores/auth';
 
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 
@@ -51,6 +62,7 @@ export default function DockerSettings({
   run: (job: () => Promise<unknown>) => Promise<void>;
 }) {
   const { message, modal } = App.useApp();
+  const canEdit = useIsAdmin();
   const [draft, setDraft] = useState<Draft>();
   const config = useQuery({
     queryKey: ['app-settings', 'docker'],
@@ -95,6 +107,10 @@ export default function DockerSettings({
 
   const { content, revision } = config.data;
   const basic = draft && 'mirrors' in draft ? draft : readBasicConfig(content);
+  const currentMirrors = addresses(basic?.mirrors ?? '');
+  const mirrorOptions = (config.data.mirrorCandidates ?? [])
+    .filter((mirror) => !currentMirrors.includes(mirror))
+    .map((mirror) => ({ key: mirror, label: mirror }));
   const disabled = busy || save.isPending;
   const changeTab = (next: string) => {
     if (disabled) return;
@@ -126,7 +142,7 @@ export default function DockerSettings({
               <Form
                 layout="vertical"
                 style={{ maxWidth: 560 }}
-                disabled={disabled}
+                disabled={disabled || !canEdit}
               >
                 <Form.Item
                   label="镜像加速地址"
@@ -147,6 +163,25 @@ export default function DockerSettings({
                     }
                   />
                 </Form.Item>
+                {mirrorOptions.length > 0 && (
+                  <Form.Item>
+                    <Dropdown
+                      disabled={disabled || !canEdit}
+                      trigger={['click']}
+                      menu={{
+                        items: mirrorOptions,
+                        onClick: ({ key }) =>
+                          setDraft({
+                            ...basic,
+                            revision: draft?.revision ?? revision,
+                            mirrors: [...currentMirrors, key].join('\n'),
+                          }),
+                      }}
+                    >
+                      <Button>添加推荐镜像源</Button>
+                    </Dropdown>
+                  </Form.Item>
+                )}
                 <Form.Item
                   label="私有仓库地址"
                   htmlFor="docker-insecure-registries"
@@ -188,7 +223,7 @@ export default function DockerSettings({
                     value={
                       draft && 'content' in draft ? draft.content : content
                     }
-                    readOnly={disabled}
+                    readOnly={disabled || !canEdit}
                     onChange={(content) =>
                       setDraft({
                         revision: draft?.revision ?? revision,
@@ -205,7 +240,7 @@ export default function DockerSettings({
       <Space wrap>
         <Button
           type="primary"
-          disabled={!draft || disabled}
+          disabled={!draft || disabled || !canEdit}
           loading={save.isPending}
           onClick={() => draft && save.mutate(draft)}
         >

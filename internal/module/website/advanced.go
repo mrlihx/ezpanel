@@ -326,6 +326,7 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 		if len(recoveryIDs) != 0 {
 			changes = map[string]fileChange{}
 		}
+		changes[m.accessLogConfPath()] = fileChange{content: []byte(accessLogFormat), mode: 0644, exists: true}
 		for _, row := range rows {
 			extras, err := m.loadWebsiteExtras(row.ID)
 			if err != nil {

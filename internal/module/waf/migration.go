@@ -6,13 +6,78 @@ import (
 	"slices"
 	"time"
 
+	"ezpanel/internal/store"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
+func migrateInheritedCDN(db *gorm.DB) error {
+	const key = "waf_inherited_cdn_migrated"
+	return db.Transaction(func(tx *gorm.DB) error {
+		var migration store.Setting
+		err := tx.First(&migration, "key = ?", key).Error
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		var row wafConfigRow
+		if err := tx.First(&row, 1).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		global := DefaultGlobalConfig()
+		if err := json.Unmarshal([]byte(row.Data), &global); err != nil || !global.RealIP.Enabled {
+			return nil
+		}
+
+		// 只迁移已有站点的继承设置。旧版的信任任意代理选项不参与迁移。
+		cdn := global.RealIP
+		cdn.TrustAllProxies = false
+		cdn.TrustedProxies = nonNilSlice(slices.DeleteFunc(cdn.TrustedProxies, unrestrictedProxy))
+		raw, err := json.Marshal(cdn)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		if err := tx.Model(&store.Website{}).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		const action = "修改站点防护 CDN 设置"
+		logs, _ := store.QueryOpLogs(db, store.OpLogFilter{Module: "website", Keyword: action})
+		configured := make(map[string]bool)
+		for _, log := range logs {
+			if log.Action == action && log.Success && log.ErrorCode == 0 {
+				configured[log.ResourceID] = true
+			}
+		}
+		for _, id := range ids {
+			if configured[id] {
+				continue
+			}
+			policy := defaultSitePolicy(id, global)
+			policy.CDNEnabled, policy.CDNConfigJSON = true, string(raw)
+			policy.UpdatedAt = time.Now().UTC()
+			if err := tx.Clauses(clause.OnConflict{
+				DoUpdates: clause.AssignmentColumns([]string{"cdn_enabled", "cdn_config_json"}),
+				Where: clause.Where{Exprs: []clause.Expression{
+					clause.Expr{SQL: "waf_site_policies.inherit_global = 1 AND waf_site_policies.cdn_enabled = 0 AND waf_site_policies.cdn_config_json = ''"},
+				}},
+			}).Create(&policy).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(&store.Setting{Key: key, Value: "1"}).Error
+	})
+}
+
 type MigrationSitePolicy struct {
 	SitePolicy
-	Config json.RawMessage `json:"config,omitempty"`
+	Config    json.RawMessage `json:"config,omitempty"`
+	CDNConfig json.RawMessage `json:"cdnConfig,omitempty"`
 }
 
 type MigrationPolicies struct {
@@ -20,6 +85,7 @@ type MigrationPolicies struct {
 	Builtin    []BuiltinOverride     `json:"builtin"`
 	Custom     []CustomRule          `json:"custom"`
 	Sites      []MigrationSitePolicy `json:"sites"`
+	SiteCDN    []siteCDN             `json:"siteCdn,omitempty"`
 	Exemptions []Exemption           `json:"exemptions"`
 }
 
@@ -35,13 +101,13 @@ func ExportMigrationPolicies(db *gorm.DB) (*MigrationPolicies, error) {
 		return nil, err
 	}
 	var sites []SitePolicy
-	for _, rows := range []any{&bundle.Builtin, &bundle.Custom, &sites, &bundle.Exemptions} {
+	for _, rows := range []any{&bundle.Builtin, &bundle.Custom, &sites, &bundle.SiteCDN, &bundle.Exemptions} {
 		if err := db.Find(rows).Error; err != nil {
 			return nil, err
 		}
 	}
 	for _, site := range sites {
-		bundle.Sites = append(bundle.Sites, MigrationSitePolicy{SitePolicy: site, Config: json.RawMessage(site.ConfigJSON)})
+		bundle.Sites = append(bundle.Sites, MigrationSitePolicy{SitePolicy: site, Config: json.RawMessage(site.ConfigJSON), CDNConfig: json.RawMessage(site.CDNConfigJSON)})
 	}
 	return bundle, nil
 }
@@ -120,12 +186,38 @@ func (bundle *MigrationPolicies) Import(db *gorm.DB, overwrite bool) (int, int, 
 			}
 			row.ConfigJSON = data
 		}
+		if len(item.CDNConfig) > 0 {
+			var cdn RealIPConfig
+			if err := json.Unmarshal(item.CDNConfig, &cdn); err != nil {
+				return 0, 0, err
+			}
+			if err := normalizeRealIP(&cdn); err != nil {
+				return 0, 0, err
+			}
+			cdn.TrustAllProxies = false
+			cdn.TrustedProxies = slices.DeleteFunc(cdn.TrustedProxies, unrestrictedProxy)
+			raw, _ := json.Marshal(cdn)
+			row.CDNConfigJSON = string(raw)
+		}
 		if err := save(&row); err != nil {
 			return 0, 0, err
 		}
 	}
 	for _, row := range bundle.Exemptions {
 		if row.ID == "" || row.RuleID == "" || row.URI == "" {
+			skipped++
+			continue
+		}
+		if err := save(&row); err != nil {
+			return 0, 0, err
+		}
+	}
+	for _, row := range bundle.SiteCDN {
+		var count int64
+		if err := db.Table("websites").Where("id = ?", row.SiteID).Count(&count).Error; err != nil {
+			return 0, 0, err
+		}
+		if count == 0 || row.validate() != nil {
 			skipped++
 			continue
 		}

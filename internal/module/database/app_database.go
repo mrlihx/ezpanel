@@ -63,7 +63,7 @@ func (m *Module) CreateMySQLAppDatabase(ctx context.Context, instanceID, name, u
 	}
 	defer db.Close()
 	return m.createMySQLDatabase(ctx, db, selected, mysqlDatabaseInput{
-		Name: name, Username: user, Password: password, Charset: "utf8mb4", Host: "localhost",
+		Name: name, Username: user, Password: password, Charset: "utf8mb4", hosts: []string{"localhost"},
 	})
 }
 

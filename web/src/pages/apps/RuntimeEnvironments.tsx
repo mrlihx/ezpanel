@@ -5,6 +5,7 @@ import {
   applicationVersions as fetchAppReleases,
   runtimeEnvironments,
   runtimeEnvironmentLabel,
+  runtimeVersionLabel,
   type Application,
   type RuntimeEnvironment,
 } from '../../api/software';
@@ -24,23 +25,54 @@ export default function RuntimeEnvironments({
   onInstall: () => void;
   onUninstall: (environment: RuntimeEnvironment) => void;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const client = useQueryClient();
   const [checkingVersion, setCheckingVersion] = useState(false);
+  const fixedCatalog = app.id === 'java' || app.id === 'tomcat';
   const environments = useQuery({
     queryKey: ['runtime-environments', app.id],
     queryFn: ({ signal }) => runtimeEnvironments(app.id, signal),
   });
-  async function checkVersion() {
+  async function checkVersion(version: string) {
     if (checkingVersion) return;
     setCheckingVersion(true);
     try {
-      await fetchAppReleases(app.id, true);
+      const { list } = await fetchAppReleases(app.id, !fixedCatalog);
+      if (fixedCatalog) {
+        modal.info({
+          title: `${app.name} 版本目录`,
+          content: (
+            <Space
+              direction="vertical"
+              style={{ maxHeight: '55vh', overflowY: 'auto' }}
+            >
+              <Typography.Text>
+                已安装 {runtimeVersionLabel(app.id, version)}
+              </Typography.Text>
+              <Typography.Text type="secondary">
+                可安装版本来自面板内置目录，随面板发布更新。
+              </Typography.Text>
+              {list.map((release) => (
+                <Typography.Text key={release.version}>
+                  {runtimeVersionLabel(app.id, release.version)}
+                  {release.unavailableReason &&
+                    ` · ${release.unavailableReason}`}
+                </Typography.Text>
+              ))}
+            </Space>
+          ),
+        });
+        return;
+      }
       await Promise.all([
         environments.refetch(),
         client.invalidateQueries({ queryKey: ['software'] }),
       ]);
       void message.success(`已检查 ${app.name} 可用更新`);
+    } catch (error) {
+      void message.error(
+        error instanceof Error ? error.message : '版本目录读取失败',
+      );
     } finally {
       setCheckingVersion(false);
     }
@@ -88,10 +120,10 @@ export default function RuntimeEnvironments({
                   size="small"
                   style={{ padding: 0 }}
                   loading={checkingVersion}
-                  title="点击检查更新"
-                  onClick={() => void checkVersion()}
+                  title={fixedCatalog ? '查看版本目录' : '点击检查更新'}
+                  onClick={() => void checkVersion(row.version)}
                 >
-                  {runtimeEnvironmentLabel(row)}
+                  {runtimeEnvironmentLabel(row, app.id)}
                 </Button>
               ),
             },

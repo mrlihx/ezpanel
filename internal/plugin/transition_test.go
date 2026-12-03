@@ -60,7 +60,7 @@ func TestStartupWaitsForDependencyAndResumes(t *testing.T) {
 		t.Fatal("blocked dependency was not identified")
 	}
 	router := gin.New()
-	m.Routes(router.Group(""))
+	m.Routes(router.Group("", pluginAdminTestSession))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/plugins/"+dependency+"/enable", nil))
 	if w.Code != http.StatusOK {

@@ -29,11 +29,11 @@ func TestSelectGFSToDelete(t *testing.T) {
 	// 2026-06-15 is Monday (ISO Week 25), 2026-06-14 is Sunday (ISO Week 24).
 	base := time.Date(2026, 6, 15, 12, 0, 0, 0, loc)
 	times := []time.Time{
-		base,                                   // 0: Jun 15 (day1, W25, Jun) -> keep
-		base.Add(-6 * time.Hour),               // 1: Jun 15 06:00 (dup day1) -> delete
-		base.AddDate(0, 0, -1),                 // 2: Jun 14 (day2, W24, Jun) -> keep
-		base.AddDate(0, 0, -2),                 // 3: Jun 13 (day3, W24, Jun) -> delete
-		base.AddDate(0, 0, -3),                 // 4: Jun 12 (day4, W24, Jun) -> delete
+		base,                                     // 0: Jun 15 (day1, W25, Jun) -> keep
+		base.Add(-6 * time.Hour),                 // 1: Jun 15 06:00 (dup day1) -> delete
+		base.AddDate(0, 0, -1),                   // 2: Jun 14 (day2, W24, Jun) -> keep
+		base.AddDate(0, 0, -2),                   // 3: Jun 13 (day3, W24, Jun) -> delete
+		base.AddDate(0, 0, -3),                   // 4: Jun 12 (day4, W24, Jun) -> delete
 		time.Date(2026, 5, 20, 12, 0, 0, 0, loc), // 5: May 20 (May -> monthly 2) -> keep
 		time.Date(2026, 5, 19, 12, 0, 0, 0, loc), // 6: May 19 (dup May) -> delete
 	}
@@ -75,7 +75,7 @@ func TestRetryAndAlertOnFailure(t *testing.T) {
 		cfg:      cfg,
 		tasks:    tasks,
 		location: time.UTC,
-		restartProject: func(_ context.Context, _ string) error {
+		restartProject: func(_ context.Context, _ string, _ func(string)) error {
 			attempts++
 			return errors.New("boom")
 		},

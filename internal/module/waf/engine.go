@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,8 @@ func (m *Module) wafConfigFile() string  { return filepath.Join(m.wafLuaDir(), "
 func (m *Module) wafVersionFile() string { return filepath.Join(m.wafLuaDir(), "version.txt") }
 
 type engineConfig struct {
+	CDNOrigins         []cdnOriginRule             `json:"cdnOrigins"`
+	CDNReportedHeader  string                      `json:"cdnReportedHeader,omitempty"`
 	Enabled            bool                        `json:"enabled"`
 	Mode               string                      `json:"mode"`
 	CC                 engineCC                    `json:"cc"`
@@ -39,7 +42,6 @@ type engineConfig struct {
 	DisabledRuleGroups []string                    `json:"disabledRuleGroups"`
 	BlockHTML          string                      `json:"blockHtml"`
 	ChallengeSecret    string                      `json:"challengeSecret"`
-	RealIP             RealIPConfig                `json:"realIP"`
 	StaticProtect      StaticProtectConfig         `json:"staticProtect"`
 	SingleURLCC        SingleURLCCConfig           `json:"singleURLCC"`
 	URLEnhanced        URLEnhancedConfig           `json:"urlEnhanced"`
@@ -92,22 +94,23 @@ type engineBan struct {
 }
 
 type engineSitePolicy struct {
-	InheritGlobal    bool     `json:"inheritGlobal"`
-	Mode             string   `json:"mode"`
-	CCEnabled        bool     `json:"ccEnabled"`
-	CCWindowSeconds  int      `json:"ccWindowSeconds"`
-	CCMaxRequests    int      `json:"ccMaxRequests"`
-	CCAction         string   `json:"ccAction"`
-	GeoBlockForeign  bool     `json:"geoBlockForeign"`
-	GeoBlockDomestic bool     `json:"geoBlockDomestic"`
-	CDNEnabled       bool     `json:"cdnEnabled"`
-	CrawlerProtect   bool     `json:"crawlerProtect"`
-	AllowIPs         []string `json:"allowIPs"`
-	DenyIPs          []string `json:"denyIPs"`
-	AllowPaths       []string `json:"allowPaths"`
+	InheritGlobal    bool          `json:"inheritGlobal"`
+	Mode             string        `json:"mode"`
+	CCEnabled        bool          `json:"ccEnabled"`
+	CCWindowSeconds  int           `json:"ccWindowSeconds"`
+	CCMaxRequests    int           `json:"ccMaxRequests"`
+	CCAction         string        `json:"ccAction"`
+	GeoBlockForeign  bool          `json:"geoBlockForeign"`
+	GeoBlockDomestic bool          `json:"geoBlockDomestic"`
+	CrawlerProtect   bool          `json:"crawlerProtect"`
+	AllowIPs         []string      `json:"allowIPs"`
+	DenyIPs          []string      `json:"denyIPs"`
+	AllowPaths       []string      `json:"allowPaths"`
 	DenyPaths        []string      `json:"denyPaths"`
 	DisabledGroups   []string      `json:"disabledGroups"`
 	FullConfig       *GlobalConfig `json:"fullConfig,omitempty"`
+	ProjectRealIP    *RealIPConfig `json:"projectRealIP,omitempty"`
+	WAFRealIP        *RealIPConfig `json:"wafRealIP,omitempty"`
 }
 
 type EngineStatus struct {
@@ -259,6 +262,20 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 	for _, p := range storedPolicies {
 		policyMap[p.SiteID] = p
 	}
+	cdnConfigs, err := m.siteCDNConfigs(ctx)
+	if err != nil {
+		return engineConfig{}, err
+	}
+	origins, customOrigin, err := m.loadCDNOrigins(ctx)
+	if err != nil {
+		return engineConfig{}, err
+	}
+	var cdnReportedHeader string
+	if len(customOrigin.Ranges) == 0 {
+		cdnReportedHeader = customOrigin.Header
+	} else {
+		origins = append(origins, customOrigin)
+	}
 
 	sites := make(map[string]engineSitePolicy, len(websites))
 	hostToSite := make(map[string]string, len(websites)*2)
@@ -288,10 +305,20 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 			CCEnabled: p.CCEnabled, CCWindowSeconds: p.CCWindowSeconds,
 			CCMaxRequests: p.CCMaxRequests, CCAction: p.CCAction,
 			GeoBlockForeign: p.GeoBlockForeign, GeoBlockDomestic: p.GeoBlockDomestic,
-			CDNEnabled: p.CDNEnabled, CrawlerProtect: p.CrawlerProtect,
-			AllowIPs: nonNilSlice(p.AllowIPs), DenyIPs: nonNilSlice(p.DenyIPs),
+			CrawlerProtect: p.CrawlerProtect,
+			AllowIPs:       nonNilSlice(p.AllowIPs), DenyIPs: nonNilSlice(p.DenyIPs),
 			AllowPaths: nonNilSlice(p.AllowPaths), DenyPaths: nonNilSlice(p.DenyPaths),
 			DisabledGroups: nonNilSlice(p.DisabledGroups),
+		}
+		if cdn, ok := cdnConfigs[w.ID]; ok {
+			sp.ProjectRealIP = &RealIPConfig{
+				Enabled: cdn.Enabled, Headers: []string{cdn.Header},
+				TrustedProxies: nonNilSlice(slices.DeleteFunc(cdn.TrustedProxies, unrestrictedProxy)),
+			}
+		}
+		if p.CDNEnabled {
+			cfg := protectionCDN(p)
+			sp.WAFRealIP = &cfg
 		}
 		if !p.InheritGlobal && p.ConfigJSON != "" {
 			var fc GlobalConfig
@@ -331,8 +358,10 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 	}
 
 	return engineConfig{
-		Enabled: global.Enabled,
-		Mode:    global.Mode,
+		CDNOrigins:        origins,
+		CDNReportedHeader: cdnReportedHeader,
+		Enabled:           global.Enabled,
+		Mode:              global.Mode,
 		CC: engineCC{
 			Enabled:           global.CCEnabled,
 			WindowSeconds:     global.CCWindowSeconds,
@@ -360,7 +389,6 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 		DisabledRuleGroups: nonNilSlice(global.DisabledRuleGroups),
 		BlockHTML:          global.BlockHTML,
 		ChallengeSecret:    m.challengeSecret,
-		RealIP:             global.RealIP,
 		StaticProtect:      global.StaticProtect,
 		SingleURLCC:        global.SingleURLCC,
 		URLEnhanced:        global.URLEnhanced,

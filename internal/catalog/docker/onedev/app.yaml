@@ -1,0 +1,29 @@
+id: onedev
+name: OneDev
+category: DevOps
+description: 集成 Git 托管、问题跟踪、制品仓库和 CI/CD 的协作平台。
+image: 1dev/server:17.2.6
+defaultPort: 6610
+envFields:
+- label: Git SSH 映射端口
+  key: SSH_PORT
+  defaultValue: '6611'
+  required: true
+- label: 管理员账号
+  key: ONEDEV_ADMIN_USER
+  defaultValue: admin
+  required: true
+- label: 管理员邮箱
+  key: ONEDEV_ADMIN_EMAIL
+  required: true
+- label: 管理员密码
+  key: ONEDEV_ADMIN_PASSWORD
+  secret: true
+  required: true
+databases:
+- postgresql
+requirements: 建议至少 2 核、2 GB 内存。首次启动创建指定的管理员。Docker 构建任务使用独立的 OneDev Agent 或另行配置构建执行器。
+publicUrlKey: ONEDEV_EXTERNAL_URL
+architectures:
+- amd64
+- arm64

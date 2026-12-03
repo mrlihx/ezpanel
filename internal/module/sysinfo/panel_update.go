@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/geoip"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/version"
@@ -33,21 +34,10 @@ import (
 const (
 	panelRepoURL     = "https://github.com/mrlihx/ezpanel"
 	panelReleaseAPI  = "https://api.github.com/repos/mrlihx/ezpanel/releases"
-	panelReleaseDown = "https://github.com/mrlihx/ezpanel/releases/download"
+	panelReleaseDown = panelRepoURL + "/releases/download"
+	giteeRepoURL     = "https://gitee.com/mrlihx/ezpanel"
+	giteeReleaseAPI  = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/releases"
 )
-
-// 与 scripts/install.sh 中保持一致的官方发布验签公钥。
-const releasePublicKeyPEM = `-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAt+eYEoelJoOvpWvav2ov
-A8CIp5+MafjGNox/ceb1O82lHUD5lqXZqO7cVlTICEwKPrL3vtzhWaJ3NeUTznM3
-t/6vtGPHvMlhvSp6DS32Cyewl9k5AXuZb3czJY+JFmjy7wt6ByaOr3724rUI0HaZ
-Ayy/RHIWn/z0CzbXYVdeKcQQO7/SAJ6SWezE+FRGcEVpArF2gcvLwQ/NAY6iIN8Z
-5S5cavUd0DqqZqm9twa0Utjxe7eT/1htHP9u+V3mIoBkmoX3xL+e3ySoWjzeX6Yt
-27c62Rcq8aMsazN87qj1N3H7ZaX3CCbS9okHptE36kcdOgsdTpByYPP5TgmKbMf+
-rLBW9t2WGVs5bBqxHD4wwryLVZKdqyz+eQHfhXykeBZ2+pqlTmmx1ZfdxIFZFzMo
-DAx5p2vnjS0ByDkfQ0X/RFl4RFBtkT3raZiIg5aXrVXd65JOKKpbsqKFYg17qfkM
-Ylbws6P+LqytD+sDRE/MA3sSdRQYE2Yq0e7gjQAc9WWBAgMBAAE=
------END PUBLIC KEY-----`
 
 var releaseTagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-r[1-9][0-9]*)?$`)
 
@@ -56,6 +46,7 @@ type PanelStatus struct {
 	CurrentTag      string `json:"currentTag,omitempty"`
 	PublicIP        string `json:"publicIp"`
 	RepoURL         string `json:"repoUrl"`
+	ReleaseSource   string `json:"releaseSource"`
 	LatestVersion   string `json:"latestVersion"`
 	LatestTag       string `json:"latestTag"`
 	HasUpdate       bool   `json:"hasUpdate"`
@@ -67,11 +58,11 @@ type PanelStatus struct {
 }
 
 type panelMetaCache struct {
-	mu               sync.RWMutex
-	publicIP         string
-	publicIPAt       time.Time
-	refreshingIP     bool
-	latestVersion    string
+	mu            sync.RWMutex
+	publicIP      string
+	publicIPAt    time.Time
+	refreshingIP  bool
+	latestVersion string
 	latestTag     string
 	hasUpdate     bool
 	releaseURL    string
@@ -245,26 +236,26 @@ type githubRelease struct {
 	PublishedAt string `json:"published_at"`
 }
 
-func fetchLatestGitHubRelease(ctx context.Context) (githubRelease, error) {
+func fetchLatestRelease(ctx context.Context, releaseAPI string) (githubRelease, error) {
 	client := &http.Client{Timeout: 12 * time.Second}
 	fetch := func(url string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "ezpanel/"+version.Version)
 		return client.Do(req)
 	}
-	resp, err := fetch(panelReleaseAPI + "/latest")
+	resp, err := fetch(releaseAPI + "/latest")
 	if err != nil {
-		return githubRelease{}, errors.New("无法连接 GitHub 获取最新版本")
+		return githubRelease{}, errors.New("无法连接 发布源 获取最新版本")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
 		var rel githubRelease
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&rel); err != nil {
-			return githubRelease{}, errors.New("解析 GitHub 发布信息失败")
+			return githubRelease{}, errors.New("解析 发布源 发布信息失败")
 		}
 		if !releaseTagPattern.MatchString(rel.TagName) {
 			return githubRelease{}, errors.New("官方发布标签格式无效")
@@ -272,29 +263,106 @@ func fetchLatestGitHubRelease(ctx context.Context) (githubRelease, error) {
 		return rel, nil
 	}
 	if resp.StatusCode != http.StatusNotFound {
-		return githubRelease{}, fmt.Errorf("GitHub API 返回异常状态 (%d)", resp.StatusCode)
+		return githubRelease{}, fmt.Errorf("发布源 API 返回异常状态 (%d)", resp.StatusCode)
 	}
 	// 无正式版时回退读取最新发布（含预览版）
-	resp2, err := fetch(panelReleaseAPI + "?per_page=1")
+	resp2, err := fetch(releaseAPI + "?per_page=20")
 	if err != nil {
-		return githubRelease{}, errors.New("无法连接 GitHub 获取预览版列表")
+		return githubRelease{}, errors.New("无法连接 发布源 获取预览版列表")
 	}
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("GitHub API 返回异常状态 (%d)", resp2.StatusCode)
+		return githubRelease{}, fmt.Errorf("发布源 API 返回异常状态 (%d)", resp2.StatusCode)
 	}
 	var list []githubRelease
 	if err := json.NewDecoder(io.LimitReader(resp2.Body, 512<<10)).Decode(&list); err != nil || len(list) == 0 {
 		return githubRelease{}, errors.New("尚未找到可用的官方发布版本")
 	}
-	if !releaseTagPattern.MatchString(list[0].TagName) {
-		return githubRelease{}, errors.New("官方发布标签格式无效")
+	for _, rel := range list {
+		if releaseTagPattern.MatchString(rel.TagName) {
+			return rel, nil
+		}
 	}
-	return list[0], nil
+	return githubRelease{}, errors.New("官方发布标签格式无效")
+}
+
+func (m *Module) releaseSource() string {
+	name, _ := os.ReadFile(filepath.Join(filepath.Dir(m.panelUpdateErrorFile()), "panel-release-source"))
+	switch strings.TrimSpace(string(name)) {
+	case "github", "gitee":
+		return strings.TrimSpace(string(name))
+	}
+	return "auto"
+}
+
+func (m *Module) releaseAPIs(ctx context.Context) [2]string {
+	source := m.releaseSource()
+	if source == "auto" {
+		detail := geoip.LookupDetail(m.PublicIP(ctx))
+		if detail.Country == "中国" || detail.Country == "China" || detail.Country == "中国大陆" {
+			switch detail.Province {
+			case "香港", "澳门", "台湾", "Hong Kong", "Macau", "Taiwan":
+			default:
+				source = "gitee"
+			}
+		}
+	}
+	if source == "gitee" {
+		return [2]string{giteeReleaseAPI, panelReleaseAPI}
+	}
+	return [2]string{panelReleaseAPI, giteeReleaseAPI}
+}
+
+func releaseDownloadBase(api string) string {
+	if api == giteeReleaseAPI {
+		return giteeRepoURL + "/releases/download"
+	}
+	return panelReleaseDown
+}
+
+func latestFromSources(ctx context.Context, apis [2]string) (githubRelease, error) {
+	for _, api := range apis {
+		rel, err := fetchLatestRelease(ctx, api)
+		if err == nil {
+			return rel, nil
+		}
+	}
+	return githubRelease{}, errors.New("无法读取 GitHub 或 Gitee 的发布版本")
+}
+
+func (m *Module) saveReleaseSource(c *gin.Context) {
+	var in struct {
+		Source string `json:"source"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	switch in.Source {
+	case "auto", "github", "gitee":
+	default:
+		response.Fail(c, response.Invalid, "请选择自动、GitHub 或 Gitee")
+		return
+	}
+	dir := filepath.Dir(m.panelUpdateErrorFile())
+	f, err := os.CreateTemp(dir, ".panel-release-source-*")
+	if err == nil {
+		defer os.Remove(f.Name())
+		_, writeErr := f.WriteString(in.Source + "\n")
+		err = errors.Join(writeErr, f.Close())
+		if err == nil {
+			err = os.Rename(f.Name(), filepath.Join(dir, "panel-release-source"))
+		}
+	}
+	if err != nil {
+		response.Fail(c, response.System, "保存更新源失败")
+		return
+	}
+	c.Set("panel.auditAction", "修改面板更新源")
+	response.OK(c, m.panelStatusSnapshot())
 }
 
 func (m *Module) checkPanelUpdate(ctx context.Context) (PanelStatus, error) {
-	rel, err := fetchLatestGitHubRelease(ctx)
+	rel, err := latestFromSources(ctx, m.releaseAPIs(ctx))
 	if err != nil {
 		return m.panelStatusSnapshot(), err
 	}
@@ -332,6 +400,7 @@ func (m *Module) panelStatusSnapshot() PanelStatus {
 		CurrentTag:      version.ReleaseTag,
 		PublicIP:        m.panelMeta.publicIP,
 		RepoURL:         panelRepoURL,
+		ReleaseSource:   m.releaseSource(),
 		LatestVersion:   m.panelMeta.latestVersion,
 		LatestTag:       m.panelMeta.latestTag,
 		HasUpdate:       m.panelMeta.hasUpdate,
@@ -384,7 +453,7 @@ func (m *Module) dismissPanelUpdateError(c *gin.Context) {
 }
 
 func verifyReleaseSignature(sumsData, sigData []byte) error {
-	block, _ := pem.Decode([]byte(releasePublicKeyPEM))
+	block, _ := pem.Decode([]byte(version.ReleasePublicKeyPEM))
 	if block == nil {
 		return errors.New("内置发布公钥格式无效")
 	}
@@ -530,7 +599,7 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 
 	tag := strings.TrimSpace(in.Tag)
 	if tag == "" {
-		rel, err := fetchLatestGitHubRelease(ctx)
+		rel, err := latestFromSources(ctx, m.releaseAPIs(ctx))
 		if err != nil {
 			response.Fail(c, response.System, response.Summary(err.Error()))
 			return
@@ -543,7 +612,6 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 	}
 	targetVer := stripReleaseVersion(tag)
 	artifact := "ezpanel-linux-" + runtime.GOARCH
-	baseURL := panelReleaseDown + "/" + tag
 
 	workDir, err := os.MkdirTemp("", "ezpanel-self-update-*")
 	if err != nil {
@@ -561,40 +629,43 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 	sigPath := filepath.Join(workDir, "SHA256SUMS.sig")
 	newBinPath := filepath.Join(workDir, "ezpanel.new")
 
-	if _, err := downloadToFile(ctx, baseURL+"/SHA256SUMS", sumsPath, 1<<20); err != nil {
-		response.Fail(c, response.System, "下载校验清单失败："+err.Error())
-		return
+	var downloadErr error
+	for _, api := range m.releaseAPIs(ctx) {
+		baseURL := releaseDownloadBase(api) + "/" + tag
+		if _, downloadErr = downloadToFile(ctx, baseURL+"/SHA256SUMS", sumsPath, 1<<20); downloadErr != nil {
+			continue
+		}
+		if _, downloadErr = downloadToFile(ctx, baseURL+"/SHA256SUMS.sig", sigPath, 1<<20); downloadErr != nil {
+			continue
+		}
+		sumsData, sumsErr := os.ReadFile(sumsPath)
+		sigData, sigErr := os.ReadFile(sigPath)
+		if sumsErr != nil || sigErr != nil {
+			response.Fail(c, response.System, "读取发布校验文件失败")
+			return
+		}
+		if err := verifyReleaseSignature(sumsData, sigData); err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
+		expectedHash, err := extractExpectedSHA256(sumsData, artifact)
+		if err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
+		var actualHash string
+		actualHash, downloadErr = downloadToFile(ctx, baseURL+"/"+artifact, newBinPath, 256<<20)
+		if downloadErr != nil {
+			continue
+		}
+		if actualHash != expectedHash {
+			response.Fail(c, response.Invalid, "下载文件 SHA-256 校验不匹配，已中止更新")
+			return
+		}
+		break
 	}
-	if _, err := downloadToFile(ctx, baseURL+"/SHA256SUMS.sig", sigPath, 1<<20); err != nil {
-		response.Fail(c, response.System, "下载官方签名失败："+err.Error())
-		return
-	}
-	sumsData, err := os.ReadFile(sumsPath)
-	if err != nil {
-		response.Fail(c, response.System, "读取校验清单失败")
-		return
-	}
-	sigData, err := os.ReadFile(sigPath)
-	if err != nil {
-		response.Fail(c, response.System, "读取官方签名失败")
-		return
-	}
-	if err := verifyReleaseSignature(sumsData, sigData); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
-		return
-	}
-	expectedHash, err := extractExpectedSHA256(sumsData, artifact)
-	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
-		return
-	}
-	actualHash, err := downloadToFile(ctx, baseURL+"/"+artifact, newBinPath, 256<<20)
-	if err != nil {
-		response.Fail(c, response.System, "下载新版本程序失败："+err.Error())
-		return
-	}
-	if actualHash != expectedHash {
-		response.Fail(c, response.Invalid, "下载文件 SHA-256 校验不匹配，已中止更新")
+	if downloadErr != nil {
+		response.Fail(c, response.System, "两个官方源均无法下载该版本："+response.Summary(downloadErr.Error()))
 		return
 	}
 	if err := os.Chmod(newBinPath, 0755); err != nil {

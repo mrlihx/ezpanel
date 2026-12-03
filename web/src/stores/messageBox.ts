@@ -13,5 +13,5 @@ export const useMessageBox = create<{
   show: (taskId) =>
     set({ open: true, tab: taskId ? 'logs' : 'tasks', taskId: taskId ?? null }),
   close: () => set({ open: false }),
-  selectTab: (tab) => set({ tab, taskId: null }),
+  selectTab: (tab) => set({ tab }),
 }));

@@ -3,11 +3,15 @@ package software
 import (
 	"encoding/json"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
 
 func (m *Module) saveDockerRegistrySettings(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		Mirrors            []string `json:"mirrors"`
 		InsecureRegistries []string `json:"insecureRegistries"`

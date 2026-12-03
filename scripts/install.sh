@@ -2,8 +2,10 @@
 # 只管理面板自身；业务网站、数据库与系统软件始终保留。
 set -Eeuo pipefail
 umask 077
-release_repo=https://github.com/mrlihx/ezpanel
-release_api=https://api.github.com/repos/mrlihx/ezpanel/releases
+github_repo=https://github.com/mrlihx/ezpanel
+github_api=https://api.github.com/repos/mrlihx/ezpanel/releases
+gitee_repo=https://gitee.com/mrlihx/ezpanel
+gitee_api=https://gitee.com/api/v5/repos/mrlihx/ezpanel/releases
 version_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-r[1-9][0-9]*)?$'
 
 # ── 终端样式与输出辅助 ─────────────────────────────────────────────────────
@@ -74,6 +76,7 @@ usage() {
 无子命令直接运行时进入交互菜单，自动检测已安装版本与官方最新版本。
   --version v0.1.2-r1            指定官方发布标签，默认选择最新可用版本
   --install-dir /opt/ezpanel     面板专用绝对目录
+  --release-source auto|github|gitee   官方安装与后续更新首选源
   --release-dir /path/to/dist    本地发布物目录（含 SHA256SUMS）
   --release-url https://...      明确信任的自建 HTTPS 发布目录
   --snapshot /path/to/snapshot   rollback 使用的完整快照
@@ -94,17 +97,19 @@ install=/opt/ezpanel
 version=
 release_dir=
 release_url=
+release_source=
 snapshot=
 purge=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --install-dir|--version|--release-dir|--release-url|--snapshot)
+    --install-dir|--version|--release-dir|--release-url|--release-source|--snapshot)
       [[ $# -ge 2 ]] || fail "$1 缺少参数"
       case "$1" in
         --install-dir) install=$2 ;;
         --version) version=$2; [[ -n $version ]] || fail '发布版本不能为空' ;;
         --release-dir) release_dir=$2 ;;
         --release-url) release_url=$2 ;;
+        --release-source) release_source=$2 ;;
         --snapshot) snapshot=$2 ;;
       esac
       shift 2 ;;
@@ -115,6 +120,14 @@ while [[ $# -gt 0 ]]; do
 done
 case "$action" in install|upgrade|rollback|uninstall) ;; *) usage; fail '未知操作' ;; esac
 [[ -z $release_dir || -z $release_url ]] || fail '本地目录与下载地址只能选择一种'
+case "$release_source" in
+  ''|auto|github|gitee) ;;
+  *) fail '更新源只能选择 auto、github 或 gitee' ;;
+esac
+if [[ -n $release_source ]]; then
+  [[ $action == install || $action == upgrade ]] || fail '--release-source 仅支持安装或升级'
+  [[ -z $release_dir && -z $release_url ]] || fail '--release-source 仅用于官方发布源'
+fi
 if [[ -n $version ]]; then
   [[ $action == install || $action == upgrade ]] || fail '--version 仅支持安装或升级'
   [[ -z $release_dir && -z $release_url ]] || fail '--version 仅用于官方发布源'
@@ -336,23 +349,41 @@ finish() {
 }
 trap finish EXIT
 
+select_official_sources() {
+  if [[ -z $release_source && -f $install/data/panel-release-source ]]; then
+    read -r release_source < "$install/data/panel-release-source" || true
+  fi
+  if [[ $release_source != gitee && $release_source != github ]]; then
+    # 以安装服务器的公网出口为准，查询失败时继续尝试官方源。
+    local region
+    region=$(curl -fsS --proto '=https' --max-time 4 https://www.cloudflare.com/cdn-cgi/trace |
+      sed -n 's/^loc=//p' | head -n 1) || region=''
+    release_source=github
+    if [[ $region == CN ]]; then release_source=gitee; fi
+  fi
+  if [[ $release_source == gitee ]]; then
+    release_repo=$gitee_repo; release_api=$gitee_api
+    fallback_repo=$github_repo; fallback_api=$github_api
+  else
+    release_repo=$github_repo; release_api=$github_api
+    fallback_repo=$gitee_repo; fallback_api=$gitee_api
+  fi
+}
+
 fetch_latest_official_tag() {
-  ensure_bootstrap_deps
-  local status
-  status=$(curl --silent --show-error --proto '=https' --max-time 30 --retry 2 \
-    --output "$work/release.json" --write-out '%{http_code}' "$release_api/latest") || return 1
-  case $status in
-    200) ;;
-    404)
-      # GitHub 仅在有正式版时提供 latest。没有正式版时读取公开发布列表，包含预览版。
-      curl --fail --silent --show-error --proto '=https' --max-time 30 --retry 2 \
-        --output "$work/release.json" "$release_api?per_page=1" || return 1
-      ;;
-    *) return 1 ;;
-  esac
+  local api=$1 status
+  status=$(curl --silent --show-error --proto '=https' --connect-timeout 5 --max-time 12 \
+    --output "$work/release.json" --write-out '%{http_code}' "$api/latest") || return 1
+  if [[ $status == 404 ]]; then
+    curl --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 12 \
+      --output "$work/release.json" "$api?per_page=1" || return 1
+  elif [[ $status != 200 ]]; then
+    return 1
+  fi
   local tag
-  tag=$(sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?)"[[:space:]]*,?[[:space:]]*$/\1/p' "$work/release.json" | head -n 1)
-  [[ -n $tag && $tag =~ $version_pattern ]] || return 1
+  tag=$(grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' "$work/release.json" |
+    sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)"$/\1/' | sed -n '1p') || return 1
+  [[ $tag =~ $version_pattern ]] || return 1
   printf '%s' "$tag"
 }
 
@@ -428,9 +459,15 @@ latest_tag=''
 latest_version=''
 if [[ -z $release_dir && -z $release_url ]]; then
   official=true
+  ensure_bootstrap_deps
+  select_official_sources
   if [[ -z $version || $version == latest ]]; then
     automatic_version=true
-    latest_tag=$(fetch_latest_official_tag) || fail '无法读取 GitHub 最新发布版本，请检查网络或使用 --version 指定版本'
+    if ! latest_tag=$(fetch_latest_official_tag "$release_api"); then
+      latest_tag=$(fetch_latest_official_tag "$fallback_api") || fail '无法读取 GitHub 或 Gitee 发布版本'
+      fetch_repo=$fallback_repo
+      fallback_repo=$release_repo
+    fi
     version=$latest_tag
   else
     latest_tag=$version
@@ -537,7 +574,7 @@ if [[ $official == true ]]; then
       exit 0
     fi
   fi
-  release_url="$release_repo/releases/download/$version"
+  release_url="${fetch_repo:-$release_repo}/releases/download/$version"
 fi
 
 # ── Step 1: 全新安装时检查并自动安装系统依赖 ──────────────────────────────
@@ -554,13 +591,16 @@ fi
 
 # ── Step 2: 下载并校验发布包 ──────────────────────────────────────────────
 ui_step "2/5" "获取并校验发布包 (${version:-local} / $arch)..."
+download_release_file() {
+  local name=$1 timeout=$2
+  curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location \
+    --connect-timeout 8 --max-time "$timeout" "$release_url/$name" --output "$work/$name"
+}
 if [[ -n $release_url ]]; then
   [[ $release_url == https://* && $release_url != *'?'* && $release_url != *'#'* && $release_url != *'@'* ]] || fail '发布地址须为无凭据的HTTPS目录'
   command -v curl >/dev/null || fail '下载需要 curl'
-  curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 180 "$release_url/SHA256SUMS" --output "$work/SHA256SUMS"
   if [[ $official == true ]]; then
     command -v openssl >/dev/null || fail '验证官方发布签名需要 openssl'
-    curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 180 "$release_url/SHA256SUMS.sig" --output "$work/SHA256SUMS.sig"
     cat > "$work/release-signing.pem" <<'PUBLIC_KEY'
 -----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAt+eYEoelJoOvpWvav2ov
@@ -574,11 +614,22 @@ DAx5p2vnjS0ByDkfQ0X/RFl4RFBtkT3raZiIg5aXrVXd65JOKKpbsqKFYg17qfkM
 Ylbws6P+LqytD+sDRE/MA3sSdRQYE2Yq0e7gjQAc9WWBAgMBAAE=
 -----END PUBLIC KEY-----
 PUBLIC_KEY
-    openssl dgst -sha256 -verify "$work/release-signing.pem" -signature "$work/SHA256SUMS.sig" "$work/SHA256SUMS" >/dev/null || fail '官方发布签名无效，未替换面板'
+    while true; do
+      if download_release_file SHA256SUMS 30 && download_release_file SHA256SUMS.sig 30; then
+        openssl dgst -sha256 -verify "$work/release-signing.pem" -signature "$work/SHA256SUMS.sig" "$work/SHA256SUMS" >/dev/null || fail '官方发布签名无效，未替换面板'
+        ui_info "正在下载 $artifact ..."
+        if download_release_file "$artifact" 600; then break; fi
+      fi
+      [[ -n $fallback_repo ]] || fail '两个官方源均无法下载该版本'
+      ui_warn '首选下载地址不可用，切换至备用源下载同一版本'
+      release_url="$fallback_repo/releases/download/$version"
+      fallback_repo=
+    done
     ui_ok "官方签名验证通过 (SHA256SUMS.sig)"
+  else
+    download_release_file SHA256SUMS 180
+    download_release_file "$artifact" 600
   fi
-  ui_info "正在下载 $artifact ..."
-  curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 600 "$release_url/$artifact" --output "$work/$artifact"
 else
   cp -- "$release_dir/SHA256SUMS" "$work/SHA256SUMS"
   cp -- "$release_dir/$artifact" "$work/$artifact"
@@ -589,6 +640,17 @@ expected=$(awk -v file="$artifact" '$2 == file && length($1) == 64 && $1 ~ /^[0-
 actual=$(sha256sum "$work/$artifact"); actual=${actual%% *}
 [[ $actual == "$expected" ]] || fail 'SHA-256 不匹配，未替换面板'
 ui_ok "二进制校验通过 (SHA-256)"
+catalog_verified=false
+if [[ $official == true && ! -f $install/data/catalog/catalog.json ]]; then
+  catalog_hash=$(awk '$2 == "catalog.json" && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ { print tolower($1) }' "$work/SHA256SUMS")
+  if [[ $catalog_hash =~ ^[0-9a-f]{64}$ ]] && download_release_file catalog.json 30; then
+    catalog_actual=$(sha256sum "$work/catalog.json")
+    if [[ ${catalog_actual%% *} != "$catalog_hash" ]]; then
+      fail '官方应用目录 SHA-256 校验不匹配'
+    fi
+    catalog_verified=true
+  fi
+fi
 chmod 755 "$work/$artifact"
 artifact_version=$("$work/$artifact" version)
 if [[ $official == true ]]; then
@@ -687,6 +749,17 @@ if [[ ! -d $install/data ]]; then
   ui_ok "面板初始化完成"
 else
   ui_ok "沿用已有配置与数据"
+fi
+
+if [[ $official == true ]]; then
+  source_file=$(mktemp "$install/data/.panel-release-source.XXXXXXXX")
+  printf '%s\n' "$release_source" > "$source_file"
+  mv -f -- "$source_file" "$install/data/panel-release-source"
+fi
+
+if [[ $catalog_verified == true && ! -f $install/data/catalog/catalog.json ]]; then
+  install -d -m 0700 "$install/data/catalog"
+  install -m 0600 "$work/catalog.json" "$install/data/catalog/catalog.json"
 fi
 
 # ── Step 5: 写入 systemd 并启动服务 ───────────────────────────────────────

@@ -15,14 +15,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   applicationVersions,
   installApplication,
+  javaMajorVersion,
   runtimeEnvironments,
   runtimeEnvironmentLabel,
+  runtimeVersionLabel,
   type RuntimeEnvironment,
 } from '../../api/software';
 import { waitForTask } from '../../api/task';
 import { useMessageBox } from '../../stores/messageBox';
 import {
   nodePackages,
+  tomcatRuntimes,
   type ProjectRuntime,
   type RuntimeLaunch,
 } from '../../api/website';
@@ -31,15 +34,16 @@ import ProjectEntryPicker from './ProjectEntryPicker';
 const goBinaryCommand = 'exec "$PROJECT_FILE"';
 const goSourceCommand =
   'GO111MODULE="${GO111MODULE:-auto}" exec go run "${PROJECT_FILE%/*}"';
-
 export default function RuntimeFields({
   runtime,
   projectRoot,
   siteId,
+  savedEnvironment,
 }: {
   runtime: ProjectRuntime;
   projectRoot?: string;
   siteId?: string;
+  savedEnvironment?: string;
 }) {
   const form = Form.useFormInstance();
   const client = useQueryClient();
@@ -51,9 +55,15 @@ export default function RuntimeFields({
   );
   const launch =
     Form.useWatch<RuntimeLaunch>('runtimeLaunch', form) || 'command';
+  const tomcat = runtime === 'java' && launch === 'tomcat';
   const autoPort = runtime === 'python' && launch === 'command';
   const configuredRoot = Form.useWatch<string>('root', form);
   const entryRoot = configuredRoot || projectRoot;
+  const canPickFile =
+    runtime !== 'java' ||
+    (!!siteId &&
+      !!projectRoot &&
+      entryRoot?.replace(/\/+$/, '') === projectRoot);
   const goFile = Form.useWatch<string>('runtimeFile', form);
   function selectGoFile(file: string) {
     const command = form.getFieldValue('runtimeCommand')?.trim();
@@ -88,11 +98,18 @@ export default function RuntimeFields({
   const environments = useQuery({
     queryKey: ['runtime-environments', runtime],
     queryFn: ({ signal }) => runtimeEnvironments(runtime, signal),
+    enabled: !tomcat,
   });
   const releases = useQuery({
     queryKey: ['app-versions', runtime, 'official', ''],
     queryFn: ({ signal }) =>
       applicationVersions(runtime, false, { source: 'official' }, signal),
+    enabled: !tomcat,
+  });
+  const tomcatVersions = useQuery({
+    queryKey: ['runtime-environments', 'tomcat', 'project'],
+    queryFn: ({ signal }) => tomcatRuntimes(signal),
+    enabled: tomcat,
   });
   const progress = useQuery({
     queryKey: ['runtime-install-task', taskId],
@@ -127,37 +144,63 @@ export default function RuntimeFields({
       taskId && (!task || task.status === 'running') && !progress.isError,
     );
   const items = environments.data?.list ?? [];
-  const installed = new Set(items.map((item) => item.version));
+  const versionKey =
+    runtime === 'java' ? javaMajorVersion : (value: string) => value;
+  const installed = new Set(items.map((item) => versionKey(item.version)));
   const downloadOptions = releases.data?.list ?? [];
   const activeVersion =
     version ?? items.find((item) => item.id === selectedEnvironment)?.version;
+  const activeKey = activeVersion && versionKey(activeVersion);
+  const selectedRelease = downloadOptions.find(
+    (item) => versionKey(item.version) === activeKey,
+  );
   const [major, minor] = (activeVersion ?? '').split('.').map(Number);
   const supportsUwsgi =
     !activeVersion || (major === 3 && minor >= 8 && minor <= 14);
-  const choices = items.filter((item) => item.version === activeVersion);
-  const versionOptions = [
-    ...downloadOptions.map((item) => ({
-      value: item.version,
-      label: item.version,
-      disabled: Boolean(item.unavailableReason) && !installed.has(item.version),
-    })),
-    ...[...installed]
-      .filter(
-        (value) => !downloadOptions.some((item) => item.version === value),
-      )
-      .map((value) => ({ value, label: value })),
-  ].sort((a, b) => b.value.localeCompare(a.value, 'en', { numeric: true }));
+  const choices = items.filter(
+    (item) => versionKey(item.version) === activeKey,
+  );
+  const options = new Map(
+    downloadOptions.map((item) => {
+      const value = versionKey(item.version);
+      const label = runtimeVersionLabel(runtime, item.version);
+      return [
+        value,
+        {
+          value,
+          label: item.unavailableReason
+            ? `${label} · ${item.unavailableReason}`
+            : label,
+          disabled: Boolean(item.unavailableReason) && !installed.has(value),
+        },
+      ];
+    }),
+  );
+  for (const item of items) {
+    const value = versionKey(item.version);
+    if (!options.has(value))
+      options.set(value, {
+        value,
+        label: runtimeVersionLabel(runtime, item.version),
+        disabled: false,
+      });
+  }
+  const versionOptions = [...options.values()].sort((a, b) =>
+    b.value.localeCompare(a.value, 'en', { numeric: true }),
+  );
+  const createVersion = selectedRelease?.version ?? choices[0]?.version;
   const commands = {
     nodejs: 'npm ci && npm start',
     python: 'pip install -r requirements.txt && python app.py',
     go: './server',
+    java: 'exec java -jar app.jar',
   };
 
   async function createEnvironment() {
-    if (!activeVersion) return;
+    if (!createVersion) return;
     setSubmitting(true);
     try {
-      const result = await installApplication(runtime, activeVersion, {
+      const result = await installApplication(runtime, createVersion, {
         source: 'official',
       });
       setTaskId(result.taskId);
@@ -169,108 +212,199 @@ export default function RuntimeFields({
 
   return (
     <>
-      <Form.Item label="运行环境" required>
-        <Space direction="vertical" style={{ width: '100%' }}>
-          <Space.Compact style={{ width: '100%' }}>
-            <Select
-              style={{ flex: 1 }}
-              aria-label="运行环境版本"
-              placeholder="请选择版本"
-              value={activeVersion}
-              options={versionOptions}
-              showSearch
-              optionFilterProp="label"
-              loading={releases.isFetching || environments.isFetching}
-              disabled={running}
-              onChange={(value) => {
-                setVersion(value);
-                const available = items.filter(
-                  (item) => item.version === value,
-                );
-                form.setFieldValue(
-                  'runtimeEnvironment',
-                  available.length === 1 ? available[0].id : undefined,
-                );
-              }}
-            />
-            <Button
-              type="primary"
-              loading={running}
-              disabled={!activeVersion || environments.isPending}
-              onClick={() => void createEnvironment()}
-            >
-              {choices.length ? '创建新环境' : '创建环境'}
-            </Button>
-          </Space.Compact>
+      {runtime === 'java' && (
+        <Form.Item
+          name="runtimeLaunch"
+          label="启动方式"
+          rules={[{ required: true }]}
+        >
+          <Select<RuntimeLaunch>
+            disabled={running}
+            options={[
+              { value: 'file', label: '可执行 JAR' },
+              { value: 'tomcat', label: 'Tomcat 部署 WAR' },
+              { value: 'command', label: '命令行启动' },
+            ]}
+            onChange={(value) => {
+              if ((value === 'tomcat') !== tomcat) {
+                form.setFieldsValue({
+                  runtimeEnvironment: undefined,
+                  runtimeFile: undefined,
+                  runtimeEntry: undefined,
+                  runtimeCommand: undefined,
+                });
+                setVersion(undefined);
+              }
+            }}
+          />
+        </Form.Item>
+      )}
+      {tomcat ? (
+        <>
           <Form.Item
             name="runtimeEnvironment"
-            noStyle
-            rules={[{ required: true, message: '请选择或创建运行环境' }]}
+            label="Tomcat 版本"
+            rules={[{ required: true, message: '请选择 Tomcat 版本' }]}
+            extra="选用已安装的环境，或在项目首次启动时准备镜像。"
           >
-            {choices.length ? (
-              <Select
-                style={{ width: '100%' }}
-                aria-label="已有运行环境"
-                placeholder="请选择已有环境"
-                disabled={running}
-                showSearch
-                optionFilterProp="label"
-                options={choices.map((item) => {
-                  const projects = item.projects
-                    .map((project) => project.name)
-                    .join('、');
-                  const label = projects
-                    ? `${runtimeEnvironmentLabel(item)} · 关联项目：${projects}`
-                    : runtimeEnvironmentLabel(item);
-                  return { value: item.id, label, title: label };
-                })}
-              />
-            ) : (
-              <input type="hidden" />
-            )}
-          </Form.Item>
-          {(environments.error || releases.error) && (
-            <Alert
-              showIcon
-              type="error"
-              message={(environments.error || releases.error)?.message}
+            <Select
+              loading={tomcatVersions.isFetching}
+              options={
+                tomcatVersions.data && [
+                  ...(tomcatVersions.data.installed.length
+                    ? [
+                        {
+                          label: '已安装环境',
+                          options: tomcatVersions.data.installed.map(
+                            (item) => ({
+                              value: item.id,
+                              label: runtimeEnvironmentLabel(item, 'tomcat'),
+                            }),
+                          ),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: '首次启动时准备',
+                    options: tomcatVersions.data.presets
+                      .filter(
+                        (item) =>
+                          item.id === savedEnvironment ||
+                          item.version.split('.').length === 3,
+                      )
+                      .map((item) => ({
+                        value: item.id,
+                        label: runtimeVersionLabel('tomcat', item.version),
+                      })),
+                  },
+                ]
+              }
             />
-          )}
-          {progress.error && (
+          </Form.Item>
+          {tomcatVersions.error && (
             <Alert
               showIcon
               type="error"
-              message={progress.error.message || '获取环境创建进度失败'}
+              message={tomcatVersions.error.message}
               action={
-                <Button size="small" onClick={() => void progress.refetch()}>
+                <Button
+                  size="small"
+                  onClick={() => void tomcatVersions.refetch()}
+                >
                   重试
                 </Button>
               }
             />
           )}
-          {task && task.status !== 'running' && (
-            <Alert
-              showIcon
-              type={task.status === 'success' ? 'success' : 'error'}
-              message={
-                task.status === 'success'
-                  ? '环境已创建并选中'
-                  : task.errorMsg || '创建环境失败'
-              }
-              action={
-                task.status !== 'success' && (
-                  <Button
-                    size="small"
-                    onClick={() => useMessageBox.getState().show(task.taskId)}
-                  >
-                    查看日志
+        </>
+      ) : (
+        <Form.Item label="运行环境" required>
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Space.Compact style={{ width: '100%' }}>
+              <Select
+                style={{ flex: 1 }}
+                aria-label="运行环境版本"
+                placeholder="请选择版本"
+                value={activeKey}
+                options={versionOptions}
+                showSearch
+                optionFilterProp="label"
+                loading={releases.isFetching || environments.isFetching}
+                disabled={running}
+                onChange={(value) => {
+                  setVersion(value);
+                  const available = items.filter(
+                    (item) => versionKey(item.version) === value,
+                  );
+                  form.setFieldValue(
+                    'runtimeEnvironment',
+                    available.length === 1 ? available[0].id : undefined,
+                  );
+                }}
+              />
+              <Button
+                type="primary"
+                loading={running}
+                disabled={
+                  !createVersion ||
+                  !!selectedRelease?.unavailableReason ||
+                  environments.isPending
+                }
+                onClick={() => void createEnvironment()}
+              >
+                {choices.length ? '创建新环境' : '创建环境'}
+              </Button>
+            </Space.Compact>
+            <Form.Item
+              name="runtimeEnvironment"
+              noStyle
+              rules={[{ required: true, message: '请选择或创建运行环境' }]}
+            >
+              {choices.length ? (
+                <Select
+                  style={{ width: '100%' }}
+                  aria-label="已有运行环境"
+                  placeholder="请选择已有环境"
+                  disabled={running}
+                  showSearch
+                  optionFilterProp="label"
+                  options={choices.map((item) => {
+                    const projects = item.projects
+                      .map((project) => project.name)
+                      .join('、');
+                    const label = projects
+                      ? `${runtimeEnvironmentLabel(item, runtime)} · 关联项目：${projects}`
+                      : runtimeEnvironmentLabel(item, runtime);
+                    return { value: item.id, label, title: label };
+                  })}
+                />
+              ) : (
+                <input type="hidden" />
+              )}
+            </Form.Item>
+            {(environments.error || releases.error) && (
+              <Alert
+                showIcon
+                type="error"
+                message={(environments.error || releases.error)?.message}
+              />
+            )}
+            {progress.error && (
+              <Alert
+                showIcon
+                type="error"
+                message={progress.error.message || '获取环境创建进度失败'}
+                action={
+                  <Button size="small" onClick={() => void progress.refetch()}>
+                    重试
                   </Button>
-                )
-              }
-            />
-          )}
-        </Space>
-      </Form.Item>
+                }
+              />
+            )}
+            {task && task.status !== 'running' && (
+              <Alert
+                showIcon
+                type={task.status === 'success' ? 'success' : 'error'}
+                message={
+                  task.status === 'success'
+                    ? '环境已创建并选中'
+                    : task.errorMsg || '创建环境失败'
+                }
+                action={
+                  task.status !== 'success' && (
+                    <Button
+                      size="small"
+                      onClick={() => useMessageBox.getState().show(task.taskId)}
+                    >
+                      查看日志
+                    </Button>
+                  )
+                }
+              />
+            )}
+          </Space>
+        </Form.Item>
+      )}
       {projectRoot && (
         <>
           {runtime === 'python' && (
@@ -350,10 +484,20 @@ export default function RuntimeFields({
             </Form.Item>
           )}
           {(runtime === 'go' ||
-            (runtime === 'nodejs' && launch === 'file') ||
+            ((runtime === 'nodejs' || runtime === 'java') &&
+              launch === 'file') ||
+            tomcat ||
             (runtime === 'python' && !autoPort)) && (
             <Form.Item
-              label={runtime === 'go' ? '项目执行文件' : '入口文件'}
+              label={
+                tomcat
+                  ? 'WAR 文件'
+                  : runtime === 'go'
+                    ? '项目执行文件'
+                    : runtime === 'java'
+                      ? 'JAR 文件'
+                      : '入口文件'
+              }
               required={runtime !== 'go'}
             >
               <Space.Compact style={{ width: '100%' }}>
@@ -374,21 +518,51 @@ export default function RuntimeFields({
                       : undefined
                   }
                   rules={[
-                    { required: runtime !== 'go', message: '请选择入口文件' },
+                    {
+                      required: runtime !== 'go',
+                      message:
+                        runtime === 'java'
+                          ? '请填写项目文件的相对路径'
+                          : '请选择入口文件',
+                    },
                   ]}
                 >
-                  <Input readOnly placeholder="从项目目录选择文件" />
+                  <Input
+                    readOnly={runtime !== 'java'}
+                    placeholder={
+                      runtime === 'java'
+                        ? `例如 target/app.${tomcat ? 'war' : 'jar'}`
+                        : '从项目目录选择文件'
+                    }
+                  />
                 </Form.Item>
-                <Button
-                  icon={<FolderOpenOutlined />}
-                  onClick={() => setSelectingEntry(true)}
-                >
-                  选择文件
-                </Button>
+                {canPickFile && (
+                  <Button
+                    icon={<FolderOpenOutlined />}
+                    onClick={() => setSelectingEntry(true)}
+                  >
+                    选择文件
+                  </Button>
+                )}
                 {runtime === 'go' && goFile && (
                   <Button onClick={() => selectGoFile('')}>清除</Button>
                 )}
               </Space.Compact>
+            </Form.Item>
+          )}
+          {tomcat && (
+            <Form.Item
+              name="runtimeEntry"
+              label="访问路径"
+              rules={[
+                {
+                  pattern: /^(?!\/ROOT\/?$)(?:\/|(?:\/[a-zA-Z0-9_-]+)+)$/,
+                  message: '请填写 / 或 /app 这样的访问路径',
+                },
+              ]}
+              extra="留空时部署到 /，Tomcat 容器使用 8080 端口。"
+            >
+              <Input placeholder="/" maxLength={128} />
             </Form.Item>
           )}
           {(runtime === 'go' || launch === 'command') && (
@@ -425,10 +599,12 @@ export default function RuntimeFields({
               <Input placeholder="例如 app 或 application" maxLength={128} />
             </Form.Item>
           )}
-          {selectingEntry && (
+          {selectingEntry && canPickFile && (
             <ProjectEntryPicker
               root={entryRoot || projectRoot}
               runtime={runtime}
+              siteId={runtime === 'java' ? siteId : undefined}
+              war={tomcat}
               onClose={() => setSelectingEntry(false)}
               onSelect={(file) => {
                 if (runtime === 'python') {
@@ -448,16 +624,25 @@ export default function RuntimeFields({
               }}
             />
           )}
-          {!autoPort && (
+          {!autoPort && !tomcat && (
             <Form.Item
               name="runtimePort"
               label="项目端口"
               rules={[{ required: true, type: 'number', min: 1, max: 65535 }]}
+              extra={
+                runtime === 'java'
+                  ? '请监听 0.0.0.0。Spring Boot 默认读取此端口。'
+                  : undefined
+              }
             >
               <InputNumber min={1} max={65535} precision={0} />
             </Form.Item>
           )}
-          <Form.Item name="runtimeEnv" label="环境变量">
+          <Form.Item
+            name="runtimeEnv"
+            label="环境变量"
+            extra={tomcat ? '可通过 CATALINA_OPTS 设置 JVM 参数。' : undefined}
+          >
             <Input.TextArea
               placeholder="每行一个 NAME=value"
               autoSize={{ minRows: 2, maxRows: 6 }}

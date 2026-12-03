@@ -57,7 +57,7 @@ export default function PanelSSLModal({
         layout="vertical"
         initialValues={{
           certificate: settings.certificate,
-          privateKey: settings.privateKey ?? '',
+          privateKey: '',
         }}
         onFinish={(values) =>
           void onApply({
@@ -135,7 +135,11 @@ export default function PanelSSLModal({
                             message: '请填写与证书匹配的私钥',
                           },
                         ]}
-                        extra="请粘贴与证书匹配的 PEM 私钥，支持直接查看或修改。"
+                        extra={
+                          settings.keyConfigured
+                            ? '留空继续使用已保存的私钥。更换证书时可粘贴配套私钥。'
+                            : '请粘贴与证书匹配的 PEM 私钥。'
+                        }
                       >
                         <Input.TextArea
                           rows={12}

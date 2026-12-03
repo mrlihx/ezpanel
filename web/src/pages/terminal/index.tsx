@@ -55,6 +55,7 @@ import TerminalReplayModal, {
   saveTerminalRecordings,
   type TerminalRecording,
 } from './TerminalReplayModal';
+import { useIsAdmin } from '../../stores/auth';
 import './terminal.css';
 
 const Session = lazy(() => import('./session'));
@@ -69,14 +70,15 @@ type TerminalTab = {
 };
 
 export default function TerminalPage() {
+  const isAdmin = useIsAdmin();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.sm;
   const location = useLocation();
   const cwd = new URLSearchParams(location.search).get('cwd') || '/root';
   const next = useRef(1);
-  const [tabs, setTabs] = useState<TerminalTab[]>([
-    { id: '1', cwd, name: localLabel },
-  ]);
+  const [tabs, setTabs] = useState<TerminalTab[]>(
+    isAdmin ? [{ id: '1', cwd, name: localLabel }] : [],
+  );
   const [active, setActive] = useState('1');
   const navigate = useNavigate();
   const { section: requested } = useParams();
@@ -185,6 +187,7 @@ export default function TerminalPage() {
   };
 
   const newSession = (host?: TerminalHost) => {
+    if (!host && !isAdmin) return;
     if (tabs.length >= 5) {
       message.warning('最多同时连接 5 个终端');
       return;
@@ -209,6 +212,7 @@ export default function TerminalPage() {
       return;
     }
     if (tabs.length < 2) {
+      if (!isAdmin) return;
       const id = String(++next.current);
       setTabs((current) => [...current, { id, cwd, name: localLabel }]);
       setRightPaneId(id);
@@ -299,16 +303,18 @@ export default function TerminalPage() {
         />
       )}
       <Flex gap={SPACING.xs}>
-        <Button
-          type="primary"
-          size="small"
-          block
-          icon={<Server size={14} />}
-          disabled={limitReached}
-          onClick={() => newSession()}
-        >
-          连接本地服务器
-        </Button>
+        {isAdmin && (
+          <Button
+            type="primary"
+            size="small"
+            block
+            icon={<Server size={14} />}
+            disabled={limitReached}
+            onClick={() => newSession()}
+          >
+            连接本地服务器
+          </Button>
+        )}
         <Button
           size="small"
           icon={<Plus size={14} />}
@@ -501,6 +507,7 @@ export default function TerminalPage() {
                         {
                           key: 'sftp',
                           icon: <FolderOpen size={14} />,
+                          disabled: !isAdmin,
                           label: sftpOpen ? '关闭 SFTP 文件' : 'SFTP 文件',
                           onClick: () => setSftpOpen((v) => !v),
                         },
@@ -574,7 +581,9 @@ export default function TerminalPage() {
                     <Button
                       size="small"
                       type={split ? 'primary' : 'default'}
-                      disabled={tabs.length === 0}
+                      disabled={
+                        tabs.length === 0 || (!isAdmin && tabs.length < 2)
+                      }
                       icon={<Columns2 size={14} />}
                       onClick={toggleSplit}
                     >
@@ -582,6 +591,7 @@ export default function TerminalPage() {
                     </Button>
                     <Button
                       size="small"
+                      disabled={!isAdmin}
                       type={sftpOpen ? 'primary' : 'default'}
                       icon={<FolderOpen size={14} />}
                       onClick={() => setSftpOpen((v) => !v)}
@@ -641,13 +651,15 @@ export default function TerminalPage() {
               description="当前没有打开的终端会话"
             >
               <Space>
-                <Button
-                  type="primary"
-                  icon={<Server size={15} />}
-                  onClick={() => newSession()}
-                >
-                  连接本地服务器
-                </Button>
+                {isAdmin && (
+                  <Button
+                    type="primary"
+                    icon={<Server size={15} />}
+                    onClick={() => newSession()}
+                  >
+                    连接本地服务器
+                  </Button>
+                )}
                 <Button
                   icon={<Plus size={15} />}
                   onClick={() => setLauncherOpen(true)}

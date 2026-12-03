@@ -66,14 +66,14 @@ func (m *Module) listHosts(c *gin.Context) {
 	response.OK(c, hosts)
 }
 
-func loadHost(db *gorm.DB, key string) (savedHost, error) {
+func loadHost(db *gorm.DB, key string) (savedHost, string, error) {
 	var row store.Setting
 	var host savedHost
 	if err := db.First(&row, "key = ?", key).Error; err != nil {
-		return host, err
+		return host, "", err
 	}
 	err := json.Unmarshal([]byte(row.Value), &host)
-	return host, err
+	return host, row.Value, err
 }
 
 func (m *Module) saveHost(c *gin.Context) {
@@ -112,7 +112,7 @@ func (m *Module) saveHost(c *gin.Context) {
 		encoded, ok := strings.CutPrefix(details.Fingerprint, "SHA256:")
 		sum, err := base64.RawStdEncoding.Strict().DecodeString(encoded)
 		if !ok || err != nil || len(sum) != sha256.Size {
-			response.Fail(c, response.Invalid, "SSH 主机公钥指纹格式无效，留空将在首次连接时自动记录")
+			response.Fail(c, response.Invalid, "SSH 主机公钥指纹格式无效，留空后可在首次连接时确认")
 			return
 		}
 	}
@@ -120,9 +120,10 @@ func (m *Module) saveHost(c *gin.Context) {
 	db := m.db.WithContext(c.Request.Context())
 	prefix := hostPrefix(auth.Current(c).User.ID)
 	var previous savedHost
+	var previousValue string
 	var err error
 	if details.ID != "" {
-		previous, err = loadHost(db, prefix+details.ID)
+		previous, previousValue, err = loadHost(db, prefix+details.ID)
 		if err != nil {
 			hostFailure(c, err)
 			return
@@ -170,10 +171,11 @@ func (m *Module) saveHost(c *gin.Context) {
 	if previous.ID == "" {
 		err = db.Create(&row).Error
 	} else {
-		result := db.Model(&row).Update("value", row.Value)
+		result := db.Model(&row).Where("value = ?", previousValue).Update("value", row.Value)
 		err = result.Error
 		if err == nil && result.RowsAffected == 0 {
-			err = gorm.ErrRecordNotFound
+			response.Fail(c, response.Conflict, "SSH 主机配置已更新，请刷新后重试")
+			return
 		}
 	}
 	if err != nil {

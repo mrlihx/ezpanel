@@ -32,6 +32,7 @@ import { panelSettings } from '../../api/settings';
 import type { Website } from '../../api/website';
 import DirectoryPicker from '../file/DirectoryPicker';
 import URLFields from './URLFields';
+import { useIsAdmin } from '../../stores/auth';
 import './cron.css';
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const allDatabasesValue = ':all';
@@ -39,6 +40,7 @@ const projectLabels: Record<Website['projectType'], string> = {
   python: 'Python项目',
   go: 'Go项目',
   nodejs: 'Node.js项目',
+  java: 'Java项目',
   php: 'PHP项目',
   proxy: '反向代理',
 };
@@ -212,6 +214,12 @@ export default function CronForm({
   onSaved: () => void;
   onCancel: () => void;
 }) {
+  const isAdmin = useIsAdmin();
+  const typeOptions = isAdmin
+    ? cronTypes
+    : cronTypes.filter(
+        ({ value }) => value !== 'shell' && value !== 'backup_directory',
+      );
   const [form] = Form.useForm<CronInput>();
   const { token } = theme.useToken();
   const [savedCycle] = useState(() => scheduleFields(initial?.schedule));
@@ -393,7 +401,7 @@ export default function CronForm({
               keepMonthly: initial.keepMonthly ?? 6,
             }
           : {
-              type: project ? 'restart_project' : 'shell',
+              type: project ? 'restart_project' : isAdmin ? 'shell' : 'url',
               name: project
                 ? `重启项目[${project.name}]`.slice(0, 64)
                 : undefined,
@@ -421,7 +429,7 @@ export default function CronForm({
           <Select
             style={{ width: LAYOUT.cronTypeWidth, maxWidth: '100%' }}
             disabled={!!project}
-            options={cronTypes}
+            options={typeOptions}
             onChange={(value) => {
               // 切换类型后只保留通用字段，避免带入上一个任务的目标和校验错误。
               form.setFields([

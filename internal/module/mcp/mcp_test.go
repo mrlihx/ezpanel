@@ -65,6 +65,52 @@ func TestMcpPanelConfigRequiresInteractiveAdmin(t *testing.T) {
 	}
 }
 
+func TestLegacyTokenCleanupKeepsRevokedCredentialsRevoked(t *testing.T) {
+	for _, migrated := range []bool{false, true} {
+		mod, _, db, _ := setupTestEnv(t)
+		legacy := "legacy-fixture-token"
+		raw, _ := json.Marshal(Config{Enabled: true, Token: legacy})
+		if err := db.Create(&store.Setting{Key: settingKey, Value: string(raw)}).Error; err != nil {
+			t.Fatal(err)
+		}
+		cred := MCPCredential{ID: "migrated", Name: "Migrated", Enabled: true, TokenPrefix: legacy[:12], TokenHash: hashMCPToken(legacy), TokenEnc: legacy}
+		if migrated {
+			if err := db.Create(&cred).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		restarted := New(db, mod.cfg)
+		if restarted.initErr != nil {
+			t.Fatal(restarted.initErr)
+		}
+		var setting store.Setting
+		if err := db.Take(&setting, "key = ?", settingKey).Error; err != nil || strings.Contains(setting.Value, "token") {
+			t.Fatalf("old setting was not cleared: %v", err)
+		}
+		r := gin.New()
+		restarted.RegisterPublicRoutes(r)
+		check := func(token string, want int) {
+			t.Helper()
+			rec := doJSONRequest(t, r, http.MethodPost, "/mcp", rpcRequest{JSONRPC: "2.0", Method: "ping", ID: json.RawMessage("1")}, map[string]string{"Authorization": "Bearer " + token})
+			if rec.Code != want {
+				t.Fatalf("migrated=%t: expected status %d, got %d", migrated, want, rec.Code)
+			}
+		}
+		check(legacy, http.StatusUnauthorized)
+		if migrated {
+			if err := db.Take(&cred, "id = ?", cred.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			rotated := restarted.decryptToken(cred.TokenEnc)
+			check(rotated, http.StatusOK)
+			if err := db.Delete(&cred).Error; err != nil {
+				t.Fatal(err)
+			}
+			check(rotated, http.StatusUnauthorized)
+		}
+	}
+}
+
 func doJSONRequest(t *testing.T, r http.Handler, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
@@ -118,11 +164,11 @@ func TestConfigAdminAPIAndTokenRotation(t *testing.T) {
 		t.Fatalf("reading default settings created a row: count=%d err=%v", count, err)
 	}
 	origToken := "existing-legacy-token"
-	if rec := doJSONRequest(t, r, http.MethodPut, "/api/mcp/config", map[string]any{"token": origToken}, nil); rec.Code != http.StatusOK {
-		t.Fatalf("saving explicit token returned %d", rec.Code)
+	if rec := doJSONRequest(t, r, http.MethodPut, "/api/mcp/config", map[string]any{"token": origToken}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("retired explicit token returned %d", rec.Code)
 	}
 
-	// PUT without token preserves existing token
+	// Settings updates do not expose credentials.
 	rec = doJSONRequest(t, r, http.MethodPut, "/api/mcp/config", map[string]any{
 		"enabled":            true,
 		"allowSystemRead":    true,
@@ -145,8 +191,8 @@ func TestConfigAdminAPIAndTokenRotation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &putResp); err != nil {
 		t.Fatalf("unmarshal putResp: %v", err)
 	}
-	if putResp.Data.Token != origToken {
-		t.Fatalf("expected token to be preserved, got %q want %q", putResp.Data.Token, origToken)
+	if putResp.Data.Token != "" {
+		t.Fatal("settings unexpectedly returned a token")
 	}
 	if !putResp.Data.Enabled || putResp.Data.AllowWebsiteRead || !putResp.Data.AllowFileRead {
 		t.Fatalf("unexpected updated config: %+v", putResp.Data.Config)
@@ -296,6 +342,10 @@ func TestMCPAuthAndProtocol(t *testing.T) {
 		t.Fatalf("saveConfig: %v", err)
 	}
 
+	if err := mod.db.Create(&MCPCredential{ID: "test-cred", Name: "Protocol test", TokenPrefix: "test-cred", Enabled: true, TokenEnc: cfg.Token, TokenHash: hashMCPToken(cfg.Token), Permissions: defaultToolPermissions()}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// Wrong token -> 401
 	rec = doJSONRequest(t, r, http.MethodPost, "/mcp", map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "ping",
@@ -398,6 +448,18 @@ func TestMCPToolsExecution(t *testing.T) {
 	if err := mod.saveConfigLocked(cfg); err != nil {
 		t.Fatalf("saveConfig: %v", err)
 	}
+	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	perms := defaultToolPermissions()
+	perms.AllowFileRead = true
+	perms.FileRoots = []string{tmpDir}
+	perms.AllowDockerManage = true
+	perms.AllowServiceManage = true
+	if err := db.Create(&MCPCredential{ID: "tool-cred", Name: "Tool test", TokenPrefix: "tool-cred", Enabled: true, TokenEnc: cfg.Token, TokenHash: hashMCPToken(cfg.Token), Permissions: perms}).Error; err != nil {
+		t.Fatal(err)
+	}
 	authHeader := map[string]string{"Authorization": "Bearer " + cfg.Token}
 
 	callTool := func(name string, args map[string]any) callToolResult {
@@ -474,7 +536,6 @@ func TestMCPToolsExecution(t *testing.T) {
 	}
 
 	// 5. list_files & read_file + security checks
-	tmpDir := t.TempDir()
 	sampleFile := filepath.Join(tmpDir, "hello.txt")
 	if err := os.WriteFile(sampleFile, []byte("hello ezpanel mcp"), 0600); err != nil {
 		t.Fatalf("write sampleFile: %v", err)

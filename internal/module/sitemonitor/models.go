@@ -7,13 +7,13 @@ type GlobalSettings struct {
 }
 
 type ExcludeRulesConfig struct {
-	ExcludeURIs         []string `json:"excludeUris"`
-	ExcludeMethods      []string `json:"excludeMethods"`
-	ExcludeStatusCodes  []int    `json:"excludeStatusCodes"`
-	ExcludeExtensions   []string `json:"excludeExtensions"`
-	ExcludeUAs          []string `json:"excludeUas"`
-	ExcludeHosts        []string `json:"excludeHosts"`
-	ExcludeIPs          []string `json:"excludeIps"`
+	ExcludeURIs        []string `json:"excludeUris"`
+	ExcludeMethods     []string `json:"excludeMethods"`
+	ExcludeStatusCodes []int    `json:"excludeStatusCodes"`
+	ExcludeExtensions  []string `json:"excludeExtensions"`
+	ExcludeUAs         []string `json:"excludeUas"`
+	ExcludeHosts       []string `json:"excludeHosts"`
+	ExcludeIPs         []string `json:"excludeIps"`
 }
 
 type LogSettingsConfig struct {
@@ -123,6 +123,7 @@ type AccessLogRow struct {
 	SiteID     string `gorm:"not null;index:idx_mon_site_time" json:"siteId"`
 	Host       string `gorm:"not null" json:"host"`
 	IP         string `gorm:"not null;index:idx_mon_ip" json:"ip"`
+	PeerIP     string `gorm:"not null;default:''" json:"peerIP,omitempty"`
 	Country    string `gorm:"not null;default:''" json:"country"`
 	Province   string `gorm:"not null;default:''" json:"province"`
 	City       string `gorm:"not null;default:''" json:"city"`

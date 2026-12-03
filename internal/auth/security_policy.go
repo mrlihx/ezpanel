@@ -183,6 +183,7 @@ func (s *Service) abortUnauthenticated(c *gin.Context, policy SecurityPolicy) {
 		return
 	}
 	if strings.TrimSpace(policy.UnauthHTML) != "" {
+		c.Header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
 		c.Data(status, "text/html; charset=utf-8", []byte(policy.UnauthHTML))
 		c.Abort()
 		return

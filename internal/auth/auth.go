@@ -449,13 +449,20 @@ var dummyPasswordHash = func() []byte {
 	return h
 }()
 
-func (s *Service) checkPassword(ip string, u store.User, password string) error {
+func (s *Service) checkLoginLock(ip string) error {
 	var attempt store.LoginAttempt
 	if err := s.db.Take(&attempt, "ip = ?", ip).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 	if attempt.Count >= passwordAttemptLimit && attempt.ExpiresAt > s.now().Unix() {
 		return ErrLocked
+	}
+	return nil
+}
+
+func (s *Service) checkPassword(ip string, u store.User, password string) error {
+	if err := s.checkLoginLock(ip); err != nil {
+		return err
 	}
 	hash := []byte(u.PasswordHash)
 	if len(hash) == 0 {
@@ -586,7 +593,7 @@ func (s *Service) login(c *gin.Context) {
 		response.Fail(c, response.Forbidden, "该账号已被停用")
 		return
 	}
-	if cfg, err := s.totpSettings(c.Request.Context()); err != nil {
+	if cfg, err := s.totpSettings(c.Request.Context(), u.ID); err != nil {
 		s.audit(c, "login", false, 5000)
 		response.Fail(c, 5000, "")
 		return

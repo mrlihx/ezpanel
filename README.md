@@ -9,7 +9,16 @@
 
 支持 Linux amd64、arm64，推荐 Ubuntu 22.04+ 或 Debian 12+。需要 systemd、Bash、curl、OpenSSL 和 root 权限。Docker 可按需安装。
 
-新安装和以后升级都用同一条命令。在目标服务器的交互终端运行
+新安装和以后升级都用同一条命令。在目标服务器的交互终端运行。
+
+中国大陆服务器可从 Gitee 获取脚本：
+
+```bash
+curl -fsSL https://gitee.com/mrlihx/ezpanel/raw/main/scripts/install.sh -o ezpanel-install.sh \
+  && sudo bash ezpanel-install.sh
+```
+
+其他地区可从 GitHub 获取脚本：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install.sh -o ezpanel-install.sh \
@@ -17,6 +26,8 @@ curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install
 ```
 
 已经以 root 登录时可省略 `sudo`。脚本优先选择最新正式版，尚无正式版时使用最新[预览版](https://github.com/mrlihx/ezpanel/releases)。安装器识别当前架构，并在运行二进制前验证签名和 SHA-256。
+
+首次安装按服务器公网出口选择首选源，中国大陆优先 Gitee，其他地区优先 GitHub。安装后，面板沿用首选源，可在版本更新弹窗切换。命令行也支持 `--release-source github`、`--release-source gitee` 或 `--release-source auto`。
 
 首次安装时，请记录终端显示的密码、监听端口和安全入口。默认目录为 `/opt/ezpanel`。已有实例发现新版本时，脚本会提示确认并先创建备份。版本相同时，可输入 `REINSTALL` 仅重装程序，保留系统服务、面板配置和所有数据。
 

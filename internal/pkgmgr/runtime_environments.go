@@ -14,9 +14,10 @@ import (
 )
 
 type RuntimeEnvironment struct {
-	ID      string `json:"id"`
-	Version string `json:"version"`
-	Image   string `json:"image"`
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+	Image    string `json:"image"`
+	Platform string `json:"platform,omitempty"`
 }
 
 func readRuntimeEnvironments(dir string) ([]RuntimeEnvironment, error) {
@@ -87,6 +88,7 @@ func (m *Manager) InstallRuntimeEnvironment(ctx context.Context, id, version str
 			}
 			if info, err := m.docker(ctx, 10*time.Second, "image", "inspect", "--format", "{{.Id}}", image); err == nil {
 				item.Image = strings.TrimSpace(info.Stdout)
+				item.Platform = installed.Platform
 				break
 			}
 		}
@@ -96,15 +98,23 @@ func (m *Manager) InstallRuntimeEnvironment(ctx context.Context, id, version str
 				return err
 			}
 			item.Version = release.Version
-			reference, err := m.pullContainer(ctx, release.URL, releasePlatform(release), log)
-			if err != nil {
-				return err
+			item.Platform = release.Platform
+			if id == "tomcat" {
+				item.Image, err = m.PrepareProjectTomcat(ctx, RuntimeEnvironment{Image: release.URL, Platform: release.Platform}, log)
+				if err != nil {
+					return err
+				}
+			} else {
+				reference, err := m.pullContainer(ctx, release.URL, releasePlatform(release), log)
+				if err != nil {
+					return err
+				}
+				info, err := m.docker(ctx, 10*time.Second, "image", "inspect", "--format", "{{.Id}}", reference)
+				if err != nil {
+					return err
+				}
+				item.Image = strings.TrimSpace(info.Stdout)
 			}
-			info, err := m.docker(ctx, 10*time.Second, "image", "inspect", "--format", "{{.Id}}", reference)
-			if err != nil {
-				return err
-			}
-			item.Image = strings.TrimSpace(info.Stdout)
 		}
 		return writeRuntimeEnvironments(dir, append(items, item))
 	})

@@ -174,7 +174,7 @@ func (m *Module) overview(c *gin.Context) {
 	siteID := strings.TrimSpace(c.Query("siteId"))
 	startTS, endTS, prevStart, prevEnd, rangeKey := parseTimeRange(c)
 	granularity := strings.TrimSpace(c.DefaultQuery("granularity", "hour")) // hour | minute
-	compare := strings.TrimSpace(c.DefaultQuery("compare", "prev"))        // prev | lastweek | none
+	compare := strings.TrimSpace(c.DefaultQuery("compare", "prev"))         // prev | lastweek | none
 
 	cur := m.querySummary(siteID, startTS, endTS)
 	prev := m.querySummary(siteID, prevStart, prevEnd)
@@ -224,7 +224,7 @@ func (m *Module) overview(c *gin.Context) {
 		}
 		buckets := make(map[int64]*acc)
 		for _, r := range rows {
-			b := ((r.OccurredAt - s) / stepSec) * stepSec + s
+			b := ((r.OccurredAt-s)/stepSec)*stepSec + s
 			a := buckets[b]
 			if a == nil {
 				a = &acc{uvIPs: make(map[string]struct{}), allIPs: make(map[string]struct{})}
@@ -381,27 +381,39 @@ func (m *Module) overview(c *gin.Context) {
 	}
 
 	response.OK(c, gin.H{
-		"activeUsers":   activeUsers,
-		"summary":       cur,
-		"prevSummary":   prev,
-		"trend":         trendMain,
-		"trendCompare":  trendCompare,
-		"spiderChart":   spiderSeries{Labels: spLabels, Series: spMap},
-		"realtime":      rtPoints,
-		"curQPS":        curQPS,
-		"curAvgMs":      curAvgMs,
-		"curTraffic":    curTraffic,
-		"topUris":       topURIs,
-		"topSources":    topSources,
-		"topIps":        topIPs,
+		"activeUsers":  activeUsers,
+		"summary":      cur,
+		"prevSummary":  prev,
+		"trend":        trendMain,
+		"trendCompare": trendCompare,
+		"spiderChart":  spiderSeries{Labels: spLabels, Series: spMap},
+		"realtime":     rtPoints,
+		"curQPS":       curQPS,
+		"curAvgMs":     curAvgMs,
+		"curTraffic":   curTraffic,
+		"topUris":      topURIs,
+		"topSources":   topSources,
+		"topIps":       topIPs,
 	})
 }
 
 func (m *Module) listSites(c *gin.Context) {
 	startTS, endTS, _, _, _ := parseTimeRange(c)
-	var sites []store.Website
-	_ = m.db.WithContext(c.Request.Context()).Order("created_at desc").Find(&sites).Error
-	cfgMap := m.loadSiteConfigMap(c.Request.Context())
+	ctx := c.Request.Context()
+	var sites []struct {
+		ID, Name, Domains         string
+		CDNEnabled, CDNConfigured bool
+	}
+	if err := m.db.WithContext(ctx).Model(&store.Website{}).
+		Select(`websites.id, websites.name, websites.domains,
+			COALESCE(website_cdn.enabled, 0) AS cdn_enabled,
+			COALESCE(website_cdn.header, '') <> '' AS cdn_configured`).
+		Joins("LEFT JOIN website_cdn ON website_cdn.site_id = websites.id").
+		Order("websites.created_at DESC").Scan(&sites).Error; err != nil {
+		response.Fail(c, response.System, "读取站点监控列表失败")
+		return
+	}
+	cfgMap := m.loadSiteConfigMap(ctx)
 	now := time.Now().Unix()
 
 	type siteStat struct {
@@ -419,6 +431,8 @@ func (m *Module) listSites(c *gin.Context) {
 		Errors          int64   `json:"errors"`
 		Spiders         int64   `json:"spiders"`
 		Enabled         bool    `json:"enabled"`
+		CDNEnabled      bool    `json:"cdnEnabled"`
+		CDNConfigured   bool    `json:"cdnConfigured"`
 		SlowThresholdMs int     `json:"slowThresholdMs"`
 	}
 
@@ -481,6 +495,8 @@ func (m *Module) listSites(c *gin.Context) {
 			Errors:          sum.Errors,
 			Spiders:         sum.Spiders,
 			Enabled:         enabled,
+			CDNEnabled:      s.CDNEnabled,
+			CDNConfigured:   s.CDNConfigured,
 			SlowThresholdMs: slowMs,
 		})
 	}

@@ -6,37 +6,62 @@ import {
   FolderOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
+import { request } from '../../api/client';
 import { files, type FileEntry } from '../../api/file';
 import type { ProjectRuntime } from '../../api/website';
 import ContentSizedTable from '../../components/ContentSizedTable';
 
+type ProjectEntry = Pick<FileEntry, 'name' | 'path' | 'isDir'> &
+  Partial<Pick<FileEntry, 'isLink' | 'protected'>>;
+
 export default function ProjectEntryPicker({
   root,
   runtime,
+  siteId,
+  war = false,
   onSelect,
   onClose,
 }: {
   root: string;
   runtime: ProjectRuntime;
+  siteId?: string;
+  war?: boolean;
   onSelect: (file: string) => void;
   onClose: () => void;
 }) {
-  const [path, setPath] = useState(root);
+  const java = runtime === 'java';
+  const browseRoot = java ? '.' : root;
+  const [path, setPath] = useState(browseRoot);
   const [page, setPage] = useState(1);
-  const prefix = root === '/' ? '/' : `${root}/`;
+  const prefix = java ? '' : root === '/' ? '/' : `${root}/`;
+  const javaExtension = war ? '.war' : '.jar';
   const entries = useQuery({
-    queryKey: ['project-entry-files', runtime, path, page],
+    queryKey: ['project-entry-files', runtime, siteId, root, war, path, page],
     queryFn: ({ signal }) =>
-      files<{ list: FileEntry[]; total: number }>('/list', {
-        params: {
-          path,
-          page,
-          page_size: 20,
-          extension: runtime === 'python' ? '.py' : undefined,
-        },
-        signal,
-        silentError: true,
-      }),
+      java
+        ? request<{ list: ProjectEntry[]; total: number }>(
+            `/api/websites/${encodeURIComponent(siteId!)}/java-artifacts`,
+            {
+              params: {
+                dir: path,
+                page,
+                page_size: 20,
+                extension: javaExtension,
+              },
+              signal,
+              silentError: true,
+            },
+          )
+        : files<{ list: ProjectEntry[]; total: number }>('/list', {
+            params: {
+              path,
+              page,
+              page_size: 20,
+              extension: runtime === 'python' ? '.py' : undefined,
+            },
+            signal,
+            silentError: true,
+          }),
   });
   const go = (next: string) => {
     setPath(next);
@@ -44,7 +69,15 @@ export default function ProjectEntryPicker({
   };
   return (
     <Modal
-      title={runtime === 'go' ? '选择项目执行文件' : '选择入口文件'}
+      title={
+        runtime === 'go'
+          ? '选择项目执行文件'
+          : runtime === 'java'
+            ? war
+              ? '选择 WAR 文件'
+              : '选择 JAR 文件'
+            : '选择入口文件'
+      }
       open
       footer={null}
       onCancel={onClose}
@@ -52,15 +85,20 @@ export default function ProjectEntryPicker({
       <Space style={{ marginBottom: 12 }}>
         <Button
           icon={<ArrowUpOutlined />}
-          disabled={path === root}
-          onClick={() => go(path.slice(0, path.lastIndexOf('/')) || '/')}
+          disabled={path === browseRoot}
+          onClick={() => {
+            const parent = path.lastIndexOf('/');
+            go(parent > 0 ? path.slice(0, parent) : java ? '.' : '/');
+          }}
         >
           上一级
         </Button>
-        <Typography.Text code>/{path.slice(prefix.length)}</Typography.Text>
+        <Typography.Text code>
+          /{path === browseRoot ? '' : path.slice(prefix.length)}
+        </Typography.Text>
       </Space>
       {entries.error && <Alert type="error" message={entries.error.message} />}
-      <ContentSizedTable<FileEntry>
+      <ContentSizedTable<ProjectEntry>
         fillColumn="name"
         rowKey="path"
         size="small"
@@ -81,14 +119,15 @@ export default function ProjectEntryPicker({
             render: (_, file) => {
               const relative = file.path.slice(prefix.length);
               const valid =
-                runtime === 'python'
+                java ||
+                (runtime === 'python'
                   ? /^[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*$/.test(
                       file.isDir ? relative : relative.slice(0, -3),
                     )
                   : /^[a-zA-Z0-9/._-]+$/.test(relative) &&
                     (file.isDir ||
                       runtime === 'go' ||
-                      /\.[cm]?js$/.test(relative));
+                      /\.[cm]?js$/.test(relative)));
               return (
                 <Button
                   type="link"

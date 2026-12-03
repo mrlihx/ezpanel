@@ -45,7 +45,7 @@ func (m *Module) appLogSources(c *gin.Context) ([]pkgmgr.LogSource, error) {
 			return nil, err
 		}
 		return m.packages.DatabaseLogSources(ctx, app, row)
-	case pkgmgr.IsProjectRuntime(app):
+	case pkgmgr.IsRuntimeEnvironment(app):
 		return []pkgmgr.LogSource{}, nil
 	default:
 		return m.packages.LogSources(ctx, app)

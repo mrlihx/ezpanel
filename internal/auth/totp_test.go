@@ -92,7 +92,7 @@ func TestTOTPVerifyAndLogin(t *testing.T) {
 		t.Fatalf("expected login success, got %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 关闭后应保留原密钥，不重置时 setup 返回原有密钥，reset=true 时生成新密钥
+	// 关闭时需要新的验证码。保留绑定，但不再返回已绑定的密钥。
 	authed := gin.New()
 	authed.Use(func(c *gin.Context) {
 		c.Set("panel.session", Session{User: user, Token: "interactive-session"})
@@ -100,15 +100,17 @@ func TestTOTPVerifyAndLogin(t *testing.T) {
 	svc.Routes(authed.Group(""))
 
 	rec = httptest.NewRecorder()
-	authed.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth/totp/disable", nil))
+	now = now.Add(30 * time.Second)
+	disableBody, _ := json.Marshal(map[string]string{"code": totpCodeAt(key, uint64(now.Unix()/30))})
+	authed.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth/totp/disable", strings.NewReader(string(disableBody))))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("disableTOTP failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
 	authed.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth/totp/setup", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"existing":true`) || !strings.Contains(rec.Body.String(), secret) {
-		t.Fatalf("expected existing secret reused, got %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"existing":true`) || strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("expected existing binding without disclosing the secret, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
@@ -117,6 +119,33 @@ func TestTOTPVerifyAndLogin(t *testing.T) {
 	authed.ServeHTTP(rec, resetReq)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"existing":false`) || strings.Contains(rec.Body.String(), secret) {
 		t.Fatalf("expected new secret on reset, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTOTPSettingsKeepLegacyBindingPerUser(t *testing.T) {
+	svc, user := newTestAuthService(t)
+	legacy := totpConfig{Enabled: true, UserID: user.ID, Secret: "legacy-binding"}
+	raw, _ := json.Marshal(legacy)
+	sealed, err := store.Encrypt(svc.cfg.AESKey, string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.Create(&store.Setting{Key: totpSettingKey, Value: sealed}).Error; err != nil {
+		t.Fatal(err)
+	}
+	other := totpConfig{Enabled: true, UserID: user.ID + 1, Secret: "second-admin-binding"}
+	if err := svc.saveTOTPSettings(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []totpConfig{legacy, other, {}} {
+		id := want.UserID
+		if id == 0 {
+			id = other.UserID + 1
+		}
+		got, err := svc.totpSettings(t.Context(), id)
+		if err != nil || got != want {
+			t.Fatalf("unexpected binding for user %d: %v", id, err)
+		}
 	}
 }
 

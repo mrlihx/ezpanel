@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -26,8 +26,10 @@ import {
 import { Box, ExternalLink, Rocket, RotateCw, Search } from 'lucide-react';
 import {
   deployDockerApp,
+  dockerAppAddresses,
   dockerAppDatabaseInstances,
   dockerAppStore,
+  refreshDockerAppStore,
   retryDockerApp,
   type DockerAppDatabase,
   type DockerAppEnvField,
@@ -87,6 +89,11 @@ const DEPLOYMENT_LABELS = {
 } as const;
 
 function randomPassword(format?: DockerAppEnvField['secretFormat']) {
+  if (format === 'hex32') {
+    return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+  }
   if (format === 'base64url') {
     return btoa(
       String.fromCharCode(...crypto.getRandomValues(new Uint8Array(64))),
@@ -143,6 +150,13 @@ export default function DockerAppStore() {
     staleTime: 30000,
     refetchInterval: 10000,
   });
+  const refresh = useMutation({
+    mutationFn: refreshDockerAppStore,
+    onSuccess: async () => {
+      const result = await query.refetch();
+      if (result.isSuccess) void message.success('应用列表已刷新');
+    },
+  });
   const instances = useQuery({
     queryKey: ['docker-appstore-databases', selectedApp?.id],
     queryFn: ({ signal }) =>
@@ -150,6 +164,21 @@ export default function DockerAppStore() {
     enabled: databaseEngines.length > 0,
     staleTime: 0,
   });
+  const addresses = useQuery({
+    queryKey: ['docker-appstore-addresses', selectedApp?.id],
+    queryFn: ({ signal }) => dockerAppAddresses(selectedApp!.id, signal),
+    enabled: selectedApp?.envFields.some((field) => field.address) === true,
+    staleTime: 60000,
+  });
+  useEffect(() => {
+    for (const [key, value] of Object.entries(
+      addresses.data?.addresses ?? {},
+    )) {
+      const path: ['env', string] = ['env', key];
+      if (!form.isFieldTouched(path) && !form.getFieldValue(path))
+        form.setFieldValue(path, value);
+    }
+  }, [form, selectedApp, addresses.data]);
   const canManageDatabase = instances.data?.canManageDatabase === true;
   const canDeploy =
     !instances.isError &&
@@ -189,18 +218,9 @@ export default function DockerAppStore() {
   function openDeploy(app: DockerAppItem) {
     const envDefaults: Record<string, string> = {};
     for (const field of app.envFields ?? []) {
-      const databasePassword = [
-        'MYSQL_PASSWORD',
-        'MYSQL_PORTAL_PASSWORD',
-        'PG_PASSWORD',
-      ].includes(field.key);
-      envDefaults[field.key] =
-        field.secret &&
-        field.required &&
-        !databasePassword &&
-        !field.externalSecret
-          ? randomPassword(field.secretFormat)
-          : field.defaultValue;
+      envDefaults[field.key] = field.autoGenerate
+        ? randomPassword(field.secretFormat)
+        : field.defaultValue;
     }
     if (app.id === 'open-webui') {
       const ollama = query.data?.list.find(
@@ -228,6 +248,7 @@ export default function DockerAppStore() {
     try {
       const result = await deployDockerApp({
         appId: selectedApp.id,
+        catalogRevision: selectedApp.catalogRevision,
         projectName: values.projectName.trim(),
         port: Number(values.port),
         domain: values.domain?.trim() || undefined,
@@ -289,8 +310,8 @@ export default function DockerAppStore() {
           />
           <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
-            loading={query.isFetching}
-            onClick={() => void query.refetch()}
+            loading={refresh.isPending || query.isFetching}
+            onClick={() => refresh.mutate()}
             aria-label="刷新 Docker 应用商店"
             title="刷新"
           />
@@ -319,7 +340,13 @@ export default function DockerAppStore() {
           ))}
         </Row>
       ) : filtered.length === 0 ? (
-        <Empty description="暂无符合条件的 Docker 应用" />
+        <Empty
+          description={
+            query.data?.catalogReady === false
+              ? '应用目录暂未同步，请刷新重试'
+              : '暂无符合条件的 Docker 应用'
+          }
+        />
       ) : (
         <Row gutter={[16, 16]}>
           {filtered.map((app) => (
@@ -432,7 +459,7 @@ export default function DockerAppStore() {
                   }}
                 >
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    默认端口：{app.defaultPort}
+                    {app.defaultPort > 0 && `默认端口：${app.defaultPort}`}
                   </Typography.Text>
                   <Space size={8}>
                     {app.installed && app.projectName && (

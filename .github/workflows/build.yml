@@ -62,6 +62,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  mirror-source:
+    if: github.repository == 'mrlihx/ezpanel' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Mirror main to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
+        run: |
+          if [[ -n $GITEE_TOKEN ]]; then
+            bash scripts/sync-gitee.sh source
+          fi
+
   release:
     if: github.repository == 'mrlihx/ezpanel' && github.ref_type == 'tag'
     needs: build
@@ -73,14 +89,23 @@ jobs:
         with:
           name: ezpanel-linux
           path: dist
-      - name: Sign release checksums
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: source/go.mod
+      - name: Prepare and sign release assets
         env:
-          RELEASE_PRIVATE_KEY: ${{ secrets.EPANEL_RELEASE_PRIVATE_KEY }}
-        working-directory: dist
+          EPANEL_RELEASE_PRIVATE_KEY: ${{ secrets.EPANEL_RELEASE_PRIVATE_KEY }}
         run: |
-          test -n "$RELEASE_PRIVATE_KEY"
+          test -n "$EPANEL_RELEASE_PRIVATE_KEY"
+          (cd source && go run ./cmd/catalog-pack -official -revision "$(date +%s)" -out ../dist/catalog.json)
+          cd dist
           sha256sum --check SHA256SUMS
-          openssl dgst -sha256 -sign <(printf '%s\n' "$RELEASE_PRIVATE_KEY") -out SHA256SUMS.sig SHA256SUMS
+          sha256sum catalog.json >> SHA256SUMS
+          openssl dgst -sha256 -sign <(printf '%s\n' "$EPANEL_RELEASE_PRIVATE_KEY") -out SHA256SUMS.sig SHA256SUMS
           openssl dgst -sha256 -verify <(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' install.sh) -signature SHA256SUMS.sig SHA256SUMS
       - name: Publish GitHub Release
         env:
@@ -102,3 +127,23 @@ jobs:
           fi
           gh release upload "$TAG" --clobber dist/*
           gh release edit "$TAG" --draft=false "${flags[@]}"
+
+  mirror-release:
+    if: github.repository == 'mrlihx/ezpanel' && github.ref_type == 'tag'
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Mirror the signed GitHub Release to Gitee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
+        run: |
+          if [[ -n $GITEE_TOKEN ]]; then
+            gh release download "$TAG" --dir "$RUNNER_TEMP/mirror"
+            (cd "$RUNNER_TEMP/mirror" && sha256sum --check SHA256SUMS)
+            bash scripts/sync-gitee.sh release "$TAG" "$RUNNER_TEMP/mirror"
+          fi

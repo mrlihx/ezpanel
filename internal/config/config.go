@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"ezpanel/internal/catalog"
 	"gopkg.in/yaml.v3"
 	"io"
 	"math/big"
@@ -29,6 +30,9 @@ type Config struct {
 	IdleMinutes          int               `yaml:"idleMinutes" json:"idleMinutes"`
 	SiteRoot             string            `yaml:"siteRoot" json:"siteRoot"`
 	BackupRoot           string            `yaml:"backupRoot" json:"backupRoot"`
+	ShareRoots           []string          `yaml:"shareRoots,omitempty" json:"-"`
+	CatalogURL           string            `yaml:"catalogUrl,omitempty" json:"-"`
+	CatalogPublicKey     string            `yaml:"catalogPublicKey,omitempty" json:"-"`
 	BoundDomain          string            `yaml:"boundDomain" json:"boundDomain"`
 	GitHubProxy          string            `yaml:"githubProxy" json:"githubProxy"`
 	SoftwareSources      map[string]string `yaml:"softwareSources" json:"softwareSources"`
@@ -153,11 +157,15 @@ func Load(installDir string) (Config, error) {
 	}
 	return c, Validate(c)
 }
+
 var entryPattern = regexp.MustCompile(`^[a-zA-Z0-9]{5,}$`)
 
 func Validate(c Config) error {
 	if e := validatePanel(c); e != nil {
 		return e
+	}
+	if _, err := catalog.ParseSource(c.CatalogURL, c.CatalogPublicKey); err != nil {
+		return err
 	}
 	if !filepath.IsAbs(c.InstallDir) || c.InstallDir == "/" {
 		return errors.New("安装目录无效")
@@ -168,6 +176,11 @@ func Validate(c Config) error {
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("TLS证书与私钥必须同时配置")
+	}
+	for _, root := range c.ShareRoots {
+		if !filepath.IsAbs(root) || root == "/" || filepath.Clean(root) != root {
+			return errors.New("shareRoots 必须使用具体目录的绝对路径")
+		}
 	}
 	if c.PublicURL != "" {
 		u, e := url.Parse(c.PublicURL)

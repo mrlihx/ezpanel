@@ -270,7 +270,9 @@ export type DockerAppEnvField = {
   defaultValue: string;
   secret: boolean;
   externalSecret?: boolean;
-  secretFormat?: 'base64' | 'base64url' | 'uuid';
+  autoGenerate?: boolean;
+  secretFormat?: 'base64' | 'base64url' | 'hex32' | 'uuid';
+  address?: 'public' | 'local' | 'host';
   required?: boolean;
   minLength?: number;
   maxLength?: number;
@@ -278,6 +280,7 @@ export type DockerAppEnvField = {
 
 export type DockerAppItem = {
   id: string;
+  catalogRevision?: number;
   name: string;
   category: string;
   description: string;
@@ -301,10 +304,37 @@ export type DockerAppItem = {
 export type DockerAppDatabase = 'mysql' | 'postgresql' | 'redis';
 
 export const dockerAppStore = (signal?: AbortSignal) =>
-  request<{ list: DockerAppItem[] }>('/api/docker/appstore', {
-    signal,
-    silentError: true,
+  request<{ list: DockerAppItem[]; catalogReady?: boolean }>(
+    '/api/docker/appstore',
+    {
+      signal,
+      silentError: true,
+    },
+  );
+
+export const refreshDockerAppStore = () =>
+  request<null>('/api/docker/appstore/refresh', { method: 'POST' });
+
+export type DockerAppStoreSource = { url: string; publicKey: string };
+
+export const getDockerAppStoreSource = () =>
+  request<DockerAppStoreSource>('/api/docker/appstore/source');
+
+export const saveDockerAppStoreSource = (data: DockerAppStoreSource) =>
+  request<DockerAppStoreSource>('/api/docker/appstore/source', {
+    method: 'PUT',
+    data,
   });
+
+export const dockerAppAddresses = (appId: string, signal?: AbortSignal) =>
+  request<{ addresses: Record<string, string> }>(
+    '/api/docker/appstore/addresses',
+    {
+      params: { appId },
+      signal,
+      silentError: true,
+    },
+  );
 
 export const dockerAppDatabaseInstances = (
   appId: string,
@@ -323,6 +353,7 @@ export const dockerAppDatabaseInstances = (
 
 export const deployDockerApp = (data: {
   appId: string;
+  catalogRevision?: number;
   projectName: string;
   port: number;
   env: Record<string, string>;

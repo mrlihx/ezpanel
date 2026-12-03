@@ -111,7 +111,7 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 			return nil, errors.New("项目服务尚未就绪")
 		}
 		log.Line("重启项目 " + cfg.TargetName)
-		return nil, restart(ctx, cfg.TargetID)
+		return nil, restart(ctx, cfg.TargetID, log.Line)
 	case "shell":
 		script, err := os.ReadFile(cfg.ScriptPath)
 		if err != nil {

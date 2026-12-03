@@ -12,6 +12,9 @@ import (
 	"strings"
 	"unicode"
 
+	"ezpanel/internal/auth"
+	certificates "ezpanel/internal/module/certificate"
+	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -132,7 +135,7 @@ func (m *Module) saveRewrite(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if row.Type != "static" && ((row.ProjectType != "go" && row.ProjectType != "nodejs") || row.RuntimeEnvironment == "") {
+	if row.Type != "static" && (!pkgmgr.IsProjectRuntime(row.ProjectType) || row.ProjectType == "python" || row.RuntimeEnvironment == "") {
 		response.Fail(c, response.Invalid, "反向代理站点不使用本地伪静态")
 		return
 	}
@@ -246,9 +249,11 @@ func (m *Module) sslCertificate(c *gin.Context) {
 			failure(c, err)
 			return
 		}
-		certificate = string(data)
-		if keyData, err := os.ReadFile(keyPath); err == nil {
-			privateKey = string(keyData)
+		certificate = certificates.PublicPEM(data)
+		if auth.Current(c).IsAdminSession() {
+			if keyData, err := os.ReadFile(keyPath); err == nil {
+				privateKey = string(keyData)
+			}
 		}
 	}
 	c.Header("Cache-Control", "no-store")
@@ -275,10 +280,13 @@ func (m *Module) sslBindingCertificate(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	key, err := os.ReadFile(keyPath)
-	if err != nil {
-		failure(c, err)
-		return
+	var key []byte
+	if auth.Current(c).IsAdminSession() {
+		key, err = os.ReadFile(keyPath)
+		if err != nil {
+			failure(c, err)
+			return
+		}
 	}
 	block, _ := pem.Decode(cert)
 	if block == nil {
@@ -296,7 +304,7 @@ func (m *Module) sslBindingCertificate(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{
-		"certificate": string(cert), "privateKey": string(key), "issuer": issuer,
+		"certificate": certificates.PublicPEM(cert), "privateKey": string(key), "issuer": issuer,
 		"domains": extractCertSANs(leaf), "expireAt": leaf.NotAfter,
 	})
 }

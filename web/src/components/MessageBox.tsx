@@ -8,7 +8,7 @@ import { Alert, Button, Empty, Flex, Grid, Modal, Spin, Tabs, Tag } from 'antd';
 import { RotateCw } from 'lucide-react';
 import ContentSizedTable from './ContentSizedTable';
 import { listTasks, type TaskSummary } from '../api/task';
-import { TaskContent } from './TaskDrawer';
+import { TaskCancelButton, TaskContent } from './TaskDrawer';
 import { useMessageBox } from '../stores/messageBox';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import { formatTime } from '../utils/format';
@@ -24,6 +24,8 @@ const actions: Record<string, string> = {
   restart: '重启',
   reload: '重载配置',
   'rsync-send': 'Rsync 发送',
+  'tomcat-start': '启动 Tomcat 项目',
+  'tomcat-restart': '重启 Tomcat 项目',
 };
 const applications: Record<string, string> = {
   nginx: 'Nginx',
@@ -40,6 +42,9 @@ const statuses = {
   failed: { label: '失败', color: 'error' },
   interrupted: { label: '已中断', color: 'warning' },
 };
+const messagePageSize = 10;
+const runningPageSize = 20;
+
 export default function MessageBox({
   running,
 }: {
@@ -49,24 +54,53 @@ export default function MessageBox({
   const client = useQueryClient();
   const { md } = Grid.useBreakpoint();
   const [page, setPage] = useState(1);
+  const [runningPage, setRunningPage] = useState(1);
   const [logTaskId, setLogTaskId] = useState<string>();
   const refreshedTasks = useRef(new Set<string>());
   const previousRunning = useRef(new Set<string>());
-  const messages = useQuery({
-    queryKey: ['software-tasks', 'finished', page],
+  const lastRunningPage = Math.max(
+    1,
+    Math.ceil((running.data?.total ?? 0) / runningPageSize),
+  );
+  const activeRunningPage = Math.min(runningPage, lastRunningPage);
+  const otherRunningPage = useQuery({
+    queryKey: ['message-box-tasks', 'running', activeRunningPage],
     queryFn: ({ signal }) =>
-      listTasks({ module: 'software', status: 'finished', page }, signal),
+      listTasks(
+        {
+          scope: 'message-box',
+          status: 'running',
+          page: activeRunningPage,
+          page_size: runningPageSize,
+        },
+        signal,
+      ),
+    enabled: box.open && box.tab === 'tasks' && activeRunningPage > 1,
+  });
+  const runningTasks = activeRunningPage === 1 ? running : otherRunningPage;
+  const messages = useQuery({
+    queryKey: ['message-box-tasks', 'finished', page],
+    queryFn: ({ signal }) =>
+      listTasks(
+        {
+          scope: 'message-box',
+          status: 'finished',
+          page,
+          page_size: messagePageSize,
+        },
+        signal,
+      ),
     enabled: box.open,
     staleTime: 0,
   });
   const history = useQuery({
-    queryKey: ['software-tasks', 'history'],
+    queryKey: ['message-box-tasks', 'history'],
     queryFn: ({ signal }) =>
       listTasks(
-        { module: 'software', status: 'finished', page_size: 1 },
+        { scope: 'message-box', status: 'finished', page_size: 1 },
         signal,
       ),
-    enabled: box.open && box.tab === 'logs',
+    enabled: box.open && box.tab === 'logs' && !box.taskId,
   });
   const refreshApplications = useCallback(
     (taskIds: string[]) => {
@@ -80,6 +114,9 @@ export default function MessageBox({
         'software-catalog',
         'sysinfo-summary',
         'website-env',
+        'websites',
+        'project-service',
+        'project-logs',
         'website-php-versions',
         'runtime-environments',
         'database-instances',
@@ -109,12 +146,13 @@ export default function MessageBox({
   }, [running.data, refreshApplications]);
   const columns = (showLog: (taskId: string) => void) => [
     {
-      title: '应用',
+      title: '应用 / 项目',
       dataIndex: 'target',
-      render: (value: string) => applications[value] ?? value,
+      render: (value: string, row: TaskSummary) =>
+        row.module === 'software' ? (applications[value] ?? value) : value,
     },
     {
-      title: '操作',
+      title: '任务类型',
       dataIndex: 'action',
       render: (value: string) => actions[value] ?? value,
     },
@@ -145,9 +183,12 @@ export default function MessageBox({
       title: '操作',
       key: 'view',
       render: (_: unknown, row: TaskSummary) => (
-        <Button type="link" onClick={() => showLog(row.taskId)}>
-          执行日志
-        </Button>
+        <Flex align="center">
+          <Button type="link" onClick={() => showLog(row.taskId)}>
+            执行日志
+          </Button>
+          {row.cancellable && <TaskCancelButton taskId={row.taskId} link />}
+        </Flex>
       ),
     },
   ];
@@ -184,34 +225,42 @@ export default function MessageBox({
               label: `任务列表(${running.data?.total ?? '—'})`,
               children: (
                 <div className="message-box-list-pane">
-                  {running.error && (
+                  {runningTasks.error && (
                     <Alert
                       type="error"
-                      message={running.error.message}
+                      message={runningTasks.error.message}
                       action={
-                        <Button onClick={() => void running.refetch()}>
+                        <Button onClick={() => void runningTasks.refetch()}>
                           重试
                         </Button>
                       }
                     />
                   )}
-                  {running.data?.list.length ? (
+                  {(running.data?.total ?? 0) > 0 ? (
                     <ContentSizedTable<TaskSummary>
                       fillColumn="target"
                       rowKey="taskId"
                       size="small"
                       columns={columns(box.show)}
-                      dataSource={running.data.list}
-                      pagination={false}
+                      dataSource={runningTasks.data?.list}
+                      loading={runningTasks.isPending}
+                      pagination={{
+                        current: activeRunningPage,
+                        pageSize: runningPageSize,
+                        total: running.data?.total,
+                        hideOnSinglePage: true,
+                        showSizeChanger: false,
+                        onChange: setRunningPage,
+                      }}
                     />
                   ) : (
-                    !running.error && (
+                    !runningTasks.error && (
                       <Flex
                         align="center"
                         justify="center"
                         style={{ height: '100%' }}
                       >
-                        {running.isPending ? (
+                        {runningTasks.isPending ? (
                           <Spin />
                         ) : (
                           <Empty description="当前没有任务执行" />
@@ -247,13 +296,13 @@ export default function MessageBox({
                     dataSource={messages.data?.list}
                     pagination={{
                       current: page,
-                      pageSize: 10,
+                      pageSize: messagePageSize,
                       total: messages.data?.total,
                       showSizeChanger: false,
                       onChange: setPage,
                     }}
                     locale={{
-                      emptyText: <Empty description="暂无应用任务消息" />,
+                      emptyText: <Empty description="暂无任务消息" />,
                     }}
                   />
                 </div>
@@ -270,17 +319,20 @@ export default function MessageBox({
                 >
                   <Button
                     icon={<RotateCw size={15} strokeWidth={1.9} />}
-                    loading={history.isFetching}
+                    loading={!taskId && history.isFetching}
                     style={{ alignSelf: 'flex-start', flexShrink: 0 }}
                     onClick={() => {
-                      box.selectTab('logs');
-                      setLogRefresh((count) => count + 1);
-                      void history.refetch();
+                      if (taskId) {
+                        if (!box.taskId) box.show(taskId);
+                        setLogRefresh((count) => count + 1);
+                      } else {
+                        void history.refetch();
+                      }
                     }}
                   >
                     刷新日志
                   </Button>
-                  {history.error && (
+                  {!taskId && history.error && (
                     <Alert type="error" message={history.error.message} />
                   )}
                   {taskId ? (

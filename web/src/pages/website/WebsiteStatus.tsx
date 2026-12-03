@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { App, Button, Divider, Popover, Space, Tag } from 'antd';
 import { Pause, Play } from 'lucide-react';
-import { restartRuntime, toggleWebsite, type Website } from '../../api/website';
+import { changeWebsiteService, type Website } from '../../api/website';
 
 const labels = { start: '启动', stop: '停止', restart: '重启' };
 type Action = keyof typeof labels;
@@ -38,15 +38,10 @@ export default function WebsiteStatus({
     setOpen(false);
     setBusy(true);
     try {
-      if (
-        action === 'restart' ||
-        (action === 'start' && managed && site.enabled)
-      ) {
-        await restartRuntime(site.id);
-      } else {
-        await toggleWebsite(site.id, action === 'start');
-      }
+      await changeWebsiteService(site, action);
       void message.success(`已${labels[action]}${site.name}`);
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '操作失败');
     } finally {
       setBusy(false);
       onChanged();

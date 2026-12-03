@@ -1,0 +1,29 @@
+id: nacos
+name: Nacos
+category: 中间件
+description: 服务发现和配置管理平台。单机模式使用内置 Derby，首次打开控制台时初始化管理员。
+image: nacos/nacos-server:v3.3.0
+defaultPort: 8849
+envFields:
+- label: 客户端 HTTP 端口
+  key: NACOS_HTTP_PORT
+  defaultValue: '8848'
+- label: 客户端 gRPC 端口
+  key: NACOS_GRPC_PORT
+  defaultValue: '9848'
+- label: 令牌签名密钥（Base64）
+  key: NACOS_AUTH_TOKEN
+  secret: true
+  autoGenerate: true
+  secretFormat: base64
+  required: true
+- label: 服务身份键
+  key: NACOS_AUTH_IDENTITY_KEY
+  defaultValue: serverIdentity
+  required: true
+- label: 服务身份值
+  key: NACOS_AUTH_IDENTITY_VALUE
+  secret: true
+  autoGenerate: true
+  required: true
+requirements: 用于受信网络。客户端 gRPC 映射端口必须比 HTTP 映射端口大 1000。令牌密钥应由至少 32 字节的随机内容进行 Base64 编码。

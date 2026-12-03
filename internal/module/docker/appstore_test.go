@@ -198,6 +198,41 @@ func TestRetiredStoreAppCannotDeploy(t *testing.T) {
 	}
 }
 
+func TestStoreAddressAndCredentialDefaults(t *testing.T) {
+	m := &Module{}
+	lookupCount := 0
+	m.SetPublicIP(func(context.Context) string {
+		lookupCount++
+		return "203.0.113.20"
+	})
+	fields := []AppEnvField{{Key: "EXTERNAL_IP", Address: "public"}}
+	got := m.storeAddresses(context.Background(), fields, nil)
+	if got["EXTERNAL_IP"] != "203.0.113.20" || lookupCount != 1 {
+		t.Fatalf("public address was not resolved: %v, lookups: %d", got, lookupCount)
+	}
+	got = m.storeAddresses(context.Background(), fields, map[string]string{"EXTERNAL_IP": "198.51.100.42"})
+	if len(got) != 0 || lookupCount != 1 {
+		t.Fatalf("explicit override triggered detection: %v, lookups: %d", got, lookupCount)
+	}
+	for _, id := range []string{"crossdesk-server", "fastgpt", "nginx-proxy-manager", "vaultwarden"} {
+		app, _ := findDockerApp(id)
+		for _, field := range app.deployFields() {
+			switch field.Key {
+			case "COTURN_STATELESS_NONCE_SECRET":
+				t.Error("the CrossDesk nonce key must be generated internally")
+			case "COTURN_AUTH_SECRET":
+				if !field.AutoGenerate || field.SecretFormat != "hex32" {
+					t.Error("Coturn secret should default to 32 random bytes encoded in hex")
+				}
+			case "ADMIN_PASSWORD", "FASTGPT_INITIAL_PASSWORD", "INITIAL_ADMIN_PASSWORD", "ADMIN_TOKEN":
+				if field.AutoGenerate || field.DefaultValue != "" {
+					t.Errorf("%s %s must start blank", id, field.Key)
+				}
+			}
+		}
+	}
+}
+
 func TestStoreDatabaseAdminPasswordHash(t *testing.T) {
 	const password = "setup-Passw0rd!"
 	for _, tc := range []struct{ appID, key, prefix string }{

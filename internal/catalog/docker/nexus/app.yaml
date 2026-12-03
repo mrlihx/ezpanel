@@ -1,0 +1,16 @@
+id: nexus
+name: Nexus
+category: DevOps
+description: Sonatype Nexus Repository，统一管理 Maven、npm 等软件制品。
+image: sonatype/nexus3:3.99.0
+defaultPort: 8086
+envFields:
+- label: 管理员初始密码
+  key: NEXUS_SECURITY_INITIAL_PASSWORD
+  secret: true
+  required: true
+requirements: 首次启动可能需要几分钟。登录账号为 admin，使用部署时设置的密码。
+architectures:
+- amd64
+- arm64
+startupTimeout: 600

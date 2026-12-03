@@ -36,6 +36,7 @@ import {
   applicationService,
   applicationVersions,
   applicationSources,
+  runtimeVersionLabel,
   type Application,
   type Release,
 } from '../../api/software';
@@ -58,7 +59,7 @@ const categories: Record<string, string> = {
   tools: '工具',
 };
 type AppRow = Application & { plugin?: Plugin };
-const projectRuntimes = ['python', 'nodejs', 'go'];
+const runtimeApps = ['python', 'nodejs', 'go', 'java', 'tomcat'];
 export default function AppStorePage() {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const { modal, message } = App.useApp();
@@ -68,12 +69,10 @@ export default function AppStorePage() {
     queryFn: ({ signal }) => catalog(signal),
     staleTime: 60000,
   });
-  // 订阅主布局已有的任务查询，不再为商店重复启动轮询。
   const running = useQuery({
     queryKey: ['software-tasks', 'running'],
     queryFn: ({ signal }) =>
       listTasks({ module: 'software', status: 'running' }, signal),
-    enabled: false,
   });
   const activeTasks = running.data?.list ?? query.data?.activeTasks ?? [];
   const [params, setParams] = useSearchParams();
@@ -147,15 +146,14 @@ export default function AppStorePage() {
     () =>
       manualOperation ??
       (requestedApp &&
-      (projectRuntimes.includes(requestedApp.id)
+      (runtimeApps.includes(requestedApp.id)
         ? requestedApp.installable
         : !requestedApp.installed ||
           Boolean(requestedApp.updateable && requestedApp.updateVersion))
         ? {
             app: requestedApp,
             action:
-              requestedApp.installed &&
-              !projectRuntimes.includes(requestedApp.id)
+              requestedApp.installed && !runtimeApps.includes(requestedApp.id)
                 ? ('update' as const)
                 : ('install' as const),
             version: undefined,
@@ -262,7 +260,8 @@ export default function AppStorePage() {
     if (
       operation?.action !== 'install' ||
       source !== 'official' ||
-      !projectRuntimes.includes(operation.app.id)
+      operation.app.id === 'java' ||
+      !runtimeApps.includes(operation.app.id)
     )
       return rows;
     return [
@@ -276,24 +275,26 @@ export default function AppStorePage() {
         })),
     ];
   }, [versions.data, operation, source]);
-  const installVersionOptions = projectRuntimes.includes(
-    operation?.app.id ?? '',
-  )
+  const installVersionOptions = runtimeApps.includes(operation?.app.id ?? '')
     ? [...releaseList].sort((a, b) =>
         b.version.localeCompare(a.version, 'en', { numeric: true }),
       )
     : releaseList;
-  const upgradeTarget = versions.data?.list.find(
-    (r) =>
-      operation?.app.version &&
-      (r.method === 'package' || operation.app.id === 'frp'
-        ? r.version === operation.app.updateVersion
-        : r.version.split('.').slice(0, 2).join('.') ===
-            operation.app.version.split('.').slice(0, 2).join('.') &&
-          r.version.localeCompare(operation.app.version, 'en', {
-            numeric: true,
-          }) > 0),
-  );
+  const upgradeTarget = versions.data?.list.find((release) => {
+    const app = operation?.app;
+    if (!app?.version) return false;
+    if (release.method === 'package' || app.id === 'frp') {
+      return release.version === app.updateVersion;
+    }
+    const current = app.version.split('.');
+    // PostgreSQL 10 起首段即主版本，9.x 仍以前两段区分。
+    const branchLength = app.id === 'postgresql' && current[0] !== '9' ? 1 : 2;
+    return (
+      release.version.split('.').slice(0, branchLength).join('.') ===
+        current.slice(0, branchLength).join('.') &&
+      release.version.localeCompare(app.version, 'en', { numeric: true }) > 0
+    );
+  });
   useEffect(() => {
     if (
       !operation ||
@@ -348,7 +349,7 @@ export default function AppStorePage() {
     (settingsApp?.category !== 'database' ? settingsApp : undefined) ??
     (requestedApp?.installed &&
     !requestedApp.updateVersion &&
-    !projectRuntimes.includes(requestedApp.id)
+    !runtimeApps.includes(requestedApp.id)
       ? requestedApp
       : undefined);
   const refresh = () => {
@@ -564,7 +565,7 @@ export default function AppStorePage() {
           disabled={!app.installable || appBusy(app)}
           onClick={() => openOperation(app, 'install')}
         >
-          {projectRuntimes.includes(app.id) ? '安装版本' : '安装'}
+          {runtimeApps.includes(app.id) ? '安装版本' : '安装'}
         </Button>
       </Tooltip>
     );
@@ -594,7 +595,7 @@ export default function AppStorePage() {
         </Tooltip>
       );
     }
-    if (app.installed && projectRuntimes.includes(app.id)) {
+    if (app.installed && runtimeApps.includes(app.id)) {
       return (
         <Button type="link" onClick={() => setRuntimeList(app.id)}>
           环境管理
@@ -669,7 +670,7 @@ export default function AppStorePage() {
               >
                 {app.name}
               </Button>
-            ) : app.installed && projectRuntimes.includes(app.id) ? (
+            ) : app.installed && runtimeApps.includes(app.id) ? (
               <Button
                 type="link"
                 style={{ paddingInline: 0 }}
@@ -700,7 +701,7 @@ export default function AppStorePage() {
         const displayVersion = (version: string) =>
           app.category === 'tools'
             ? (version.match(/^(?:\d+:)?(\d+(?:\.\d+)+)/)?.[1] ?? version)
-            : version;
+            : runtimeVersionLabel(app.id, version);
         if (!app.installed)
           return app.version ? displayVersion(app.version) : '—';
         const versions =
@@ -752,8 +753,6 @@ export default function AppStorePage() {
       title: '说明',
       dataIndex: 'description',
       className: 'app-catalog-description',
-      render: (description: string, row) =>
-        row.id === 'openresty' ? `Web 网关 · ${description}` : description,
     },
     {
       title: '安装来源',
@@ -814,7 +813,7 @@ export default function AppStorePage() {
             />
           );
         }
-        if (app.installed && projectRuntimes.includes(app.id)) {
+        if (app.installed && runtimeApps.includes(app.id)) {
           const running = query.data?.projectRunningCounts[app.id] ?? 0;
           return (
             <Badge
@@ -865,7 +864,7 @@ export default function AppStorePage() {
         render: (_, app) =>
           app.id === 'php'
             ? phpInstalled.length
-            : projectRuntimes.includes(app.id)
+            : runtimeApps.includes(app.id)
               ? (app.instanceCount ?? 0)
               : Number(app.installed),
       },
@@ -873,7 +872,7 @@ export default function AppStorePage() {
         title: '项目实例',
         key: 'projects',
         render: (_, app) =>
-          projectRuntimes.includes(app.id)
+          runtimeApps.includes(app.id)
             ? (query.data?.projectInstanceCounts?.[app.id] ?? 0)
             : '—',
       },
@@ -934,7 +933,8 @@ export default function AppStorePage() {
               ...phpApps[0],
               id: 'php',
               name: 'PHP',
-              description: '多版本 PHP-FPM',
+              description:
+                '通过 PHP-FPM 运行 WordPress 等 PHP 站点，可按站点选择 PHP 版本',
               installed: phpInstalled.length > 0,
               installedVersions: phpInstalled.map(
                 (app) => app.version ?? app.id.slice(4),
@@ -1222,6 +1222,7 @@ export default function AppStorePage() {
                 >
                   <Select
                     showSearch
+                    optionFilterProp="label"
                     onChange={() => {
                       manualVersions.current.version = true;
                     }}
@@ -1233,7 +1234,7 @@ export default function AppStorePage() {
                       disabled: !!r.unavailableReason,
                       label: containerInstall
                         ? [
-                            r.version,
+                            runtimeVersionLabel(operation.app.id, r.version),
                             r.unavailableReason ||
                               r.platform ||
                               (r.source === '已有镜像' ? r.source : undefined),

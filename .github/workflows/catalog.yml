@@ -1,0 +1,72 @@
+name: Publish App Catalog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'internal/catalog/docker/**'
+      - 'internal/catalog/sources/**'
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: '目录版本，留空使用当前 Unix 时间戳'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ezpanel-catalog-release
+
+jobs:
+  publish:
+    if: github.repository == 'mrlihx/ezpanel' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Sign catalog
+        env:
+          REVISION: ${{ inputs.revision }}
+          EPANEL_RELEASE_PRIVATE_KEY: ${{ secrets.EPANEL_RELEASE_PRIVATE_KEY }}
+        run: |
+          REVISION=${REVISION:-$(date +%s)}
+          echo "CATALOG_REVISION=$REVISION" >> "$GITHUB_ENV"
+          [[ "$REVISION" =~ ^[1-9][0-9]{0,15}$ ]]
+          go run ./cmd/catalog-pack -official -revision "$REVISION" -out "$RUNNER_TEMP/catalog.json"
+      - name: Publish catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
+        run: |
+          REVISION=$CATALOG_REVISION
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init -b catalog-data "$RUNNER_TEMP/publish"
+          cd "$RUNNER_TEMP/publish"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code --heads origin refs/heads/catalog-data >/dev/null; then
+            git fetch --depth=1 origin refs/heads/catalog-data
+            git switch --detach FETCH_HEAD
+            previous=$(jq -r .payload catalog.json | base64 -d | jq -r .revision)
+            [[ "$previous" =~ ^[1-9][0-9]{0,15}$ ]]
+            if (( REVISION <= previous )); then
+              echo "目录版本必须大于 $previous" >&2
+              exit 1
+            fi
+          elif [[ $? != 2 ]]; then
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/catalog.json" catalog.json
+          git add catalog.json
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Publish catalog $REVISION"
+          git push origin HEAD:refs/heads/catalog-data
+          if [[ -n $GITEE_TOKEN ]]; then
+            bash "$GITHUB_WORKSPACE/scripts/sync-gitee.sh" catalog
+          fi

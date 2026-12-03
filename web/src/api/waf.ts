@@ -354,9 +354,8 @@ export type WAFBan = {
   userAgent?: string;
   ruleGroup?: string;
   ruleName?: string;
-  matchedData?: string;
+  matchBytes?: number;
   statusCode?: number;
-  rawRequest?: string;
   eventId?: number;
   duration?: number;
   active?: boolean;
@@ -368,18 +367,18 @@ export type WAFEvent = {
   siteId: string;
   domain: string;
   clientIP: string;
+  reportedIP?: string;
+  unverifiedIP?: boolean;
   location: string;
   method: string;
   uri: string;
-  queryString: string;
   userAgent: string;
   ruleGroup: string;
   ruleId: string;
   ruleName: string;
   action: 'block' | 'observe' | 'challenge';
-  matchedData: string;
+  matchBytes?: number;
   statusCode: number;
-  rawRequest?: string;
   hitCount?: number;
 };
 
@@ -517,8 +516,29 @@ export const deleteWAFCustomRule = (id: string) =>
 export const listWAFSites = () =>
   request<{ list: WAFSiteRow[] }>('/api/waf/sites');
 
+type WAFTrustedProxy = { header: string; ranges: string[] };
+
+export const getWAFTrustedProxies = () =>
+  request<{
+    builtins: (WAFTrustedProxy & { provider: string; expiresAt: number })[];
+    custom: WAFTrustedProxy;
+  }>('/api/waf/trusted-proxies');
+
+export const saveWAFTrustedProxies = (data: WAFTrustedProxy) =>
+  request('/api/waf/trusted-proxies', { method: 'PUT', data });
+
 export const updateWAFSitePolicy = (siteId: string, data: WAFSitePolicy) =>
   request<WAFSitePolicy>(`/api/waf/sites/${siteId}`, { method: 'PUT', data });
+
+export const saveWAFSiteCDN = (
+  siteId: string,
+  data: Pick<WAFRealIPConfig, 'enabled'> &
+    Partial<Pick<WAFRealIPConfig, 'headers' | 'trustedProxies'>>,
+) =>
+  request(`/api/waf/sites/${encodeURIComponent(siteId)}/cdn`, {
+    method: 'PUT',
+    data,
+  });
 
 export const getWAFSiteConfig = (siteId: string) =>
   request<{

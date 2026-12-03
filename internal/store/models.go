@@ -292,12 +292,13 @@ type AuthSession struct {
 func (AuthSession) TableName() string { return "auth_sessions" }
 
 type DatabaseMetadata struct {
-	ServerID    string `gorm:"column:server_id;primaryKey"`
-	Name        string `gorm:"column:name;primaryKey"`
-	Username    string `gorm:"column:username"`
-	Host        string `gorm:"column:host"`
-	PasswordEnc string `json:"-" gorm:"column:password_enc"`
-	Remark      string `gorm:"column:remark"`
+	ServerID        string `gorm:"column:server_id;primaryKey"`
+	Name            string `gorm:"column:name;primaryKey"`
+	Username        string `gorm:"column:username"`
+	Host            string `gorm:"column:host"`
+	AdditionalHosts string `gorm:"column:additional_hosts"`
+	PasswordEnc     string `json:"-" gorm:"column:password_enc"`
+	Remark          string `gorm:"column:remark"`
 }
 
 func (DatabaseMetadata) TableName() string { return "db_metadata" }

@@ -18,6 +18,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -27,6 +28,7 @@ import {
   getMonitorAccessLogs,
   getMonitorErrorLogs,
   getMonitorSlowLogs,
+  type MonitorAccessLogItem,
 } from '../../api/siteMonitor';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
 import { SiteSelect, formatBytes } from './shared';
@@ -124,8 +126,18 @@ export default function Logs() {
       title: 'IP',
       dataIndex: 'ip',
       width: 130,
-      render: (v: string) => (
-        <Typography.Text style={{ fontFamily: MONO_FONT }}>{v}</Typography.Text>
+      render: (v: string, row: MonitorAccessLogItem) => (
+        <Tooltip
+          title={
+            row.peerIP && row.peerIP !== v
+              ? `转发 IP · 连接 IP ${row.peerIP}`
+              : undefined
+          }
+        >
+          <Typography.Text style={{ fontFamily: MONO_FONT }}>
+            {v}
+          </Typography.Text>
+        </Tooltip>
       ),
     },
     {

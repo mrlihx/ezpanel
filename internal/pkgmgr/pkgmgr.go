@@ -3,6 +3,7 @@ package pkgmgr
 import (
 	"context"
 	"errors"
+	"ezpanel/internal/catalog"
 	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
 	"fmt"
@@ -58,26 +59,28 @@ type application struct {
 }
 
 var applications = []application{
-	{id: "frp", name: "Frp服务", category: "tools", description: "提供内网穿透与反向代理，将内网的 TCP、UDP 和 Web 服务映射到外部网络"},
-	{id: "openresty", name: "OpenResty", category: "web", description: "网站统一入口，支持 PHP 和反向代理"},
-	{id: "python", name: "Python", category: "web", description: "在网站页部署 Python 项目"},
-	{id: "nodejs", name: "Node.js", category: "web", description: "在网站页部署 Node.js 项目"},
-	{id: "go", name: "Go", category: "web", description: "在网站页部署 Go 项目"},
-	{id: "phpmyadmin", name: "phpMyAdmin", category: "tools", description: "通过面板私有网关管理MySQL，使用已安装的兼容PHP运行环境"},
-	{"ftp", "Pure-FTPd", "tools", "宿主机 FTP 文件传输服务", []string{"pure-ftpd"}, []string{"pure-ftpd.service"}, []string{"pure-ftpd"}, []string{"pure-ftpd"}},
-	{"fail2ban", "Fail2ban", "tools", "根据宿主机登录与服务日志执行封禁规则", []string{"fail2ban-client"}, []string{"fail2ban.service"}, []string{"fail2ban"}, []string{"fail2ban-server", "fail2ban"}},
-	{"supervisor", "Supervisor", "tools", "管理宿主机进程、启动命令与重启策略", []string{"supervisord"}, []string{"supervisor.service", "supervisord.service"}, []string{"supervisor"}, []string{"supervisor"}},
-	{"clamav", "ClamAV", "tools", "使用宿主机病毒库扫描建站目录", []string{"clamd"}, []string{"clamav-daemon.service", "clamd@scan.service"}, []string{"clamav-daemon", "clamav", "clamav-freshclam", "clamdscan"}, []string{"clamd", "clamav", "clamav-update"}},
-	{"rsync", "Rsync", "tools", "管理宿主机文件同步模块和访问权限", []string{"rsync"}, []string{"rsync.service", "rsyncd.service"}, []string{"rsync"}, []string{"rsync-daemon", "rsync"}},
-	{"mongodb", "MongoDB", "database", "MongoDB文档数据库，默认仅本机监听", []string{"mongod"}, []string{"mongod.service"}, []string{"mongodb-org-server"}, []string{"mongodb-org-server"}},
-	{"postgresql", "PostgreSQL", "database", "PostgreSQL 关系型数据库，默认仅本机监听", []string{"postgres"}, []string{"postgresql.service"}, []string{"postgresql"}, []string{"postgresql-server"}},
-	{"memcached", "Memcached", "database", "Memcached内存缓存，默认关闭UDP并仅本机监听", []string{"memcached"}, []string{"memcached.service"}, []string{"memcached"}, []string{"memcached"}},
+	{id: "frp", name: "Frp服务", category: "tools", description: "为内网 Web、TCP 和 UDP 服务提供公网访问，支持管理 frps 和 frpc"},
+	{id: "openresty", name: "OpenResty", category: "web", description: "为网站提供 HTTP、HTTPS 和反向代理，统一接入 PHP 站点与应用项目"},
+	{id: "python", name: "Python", category: "web", description: "运行 Django、Flask 等 Python Web 项目，支持独立虚拟环境与 WSGI 启动"},
+	{id: "nodejs", name: "Node.js", category: "web", description: "运行 Node.js Web 项目，支持 package.json 脚本、入口文件与 npm、pnpm、Yarn"},
+	{id: "go", name: "Go", category: "web", description: "运行 Go Web 服务，支持可执行文件、Go 源码和自定义启动命令"},
+	{id: "java", name: "Java", category: "web", description: "使用 Eclipse Temurin JDK 运行 Spring Boot 等 Java Web 服务，支持 JAR 和自定义命令"},
+	{id: "tomcat", name: "Tomcat", category: "web", description: "部署 Servlet、JSP 和 Spring MVC 的 WAR 应用，运行环境自带 Java，可在 Java 项目中直接选用"},
+	{id: "phpmyadmin", name: "phpMyAdmin", category: "tools", description: "通过面板内的浏览器界面管理 MySQL 数据库，使用已安装的兼容 PHP 环境"},
+	{"ftp", "Pure-FTPd", "tools", "为 FTP 客户端提供文件上传和下载，支持在面板管理 FTP 账号", []string{"pure-ftpd"}, []string{"pure-ftpd.service"}, []string{"pure-ftpd"}, []string{"pure-ftpd"}},
+	{"fail2ban", "Fail2ban", "tools", "根据登录与服务日志自动封禁重复失败的访问，适合保护 SSH 等服务", []string{"fail2ban-client"}, []string{"fail2ban.service"}, []string{"fail2ban"}, []string{"fail2ban-server", "fail2ban"}},
+	{"supervisor", "Supervisor", "tools", "管理宿主机的后台进程、启动命令、重启策略和运行日志", []string{"supervisord"}, []string{"supervisor.service", "supervisord.service"}, []string{"supervisor"}, []string{"supervisor"}},
+	{"clamav", "ClamAV", "tools", "使用本机病毒库扫描网站文件，支持在面板配置定时扫描", []string{"clamd"}, []string{"clamav-daemon.service", "clamd@scan.service"}, []string{"clamav-daemon", "clamav", "clamav-freshclam", "clamdscan"}, []string{"clamd", "clamav", "clamav-update"}},
+	{"rsync", "Rsync", "tools", "在服务器之间增量同步文件，支持管理发送任务、接收模块和访问权限", []string{"rsync"}, []string{"rsync.service", "rsyncd.service"}, []string{"rsync"}, []string{"rsync-daemon", "rsync"}},
+	{"mongodb", "MongoDB", "database", "存储 JSON 风格的文档数据，支持多实例，默认仅本机访问", []string{"mongod"}, []string{"mongod.service"}, []string{"mongodb-org-server"}, []string{"mongodb-org-server"}},
+	{"postgresql", "PostgreSQL", "database", "适合事务与复杂查询的关系型数据库，支持多实例，默认仅本机访问", []string{"postgres"}, []string{"postgresql.service"}, []string{"postgresql"}, []string{"postgresql-server"}},
+	{"memcached", "Memcached", "database", "为应用提供临时键值缓存，默认仅本机 TCP 访问", []string{"memcached"}, []string{"memcached.service"}, []string{"memcached"}, []string{"memcached"}},
 	{"nginx", "Nginx", "web", "HTTP 与反向代理服务器", []string{"nginx"}, []string{"nginx.service"}, []string{"nginx", "nginx-core", "nginx-full", "nginx-light", "nginx-extras", "nginx-common", "libnginx-mod-http-geoip", "libnginx-mod-http-geoip2", "libnginx-mod-http-image-filter", "libnginx-mod-http-xslt-filter", "libnginx-mod-mail", "libnginx-mod-stream", "libnginx-mod-stream-geoip", "libnginx-mod-stream-geoip2", "libnginx-mod-http-perl", "libnginx-mod-http-auth-pam", "libnginx-mod-http-dav-ext", "libnginx-mod-http-echo", "libnginx-mod-http-fancyindex", "libnginx-mod-http-headers-more-filter", "libnginx-mod-http-lua", "libnginx-mod-http-ndk", "libnginx-mod-http-subs-filter", "libnginx-mod-http-upstream-fair", "libnginx-mod-nchan"}, []string{"nginx", "nginx-core", "nginx-filesystem"}},
-	{"mysql", "MySQL", "database", "MySQL 数据库服务器；与 MariaDB 互斥", []string{"mysqld"}, []string{"mysql.service", "mysqld.service"}, []string{"mysql-server", "mysql-server-8.0", "mysql-server-8.4", "mysql-server-core-8.0", "mysql-server-core-8.4", "mysql-community-server", "mysql-community-server-core"}, []string{"mysql-server", "community-mysql-server", "mysql-community-server"}},
+	{"mysql", "MySQL", "database", "常用于网站、商城和业务系统的关系型数据库，支持多实例管理", []string{"mysqld"}, []string{"mysql.service", "mysqld.service"}, []string{"mysql-server", "mysql-server-8.0", "mysql-server-8.4", "mysql-server-core-8.0", "mysql-server-core-8.4", "mysql-community-server", "mysql-community-server-core"}, []string{"mysql-server", "community-mysql-server", "mysql-community-server"}},
 	{"mariadb", "MariaDB", "database", "MariaDB 数据库服务器；与 MySQL 互斥", []string{"mariadbd", "mysqld"}, []string{"mariadb.service", "mysql.service", "mysqld.service"}, []string{"mariadb-server", "mariadb-server-core", "mariadb-server-10.11", "mariadb-server-core-10.11", "mariadb-server-10.6", "mariadb-server-core-10.6", "mariadb-server-10.5", "mariadb-server-core-10.5", "mariadb-plugin-provider-bzip2", "mariadb-plugin-provider-lz4", "mariadb-plugin-provider-lzma", "mariadb-plugin-provider-lzo", "mariadb-plugin-provider-snappy"}, []string{"mariadb-server", "MariaDB-server"}},
-	{"redis", "Redis", "database", "Redis 内存数据服务", []string{"redis-server"}, []string{"redis-server.service", "redis.service"}, []string{"redis-server", "redis-tools"}, []string{"redis"}},
+	{"redis", "Redis", "database", "用于缓存、会话和队列的内存数据库，支持多实例和持久化配置", []string{"redis-server"}, []string{"redis-server.service", "redis.service"}, []string{"redis-server", "redis-tools"}, []string{"redis"}},
 	{"mysql-client", "MySQL 客户端", "tools", "系统仓库提供的 MySQL 协议客户端，具体提供者取决于发行版", []string{"mysql", "mariadb"}, nil, []string{"default-mysql-client", "mysql-client", "mysql-client-8.0", "mysql-client-8.4", "mysql-client-core-8.0", "mysql-client-core-8.4", "mysql-community-client", "mysql-community-client-core", "mariadb-client", "mariadb-client-core", "mariadb-client-10.11", "mariadb-client-core-10.11", "mariadb-client-10.6", "mariadb-client-core-10.6", "mariadb-client-10.5", "mariadb-client-core-10.5"}, []string{"mariadb", "mysql", "community-mysql", "mysql-community-client", "MariaDB-client"}},
-	{"docker", "Docker", "web", "Docker 容器引擎", []string{"dockerd"}, []string{"docker.service"}, []string{"docker.io"}, []string{"moby-engine", "docker"}},
+	{"docker", "Docker", "web", "运行容器与 Compose 项目，为面板的容器应用和运行环境提供基础", []string{"dockerd"}, []string{"docker.service"}, []string{"docker.io"}, []string{"moby-engine", "docker"}},
 }
 
 func app(id string) (application, bool) {
@@ -110,6 +113,7 @@ func contains(values []string, value string) bool {
 
 type Manager struct {
 	cfg           config.Config
+	appCatalog    *catalog.Store
 	sourcesMu     sync.Mutex
 	sourceCache   map[string]versionCache
 	refreshMu     sync.Mutex
@@ -120,7 +124,7 @@ type Manager struct {
 	Stream        func(context.Context, time.Duration, []string, func(string), string, ...string) (executor.Result, error)
 	mu            sync.Mutex
 	installing    map[string]bool
-	packageMu     sync.Mutex
+	packageLock   chan struct{}
 	lastAptUpdate time.Time
 	detectMu      sync.Mutex
 	detectCached  bool
@@ -130,9 +134,24 @@ type Manager struct {
 }
 
 func New() *Manager {
-	return &Manager{ReadFile: os.ReadFile, LookPath: executor.LookPath, Run: executor.RunEnv, Stream: executor.Stream, services: map[string]bool{}, installing: map[string]bool{}, sourceCache: map[string]versionCache{}, refreshLocks: map[string]*sync.Mutex{}}
+	return &Manager{ReadFile: os.ReadFile, LookPath: executor.LookPath, Run: executor.RunEnv, Stream: executor.Stream, services: map[string]bool{}, installing: map[string]bool{}, sourceCache: map[string]versionCache{}, refreshLocks: map[string]*sync.Mutex{}, packageLock: make(chan struct{}, 1)}
 }
-func (m *Manager) Configure(c config.Config) { m.cfg = c }
+
+func (m *Manager) acquirePackageLock(ctx context.Context) (func(), error) {
+	select {
+	case m.packageLock <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-m.packageLock
+			return nil, err
+		}
+		return func() { <-m.packageLock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (m *Manager) Configure(c config.Config)        { m.cfg = c }
+func (m *Manager) SetCatalog(source *catalog.Store) { m.appCatalog = source }
 func (m *Manager) SetDatabasePortSync(sync func(context.Context, string, string, int, bool) error) {
 	m.syncDBPort = sync
 }
@@ -637,11 +656,11 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 			return state, fmt.Errorf("MySQL 与 MariaDB 互斥，不能安装到已有 %s 的系统", conflict.Name)
 		}
 	}
-	m.packageMu.Lock()
-	defer m.packageMu.Unlock()
-	if e := ctx.Err(); e != nil {
+	release, e := m.acquirePackageLock(ctx)
+	if e != nil {
 		return state, e
 	}
+	defer release()
 	sys, e := m.Detect()
 	if e != nil {
 		return state, e
@@ -805,11 +824,11 @@ func (m *Manager) Uninstall(ctx context.Context, id string, onLine func(string))
 		}
 		return m.uninstallSource(ctx, id, onLine)
 	}
-	m.packageMu.Lock()
-	defer m.packageMu.Unlock()
-	if e := ctx.Err(); e != nil {
+	release, e := m.acquirePackageLock(ctx)
+	if e != nil {
 		return state, e
 	}
+	defer release()
 	sys, e := m.Detect()
 	if e != nil {
 		return state, e
@@ -872,7 +891,7 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 		return State{}, ErrUnsupported
 	}
 	if UsesDocker(id) {
-		if !contains([]string{"start", "stop", "restart", "reload"}, action) || IsProjectRuntime(id) {
+		if !contains([]string{"start", "stop", "restart", "reload"}, action) || IsRuntimeEnvironment(id) {
 			return State{}, ErrUnsupported
 		}
 		return m.dockerService(ctx, id, action)

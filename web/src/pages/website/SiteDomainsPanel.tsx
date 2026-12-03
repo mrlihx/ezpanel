@@ -105,7 +105,7 @@ export default function SiteDomainsPanel({
               const protocol = isHttps ? 'https' : 'http';
               return (
                 <Typography.Link
-                  href={`${protocol}://${binding}`}
+                  href={`${protocol}://${binding}${site.runtimeAccessPath || ''}`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   App,
   Button,
   Descriptions,
   Modal,
+  Select,
   Space,
   Spin,
   Tag,
@@ -16,6 +17,7 @@ import {
   checkPanelUpdate,
   dismissPanelUpdateError,
   panelStatus,
+  savePanelReleaseSource,
   type PanelStatus,
 } from '../api/sysinfo';
 
@@ -40,6 +42,13 @@ export default function PanelUpdateModal({
     queryFn: ({ signal }) => panelStatus(signal),
     enabled: open,
     staleTime: 30000,
+  });
+  const sourceMutation = useMutation({
+    mutationFn: savePanelReleaseSource,
+    onSuccess: (next) => {
+      client.setQueryData<PanelStatus>(['panel-status'], next);
+      void message.success('更新源已保存');
+    },
   });
 
   useEffect(() => {
@@ -242,6 +251,24 @@ export default function PanelUpdateModal({
               column={1}
               items={[
                 {
+                  key: 'source',
+                  label: '首选更新源',
+                  children: (
+                    <Select
+                      style={{ minWidth: 144 }}
+                      value={data?.releaseSource ?? 'auto'}
+                      options={[
+                        { value: 'auto', label: '自动' },
+                        { value: 'github', label: 'GitHub' },
+                        { value: 'gitee', label: 'Gitee' },
+                      ]}
+                      disabled={!data || checking || updating}
+                      loading={sourceMutation.isPending}
+                      onChange={(value) => sourceMutation.mutate(value)}
+                    />
+                  ),
+                },
+                {
                   key: 'current',
                   label: '当前版本',
                   children: (
@@ -287,7 +314,7 @@ export default function PanelUpdateModal({
                             target="_blank"
                             rel="noreferrer"
                           >
-                            在 GitHub 查看 Release 详情
+                            查看发行版详情
                           </a>
                         ),
                       },

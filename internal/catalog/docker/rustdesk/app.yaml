@@ -1,0 +1,18 @@
+id: rustdesk
+name: RustDesk
+category: 效率/工具
+description: RustDesk 开源版 ID 和中继服务器。客户端使用服务器地址和部署后生成的公钥。
+image: rustdesk/rustdesk-server:1.1.16
+defaultPort: 21116
+envFields:
+- label: 客户端可访问的中继域名或 IPv4 地址
+  key: RUSTDESK_RELAY_HOST
+  address: host
+  required: true
+- label: NAT 测试端口（TCP）
+  key: RUSTDESK_NAT_PORT
+  defaultValue: '21115'
+- label: 中继端口（TCP）
+  key: RUSTDESK_RELAY_PORT
+  defaultValue: '21117'
+requirements: NAT 测试端口应比 ID 端口小 1。客户端应能访问 ID 端口（TCP 和 UDP）及 NAT、中继端口（TCP）。公钥位于 rustdesk_data/id_ed25519.pub。

@@ -13,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ezpanel/internal/auth"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -24,15 +23,16 @@ const maxMCPLogRows = 1000
 
 // ToolPermissions defines fine-grained tool authorizations for a single MCP credential.
 type ToolPermissions struct {
-	AllowSystemRead    bool `json:"allowSystemRead"`
-	AllowWebsiteRead   bool `json:"allowWebsiteRead"`
-	AllowDockerRead    bool `json:"allowDockerRead"`
-	AllowDockerManage  bool `json:"allowDockerManage"`
-	AllowFileRead      bool `json:"allowFileRead"`
-	AllowWafRead       bool `json:"allowWafRead"`
-	AllowServiceRead   bool `json:"allowServiceRead"`
-	AllowServiceManage bool `json:"allowServiceManage"`
-	AllowCronRead      bool `json:"allowCronRead"`
+	AllowSystemRead    bool     `json:"allowSystemRead"`
+	AllowWebsiteRead   bool     `json:"allowWebsiteRead"`
+	AllowDockerRead    bool     `json:"allowDockerRead"`
+	AllowDockerManage  bool     `json:"allowDockerManage"`
+	AllowFileRead      bool     `json:"allowFileRead"`
+	FileRoots          []string `json:"fileRoots,omitempty"`
+	AllowWafRead       bool     `json:"allowWafRead"`
+	AllowServiceRead   bool     `json:"allowServiceRead"`
+	AllowServiceManage bool     `json:"allowServiceManage"`
+	AllowCronRead      bool     `json:"allowCronRead"`
 }
 
 func defaultToolPermissions() ToolPermissions {
@@ -55,6 +55,7 @@ func (p ToolPermissions) toConfig(enabled bool, token string) Config {
 		AllowDockerRead:    p.AllowDockerRead,
 		AllowDockerManage:  p.AllowDockerManage,
 		AllowFileRead:      p.AllowFileRead,
+		FileRoots:          p.FileRoots,
 		AllowWafRead:       p.AllowWafRead,
 		AllowServiceRead:   p.AllowServiceRead,
 		AllowServiceManage: p.AllowServiceManage,
@@ -150,66 +151,51 @@ func (m *Module) decryptToken(stored string) string {
 	return stored
 }
 
-func (m *Module) ensureTables() {
+func (m *Module) ensureTables() error {
 	if m.db == nil {
-		return
+		return nil
 	}
-	_ = m.db.AutoMigrate(&MCPCredential{}, &MCPLog{})
-	m.migrateLegacyTokenIfNeeded()
+	if err := m.db.AutoMigrate(&MCPCredential{}, &MCPLog{}); err != nil {
+		return err
+	}
+	return m.db.Transaction(m.clearLegacyToken)
 }
 
-func (m *Module) migrateLegacyTokenIfNeeded() {
-	var count int64
-	if err := m.db.Model(&MCPCredential{}).Count(&count).Error; err != nil || count > 0 {
-		return
-	}
+func (m *Module) clearLegacyToken(tx *gorm.DB) error {
 	var row store.Setting
-	if err := m.db.Where("key = ?", settingKey).First(&row).Error; err != nil || strings.TrimSpace(row.Value) == "" {
-		return
+	err := tx.Take(&row, "key = ?", settingKey).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
 	}
-	var legacy Config
-	if err := json.Unmarshal([]byte(row.Value), &legacy); err != nil {
-		return
+	if err != nil {
+		return err
 	}
-	plain := m.decryptToken(strings.TrimSpace(legacy.Token))
-	if plain == "" {
-		return
+	var cfg Config
+	if err := json.Unmarshal([]byte(row.Value), &cfg); err != nil || cfg.Token == "" {
+		return nil
 	}
-	prefix := plain
-	if len(prefix) > 12 {
-		prefix = prefix[:12]
+	// 仅轮换仍存在的凭据。旧配置里的孤立令牌可能已被撤销，不能用它重建凭据。
+	var cred MCPCredential
+	err = tx.Take(&cred, "token_hash = ?", hashMCPToken(m.decryptToken(strings.TrimSpace(cfg.Token)))).Error
+	if err == nil {
+		token, err := generateToken()
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&cred).Updates(map[string]any{
+			"token_hash": hashMCPToken(token), "token_enc": m.encryptToken(token), "token_prefix": token[:12],
+		}).Error; err != nil {
+			return err
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
-	cred := MCPCredential{
-		ID:          store.ID(),
-		Name:        "默认凭据",
-		TokenPrefix: prefix,
-		TokenEnc:    m.encryptToken(plain),
-		TokenHash:   hashMCPToken(plain),
-		Enabled:     true,
-		Permissions: ToolPermissions{
-			AllowSystemRead:    legacy.AllowSystemRead,
-			AllowWebsiteRead:   legacy.AllowWebsiteRead,
-			AllowDockerRead:    legacy.AllowDockerRead,
-			AllowDockerManage:  legacy.AllowDockerManage,
-			AllowFileRead:      legacy.AllowFileRead,
-			AllowWafRead:       legacy.AllowWafRead,
-			AllowServiceRead:   legacy.AllowServiceRead,
-			AllowServiceManage: legacy.AllowServiceManage,
-			AllowCronRead:      legacy.AllowCronRead,
-		},
-		CreatedAt: time.Now().UTC(),
-		UpdatedAt: time.Now().UTC(),
+	cfg.Token = ""
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
 	}
-	_ = m.db.Create(&cred).Error
-}
-
-func requireAdmin(c *gin.Context) bool {
-	u := auth.Current(c).User
-	if u.ID != 0 && u.Role != "" && u.Role != "admin" {
-		response.Fail(c, response.Forbidden, "仅管理员可管理 MCP 服务")
-		return false
-	}
-	return true
+	return tx.Model(&row).Update("value", string(raw)).Error
 }
 
 func (m *Module) recordCallLog(credID, credName, clientIP, method, toolName string, success bool, durationMs int64, errMsg string) {
@@ -242,7 +228,7 @@ func (m *Module) recordCallLog(credID, credName, clientIP, method, toolName stri
 }
 
 // authenticateCredential verifies the MCP service is enabled and validates the Bearer token
-// against either mcp_credentials or the legacy mcp.config token.
+// against the active credential records.
 func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential, bool) {
 	cfg, err := m.loadConfig()
 	if err != nil {
@@ -270,7 +256,6 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 		return cfg, nil, false
 	}
 
-	// 1. Check multi-credentials table first.
 	var cred MCPCredential
 	if err := m.db.Where("token_hash = ?", hashMCPToken(provided)).First(&cred).Error; err == nil {
 		storedPlain := m.decryptToken(cred.TokenEnc)
@@ -305,11 +290,6 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 		return cred.Permissions.toConfig(true, storedPlain), &cred, true
 	}
 
-	// 2. Fallback to legacy single token if present (e.g. rotated/updated via /api/mcp/config).
-	if cfg.Token != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.Token)) == 1 {
-		return cfg, &MCPCredential{ID: "legacy", Name: "默认凭据"}, true
-	}
-
 	m.recordCallLog("", "未知", c.ClientIP(), "auth", "", false, 0, "无效的访问令牌")
 	c.JSON(http.StatusUnauthorized, rpcResponse{
 		JSONRPC: "2.0",
@@ -321,9 +301,6 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 // Admin API handlers
 
 func (m *Module) handleGetStatus(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	m.mu.Lock()
 	cfg, err := m.loadConfigLocked()
 	bound, listenErr := m.bound, m.listenErr
@@ -360,9 +337,6 @@ func (m *Module) handleGetStatus(c *gin.Context) {
 }
 
 func (m *Module) handleSetService(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	var in struct {
 		Enabled *bool `json:"enabled"`
 		Port    *int  `json:"port"`
@@ -408,9 +382,6 @@ func (m *Module) handleSetService(c *gin.Context) {
 }
 
 func (m *Module) handleListCredentials(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	var rows []MCPCredential
 	if err := m.db.Order("created_at DESC").Find(&rows).Error; err != nil {
 		response.Fail(c, response.Internal, "读取 MCP 凭据失败")
@@ -432,9 +403,6 @@ type credentialInput struct {
 }
 
 func (m *Module) handleCreateCredential(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	var in credentialInput
 	if !response.Bind(c, &in) {
 		return
@@ -456,6 +424,10 @@ func (m *Module) handleCreateCredential(c *gin.Context) {
 	perms := defaultToolPermissions()
 	if in.Permissions != nil {
 		perms = *in.Permissions
+		if err := m.validateFileRoots(&perms); err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
 	}
 	enabled := true
 	if in.Enabled != nil {
@@ -493,9 +465,6 @@ func (m *Module) handleCreateCredential(c *gin.Context) {
 }
 
 func (m *Module) handleUpdateCredential(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	id := strings.TrimSpace(c.Param("id"))
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
@@ -521,6 +490,10 @@ func (m *Module) handleUpdateCredential(c *gin.Context) {
 	}
 	cred.Name = name
 	if in.Permissions != nil {
+		if err := m.validateFileRoots(in.Permissions); err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
 		cred.Permissions = *in.Permissions
 	}
 	if in.Enabled != nil {
@@ -545,9 +518,6 @@ func (m *Module) handleUpdateCredential(c *gin.Context) {
 }
 
 func (m *Module) handleToggleCredentialStatus(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	id := strings.TrimSpace(c.Param("id"))
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
@@ -583,9 +553,6 @@ func (m *Module) handleToggleCredentialStatus(c *gin.Context) {
 }
 
 func (m *Module) handleDeleteCredential(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	id := strings.TrimSpace(c.Param("id"))
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
@@ -606,9 +573,6 @@ func (m *Module) handleDeleteCredential(c *gin.Context) {
 }
 
 func (m *Module) handleGetCredentialSecret(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	id := strings.TrimSpace(c.Param("id"))
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
@@ -628,9 +592,6 @@ func (m *Module) handleGetCredentialSecret(c *gin.Context) {
 }
 
 func (m *Module) handleListLogs(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	limit := 100
 	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 500 {
@@ -650,9 +611,6 @@ func (m *Module) handleListLogs(c *gin.Context) {
 }
 
 func (m *Module) handleClearLogs(c *gin.Context) {
-	if !requireAdmin(c) {
-		return
-	}
 	if err := m.db.Exec("DELETE FROM mcp_logs").Error; err != nil {
 		response.Fail(c, response.Internal, "清空 MCP 日志失败")
 		return

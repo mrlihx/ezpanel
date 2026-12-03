@@ -6,11 +6,24 @@ import (
 	"ezpanel/internal/store"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+func runtimeProjects(db *gorm.DB, id string) *gorm.DB {
+	query := db.Model(&store.Website{})
+	switch id {
+	case "tomcat":
+		return query.Where("project_type = ? AND runtime_launch = ?", "java", "tomcat")
+	case "java":
+		return query.Where("project_type = ? AND COALESCE(runtime_launch, '') <> ?", id, "tomcat")
+	default:
+		return query.Where("project_type = ?", id)
+	}
+}
 
 func (m *Module) runtimeEnvironments(c *gin.Context) {
 	id := c.Param("id")
-	if !pkgmgr.IsProjectRuntime(id) {
+	if !pkgmgr.IsRuntimeEnvironment(id) {
 		response.Fail(c, response.Invalid, "运行环境无效")
 		return
 	}
@@ -30,8 +43,9 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 	}
 	var sites []store.Website
 	if len(items) > 0 {
-		err = m.db.Select("id", "name", "runtime_environment").
-			Where("project_type = ? AND runtime_environment <> ''", id).Order("name").Find(&sites).Error
+		err = runtimeProjects(m.db.WithContext(c.Request.Context()), id).
+			Select("id", "name", "runtime_environment").Where("runtime_environment <> ''").
+			Order("name").Find(&sites).Error
 		if err != nil {
 			response.Fail(c, response.Internal, "")
 			return

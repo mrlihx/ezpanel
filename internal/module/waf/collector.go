@@ -23,21 +23,21 @@ import (
 )
 
 type rawEvent struct {
-	TS        int64  `json:"ts"`
-	SiteID    string `json:"siteId"`
-	Domain    string `json:"domain"`
-	IP        string `json:"ip"`
-	Method    string `json:"method"`
-	URI       string `json:"uri"`
-	Query     string `json:"query"`
-	UA        string `json:"ua"`
-	RuleGroup string `json:"ruleGroup"`
-	RuleID    string `json:"ruleId"`
-	RuleName  string `json:"ruleName"`
-	Action    string `json:"action"`
-	Matched   string `json:"matched"`
-	Status    int    `json:"status"`
-	RawReq    string `json:"rawReq"`
+	TS           int64  `json:"ts"`
+	SiteID       string `json:"siteId"`
+	Domain       string `json:"domain"`
+	IP           string `json:"ip"`
+	ReportedIP   string `json:"reportedIP"`
+	UnverifiedIP bool   `json:"unverifiedIP"`
+	Method       string `json:"method"`
+	URI          string `json:"uri"`
+	UA           string `json:"ua"`
+	RuleGroup    string `json:"ruleGroup"`
+	RuleID       string `json:"ruleId"`
+	RuleName     string `json:"ruleName"`
+	Action       string `json:"action"`
+	MatchBytes   int    `json:"matchBytes"`
+	Status       int    `json:"status"`
 }
 
 // Run 启动后台增量日志采集与过期封禁/日志清理协程。
@@ -47,6 +47,7 @@ func (m *Module) Run(ctx context.Context) {
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
 		slog.Warn("WAF 启动同步配置失败", "error", err)
 	}
+	go m.runCDNOriginRefresh(ctx)
 
 	tailTicker := time.NewTicker(3 * time.Second)
 	cleanTicker := time.NewTicker(10 * time.Minute)
@@ -198,22 +199,22 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 						ts = time.Now().Unix()
 					}
 					batch = append(batch, Event{
-						OccurredAt:  ts,
-						SiteID:      raw.SiteID,
-						Domain:      raw.Domain,
-						ClientIP:    raw.IP,
-						Location:    geoip.Location(raw.IP),
-						Method:      raw.Method,
-						URI:         raw.URI,
-						QueryString: raw.Query,
-						UserAgent:   raw.UA,
-						RuleGroup:   raw.RuleGroup,
-						RuleID:      raw.RuleID,
-						RuleName:    raw.RuleName,
-						Action:      raw.Action,
-						MatchedData: raw.Matched,
-						StatusCode:  raw.Status,
-						RawRequest:  raw.RawReq,
+						OccurredAt:   ts,
+						SiteID:       raw.SiteID,
+						Domain:       raw.Domain,
+						ClientIP:     raw.IP,
+						ReportedIP:   raw.ReportedIP,
+						UnverifiedIP: raw.UnverifiedIP,
+						Location:     geoip.Location(raw.IP),
+						Method:       raw.Method,
+						URI:          raw.URI,
+						UserAgent:    raw.UA,
+						RuleGroup:    raw.RuleGroup,
+						RuleID:       raw.RuleID,
+						RuleName:     raw.RuleName,
+						Action:       raw.Action,
+						MatchBytes:   raw.MatchBytes,
+						StatusCode:   raw.Status,
 					})
 				}
 			}
@@ -231,6 +232,7 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 	}
 
 	blockedSiteIPs := map[siteIPKey]struct{}{}
+	verifiedBlocked := map[siteIPKey]struct{}{}
 	ccBlocked := map[siteIPKey]Event{}
 	err = m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(batch) > 0 {
@@ -251,13 +253,16 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 				} else {
 					cur[0]++
 					sk := siteIPKey{siteID: ev.SiteID, ip: ev.ClientIP}
-					if ev.RuleID == "cc-limit" {
+					if ev.RuleID == "cc-limit" && !ev.UnverifiedIP {
 						if prev, ok := ccBlocked[sk]; !ok || ev.OccurredAt >= prev.OccurredAt {
 							ccBlocked[sk] = ev
 						}
 					}
 					if ev.RuleGroup != "ban" {
 						blockedSiteIPs[sk] = struct{}{}
+						if !ev.UnverifiedIP {
+							verifiedBlocked[sk] = struct{}{}
+						}
 					}
 				}
 				agg[k] = cur
@@ -290,7 +295,9 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 		m.syncCCBans(ctx, ccBlocked)
 	}
 	if len(blockedSiteIPs) > 0 {
-		m.evaluateAutoBan(ctx, blockedSiteIPs)
+		if len(verifiedBlocked) > 0 {
+			m.evaluateAutoBan(ctx, verifiedBlocked)
+		}
 		m.evaluateAttackAlert(ctx, blockedSiteIPs)
 	}
 	return nil
@@ -482,7 +489,7 @@ func (m *Module) evaluateAutoBan(ctx context.Context, targets map[siteIPKey]stru
 		}
 		var count int64
 		q := m.wafDB.WithContext(ctx).Model(&Event{}).
-			Where("client_ip = ? AND occurred_at > ? AND action != 'observe'", ip, effectiveSince)
+			Where("client_ip = ? AND occurred_at > ? AND action != 'observe' AND unverified_ip = 0", ip, effectiveSince)
 		if siteID != "" {
 			q = q.Where("site_id = ?", siteID)
 		}

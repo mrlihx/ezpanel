@@ -421,7 +421,7 @@ function MySQLPage() {
             title={
               row.localAccess
                 ? `${value}（本地服务器）`
-                : `${value}@${row.userHost}`
+                : `${value}@${(row.userHosts ?? [row.userHost]).join('、')}`
             }
             copyable
           >

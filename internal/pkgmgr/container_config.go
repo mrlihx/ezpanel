@@ -268,7 +268,7 @@ func (m *Manager) serviceCommand(id string) []string {
 }
 
 func (m *Manager) uninstallDocker(ctx context.Context, id string) (State, error) {
-	if IsProjectRuntime(id) {
+	if IsRuntimeEnvironment(id) {
 		return State{}, errors.New("请选择要卸载的运行环境")
 	}
 	return m.dockerService(ctx, id, "remove")

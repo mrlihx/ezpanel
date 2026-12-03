@@ -22,6 +22,10 @@ export default function SiteRuntimePanel({
   runtime: NonNullable<SiteSettingsState['runtime']>;
   site: NonNullable<SiteSettingsState['site']['data']>;
 }) {
+  const defaultLaunch =
+    runtime === 'nodejs' ? 'script' : runtime === 'java' ? 'file' : 'command';
+  const defaultPort =
+    runtime === 'python' ? 8000 : runtime === 'java' ? 8080 : 3000;
   return (
     <Form<
       Partial<SiteInput> & {
@@ -38,11 +42,9 @@ export default function SiteRuntimePanel({
         ...site,
         runtimeLaunch:
           site.runtimeLaunch ||
-          (runtime === 'nodejs' && !site.runtimeConfigured
-            ? 'script'
-            : 'command'),
+          (site.runtimeConfigured ? 'command' : defaultLaunch),
         runtimeScript: site.runtimeScript || 'start',
-        runtimePort: site.runtimePort || (runtime === 'python' ? 8000 : 3000),
+        runtimePort: site.runtimePort || defaultPort,
         runtimeEntryFile: entryModule
           ? `${entryModule.replaceAll('.', '/')}.py`
           : undefined,
@@ -51,14 +53,20 @@ export default function SiteRuntimePanel({
       onFinish={({ runtimeEntryFile, runtimeCallable, ...values }) =>
         void save({
           ...values,
-          runtimeEntry: runtimeEntryFile
-            ? `${runtimeEntryFile.slice(0, -3).replaceAll('/', '.')}:${runtimeCallable}`
-            : '',
+          runtimeEntry:
+            runtime === 'python' && runtimeEntryFile
+              ? `${runtimeEntryFile.slice(0, -3).replaceAll('/', '.')}:${runtimeCallable}`
+              : (values.runtimeEntry ?? ''),
         })
       }
     >
       <SiteDirectoryFields showRoot project />
-      <RuntimeFields runtime={runtime} projectRoot={site.root} siteId={id} />
+      <RuntimeFields
+        runtime={runtime}
+        projectRoot={site.root}
+        siteId={id}
+        savedEnvironment={site.runtimeEnvironment}
+      />
       <Space wrap>
         <Button
           type="primary"

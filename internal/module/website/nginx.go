@@ -157,7 +157,8 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool, extras
 		}
 		fmt.Fprintf(&b, ";\n    server_name %s;\n", strings.Join(server.Hosts, " "))
 		b.WriteString(m.acmeLocation())
-		fmt.Fprintf(&b, "    access_log %q;\n    error_log %q;\n", siteLogPath(siteLogDirectory(row), "access"), siteLogPath(siteLogDirectory(row), "error"))
+		b.WriteString(siteAccessLog(row))
+		fmt.Fprintf(&b, "    error_log %q;\n", siteLogPath(siteLogDirectory(row), "error"))
 		if server.SSL {
 			cert, key := m.bindingCertPaths(row.ID, server.BindingID)
 			fmt.Fprintf(&b, "    ssl_certificate \"%s\";\n    ssl_certificate_key \"%s\";\n    ssl_protocols %s;\n", cert, key, tlsStr)
@@ -326,6 +327,7 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 		}
 		changes := map[string]fileChange{
 			m.confPath(row.ID, true): {}, m.confPath(row.ID, false): {},
+			m.accessLogConfPath():                              {content: []byte(accessLogFormat), mode: 0644, exists: true},
 			m.defaultServerConfPath():                          {content: []byte(m.renderDefaultServer(defaultSite)), mode: 0644, exists: true},
 			filepath.Join(m.confDir(), "panel-websocket.conf"): {content: []byte(proxyMaps), mode: 0644, exists: true},
 			"/etc/logrotate.d/panel-nginx":                     {content: []byte(rotation), mode: 0644, exists: true},

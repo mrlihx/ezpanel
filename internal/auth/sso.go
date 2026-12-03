@@ -81,7 +81,7 @@ func (s *Service) branding(c *gin.Context) {
 			data["ssoTitle"] = title
 		}
 	}
-	if totpCfg, err := s.totpSettings(c.Request.Context()); err == nil && totpCfg.Enabled {
+	if s.hasEnabledTOTP(c.Request.Context()) {
 		data["totpEnabled"] = true
 	}
 	response.OK(c, data)

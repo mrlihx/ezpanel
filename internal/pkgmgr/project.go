@@ -2,6 +2,7 @@ package pkgmgr
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -45,6 +46,15 @@ func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime Run
 		"--network", ManagedNetwork,
 		"--security-opt", "no-new-privileges=true", "--cap-drop", "ALL", "--log-opt", "max-size=10m", "--log-opt", "max-file=3",
 		"--workdir", "/app", "--mount", "type=bind,src=" + root + ",dst=/app"}
+	if runtime.Platform != "" {
+		args = append(args, "--platform", runtime.Platform)
+	}
+	if kind == "tomcat" {
+		probe := "_ezpanel_" + strings.ToLower(rand.Text())
+		args = append(args, "--label", tomcatProjectLabel+"=true", "--label", tomcatProbeLabel+"="+probe,
+			"-e", "EZPANEL_TOMCAT_PROBE="+probe)
+		command = tomcatProbeSetup + command
+	}
 	if port > 0 {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
@@ -53,6 +63,10 @@ func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime Run
 		hostPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 		_ = listener.Close()
 		args = append(args, "-p", "127.0.0.1:"+hostPort+":"+strconv.Itoa(port)+"/tcp", "-e", "PORT="+strconv.Itoa(port))
+		if kind == "java" {
+			// Spring Boot 默认使用项目端口，其他 Java 服务也可读取 PORT。
+			args = append(args, "-e", "SERVER_PORT="+strconv.Itoa(port))
+		}
 	}
 	for line := range strings.SplitSeq(environment, "\n") {
 		if line != "" {
@@ -180,6 +194,11 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 			target = address
 		}
 		if target != "" {
+			if info.Config.Labels[tomcatProjectLabel] == "true" {
+				if err := m.checkTomcatDeployment(ctx, name, info.Config.Labels[tomcatProbeLabel]); err != nil {
+					return "", err
+				}
+			}
 			return target, nil
 		}
 		select {
@@ -337,14 +356,15 @@ func (m *Manager) ProjectRunning(ctx context.Context, id string) bool {
 }
 
 type ProjectService struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	Image     string            `json:"image"`
-	Status    string            `json:"status"`
-	Running   bool              `json:"running"`
-	PID       int32             `json:"pid"`
-	StartedAt string            `json:"startedAt"`
-	Ports     map[string]string `json:"ports"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Image       string            `json:"image"`
+	Status      string            `json:"status"`
+	Running     bool              `json:"running"`
+	PID         int32             `json:"pid"`
+	StartedAt   string            `json:"startedAt"`
+	ContextPath string            `json:"contextPath,omitempty"`
+	Ports       map[string]string `json:"ports"`
 }
 
 func (m *Manager) ProjectService(ctx context.Context, id string) (ProjectService, error) {
@@ -362,24 +382,43 @@ func (m *Manager) ProjectService(ctx context.Context, id string) (ProjectService
 			ports[port] = bindings[0].HostPort
 		}
 	}
-	return ProjectService{ID: info.ID, Name: name, Image: info.Config.Image, Status: info.State.Status, Running: info.State.Status == "running", PID: info.State.Pid, StartedAt: info.State.StartedAt, Ports: ports}, nil
+	service := ProjectService{ID: info.ID, Name: name, Image: info.Config.Image, Status: info.State.Status, Running: info.State.Status == "running", PID: info.State.Pid, StartedAt: info.State.StartedAt, Ports: ports}
+	if info.Config.Labels[tomcatProjectLabel] == "true" {
+		for _, value := range info.Config.Env {
+			if war, ok := strings.CutPrefix(value, "EZPANEL_TOMCAT_WAR="); ok {
+				service.ContextPath = "/"
+				if war != "ROOT.war" {
+					service.ContextPath += strings.ReplaceAll(strings.TrimSuffix(war, ".war"), "#", "/")
+				}
+				break
+			}
+		}
+	}
+	return service, nil
 }
 
-func (m *Manager) RunningProjects(ctx context.Context) map[string]bool {
-	rows := map[string]bool{}
-	result, err := m.docker(ctx, 5*time.Second, "ps", "--filter", "label=ezpanel.project=true", "--filter", "status=running",
-		"--format", `{{.Names}}	{{.Label "ezpanel.project-id"}}`)
+type ProjectContainerState struct {
+	Running bool
+	Tomcat  bool
+}
+
+func (m *Manager) ProjectContainerStates(ctx context.Context) map[string]ProjectContainerState {
+	rows := map[string]ProjectContainerState{}
+	result, err := m.docker(ctx, 5*time.Second, "ps", "-a", "--filter", "label=ezpanel.project=true",
+		"--format", `{{.Names}}	{{.Label "ezpanel.project-id"}}	{{.State}}	{{.Label "ezpanel.project-tomcat"}}`)
 	if err == nil {
 		for line := range strings.SplitSeq(strings.TrimSpace(result.Stdout), "\n") {
-			name, id, _ := strings.Cut(line, "\t")
+			name, fields, _ := strings.Cut(line, "\t")
 			if strings.HasSuffix(name, "-previous") || strings.HasSuffix(name, "-failed") {
 				continue
 			}
+			id, fields, _ := strings.Cut(fields, "\t")
+			state, tomcat, _ := strings.Cut(fields, "\t")
 			if id == "" {
 				id, _ = strings.CutPrefix(name, "ezpanel-site-")
 			}
 			if id != "" {
-				rows[id] = true
+				rows[id] = ProjectContainerState{Running: state == "running", Tomcat: tomcat == "true"}
 			}
 		}
 	}

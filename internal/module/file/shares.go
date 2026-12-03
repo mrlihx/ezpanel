@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"fmt"
 	"html"
@@ -30,9 +31,11 @@ type FileShare struct {
 	FilePath      string     `gorm:"not null" json:"filePath"`
 	FileName      string     `gorm:"not null" json:"fileName"`
 	IsDir         bool       `json:"isDir"`
+	Identity      string     `json:"-"`
 	Code          string     `gorm:"size:32" json:"-"`
 	CodeHash      string     `json:"-"`
 	HasCode       bool       `gorm:"-" json:"hasCode"`
+	NeedsRecreate bool       `gorm:"-" json:"needsRecreate,omitempty"`
 	ExpiresAt     *time.Time `json:"expiresAt"`
 	MaxDownloads  int        `json:"maxDownloads"`
 	DownloadCount int        `json:"downloadCount"`
@@ -89,6 +92,7 @@ func (m *Module) listShares(c *gin.Context) {
 	}
 	for i := range shares {
 		shares[i].HasCode = shares[i].CodeHash != ""
+		shares[i].NeedsRecreate = shares[i].Identity == "" || shares[i].Identity == "-"
 		if shares[i].Name == "" {
 			shares[i].Name = shares[i].FileName
 		}
@@ -117,15 +121,16 @@ func (m *Module) createShare(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	info, err := os.Stat(path)
+	file, info, err := m.openShareObject(path)
+	if errors.Is(err, errShareOutsideRoots) {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		response.Fail(c, response.Invalid, "仅支持分享普通文件或目录")
-		return
-	}
+	defer file.Close()
 	fileName := filepath.Base(path)
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -168,6 +173,7 @@ func (m *Module) createShare(c *gin.Context) {
 		FilePath:     path,
 		FileName:     fileName,
 		IsDir:        info.IsDir(),
+		Identity:     shareIdentity(info),
 		ExpiresAt:    expiresAt,
 		MaxDownloads: req.MaxDownloads,
 		CreatedAt:    time.Now(),
@@ -244,10 +250,15 @@ func (m *Module) findPublicShare(c *gin.Context) (*FileShare, bool) {
 	return &share, true
 }
 
-func (m *Module) loadPublicShare(c *gin.Context, showCodeForm bool) (*FileShare, string, os.FileInfo, bool) {
+func (m *Module) loadPublicShare(c *gin.Context, showCodeForm bool) (*FileShare, *os.File, os.FileInfo, bool) {
 	share, ok := m.findPublicShare(c)
 	if !ok {
-		return nil, "", nil, false
+		return nil, nil, nil, false
+	}
+	// 旧记录只有路径，升级时无法验证它仍指向原分享对象。
+	if share.Identity == "" || share.Identity == "-" {
+		renderShareMessage(c, http.StatusGone, "分享需要重新创建", "请联系分享者获取新链接。")
+		return nil, nil, nil, false
 	}
 	if share.CodeHash != "" && !m.shareUnlocked(c, share) {
 		if showCodeForm {
@@ -255,37 +266,41 @@ func (m *Module) loadPublicShare(c *gin.Context, showCodeForm bool) (*FileShare,
 		} else {
 			renderShareMessage(c, http.StatusForbidden, "分享尚未解锁", "请先打开分享首页并输入提取码。")
 		}
-		return nil, "", nil, false
+		return nil, nil, nil, false
 	}
-
-	checkedPath, err := m.policy.Check(share.FilePath, false)
+	file, info, err := m.openShareObject(share.FilePath)
 	if err != nil {
-		renderShareMessage(c, http.StatusForbidden, "无法访问文件", "目标文件受保护或路径无效。")
-		return nil, "", nil, false
+		renderShareMessage(c, http.StatusNotFound, "文件不可访问", "原文件或目录已被移动、删除，或路径受保护。")
+		return nil, nil, nil, false
 	}
-	info, err := os.Stat(checkedPath)
-	if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
-		renderShareMessage(c, http.StatusNotFound, "文件不存在", "原文件或目录已被移动或删除。")
-		return nil, "", nil, false
+	if share.Identity != shareIdentity(info) || share.IsDir != info.IsDir() {
+		file.Close()
+		renderShareMessage(c, http.StatusGone, "分享目标已变化", "请联系分享者重新创建链接。")
+		return nil, nil, nil, false
 	}
-	return share, checkedPath, info, true
+	return share, file, info, true
+}
+
+func serveShareFile(c *gin.Context, file *os.File, info os.FileInfo, name string) {
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, sanitizeASCIIFilename(name), url.PathEscape(name)))
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
+	http.ServeContent(c.Writer, c.Request, name, info.ModTime(), file)
 }
 
 func (m *Module) PublicShareHandler(c *gin.Context) {
-	share, checkedPath, info, ok := m.loadPublicShare(c, true)
+	share, target, info, ok := m.loadPublicShare(c, true)
 	if !ok {
 		return
 	}
-
+	defer target.Close()
 	if !info.IsDir() {
-		if !m.consumeShareDownload(c, share.Token) {
-			return
+		if m.consumeShareDownload(c, share.Token) {
+			serveShareFile(c, target, info, share.FileName)
 		}
-		c.FileAttachment(checkedPath, share.FileName)
 		return
 	}
-
-	files, err := m.collectSharedDirFiles(c.Request.Context(), checkedPath, false)
+	files, err := m.collectSharedDirFiles(c.Request.Context(), share.FilePath, pathsafe.DirectoryTree{Root: target}, false)
 	if err != nil {
 		renderShareMessage(c, http.StatusInternalServerError, "读取目录失败", "无法读取分享目录内容。")
 		return
@@ -294,45 +309,44 @@ func (m *Module) PublicShareHandler(c *gin.Context) {
 }
 
 func (m *Module) PublicShareDownloadHandler(c *gin.Context) {
-	share, checkedPath, info, ok := m.loadPublicShare(c, false)
+	share, target, info, ok := m.loadPublicShare(c, false)
 	if !ok {
 		return
 	}
+	defer target.Close()
 	if !info.IsDir() {
-		if !m.consumeShareDownload(c, share.Token) {
-			return
+		if m.consumeShareDownload(c, share.Token) {
+			serveShareFile(c, target, info, share.FileName)
 		}
-		c.FileAttachment(checkedPath, share.FileName)
 		return
 	}
-
 	rel := c.Query("file")
-	targetPath, err := resolveSharedSubfile(checkedPath, rel)
+	if !fs.ValidPath(rel) || rel == "." || m.checkSharePath(filepath.Join(share.FilePath, rel)) != nil {
+		renderShareMessage(c, http.StatusForbidden, "无效文件路径", "目标文件受保护或路径无效。")
+		return
+	}
+	file, err := (pathsafe.DirectoryTree{Root: target}).Open(rel)
 	if err != nil {
-		renderShareMessage(c, http.StatusForbidden, "无效文件路径", "不允许访问分享目录之外的路径。")
+		renderShareMessage(c, http.StatusNotFound, "文件不存在", "请求的文件不存在。")
 		return
 	}
-	if _, err := m.policy.Check(targetPath, false); err != nil {
-		renderShareMessage(c, http.StatusForbidden, "无法访问文件", "目标文件受保护或路径无效。")
-		return
-	}
-	finfo, err := os.Stat(targetPath)
+	defer file.Close()
+	finfo, err := file.Stat()
 	if err != nil || !finfo.Mode().IsRegular() {
 		renderShareMessage(c, http.StatusNotFound, "文件不存在", "请求的文件不存在。")
 		return
 	}
-
-	if !m.consumeShareDownload(c, share.Token) {
-		return
+	if m.consumeShareDownload(c, share.Token) {
+		serveShareFile(c, file.(*os.File), finfo, filepath.Base(rel))
 	}
-	c.FileAttachment(targetPath, filepath.Base(targetPath))
 }
 
 func (m *Module) PublicShareArchiveHandler(c *gin.Context) {
-	share, checkedPath, info, ok := m.loadPublicShare(c, false)
+	share, target, info, ok := m.loadPublicShare(c, false)
 	if !ok {
 		return
 	}
+	defer target.Close()
 	if !info.IsDir() {
 		renderShareMessage(c, http.StatusBadRequest, "不支持打包下载", "仅目录分享支持一键打包下载。")
 		return
@@ -346,7 +360,8 @@ func (m *Module) PublicShareArchiveHandler(c *gin.Context) {
 	}
 	defer release()
 
-	items, err := m.collectSharedDirFiles(c.Request.Context(), checkedPath, true)
+	root := pathsafe.DirectoryTree{Root: target}
+	items, err := m.collectSharedDirFiles(c.Request.Context(), share.FilePath, root, true)
 	if errors.Is(err, errShareArchiveLimit) {
 		renderShareMessage(c, http.StatusRequestEntityTooLarge, "目录超出打包限制", "一键打包最多支持 1000 个文件、压缩前合计 500 MiB。请单独下载文件或拆分目录。")
 		return
@@ -356,12 +371,6 @@ func (m *Module) PublicShareArchiveHandler(c *gin.Context) {
 		return
 	}
 
-	root, err := os.OpenRoot(checkedPath)
-	if err != nil {
-		renderShareMessage(c, http.StatusNotFound, "目录不可访问", "分享目录已移动或不可读取。")
-		return
-	}
-	defer root.Close()
 	if !m.consumeShareDownload(c, share.Token) {
 		return
 	}
@@ -420,20 +429,23 @@ type sharedFileItem struct {
 	ModTime time.Time
 }
 
-func (m *Module) collectSharedDirFiles(ctx context.Context, root string, archive bool) ([]sharedFileItem, error) {
+func (m *Module) collectSharedDirFiles(ctx context.Context, root string, tree pathsafe.DirectoryTree, archive bool) ([]sharedFileItem, error) {
 	items := make([]sharedFileItem, 0)
 	var total int64
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(tree, ".", func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
+			if p == "." {
+				return err
+			}
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		if _, checkErr := m.policy.Check(p, false); checkErr != nil {
+		if checkErr := m.checkSharePath(filepath.Join(root, p)); checkErr != nil {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -442,12 +454,8 @@ func (m *Module) collectSharedDirFiles(ctx context.Context, root string, archive
 		if d.IsDir() {
 			return nil
 		}
-		fi, infoErr := d.Info()
+		fi, infoErr := fs.Stat(tree, p)
 		if infoErr != nil || !fi.Mode().IsRegular() {
-			return nil
-		}
-		rel, relErr := filepath.Rel(root, p)
-		if relErr != nil {
 			return nil
 		}
 		if archive && (len(items) >= shareMaxFiles || fi.Size() > shareArchiveMaxBytes-total) {
@@ -455,7 +463,7 @@ func (m *Module) collectSharedDirFiles(ctx context.Context, root string, archive
 		}
 		total += fi.Size()
 		items = append(items, sharedFileItem{
-			RelPath: filepath.ToSlash(rel),
+			RelPath: p,
 			Size:    fi.Size(),
 			ModTime: fi.ModTime(),
 		})
@@ -468,33 +476,6 @@ func (m *Module) collectSharedDirFiles(ctx context.Context, root string, archive
 		return items[i].RelPath < items[j].RelPath
 	})
 	return items, err
-}
-
-func resolveSharedSubfile(root, rel string) (string, error) {
-	if rel == "" || strings.ContainsRune(rel, 0) {
-		return "", errors.New("无效的文件路径")
-	}
-	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
-		return "", errors.New("无效的文件路径")
-	}
-	cleaned := filepath.Clean(filepath.FromSlash(rel))
-	if cleaned == "." || cleaned == ".." || filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return "", errors.New("无效的文件路径")
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	joined := filepath.Join(realRoot, cleaned)
-	realTarget, err := filepath.EvalSymlinks(joined)
-	if err != nil {
-		return "", err
-	}
-	relCheck, err := filepath.Rel(realRoot, realTarget)
-	if err != nil || relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		return "", errors.New("路径越界")
-	}
-	return realTarget, nil
 }
 
 func sanitizeASCIIFilename(name string) string {

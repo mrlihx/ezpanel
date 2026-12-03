@@ -11,6 +11,7 @@ import {
   Select,
   Space,
   theme,
+  Typography,
 } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { ListChecks, SendHorizontal } from 'lucide-react';
@@ -64,7 +65,7 @@ export default function Session({
   onOutput?: (text: string) => void;
   paneLabel?: string;
 }) {
-  const { notification } = App.useApp();
+  const { modal } = App.useApp();
   const queryClient = useQueryClient();
   const { lg } = Grid.useBreakpoint();
   const isTouchDevice =
@@ -76,6 +77,7 @@ export default function Session({
   const term = useRef<Terminal>();
   const fit = useRef<FitAddon>();
   const socket = useRef<WebSocket>();
+  const connected = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('连接中');
   const [disconnected, setDisconnected] = useState(false);
@@ -90,7 +92,8 @@ export default function Session({
 
   const sendRaw = useCallback((data: string) => {
     const ws = socket.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN || !data) return;
+    if (!connected.current || !ws || ws.readyState !== WebSocket.OPEN || !data)
+      return;
     // 按 Unicode 字符切片，JSON 编码后仍低于服务端单帧限制。
     let chunk = '';
     for (const char of data) {
@@ -243,6 +246,7 @@ export default function Session({
   useEffect(() => {
     const terminal = term.current!;
     let stopped = false;
+    let confirmation: ReturnType<typeof modal.confirm> | undefined;
     const size = fit.current!.proposeDimensions();
     const params = new URLSearchParams({
       cols: String(Math.min(500, Math.max(1, size?.cols || 80))),
@@ -257,6 +261,7 @@ export default function Session({
     socket.current = ws;
     const ready = () => {
       if (stopped) return;
+      connected.current = true;
       setStatus('已连接');
       if (initialInput && !initialSent.current) {
         initialSent.current = true;
@@ -279,25 +284,67 @@ export default function Session({
           onOutputRef.current(decoder.decode(bytes, { stream: true }));
         }
       } else {
-        let frame: { type: string; code?: number; warning?: string };
+        let frame: {
+          type: string;
+          code?: number;
+          challenge?: string;
+          address?: string;
+          fingerprint?: string;
+          previous?: string;
+        };
         try {
-          frame = JSON.parse(event.data) as {
-            type: string;
-            code?: number;
-            warning?: string;
-          };
+          frame = JSON.parse(event.data);
         } catch {
           return;
         }
-        if (frame.type === 'ready') {
-          if (frame.warning) {
-            terminal.write(`\x1b[33m[安全提示] ${frame.warning}\x1b[0m\r\n`);
-            notification.warning({
-              message: 'SSH 主机指纹已变更',
-              description: frame.warning,
-              duration: 10,
-            });
-          }
+        if (frame.type === 'host-key-confirm') {
+          setStatus('等待确认 SSH 指纹');
+          const decide = (approve: boolean) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'host-key-decision',
+                  challenge: frame.challenge,
+                  approve,
+                }),
+              );
+              if (approve) setStatus('正在连接');
+            }
+          };
+          confirmation = modal.confirm({
+            title: frame.previous ? 'SSH 主机指纹已变化' : '确认 SSH 主机指纹',
+            width: 460,
+            centered: true,
+            zIndex: 1400,
+            getContainer:
+              document.fullscreenElement instanceof HTMLElement
+                ? document.fullscreenElement
+                : undefined,
+            autoFocusButton: 'cancel',
+            content: (
+              <Flex vertical gap={SPACING.xs}>
+                <Typography.Text>{frame.address}</Typography.Text>
+                {frame.previous && (
+                  <Typography.Text style={{ overflowWrap: 'anywhere' }}>
+                    已保存{' '}
+                    <Typography.Text code>{frame.previous}</Typography.Text>
+                  </Typography.Text>
+                )}
+                <Typography.Text style={{ overflowWrap: 'anywhere' }}>
+                  新指纹{' '}
+                  <Typography.Text code>{frame.fingerprint}</Typography.Text>
+                </Typography.Text>
+                <Typography.Text type="secondary">
+                  请核对服务器指纹，确认后将保存并继续连接。
+                </Typography.Text>
+              </Flex>
+            ),
+            okText: '信任并连接',
+            cancelText: '取消',
+            onOk: () => decide(true),
+            onCancel: () => decide(false),
+          });
+        } else if (frame.type === 'ready') {
           if (hostId) {
             void queryClient.invalidateQueries({
               queryKey: ['terminal', 'hosts'],
@@ -311,6 +358,8 @@ export default function Session({
       }
     };
     ws.onclose = (event) => {
+      confirmation?.destroy();
+      connected.current = false;
       if (stopped) return;
       setStatus((previous) =>
         previous.startsWith('Shell 已退出')
@@ -324,7 +373,7 @@ export default function Session({
       onUserInputRef.current?.(data);
     });
     const resize = terminal.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN)
+      if (connected.current && ws.readyState === WebSocket.OPEN)
         ws.send(
           JSON.stringify({
             type: 'resize',
@@ -334,18 +383,20 @@ export default function Session({
         );
     });
     const ping = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN)
+      if (connected.current && ws.readyState === WebSocket.OPEN)
         ws.send(JSON.stringify({ type: 'ping' }));
     }, 30000);
     return () => {
       stopped = true;
+      connected.current = false;
+      confirmation?.destroy();
       clearInterval(ping);
       input.dispose();
       resize.dispose();
       ws.close();
       socket.current = undefined;
     };
-  }, [cwd, hostId, attempt, initialInput, sendRaw, notification, queryClient]);
+  }, [cwd, hostId, attempt, initialInput, sendRaw, modal, queryClient]);
 
   useEffect(() => {
     term.current!.options.fontSize = fontSize;

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 	"github.com/glebarez/sqlite"
 	"github.com/shirou/gopsutil/v3/cpu"
@@ -26,6 +27,7 @@ import (
 	"github.com/shirou/gopsutil/v3/mem"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"io/fs"
 )
 
 const (
@@ -233,7 +235,7 @@ func (m *Module) allTools() []registeredTool {
 					"required": []string{"path"},
 				},
 			},
-			allowed: func(c Config) bool { return c.AllowFileRead },
+			allowed: func(c Config) bool { return c.AllowFileRead && len(c.FileRoots) > 0 },
 			handler: m.toolListFiles,
 		},
 		{
@@ -251,7 +253,7 @@ func (m *Module) allTools() []registeredTool {
 					"required": []string{"path"},
 				},
 			},
-			allowed: func(c Config) bool { return c.AllowFileRead },
+			allowed: func(c Config) bool { return c.AllowFileRead && len(c.FileRoots) > 0 },
 			handler: m.toolReadFile,
 		},
 		{
@@ -739,47 +741,100 @@ func validateSafePath(raw string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
-func (m *Module) isSensitivePath(p string) bool {
-	cleaned := filepath.Clean(p)
-	lowerPath := strings.ToLower(cleaned)
-	if lowerPath == "/etc/shadow" || lowerPath == "/etc/gshadow" || lowerPath == "/etc/master.passwd" {
-		return true
-	}
-	// Block entire panel data directory (config.yaml, panel.db, waf.db, certificates, etc.)
-	if m != nil {
-		if dataDir := strings.TrimSpace(m.cfg.DataDir()); dataDir != "" {
-			cleanData := filepath.Clean(dataDir)
-			if cleaned == cleanData || strings.HasPrefix(cleaned, cleanData+string(os.PathSeparator)) {
-				return true
-			}
+type fileRootsKey struct{}
+
+func (m *Module) isSensitivePath(path string) bool {
+	for _, root := range []string{m.cfg.InstallDir, m.cfg.DataDir(), "/etc", "/private/etc", "/proc", "/sys", "/dev", "/run", "/root", "/boot", "/var/lib/docker", "/var/lib/containerd"} {
+		if root != "" && (pathsafe.Contains(root, path) || pathsafe.Contains(path, root)) {
+			return true
 		}
 	}
-	base := strings.ToLower(filepath.Base(cleaned))
-	if strings.HasSuffix(base, ".key") || strings.HasSuffix(base, ".pem") {
-		return true
-	}
-	switch base {
-	case "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "authorized_keys", "config.yaml", "panel.db", "waf.db":
-		return true
+	for _, name := range strings.Split(strings.ToLower(path), "/") {
+		switch name {
+		case "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".env", "config.yaml", "panel.db", "waf.db", "authorized_keys":
+			return true
+		}
+		if strings.HasPrefix(name, ".env.") || strings.HasSuffix(name, ".key") || strings.HasSuffix(name, ".pem") {
+			return true
+		}
 	}
 	return false
 }
 
+func openMCPPath(path string) (*os.File, error) {
+	root, err := os.Open("/")
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	file, err := (pathsafe.DirectoryTree{Root: root}).Open(strings.TrimPrefix(path, "/"))
+	if err != nil {
+		return nil, err
+	}
+	return file.(*os.File), nil
+}
+
+func (m *Module) validateFileRoots(perms *ToolPermissions) error {
+	if !perms.AllowFileRead {
+		return nil
+	}
+	if len(perms.FileRoots) == 0 {
+		return errors.New("请为文件只读权限指定目录")
+	}
+	if len(perms.FileRoots) > 32 {
+		return errors.New("最多允许 32 个文件读取目录")
+	}
+	for i, item := range perms.FileRoots {
+		path, err := validateSafePath(item)
+		if err != nil || m.isSensitivePath(path) {
+			return fmt.Errorf("目录无效或受保护：%s", item)
+		}
+		file, err := openMCPPath(path)
+		if err != nil {
+			return fmt.Errorf("目录不可访问：%s", path)
+		}
+		info, err := file.Stat()
+		file.Close()
+		if err != nil || !info.IsDir() {
+			return fmt.Errorf("请选择普通目录：%s", path)
+		}
+		perms.FileRoots[i] = path
+	}
+	return nil
+}
+
+func (m *Module) openPermittedMCPPath(ctx context.Context, raw string) (string, *os.File, error) {
+	path, err := validateSafePath(raw)
+	if err != nil {
+		return "", nil, err
+	}
+	if !m.isSensitivePath(path) {
+		roots, _ := ctx.Value(fileRootsKey{}).([]string)
+		for _, root := range roots {
+			if pathsafe.Contains(root, path) {
+				file, err := openMCPPath(path)
+				return path, file, err
+			}
+		}
+	}
+	return "", nil, errors.New("path is outside the permitted file directories or is protected")
+}
+
 // 10. list_files
-func (m *Module) toolListFiles(_ context.Context, args json.RawMessage) (string, error) {
+func (m *Module) toolListFiles(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
 	}
-	dirPath, err := validateSafePath(in.Path)
+	dirPath, dir, err := m.openPermittedMCPPath(ctx, in.Path)
 	if err != nil {
 		return "", err
 	}
-
-	entries, err := os.ReadDir(dirPath)
-	if err != nil {
+	defer dir.Close()
+	entries, err := dir.ReadDir(maxDirEntriesLimit + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return "", fmt.Errorf("failed to read directory: %w", err)
 	}
 
@@ -800,7 +855,10 @@ func (m *Module) toolListFiles(_ context.Context, args json.RawMessage) (string,
 			Name:  entry.Name(),
 			IsDir: entry.IsDir(),
 		}
-		if info, infoErr := entry.Info(); infoErr == nil {
+		if entry.Type()&os.ModeSymlink != 0 || m.isSensitivePath(filepath.Join(dirPath, entry.Name())) {
+			continue
+		}
+		if info, infoErr := fs.Stat(pathsafe.DirectoryTree{Root: dir}, entry.Name()); infoErr == nil {
 			fe.Size = info.Size()
 			fe.Mode = info.Mode().String()
 			fe.ModTime = info.ModTime().UTC()
@@ -815,39 +873,25 @@ func (m *Module) toolListFiles(_ context.Context, args json.RawMessage) (string,
 }
 
 // 11. read_file
-func (m *Module) toolReadFile(_ context.Context, args json.RawMessage) (string, error) {
+func (m *Module) toolReadFile(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
 	}
-	filePath, err := validateSafePath(in.Path)
+	filePath, f, err := m.openPermittedMCPPath(ctx, in.Path)
 	if err != nil {
 		return "", err
 	}
-	if m.isSensitivePath(filePath) {
-		return "", fmt.Errorf("access denied for sensitive file: %s", filePath)
-	}
-	if resolved, evalErr := filepath.EvalSymlinks(filePath); evalErr == nil {
-		if m.isSensitivePath(resolved) {
-			return "", fmt.Errorf("access denied for sensitive file: %s", filePath)
-		}
-	}
-
-	info, err := os.Stat(filePath)
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return "", fmt.Errorf("failed to stat file: %w", err)
 	}
-	if info.IsDir() {
-		return "", errors.New("path is a directory, use list_files instead")
+	if !info.Mode().IsRegular() {
+		return "", errors.New("only regular files can be read")
 	}
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		return "", fmt.Errorf("failed to open file: %w", err)
-	}
-	defer f.Close()
 
 	data, err := io.ReadAll(io.LimitReader(f, maxReadFileBytes+1))
 	if err != nil {

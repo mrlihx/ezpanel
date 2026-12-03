@@ -53,13 +53,24 @@ func Open(path string) (*gorm.DB, error) {
 	if e = db.Exec(schema).Error; e != nil {
 		return fail(e)
 	}
-	if !db.Migrator().HasColumn(&DockerComposeProject{}, "app_store_id") {
-		if e = db.Exec("ALTER TABLE docker_compose_projects ADD COLUMN app_store_id TEXT NOT NULL DEFAULT ''").Error; e != nil {
-			return fail(e)
+	for _, col := range []struct{ name, definition string }{
+		{"app_store_id", "TEXT NOT NULL DEFAULT ''"},
+		{"app_store_revision", "INTEGER NOT NULL DEFAULT 0"},
+		{"app_store_startup_timeout", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if !db.Migrator().HasColumn(&DockerComposeProject{}, col.name) {
+			if e = db.Exec("ALTER TABLE docker_compose_projects ADD COLUMN " + col.name + " " + col.definition).Error; e != nil {
+				return fail(e)
+			}
 		}
 	}
 	if !db.Migrator().HasColumn(&Website{}, "ssl_bindings") {
 		if e = db.Migrator().AddColumn(&Website{}, "ssl_bindings"); e != nil {
+			return fail(e)
+		}
+	}
+	if !db.Migrator().HasColumn(&DatabaseMetadata{}, "additional_hosts") {
+		if e = db.Exec("ALTER TABLE db_metadata ADD COLUMN additional_hosts TEXT NOT NULL DEFAULT ''").Error; e != nil {
 			return fail(e)
 		}
 	}
@@ -70,6 +81,7 @@ func Open(path string) (*gorm.DB, error) {
 		{"geo_block_foreign", "ALTER TABLE waf_site_policies ADD COLUMN geo_block_foreign BOOLEAN NOT NULL DEFAULT 0"},
 		{"geo_block_domestic", "ALTER TABLE waf_site_policies ADD COLUMN geo_block_domestic BOOLEAN NOT NULL DEFAULT 0"},
 		{"cdn_enabled", "ALTER TABLE waf_site_policies ADD COLUMN cdn_enabled BOOLEAN NOT NULL DEFAULT 0"},
+		{"cdn_config_json", "ALTER TABLE waf_site_policies ADD COLUMN cdn_config_json TEXT NOT NULL DEFAULT ''"},
 		{"crawler_protect", "ALTER TABLE waf_site_policies ADD COLUMN crawler_protect BOOLEAN NOT NULL DEFAULT 0"},
 		{"config_json", "ALTER TABLE waf_site_policies ADD COLUMN config_json TEXT NOT NULL DEFAULT ''"},
 	} {

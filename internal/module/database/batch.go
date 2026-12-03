@@ -45,9 +45,11 @@ func (m *Module) batchDatabases(c *gin.Context) {
 			seen[name] = true
 		}
 	}
+	var hosts []string
 	switch in.Action {
 	case "access":
-		if _, err := normalizeAccessHost(in.Host); err != nil {
+		var err error
+		if hosts, err = normalizeAccessHosts(in.Host); err != nil {
 			response.Fail(c, response.Invalid, err.Error())
 			return
 		}
@@ -88,7 +90,7 @@ func (m *Module) batchDatabases(c *gin.Context) {
 				err = connectErr
 				if err == nil {
 					if in.Action == "access" {
-						err = m.setDatabaseAccess(itemCtx, db, s.ID, name, in.Host)
+						err = m.setDatabaseAccess(itemCtx, db, s.ID, name, hosts)
 					} else {
 						err = m.setDatabasePassword(itemCtx, db, s.ID, name, in.Password)
 					}

@@ -240,6 +240,7 @@ export type FileShare = {
   fileName: string;
   isDir: boolean;
   hasCode: boolean;
+  needsRecreate?: boolean;
   code?: string;
   expiresAt: string | null;
   maxDownloads: number;

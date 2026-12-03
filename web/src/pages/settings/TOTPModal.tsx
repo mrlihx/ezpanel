@@ -66,7 +66,7 @@ export default function TOTPModal({
     if (!setup) return;
     setSubmitting(true);
     try {
-      await enableTOTP({ secret: setup.secret, code: values.code });
+      await enableTOTP({ secret: setup.secret ?? '', code: values.code });
       message.success('动态口令认证已开启');
       await onSuccess();
       onClose();
@@ -75,10 +75,10 @@ export default function TOTPModal({
     }
   };
 
-  const handleDisable = async () => {
+  const handleDisable = async (values: { code: string }) => {
     setSubmitting(true);
     try {
-      await disableTOTP();
+      await disableTOTP(values.code);
       message.success('动态口令认证已关闭');
       await onSuccess();
       onClose();
@@ -100,10 +100,7 @@ export default function TOTPModal({
       confirmLoading={submitting}
       destroyOnHidden
       onCancel={onClose}
-      onOk={() => {
-        if (mode === 'enable') form.submit();
-        else void handleDisable();
-      }}
+      onOk={() => form.submit()}
     >
       {mode === 'enable' ? (
         loadingSetup ? (
@@ -113,93 +110,87 @@ export default function TOTPModal({
         ) : setup ? (
           <Flex vertical gap={SPACING.md}>
             {setup.existing ? (
-              <Alert
-                type="info"
-                showIcon
-                message="已保留原有密钥，直接输入验证器当前 6 位验证码即可重新开启；如需重新绑定请点击「更换」。"
-              />
-            ) : (
-              <Typography.Text type="secondary">
-                请使用 Google Authenticator（或兼容 TOTP
-                验证器）扫描下方二维码，或手动录入密钥：
-              </Typography.Text>
-            )}
-            <Flex
-              vertical
-              align="center"
-              gap={SPACING.sm}
-              style={{
-                padding: SPACING.md,
-                borderRadius: 12,
-                border: '1px solid var(--ant-color-border-secondary)',
-              }}
-            >
-              <div
-                style={{
-                  padding: 10,
-                  background: '#fff',
-                  borderRadius: 10,
-                  lineHeight: 0,
-                }}
-              >
-                <QRCode value={setup.otpauthUrl} size={168} bordered={false} />
-              </div>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {setup.issuer}（{setup.account}）
-              </Typography.Text>
-              <Flex
-                align="center"
-                justify="center"
-                gap={SPACING.xs}
-                wrap="wrap"
-              >
-                <Typography.Text code copyable style={{ marginInlineEnd: 0 }}>
-                  {setup.secret}
-                </Typography.Text>
+              <Flex vertical gap={SPACING.sm}>
+                <Alert
+                  type="info"
+                  showIcon
+                  message="输入验证器当前的验证码即可使用已保存的密钥重新开启。"
+                />
                 <Button
                   size="small"
                   loading={resetting}
                   onClick={() => void handleResetSecret()}
                 >
-                  更换
+                  更换绑定密钥
                 </Button>
               </Flex>
-            </Flex>
-            <Form
-              form={form}
-              layout="vertical"
-              colon={false}
-              onFinish={(values) => void handleEnable(values)}
-            >
-              <Form.Item
-                label="动态口令验证码"
-                name="code"
-                rules={[
-                  { required: true, message: '请输入 6 位动态验证码' },
-                  {
-                    pattern: /^\d{6}$/,
-                    message: '请输入 6 位数字验证码',
-                  },
-                ]}
-                style={{ marginBottom: 0 }}
-              >
-                <Input
-                  size="large"
-                  maxLength={6}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  placeholder="请输入验证器显示的 6 位数字"
-                />
-              </Form.Item>
-            </Form>
+            ) : (
+              setup.otpauthUrl && (
+                <Flex vertical align="center" gap={SPACING.sm}>
+                  <Typography.Text type="secondary">
+                    请用动态口令验证器扫描二维码，或录入密钥。
+                  </Typography.Text>
+                  <div
+                    style={{
+                      padding: 10,
+                      background: '#fff',
+                      borderRadius: 10,
+                      lineHeight: 0,
+                    }}
+                  >
+                    <QRCode
+                      value={setup.otpauthUrl}
+                      size={168}
+                      bordered={false}
+                    />
+                  </div>
+                  <Typography.Text code copyable>
+                    {setup.secret}
+                  </Typography.Text>
+                </Flex>
+              )
+            )}
           </Flex>
         ) : null
       ) : (
         <Alert
           type="warning"
           showIcon
-          message="关闭后登录面板将不再校验动态口令验证码（原有密钥会保留，随时可免扫码重新开启），确认关闭吗？"
+          message="输入验证器当前的验证码以关闭认证。原有绑定可用于再次开启。"
         />
+      )}
+      {(mode === 'disable' || setup) && (
+        <Form
+          form={form}
+          layout="vertical"
+          colon={false}
+          onFinish={(values) =>
+            mode === 'enable'
+              ? void handleEnable(values)
+              : void handleDisable(values)
+          }
+        >
+          <Form.Item
+            label="动态口令验证码"
+            name="code"
+            rules={[
+              { required: true, message: '请输入 6 位动态验证码' },
+              {
+                pattern: /^\d{6}$/,
+                message: '请输入 6 位数字验证码',
+              },
+            ]}
+            style={{ marginBottom: 0 }}
+          >
+            <Input
+              size="large"
+              maxLength={6}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="请输入验证器显示的 6 位数字"
+            />
+          </Form.Item>
+        </Form>
       )}
     </Modal>
   );

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -26,7 +27,7 @@ func TestCredentialVaultScopeAndRedaction(t *testing.T) {
 		}
 	}
 	g := gin.New()
-	m.Routes(g.Group(""))
+	m.Routes(g.Group("", pluginAdminTestSession))
 	g.GET("/test/:plugin/:slot", func(c *gin.Context) {
 		c.Set("plugin.identity", hostIdentity{id: c.Param("plugin"), manifest: Manifest{CredentialSlots: []CredentialSlot{{ID: "token", Title: "API Token"}}}, run: &running{log: &pluginLog{}}})
 		m.hostCredential(c)
@@ -57,4 +58,8 @@ func TestCredentialVaultScopeAndRedaction(t *testing.T) {
 	}
 	call(http.MethodGet, "/test/other-plugin/token", "", http.StatusForbidden)
 	call(http.MethodDelete, url+"/"+entry.ID, "", http.StatusConflict)
+}
+
+func pluginAdminTestSession(c *gin.Context) {
+	c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Role: "admin"}})
 }

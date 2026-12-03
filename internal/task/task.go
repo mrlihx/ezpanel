@@ -27,6 +27,11 @@ import (
 
 var ErrBusy = errors.New("目标正忙")
 
+const (
+	TomcatStart   = "tomcat-start"
+	TomcatRestart = "tomcat-restart"
+)
+
 type Meta struct{ Module, Action, Target, ResourceID, CronJobID, Username, IP, LockKey string }
 type ItemResult struct {
 	Target string `json:"target"`
@@ -39,19 +44,19 @@ type BatchResult struct {
 	FailedCount  int          `json:"failedCount"`
 }
 type Manager struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	db             *gorm.DB
-	cfg            config.Config
-	mu             sync.Mutex
-	locks          map[string]bool
-	composeCancels map[string]context.CancelFunc
-	closed         bool
-	wg             sync.WaitGroup
-	secrets        []string
-	eventMu        sync.Mutex
-	listeners      map[string]map[chan struct{}]struct{}
-	completed      func(store.Task)
+	ctx         context.Context
+	cancel      context.CancelFunc
+	db          *gorm.DB
+	cfg         config.Config
+	mu          sync.Mutex
+	locks       map[string]bool
+	taskCancels map[string]context.CancelFunc
+	closed      bool
+	wg          sync.WaitGroup
+	secrets     []string
+	eventMu     sync.Mutex
+	listeners   map[string]map[chan struct{}]struct{}
+	completed   func(store.Task)
 }
 type Log struct {
 	mu        sync.Mutex
@@ -72,7 +77,7 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Manager, error) 
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	m := &Manager{ctx: ctx, cancel: cancel, db: db, cfg: cfg, locks: map[string]bool{}, composeCancels: map[string]context.CancelFunc{}, secrets: []string{cfg.JWTSecret, cfg.AESKey, cfg.Entry, cfg.InstallDir}}
+	m := &Manager{ctx: ctx, cancel: cancel, db: db, cfg: cfg, locks: map[string]bool{}, taskCancels: map[string]context.CancelFunc{}, secrets: []string{cfg.JWTSecret, cfg.AESKey, cfg.Entry, cfg.InstallDir}}
 	var running []store.Task
 	if e := db.Where("status = ?", "running").Find(&running).Error; e != nil {
 		cancel()
@@ -244,16 +249,16 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		release()
 		return "", e
 	}
-	m.NotifyCron(meta.CronJobID)
-	m.notify("module:" + meta.Module)
 	ctx := m.ctx
 	var cancel context.CancelFunc
-	if meta.Module == "docker" && strings.HasPrefix(meta.Action, "compose-") {
+	if supportsCancellation(meta.Module, meta.Action) {
 		ctx, cancel = context.WithCancel(ctx)
 		m.mu.Lock()
-		m.composeCancels[id] = cancel
+		m.taskCancels[id] = cancel
 		m.mu.Unlock()
 	}
+	m.NotifyCron(meta.CronJobID)
+	m.notify("module:" + meta.Module)
 	go func() {
 		defer release()
 		log := &Log{file: f, max: m.cfg.Current().TaskLogMaxBytes, manager: m, rowID: id, cronID: meta.CronJobID}
@@ -272,7 +277,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		var userCancelled bool
 		if cancel != nil {
 			m.mu.Lock()
-			delete(m.composeCancels, id)
+			delete(m.taskCancels, id)
 			userCancelled = ctx.Err() != nil && m.ctx.Err() == nil
 			m.mu.Unlock()
 			cancel()
@@ -426,7 +431,12 @@ func (m *Manager) ReadLogs(row store.Task, offset, limit int) ([]string, int, er
 }
 func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 	g.GET("/api/tasks", func(c *gin.Context) {
-		page, size, ok := response.Page(c, 100, 20)
+		messageBox := c.Query("scope") == "message-box"
+		defaultSize := 20
+		if messageBox && c.Query("status") == "finished" {
+			defaultSize = 10
+		}
+		page, size, ok := response.Page(c, 100, defaultSize)
 		if !ok {
 			return
 		}
@@ -434,6 +444,10 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 		session := auth.Current(c)
 		if !session.IsAdminSession() {
 			query = query.Where(m.accessibleTaskOrigins(session))
+		}
+		if messageBox {
+			query = query.Where("(module = ? OR (module = ? AND action IN ?))",
+				"software", "website", []string{TomcatStart, TomcatRestart})
 		}
 		for _, field := range []struct{ param, column string }{{"module", "module"}, {"status", "status"}, {"resourceId", "resource_id"}} {
 			if s := c.Query(field.param); s != "" {
@@ -465,7 +479,7 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 	g.GET("/api/tasks/:taskId/stream", func(c *gin.Context) { m.stream(c, service) })
 	g.GET("/api/tasks/changes", func(c *gin.Context) {
 		module := c.Query("module")
-		if module != "software" && module != "cron" {
+		if module != "software" && module != "cron" && module != "website" {
 			response.Fail(c, response.Invalid, "任务模块无效")
 			return
 		}
@@ -486,7 +500,7 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 		c.Set("panel.auditResource", row.ResourceID)
 	}, service.AuditTask(), func(c *gin.Context) {
 		m.mu.Lock()
-		cancel := m.composeCancels[c.Param("taskId")]
+		cancel := m.taskCancels[c.Param("taskId")]
 		if cancel != nil {
 			cancel()
 		}
@@ -514,12 +528,15 @@ func (m *Manager) accessibleTaskOrigins(session auth.Session) *gorm.DB {
 	allowed := m.db.Where("1 = 0")
 	var modules []string
 	for _, module := range []string{"software", "apps", "toolbox", "tools", "site-monitor", "sitemonitor", "database", "file", "cron", "docker", "certificate", "alerts", "plugins", "backup"} {
-		if session.CanAccessModule(module) {
+		if session.CanAccessModule(module) && (session.IsAdminSession() || module != "file" && module != "docker" && module != "cron") {
 			modules = append(modules, module)
 		}
 	}
 	if len(modules) > 0 {
 		allowed = allowed.Or("module IN ?", modules)
+	}
+	if !session.IsAdminSession() && session.CanAccessModule("cron") {
+		allowed = allowed.Or("(module = ? AND COALESCE(action, '') NOT IN ?)", "cron", auth.AdminCronTypes())
 	}
 	if session.CanAccessModule("backup") {
 		allowed = allowed.Or("(module = ? AND action = ?)", "website", "backup")
@@ -541,6 +558,9 @@ func (m *Manager) taskForRequest(c *gin.Context) (store.Task, bool) {
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
+		return row, false
+	}
+	if (row.Module == "file" || row.Module == "docker" || row.Module == "cron" && auth.CronRequiresAdmin(row.Action)) && !auth.RequireAdminSession(c) {
 		return row, false
 	}
 	if !auth.RequireModule(c, taskOrigin(row)) {
@@ -615,6 +635,16 @@ func (m *Manager) Acquire(key string) (func(), error) {
 	return func() { m.mu.Lock(); delete(m.locks, key); m.mu.Unlock() }, nil
 }
 
+func supportsCancellation(module, action string) bool {
+	if module == "software" {
+		switch action {
+		case "install", "scan", "signatures", "rsync-send":
+			return true
+		}
+	}
+	return module == "docker" && strings.HasPrefix(action, "compose-")
+}
+
 // Summary 与全局任务列表使用相同字段，不包含日志和结果。
 func Summary(r store.Task) map[string]any {
 	var durationMs *int64
@@ -622,7 +652,8 @@ func Summary(r store.Task) map[string]any {
 		value := max(0, r.FinishedAt.Sub(r.StartedAt).Milliseconds())
 		durationMs = &value
 	}
-	return map[string]any{"durationMs": durationMs, "taskId": r.ID, "module": r.Module, "action": r.Action, "target": r.Target, "resourceId": r.ResourceID, "cronJobId": r.CronJobID, "status": r.Status, "exitCode": r.ExitCode, "startedAt": r.StartedAt, "finishedAt": r.FinishedAt, "errorCode": r.ErrorCode, "errorMsg": r.ErrorMsg, "logTruncated": r.LogTruncated}
+	return map[string]any{"durationMs": durationMs, "taskId": r.ID, "module": r.Module, "action": r.Action, "target": r.Target, "resourceId": r.ResourceID, "cronJobId": r.CronJobID, "status": r.Status, "exitCode": r.ExitCode, "startedAt": r.StartedAt, "finishedAt": r.FinishedAt, "errorCode": r.ErrorCode, "errorMsg": r.ErrorMsg, "logTruncated": r.LogTruncated,
+		"cancellable": r.Status == "running" && supportsCancellation(r.Module, r.Action)}
 }
 
 // ID 返回当前任务ID，供备份文件关联原始任务。

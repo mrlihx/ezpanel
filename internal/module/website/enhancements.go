@@ -343,7 +343,7 @@ func (m *Module) cloneSite(c *gin.Context) {
 	auditSite(c, "克隆网站", "源站点 "+src.Name, "绑定域名 "+strings.Join(websiteDomains(row), "、"))
 
 	if err := m.changeProject(c.Request.Context(), &row, store.Website{}, false, func() error {
-		return m.db.Create(&row).Error
+		return m.createSiteRecord(&row)
 	}); err != nil {
 		cleanup()
 		failure(c, err)

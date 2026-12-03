@@ -138,8 +138,11 @@ func (m *Manager) updateHostTool(ctx context.Context, id, version string, log fu
 		}
 		application, _ := app(id)
 		pkg := application.packagesFor(sys)[0]
-		m.packageMu.Lock()
-		defer m.packageMu.Unlock()
+		release, err := m.acquirePackageLock(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
 		candidate, err := m.hostToolVersion(ctx, sys, pkg)
 		if err != nil {
 			return err

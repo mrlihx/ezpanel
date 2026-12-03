@@ -25,7 +25,7 @@ func fileFeatureRequest(router http.Handler, method, path, body string) *httptes
 
 func TestResumableUploadContinuesAfterModuleRestart(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 	root = filepath.Join(root, "destination")
 	if err := os.Mkdir(root, 0755); err != nil {
@@ -55,7 +55,7 @@ func TestResumableUploadContinuesAfterModuleRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r = gin.New()
+	r = fileAdminRouter()
 	restarted.Routes(r.Group(""))
 	w := fileFeatureRequest(r, "POST", endpoint, string(input))
 	if e := json.Unmarshal(w.Body.Bytes(), &status); e != nil || status.Data.Offset != 5 {
@@ -91,7 +91,7 @@ func TestResumableUploadContinuesAfterModuleRestart(t *testing.T) {
 
 func TestPreviewStreamsRangeAndRejectsActiveContent(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 	for name, body := range map[string]string{"document.pdf": "%PDF-1.7 example", "script.pdf": "<html><script></script></html>"} {
 		path := filepath.Join(root, name)
@@ -114,7 +114,7 @@ func TestPreviewStreamsRangeAndRejectsActiveContent(t *testing.T) {
 
 func TestFileContentSearchDoesNotFollowSymlinks(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	m.Routes(r.Group(""))
 	dir := filepath.Join(root, "search")
 	if err := os.Mkdir(dir, 0755); err != nil {
@@ -156,9 +156,9 @@ func TestFileContentSearchDoesNotFollowSymlinks(t *testing.T) {
 
 func TestDirectorySizeReturnsTaskResult(t *testing.T) {
 	m, root := fixture(t)
-	r := gin.New()
+	r := fileAdminRouter()
 	r.Use(func(c *gin.Context) {
-		c.Set("panel.session", auth.Session{Token: "session", User: store.User{ID: 1, Role: "user", Permissions: "file"}})
+		c.Set("panel.session", auth.Session{Token: "session", User: store.User{ID: 1, Role: "admin"}})
 	})
 	m.Routes(r.Group(""))
 	m.tasks.Routes(r.Group(""), m.auth)

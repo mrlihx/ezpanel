@@ -9,28 +9,40 @@ import (
 	"strconv"
 	"strings"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
+	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
 )
 
 var wsgiEntry = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$`)
+var tomcatContextPath = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)
 
 const (
 	goBinaryCommand = `exec "$PROJECT_FILE"`
 	goSourceCommand = `GO111MODULE="${GO111MODULE:-auto}" exec go run "${PROJECT_FILE%/*}"`
+	javaJarCommand  = `exec java -jar "$PROJECT_FILE"`
+	tomcatCommand   = `cp -- "$PROJECT_FILE" "/usr/local/tomcat/webapps/$EZPANEL_TOMCAT_WAR" && exec catalina.sh run`
 )
 
 func (in *input) validateRuntime(old store.Website) error {
 	in.RuntimeEntry = strings.TrimSpace(in.RuntimeEntry)
 	in.RuntimeCommand = strings.TrimSpace(in.RuntimeCommand)
 	in.RuntimeLaunch = strings.TrimSpace(in.RuntimeLaunch)
-	if in.ProjectType != "go" && in.ProjectType != "nodejs" {
+	if (in.ProjectType != "go" && in.ProjectType != "nodejs" && in.ProjectType != "java") ||
+		(in.ProjectType == "java" && in.RuntimeLaunch != "file" && in.RuntimeLaunch != "tomcat") {
 		in.RuntimeFile = ""
 	} else if in.RuntimeFile != "" {
 		in.RuntimeFile = strings.TrimPrefix(in.RuntimeFile, "./")
-		if !executableChars.MatchString(in.RuntimeFile) || !filepath.IsLocal(in.RuntimeFile) ||
+		var validName bool
+		if in.ProjectType == "java" {
+			validName = validJavaArtifactPath(in.RuntimeFile)
+		} else {
+			validName = executableChars.MatchString(in.RuntimeFile)
+		}
+		if !validName || !filepath.IsLocal(in.RuntimeFile) ||
 			filepath.Clean(in.RuntimeFile) != in.RuntimeFile || in.RuntimeFile == "." {
 			return errors.New("项目执行文件必须是项目目录内的相对路径")
 		}
@@ -53,6 +65,41 @@ func (in *input) validateRuntime(old store.Website) error {
 			return err
 		}
 		in.RuntimeEntry = ""
+	} else if in.ProjectType == "java" {
+		if in.RuntimeLaunch != "tomcat" {
+			in.RuntimeEntry = ""
+		}
+		switch in.RuntimeLaunch {
+		case "file":
+			if in.RuntimeFile == "" && old.RuntimeCommand == "" && in.RuntimeCommand == "" {
+				return nil
+			}
+			if !strings.EqualFold(filepath.Ext(in.RuntimeFile), ".jar") {
+				return errors.New("请选择项目目录内的 JAR 文件")
+			}
+			in.RuntimeCommand = javaJarCommand
+		case "tomcat":
+			if in.RuntimeEntry == "" {
+				in.RuntimeEntry = "/"
+			}
+			if len(in.RuntimeEntry) > 128 || in.RuntimeEntry == "/ROOT" ||
+				(in.RuntimeEntry != "/" && !tomcatContextPath.MatchString(in.RuntimeEntry)) {
+				return errors.New("Tomcat 访问路径须为 / 或以字母、数字、下划线和短横线组成的路径，如 /app")
+			}
+			in.RuntimePort = 8080
+			if in.RuntimeFile == "" && old.RuntimeCommand == "" {
+				in.RuntimeCommand = ""
+				return nil
+			}
+			if !strings.EqualFold(filepath.Ext(in.RuntimeFile), ".war") {
+				return errors.New("请选择项目目录内的 WAR 文件")
+			}
+			in.RuntimeCommand = tomcatCommand
+		case "", "command":
+			in.RuntimeLaunch = "command"
+		default:
+			return errors.New("Java 启动方式无效")
+		}
 	} else if in.ProjectType != "python" {
 		in.RuntimeLaunch, in.RuntimeEntry = "", ""
 	} else {
@@ -79,7 +126,7 @@ func (in *input) validateRuntime(old store.Website) error {
 			return errors.New("Python 启动方式无效")
 		}
 	}
-	if in.RuntimeLaunch != "uwsgi" && in.RuntimeLaunch != "gunicorn" {
+	if in.RuntimeLaunch != "uwsgi" && in.RuntimeLaunch != "gunicorn" && in.RuntimeLaunch != "tomcat" {
 		in.RuntimeEntry = ""
 	}
 	if !(in.ProjectType == "python" && in.RuntimeLaunch == "command") && (in.RuntimePort < 1 || in.RuntimePort > 65535) {
@@ -167,8 +214,66 @@ func (m *Module) runtimeEnv(row store.Website) string {
 
 func (m *Module) runtimeChanged(row, old store.Website) bool {
 	return row.Root != old.Root || row.RuntimeEnvironment != old.RuntimeEnvironment ||
+		row.RuntimeLaunch != old.RuntimeLaunch || row.RuntimeEntry != old.RuntimeEntry ||
 		row.RuntimePort != old.RuntimePort || row.RuntimeCommand != old.RuntimeCommand ||
 		row.RuntimeFile != old.RuntimeFile || row.RuntimeRegistry != old.RuntimeRegistry || m.runtimeEnv(row) != m.runtimeEnv(old)
+}
+
+func (m *Module) configuredProjectRuntime(row store.Website) (pkgmgr.RuntimeEnvironment, error) {
+	if row.RuntimeLaunch == "tomcat" {
+		return m.packages.TomcatProjectRuntime(row.RuntimeEnvironment)
+	}
+	return m.packages.RuntimeEnvironment(row.ProjectType, row.RuntimeEnvironment)
+}
+
+func (m *Module) prepareProjectImage(ctx context.Context, row *store.Website, log func(string)) error {
+	if row.RuntimeLaunch != "tomcat" || row.RuntimeCommand == "" {
+		return nil
+	}
+	if row.ProxyTarget != "" && !row.RuntimePending {
+		needsProbe, err := m.packages.ProjectNeedsTomcatProbe(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		if !needsProbe {
+			return nil
+		}
+		// 已部署的旧容器在下次启动或重启时走原有的安全替换流程。
+		row.RuntimePending = true
+	}
+	runtime, err := m.packages.TomcatProjectRuntime(row.RuntimeEnvironment)
+	if err != nil {
+		return err
+	}
+	_, err = m.packages.PrepareProjectTomcat(ctx, runtime, log)
+	return err
+}
+
+func (m *Module) saveProjectState(row *store.Website) error {
+	// 启停期间允许独立保存备注，只更新项目状态相关字段。
+	return m.db.Model(row).Select("enabled", "proxy_target", "runtime_version", "runtime_command", "runtime_pending", "updated_at").Updates(row).Error
+}
+
+func (m *Module) tomcatRuntimes(c *gin.Context) {
+	items, err := m.packages.RuntimeEnvironments("tomcat")
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	type option struct {
+		ID      string `json:"id"`
+		Version string `json:"version"`
+	}
+	presets := pkgmgr.TomcatRuntimePresets()
+	available := make([]option, 0, len(presets))
+	installed := make([]option, 0, len(items))
+	for _, item := range presets {
+		available = append(available, option{item.ID, item.Version})
+	}
+	for _, item := range items {
+		installed = append(installed, option{item.ID, item.Version})
+	}
+	response.OK(c, gin.H{"installed": installed, "presets": available})
 }
 
 // 修改启动配置时先保留旧容器，等新路由和记录发布后再删除。
@@ -194,13 +299,17 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 		changed = changed || !mounted
 	}
 	var runtime pkgmgr.RuntimeEnvironment
+	runtimeType := row.ProjectType
+	if row.RuntimeLaunch == "tomcat" {
+		runtimeType = "tomcat"
+	}
 	if !remove && (row.RuntimeEnvironment != old.RuntimeEnvironment || (row.Enabled && (!existing || changed))) {
-		release, err := m.tasks.Acquire("software-install:" + row.ProjectType)
+		release, err := m.tasks.Acquire("software-install:" + runtimeType)
 		if err != nil {
 			return err
 		}
 		defer release()
-		runtime, err = m.packages.RuntimeEnvironment(row.ProjectType, row.RuntimeEnvironment)
+		runtime, err = m.configuredProjectRuntime(*row)
 		if err != nil {
 			return err
 		}
@@ -243,7 +352,15 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 		if row.RuntimeFile != "" {
 			env += "\nPROJECT_FILE=./" + row.RuntimeFile
 		}
-		target, err := m.packages.StartProject(ctx, row.ID, row.ProjectType, runtime, row.Root, row.RuntimeCommand, env, row.RuntimeRegistry, row.RuntimePort)
+		if row.RuntimeLaunch == "tomcat" {
+			// Tomcat 按 WAR 文件名映射访问路径，ROOT 对应 /，# 对应路径分隔符。
+			war := "ROOT"
+			if row.RuntimeEntry != "/" {
+				war = strings.ReplaceAll(strings.TrimPrefix(row.RuntimeEntry, "/"), "/", "#")
+			}
+			env += "\nEZPANEL_TOMCAT_WAR=" + war + ".war"
+		}
+		target, err := m.packages.StartProject(ctx, row.ID, runtimeType, runtime, row.Root, row.RuntimeCommand, env, row.RuntimeRegistry, row.RuntimePort)
 		if err != nil {
 			rollback()
 			return err
@@ -288,18 +405,22 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 }
 
 func (m *Module) restartProject(c *gin.Context) {
-	release, err := m.tasks.Acquire("website:" + c.Param("id"))
-	if err != nil {
-		failure(c, err)
-		return
-	}
-	defer release()
 	row, ok := m.row(c)
 	if !ok {
 		return
 	}
 	auditSite(c, "", "项目类型 "+row.ProjectType, "运行环境 "+row.RuntimeVersion)
-	if err := m.RestartProject(c.Request.Context(), row.ID); err != nil {
+	if row.RuntimeLaunch == "tomcat" && row.Enabled && row.ProxyTarget != "" {
+		m.submitTomcatAction(c, row, task.TomcatRestart)
+		return
+	}
+	release, err := m.tasks.Acquire("website:" + row.ID)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
+	if err := m.RestartProject(c.Request.Context(), row.ID, nil); err != nil {
 		failure(c, err)
 		return
 	}
@@ -307,9 +428,7 @@ func (m *Module) restartProject(c *gin.Context) {
 }
 
 // RestartProject 由服务面板和计划任务共用，调用方持有项目任务锁。
-func (m *Module) RestartProject(ctx context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Module) RestartProject(ctx context.Context, id string, log func(string)) error {
 	var row store.Website
 	if err := m.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
 		return err
@@ -317,6 +436,11 @@ func (m *Module) RestartProject(ctx context.Context, id string) error {
 	if row.RuntimeVersion == "" || !row.Enabled || row.ProxyTarget == "" {
 		return errors.New("请先启用项目")
 	}
+	if err := m.prepareProjectImage(ctx, &row, log); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if row.ProjectType == "python" {
 		mounted, err := m.packages.ProjectUsesPythonEnvironment(ctx, row.ID)
 		if err != nil {
@@ -325,7 +449,7 @@ func (m *Module) RestartProject(ctx context.Context, id string) error {
 		row.RuntimePending = row.RuntimePending || !mounted || row.RuntimeCommand != projectRuntimeCommand(row)
 	}
 	if row.RuntimePending {
-		return m.changeProject(ctx, &row, row, false, func() error { return m.db.Save(&row).Error })
+		return m.changeProject(ctx, &row, row, false, func() error { return m.saveProjectState(&row) })
 	}
 	target, err := m.packages.ResumeProject(ctx, row.ID, "restart", row.RuntimePort)
 	if err != nil || target != row.ProxyTarget {
@@ -333,11 +457,38 @@ func (m *Module) RestartProject(ctx context.Context, id string) error {
 		if err == nil {
 			row.ProxyTarget = target
 		}
-		changeErr := m.change(context.WithoutCancel(ctx), row, false, nil, nil, func() error { return m.db.Save(&row).Error })
+		changeErr := m.change(context.WithoutCancel(ctx), row, false, nil, nil, func() error { return m.saveProjectState(&row) })
 		if changeErr != nil && err == nil {
 			_, _ = m.packages.ProjectAction(context.WithoutCancel(ctx), row.ID, "stop")
 		}
 		err = errors.Join(err, changeErr)
 	}
 	return err
+}
+
+func (m *Module) submitTomcatAction(c *gin.Context, row store.Website, action string) {
+	id, err := m.tasks.Submit(task.Meta{
+		Module: "website", Action: action, Target: row.Name, ResourceID: row.ID,
+		LockKey: "website:" + row.ID, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c),
+	}, func(ctx context.Context, log *task.Log) (any, error) {
+		log.Line("正在部署 " + row.RuntimeVersion + " 项目")
+		var err error
+		if action == task.TomcatRestart {
+			err = m.RestartProject(ctx, row.ID, log.Line)
+		} else {
+			_, err = m.SetSiteEnabled(ctx, row.ID, true, log.Line)
+		}
+		if err != nil {
+			log.Line(response.Summary(err.Error()))
+		} else {
+			log.Line("Tomcat 项目已启动")
+		}
+		return nil, err
+	})
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	c.Set("panel.taskSubmitted", true)
+	response.OK(c, gin.H{"taskId": id})
 }

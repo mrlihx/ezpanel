@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 
@@ -86,6 +87,9 @@ func TestSSLBindingCertificateReadsSelectedBinding(t *testing.T) {
 	}
 
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "session", User: store.User{ID: 1, Role: "admin"}})
+	})
 	router.GET("/:id/:bindingId", m.sslBindingCertificate)
 	request := func(bindingID string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()

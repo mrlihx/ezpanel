@@ -202,8 +202,11 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 		return e
 	}
 	err = func() error {
-		m.packageMu.Lock()
-		defer m.packageMu.Unlock()
+		release, err := m.acquirePackageLock(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
 		deps := []string{"gcc", "gcc-c++", "make", "autoconf", "automake", "libtool", "pkgconf-pkg-config"}
 		if sys.Manager == "apt-get" {
 			deps = []string{"build-essential", "autoconf", "automake", "libtool", "pkg-config"}

@@ -117,6 +117,9 @@ func execute(ctx context.Context, timeout time.Duration, env []string, cwd strin
 		cmd.Stdout = lines[0]
 		cmd.Stderr = lines[1]
 	}
+	if err := ctx.Err(); err != nil {
+		return Result{ExitCode: -1}, err
+	}
 	if e := cmd.Start(); e != nil {
 		return Result{ExitCode: -1}, e
 	}

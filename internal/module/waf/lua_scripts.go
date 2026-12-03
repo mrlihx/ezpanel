@@ -7,6 +7,14 @@ import "ezpanel/internal/pkgmgr"
 func luaCoreScript(luaDir string) string {
 	return `local cjson = require "cjson.safe"
 local bit = require "bit"
+local ffi = require "ffi"
+
+ffi.cdef[[
+int inet_pton(int af, const char *src, void *dst);
+const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);
+]]
+local ipv6_bytes = ffi.new("uint8_t[16]")
+local ipv6_text = ffi.new("char[46]")
 
 local _M = {
     version = "",
@@ -40,12 +48,20 @@ local function u32_to_i32(v)
     return bit.tobit(v)
 end
 
+local function parse_ipv6(ip)
+    if ip:find(":", 1, true) and not ip:find("\0", 1, true) and ffi.C.inet_pton(10, ip, ipv6_bytes) == 1 then
+        return ffi.string(ipv6_bytes, 16)
+    end
+end
+
 local function compile_ip_set(list)
     local exact = {}
     local cidrs = {}
+    local cidrs6 = {}
     local ranges = {}
+    local set = { exact = exact, cidrs = cidrs, cidrs6 = cidrs6, ranges = ranges }
     if type(list) ~= "table" then
-        return { exact = exact, cidrs = cidrs, ranges = ranges }
+        return set
     end
     for _, item in ipairs(list) do
         if type(item) == "string" and item ~= "" then
@@ -64,14 +80,20 @@ local function compile_ip_set(list)
                     if num and bits and bits >= 0 and bits <= 32 then
                         local mask = bits == 0 and 0 or bit.lshift(0xffffffff, 32 - bits)
                         cidrs[#cidrs + 1] = { net = bit.band(u32_to_i32(num), mask), mask = mask }
+                    elseif bits and bits <= 128 then
+                        local addr = parse_ipv6(ip_part)
+                        if addr then
+                            local full = math.floor(bits / 8)
+                            cidrs6[#cidrs6 + 1] = { addr:sub(1, full), bits % 8, addr:byte(full + 1) }
+                        end
                     end
                 else
-                    exact[item] = true
+                    exact[parse_ipv6(item) or item] = true
                 end
             end
         end
     end
-    return { exact = exact, cidrs = cidrs, ranges = ranges }
+    return set
 end
 
 local function match_ip_set(set, ip, ip_u32)
@@ -91,6 +113,17 @@ local function match_ip_set(set, ip, ip_u32)
                 if ip_u32 >= r[1] and ip_u32 <= r[2] then
                     return true
                 end
+            end
+        end
+    else
+        local addr = parse_ipv6(ip)
+        if not addr then return false end
+        if set.exact[addr] then return true end
+        for _, prefix in ipairs(set.cidrs6) do
+            local full, tail, octet = prefix[1], prefix[2], prefix[3]
+            if addr:sub(1, #full) == full and
+                (tail == 0 or bit.rshift(addr:byte(#full + 1), 8 - tail) == bit.rshift(octet, 8 - tail)) then
+                return true
             end
         end
     end
@@ -154,9 +187,17 @@ local function compile_lower_map(list)
 end
 
 local compile_config
+local function compile_real_ip(raw)
+    raw = raw or {}
+    return {
+        enabled = raw.enabled == true,
+        headers = raw.headers or { "CF-Connecting-IP", "True-Client-IP", "X-Real-IP", "X-Forwarded-For" },
+        trusted = compile_ip_set(raw.trustedProxies),
+    }
+end
+
 compile_config = function(raw)
     if type(raw) ~= "table" then return nil end
-    local real_ip = raw.realIP or {}
     local http_filter = raw.httpFilter or {}
     local static_p = raw.staticProtect or {}
     local url_type = raw.urlTypeBlock or {}
@@ -177,6 +218,7 @@ compile_config = function(raw)
         }
     end
     local cfg = {
+        cdn_origins = {},
         enabled = raw.enabled == true,
         mode = raw.mode or "block",
         cc = raw_cc,
@@ -200,10 +242,6 @@ compile_config = function(raw)
         host_to_site = raw.hostToSite or {},
         secret = raw.challengeSecret or _M.challenge_secret,
 
-        real_ip_enabled = real_ip.enabled == true,
-        real_ip_headers = real_ip.headers or { "CF-Connecting-IP", "True-Client-IP", "X-Real-IP", "X-Forwarded-For" },
-        real_ip_trusted = compile_ip_set(real_ip.trustedProxies),
-        real_ip_trust_all = real_ip.trustAllProxies == true,
 
         static_protect = static_p,
         static_exts = compile_lower_map(static_p.extensions),
@@ -263,6 +301,15 @@ compile_config = function(raw)
             end
         end
     end
+    for _, origin in ipairs(raw.cdnOrigins or {}) do
+        cfg.cdn_origins[#cfg.cdn_origins + 1] = {
+            provider = origin.provider, headers = { origin.header },
+            trusted = compile_ip_set(origin.ranges), expires_at = origin.expiresAt,
+        }
+    end
+    if raw.cdnReportedHeader then
+        cfg.cdn_reported_ip = { headers = { raw.cdnReportedHeader } }
+    end
     if type(raw.sites) == "table" then
         for site_id, s in pairs(raw.sites) do
             local full_compiled = nil
@@ -278,7 +325,6 @@ compile_config = function(raw)
                 cc_action = s.ccAction or "block",
                 geo_foreign = s.geoBlockForeign == true,
                 geo_domestic = s.geoBlockDomestic == true,
-                cdn_enabled = s.cdnEnabled == true,
                 crawler_protect = s.crawlerProtect == true,
                 allow_ips = compile_ip_set(s.allowIPs),
                 deny_ips = compile_ip_set(s.denyIPs),
@@ -286,6 +332,8 @@ compile_config = function(raw)
                 deny_paths = s.denyPaths or {},
                 disabled_groups = compile_bool_map(s.disabledGroups),
                 full = full_compiled,
+                project_real_ip = s.projectRealIP and compile_real_ip(s.projectRealIP),
+                waf_real_ip = s.wafRealIP and compile_real_ip(s.wafRealIP),
             }
         end
     end
@@ -362,52 +410,140 @@ local function trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-local function is_valid_ip_str(s)
-    if type(s) ~= "string" or s == "" then return false end
-    if parse_ipv4_u32(s) then return true end
-    -- Basic IPv6 sanity check
-    if s:find(":", 1, true) and s:match("^[0-9a-fA-F:]+$") then return true end
-    return false
+local function normalize_client_ip(ip)
+    ip = ip:match("^%[([^%]]+)%]:%d+$") or ip:match("^(%d+%.%d+%.%d+%.%d+):%d+$") or ip
+    local u32 = parse_ipv4_u32(ip)
+    if u32 then
+        return string.format("%d.%d.%d.%d", bit.rshift(u32, 24), bit.band(bit.rshift(u32, 16), 255),
+            bit.band(bit.rshift(u32, 8), 255), bit.band(u32, 255)), u32
+    end
+    if not parse_ipv6(ip) then return nil end
+    local canonical = ffi.string(ffi.C.inet_ntop(10, ipv6_bytes, ipv6_text, 46))
+    local mapped = canonical:match("^::ffff:(%d+%.%d+%.%d+%.%d+)$")
+    return mapped or canonical, mapped and parse_ipv4_u32(mapped)
 end
 
-local function resolve_client_ip(cfg, headers)
-    local remote = ngx.var.remote_addr or ""
-    local remote_u32 = parse_ipv4_u32(remote)
-    if not cfg.real_ip_trust_all and not match_ip_set(cfg.real_ip_trusted, remote, remote_u32) then
-        return remote, remote_u32
-    end
-    for _, h_name in ipairs(cfg.real_ip_headers) do
-        local val = headers[h_name] or headers[string.lower(h_name)]
-        if type(val) == "table" then val = val[1] end
-        if type(val) == "string" and val ~= "" then
-            local lower_h = string.lower(h_name)
-            if lower_h == "x-forwarded-for" then
-                local parts = {}
-                for part in val:gmatch("[^,]+") do
-                    local p = trim(part)
-                    if is_valid_ip_str(p) then
-                        parts[#parts + 1] = p
-                    end
-                end
-                for i = #parts, 1, -1 do
-                    local cand = parts[i]
-                    local cand_u32 = parse_ipv4_u32(cand)
-                    if cfg.real_ip_trust_all or not match_ip_set(cfg.real_ip_trusted, cand, cand_u32) then
-                        return cand, cand_u32
-                    end
-                end
-                if #parts > 0 then
-                    return parts[1], parse_ipv4_u32(parts[1])
-                end
-            else
-                local cand = trim(val)
-                if is_valid_ip_str(cand) then
-                    return cand, parse_ipv4_u32(cand)
-                end
+local function forwarded_chain(value)
+    -- 引号内的分隔符属于参数值，不能把它们当成新的代理条目。
+    local token = [[[-\w.!#$%&'*+^|\x60~]+]]
+    local pattern = [[\G[ \t]*(]] .. token .. [[)=("(?:[^"\\]|\\.)*"|]] .. token .. [[)[ \t]*([;,]|$)]]
+    local next_pair = ngx.re.gmatch(value, pattern, "jo")
+    if not next_pair then return nil end
+    local chain, node, consumed = {}, nil, 0
+    local ended = false
+    for pair in next_pair do
+        consumed = consumed + #pair[0]
+        if string.lower(pair[1]) == "for" then
+            if node then return nil end
+            node = pair[2]
+            if node:sub(1, 1) == '"' then
+                node = node:sub(2, -2):gsub("\\(.)", "%1")
             end
+            node = node:match("^%[([^%]]+)%]:%d+$") or node:match("^%[([^%]]+)%]$")
+                or node:match("^(%d+%.%d+%.%d+%.%d+):%d+$") or node
+        end
+        ended = pair[3] == ""
+        if ended or pair[3] == "," then
+            chain[#chain + 1] = node or ""
+            node = nil
         end
     end
-    return remote, remote_u32
+    if ended and consumed == #value then return chain end
+end
+
+local function resolve_client_ip(policy, enabled, trust_all, origins)
+    local remote = ngx.var.remote_addr or ""
+    if not enabled then return remote, parse_ipv4_u32(remote) end
+    if not trust_all then
+        local peer, peer_u32 = normalize_client_ip(ngx.var.realip_remote_addr or remote)
+        if not peer or not match_ip_set(policy.trusted, peer, peer_u32) then
+            return remote, parse_ipv4_u32(remote)
+        end
+    end
+    local headers, err = ngx.req.get_headers(120)
+    if err then return remote, parse_ipv4_u32(remote) end
+    for _, h_name in ipairs(policy.headers) do
+        local lower_h = string.lower(h_name)
+        local val = headers[lower_h]
+        if val ~= nil then
+            if lower_h == "x-forwarded-for" or lower_h == "forwarded" or lower_h == "x-forwarded" or lower_h == "forwarded-for" then
+                if type(val) == "table" then val = table.concat(val, ",") end
+                local parts
+                if lower_h == "forwarded" then
+                    parts = forwarded_chain(val)
+                    if not parts then return remote, parse_ipv4_u32(remote) end
+                else
+                    parts = {}
+                    for part in (val .. ","):gmatch("([^,]*),") do
+                        parts[#parts + 1] = part
+                    end
+                end
+                local cand, cand_u32, nearest, nearest_u32
+                for i = #parts, 1, -1 do
+                    cand, cand_u32 = normalize_client_ip(trim(parts[i]))
+                    if not cand then return remote, parse_ipv4_u32(remote) end
+                    if origins then
+                        if i == #parts then nearest, nearest_u32 = cand, cand_u32 end
+                        local is_proxy = match_ip_set(policy.trusted, cand, cand_u32)
+                        for _, origin in ipairs(origins) do
+                            if (not origin.expires_at or origin.expires_at > ngx.time()) and match_ip_set(origin.trusted, cand, cand_u32) then
+                                is_proxy = true
+                                break
+                            end
+                        end
+                        if not is_proxy then return cand, cand_u32, true end
+                    elseif trust_all or not match_ip_set(policy.trusted, cand, cand_u32) then
+                        return cand, cand_u32, true
+                    end
+                end
+                if nearest then return nearest, nearest_u32, true end
+                if cand then return cand, cand_u32, true end
+            elseif type(val) == "string" then
+                local address = trim(val)
+                if lower_h == "cloudfront-viewer-address" then
+                    address = address:match("^%[([^%]]+)%]:%d+$") or address:match("^(.+):%d+$") or ""
+                end
+                local cand, cand_u32 = normalize_client_ip(address)
+                if cand then return cand, cand_u32, true end
+            end
+            -- 首选请求头存在但无效时，不再从其他上游头猜测客户端地址。
+            return remote, parse_ipv4_u32(remote)
+        end
+    end
+    return remote, parse_ipv4_u32(remote)
+end
+
+local function waf_cdn_visitor(cfg, site_policy)
+    local peer, peer_u32 = normalize_client_ip(ngx.var.realip_remote_addr or ngx.var.remote_addr or "")
+    if not peer then return nil end
+    local matched
+    for _, origin in ipairs(cfg.cdn_origins) do
+        if match_ip_set(origin.trusted, peer, peer_u32) then
+            if origin.expires_at and origin.expires_at <= ngx.time() then return nil end
+            if origin.provider == "Cloudflare" and ngx.var.http_cf_worker then return nil end
+            matched = origin
+            break
+        end
+    end
+    if not matched and match_ip_set(site_policy.trusted, peer, peer_u32) then
+        matched = { headers = { site_policy.headers[1] }, trusted = site_policy.trusted }
+    end
+    if not matched then return nil end
+    -- 只读取与该回源绑定的请求头，拒绝使用共享代理地址冒充访客。
+    local ip, ip_u32, valid = resolve_client_ip(matched, true, true)
+    if not valid or ip == peer or match_ip_set(matched.trusted, ip, ip_u32) then return nil end
+    for _, origin in ipairs(cfg.cdn_origins) do
+        if match_ip_set(origin.trusted, ip, ip_u32) then return nil end
+    end
+    return ip, ip_u32
+end
+
+function _M.access_log_ip(site_id)
+    local cfg = _M.cfg
+    local site = cfg and cfg.sites[site_id]
+    local project = site and site.project_real_ip
+    if not project then return ngx.var.remote_addr end
+    return resolve_client_ip(project, project.enabled, true, cfg.cdn_origins)
 end
 
 local function get_uri_ext(uri)
@@ -445,7 +581,7 @@ function _M.open_log()
     end
 end
 
-local function log_event(cfg, site_id, domain, ip, method, uri, qs, ua, group, rule_id, rule_name, action, matched, status)
+local function log_event(cfg, site_id, domain, ip, method, uri, ua, group, rule_id, rule_name, action, matched, status)
     local stats = ngx.shared.ezwaf_stats
     if stats then
         stats:incr(action == "observe" and "observed" or "blocked", 1, 0)
@@ -456,29 +592,29 @@ local function log_event(cfg, site_id, domain, ip, method, uri, qs, ua, group, r
     if action == "observe" and cfg and cfg.vuln and cfg.vuln.logObserved == false then
         return
     end
-    local max_len = (cfg and cfg.vuln and tonumber(cfg.vuln.logMaxMatchLen)) or 256
-    local raw_hdr = ngx.req.raw_header(true) or ""
-    local raw_body = ngx.req.get_body_data() or ""
-    local raw_req = raw_hdr
-    if raw_body ~= "" then
-        raw_req = raw_hdr .. "\n" .. raw_body
+    -- 请求头、查询值、请求体和命中原文可能含凭据，仅保留请求摘要。
+    local reported_ip
+    local reported_policy = ngx.ctx.ezwaf_reported_ip
+    if reported_policy then
+        local candidate, _, valid = resolve_client_ip(reported_policy, true, true)
+        if valid and candidate ~= ip then reported_ip = candidate end
     end
     local line = cjson.encode({
         ts = ngx.time(),
         siteId = site_id,
         domain = domain,
         ip = ip,
+        reportedIP = reported_ip,
+        unverifiedIP = ngx.ctx.ezwaf_unverified_ip == true,
         method = method,
         uri = trunc(uri, 512),
-        query = trunc(qs, 512),
         ua = trunc(ua, 256),
         ruleGroup = group,
         ruleId = rule_id,
         ruleName = rule_name,
         action = action,
-        matched = trunc(matched, max_len),
+        matchBytes = type(matched) == "string" and #matched or nil,
         status = status,
-        rawReq = trunc(raw_req, 4096),
     })
     if line and _M.event_log then
         local ok, err = _M.event_log:write(line .. "\n")
@@ -605,6 +741,21 @@ local function vuln_group_action(cfg, group, default_action)
     return default_action
 end
 
+local function request_site_id(cfg)
+    local id = ngx.var.ezwaf_site_id
+    if id and id ~= "" then return id end
+    local host = string.lower(ngx.var.host or "")
+    local port = ngx.var.server_port or ""
+    return cfg.host_to_site[string.lower(ngx.var.http_host or "")] or
+        cfg.host_to_site[host .. ":" .. port] or cfg.host_to_site[host] or ""
+end
+
+local function protection_mode(cfg, site)
+    if site and not site.inherit then return site.mode end
+    if cfg.enabled then return cfg.mode end
+    return "off"
+end
+
 function _M.handle()
     if ngx.req.is_internal() or ngx.is_subrequest then return end
     local cfg = _M.cfg
@@ -622,20 +773,11 @@ function _M.handle()
     if srv_port ~= "" and srv_port ~= "80" and display_host ~= "" and not display_host:find(":", 1, true) then
         display_host = display_host .. ":" .. srv_port
     end
-    local site_id = ngx.var.ezwaf_site_id
-    if not site_id or site_id == "" then
-        site_id = cfg.host_to_site[display_host] or cfg.host_to_site[host] or ""
-    end
+    local site_id = request_site_id(cfg)
     local site = site_id ~= "" and cfg.sites[site_id] or nil
 
     -- 确定有效模式：站点若未继承全局，则按站点独立模式；否则遵循全局开关与模式
-    local mode
-    if site and not site.inherit then
-        mode = site.mode
-    else
-        if not cfg.enabled then return end
-        mode = cfg.mode
-    end
+    local mode = protection_mode(cfg, site)
     if mode ~= "block" and mode ~= "observe" then
         return
     end
@@ -644,16 +786,21 @@ function _M.handle()
     ngx.ctx.ezwaf_site_cfg = eff
 
     local headers = ngx.req.get_headers(120)
-    local use_real_ip = eff.real_ip_enabled
-    if site and not site.inherit and not site.full then
-        use_real_ip = site.cdn_enabled
-    end
-    local ip, ip_u32
-    if use_real_ip then
-        ip, ip_u32 = resolve_client_ip(eff, headers)
-    else
-        ip = ngx.var.remote_addr or ""
-        ip_u32 = parse_ipv4_u32(ip)
+    local cdn = site and site.waf_real_ip
+    local ip = ngx.var.remote_addr or ""
+    local ip_u32 = parse_ipv4_u32(ip)
+    local ip_verified = true
+    if cdn then
+        local visitor_ip, visitor_u32 = waf_cdn_visitor(cfg, cdn)
+        if visitor_ip then
+            ip, ip_u32 = visitor_ip, visitor_u32
+        else
+            ip_verified = false
+            ngx.ctx.ezwaf_unverified_ip = true
+            ngx.ctx.ezwaf_reported_ip = cfg.cdn_reported_ip
+            ip = ngx.var.realip_remote_addr or ip
+            ip_u32 = parse_ipv4_u32(ip)
+        end
     end
     ngx.ctx.ezwaf_ip = ip
     ngx.ctx.ezwaf_site_id = site_id
@@ -665,7 +812,7 @@ function _M.handle()
     if uri == "/not_found.html" or uri == "/_ezpanel_404.html" then
         return
     end
-    if ip == "127.0.0.1" or ip == "::1" then
+    if not cdn and (ip == "127.0.0.1" or ip == "::1") then
         return
     end
     local qs = ngx.var.args or ""
@@ -674,13 +821,13 @@ function _M.handle()
     local uri_ext = get_uri_ext(uri)
 
     -- 1. 高可信白名单优先放行（IP/CIDR/段、URL 前缀）
-    if match_ip_set(cfg.allow_ips, ip, ip_u32) or match_prefix_list(cfg.allow_paths, uri) then
+    if (ip_verified and match_ip_set(cfg.allow_ips, ip, ip_u32)) or match_prefix_list(cfg.allow_paths, uri) then
         return
     end
-    if eff ~= cfg and (match_ip_set(eff.allow_ips, ip, ip_u32) or match_prefix_list(eff.allow_paths, uri)) then
+    if eff ~= cfg and ((ip_verified and match_ip_set(eff.allow_ips, ip, ip_u32)) or match_prefix_list(eff.allow_paths, uri)) then
         return
     end
-    if site and (match_ip_set(site.allow_ips, ip, ip_u32) or match_prefix_list(site.allow_paths, uri)) then
+    if site and ((ip_verified and match_ip_set(site.allow_ips, ip, ip_u32)) or match_prefix_list(site.allow_paths, uri)) then
         return
     end
 
@@ -695,7 +842,7 @@ function _M.handle()
         if effective == "challenge" or effective == "js" or effective == "browser" or effective == "human" then
             -- 人机验证白名单检查
             if eff.challenge_wl and eff.challenge_wl.enabled ~= false then
-                if match_ip_set(eff.challenge_wl_ips, ip, ip_u32) or match_prefix_list(eff.challenge_wl.paths, uri) then
+                if (ip_verified and match_ip_set(eff.challenge_wl_ips, ip, ip_u32)) or match_prefix_list(eff.challenge_wl.paths, uri) then
                     return false
                 end
                 if eff.challenge_wl.allowSearchBots and eff.spider_pool and match_substring_list(eff.spider_pool.allowedBots, ua) then
@@ -704,7 +851,7 @@ function _M.handle()
             end
             if effective == "browser" then
                 if trim(ua) == "" or ngx.re.match(ua, "(?:curl/|wget/|python-requests|python-urllib|go-http-client|java/|httpclient|scrapy|libwww-perl|axios/|node-fetch|postmanruntime)", "ijo") then
-                    log_event(eff, site_id, display_host, ip, method, uri, qs, ua, group, rule_id, rule_name, "block", "non-browser", 444)
+                    log_event(eff, site_id, display_host, ip, method, uri, ua, group, rule_id, rule_name, "block", "non-browser", 444)
                     respond_close()
                     return true
                 end
@@ -713,23 +860,23 @@ function _M.handle()
                 return false
             end
             local cmode = effective == "human" and "human" or "js"
-            log_event(eff, site_id, display_host, ip, method, uri, qs, ua, group, rule_id, rule_name, "challenge", matched, 503)
+            log_event(eff, site_id, display_host, ip, method, uri, ua, group, rule_id, rule_name, "challenge", matched, 503)
             respond_challenge(eff, cfg.secret, ip, ua, cmode)
             return true
         end
         if effective == "close" then
-            log_event(eff, site_id, display_host, ip, method, uri, qs, ua, group, rule_id, rule_name, "block", matched, 444)
+            log_event(eff, site_id, display_host, ip, method, uri, ua, group, rule_id, rule_name, "block", matched, 444)
             respond_close()
             return true
         end
         if type(effective) == "number" then
-            log_event(eff, site_id, display_host, ip, method, uri, qs, ua, group, rule_id, rule_name, "block", matched, effective)
+            log_event(eff, site_id, display_host, ip, method, uri, ua, group, rule_id, rule_name, "block", matched, effective)
             respond_status(eff, effective, custom_html, rule_id)
             return true
         end
         local st = tonumber(custom_st) or 403
         local status = effective == "block" and st or 200
-        log_event(eff, site_id, display_host, ip, method, uri, qs, ua, group, rule_id, rule_name, effective, matched, status)
+        log_event(eff, site_id, display_host, ip, method, uri, ua, group, rule_id, rule_name, effective, matched, status)
         if effective == "block" then
             respond_status(eff, st, custom_html, rule_id)
             return true
@@ -740,7 +887,7 @@ function _M.handle()
     local limit_dict = ngx.shared.ezwaf_limit
 
     -- 2. 黑名单与封禁池秒断层（IP 黑名单 → 动态封禁池 → CC 封锁期 → UA 黑名单 → URL 黑名单，均 444 直接断连）
-    if match_ip_set(cfg.deny_ips, ip, ip_u32) or (eff ~= cfg and match_ip_set(eff.deny_ips, ip, ip_u32)) or (site and match_ip_set(site.deny_ips, ip, ip_u32)) then
+    if ip_verified and (match_ip_set(cfg.deny_ips, ip, ip_u32) or (eff ~= cfg and match_ip_set(eff.deny_ips, ip, ip_u32)) or (site and match_ip_set(site.deny_ips, ip, ip_u32))) then
         if trigger("ip_deny", "ip-deny", "IP 黑名单", "close", ip) then return end
     end
     local now = ngx.time()
@@ -748,7 +895,7 @@ function _M.handle()
     local site_ban = cfg.bans[site_id .. "|" .. ip]
     local dyn_banned = (global_ban and (global_ban == 0 or global_ban > now)) or
                        (site_ban and (site_ban == 0 or site_ban > now))
-    if not dyn_banned and ip_u32 and #cfg.ban_cidrs > 0 then
+    if ip_verified and not dyn_banned and ip_u32 and #cfg.ban_cidrs > 0 then
         local i32 = u32_to_i32(ip_u32)
         for _, bc in ipairs(cfg.ban_cidrs) do
             if (bc.siteId == "" or bc.siteId == site_id) and (bc.expiresAt == 0 or bc.expiresAt > now) and bit.band(i32, bc.mask) == bc.net then
@@ -757,7 +904,7 @@ function _M.handle()
             end
         end
     end
-    if not dyn_banned and not ip_u32 and #cfg.ban_v6_prefixes > 0 then
+    if ip_verified and not dyn_banned and not ip_u32 and #cfg.ban_v6_prefixes > 0 then
         local lower_ip = string.lower(ip)
         for _, bc in ipairs(cfg.ban_v6_prefixes) do
             if (bc.siteId == "" or bc.siteId == site_id) and (bc.expiresAt == 0 or bc.expiresAt > now) and lower_ip:sub(1, #bc.prefix) == bc.prefix then
@@ -766,11 +913,11 @@ function _M.handle()
             end
         end
     end
-    if dyn_banned then
+    if ip_verified and dyn_banned then
         if trigger("ban", "dynamic-ban", "攻击次数拦截封禁", "close", ip) then return end
     end
     local ban_key = "ccban:" .. site_id .. ":" .. ip
-    if limit_dict then
+    if ip_verified and limit_dict then
         local cc_ts = tonumber(limit_dict:get(ban_key))
         if cc_ts then
             local unban_ts = tonumber(cfg.unbanned[ip])
@@ -807,7 +954,7 @@ function _M.handle()
                     end
                 end
             end
-            if r.enabled and site_match then
+            if r.enabled and site_match and (ip_verified or r.matchField ~= "ip") then
                 local m = check_custom_rule(r, ip, decoded_uri, decoded_qs, ua, method, headers, args_str)
                 if m then
                     if r.action == "allow" then
@@ -826,7 +973,7 @@ function _M.handle()
         geo_foreign = site.geo_foreign == true
         geo_domestic = site.geo_domestic == true
     end
-    if not is_private_or_loopback_u32(ip, ip_u32) and ip_u32 then
+    if ip_verified and ip_u32 and not is_private_or_loopback_u32(ip, ip_u32) then
         if geo_foreign and not match_prefix_list(eff.geo_foreign.excludePaths, uri) then
             if not is_cn_ipv4(cfg.cn_ranges, ip_u32) then
                 if trigger("geo", "geo-foreign", "禁止国外访问", "close", ip) then return end
@@ -1003,7 +1150,7 @@ function _M.handle()
             end
         end
 
-        if eff.single_url_cc and eff.single_url_cc.enabled == true and limit_dict and not is_ua_whitelisted then
+        if ip_verified and eff.single_url_cc and eff.single_url_cc.enabled == true and limit_dict and not is_ua_whitelisted then
             for _, rule in ipairs(eff.single_url_cc.rules or {}) do
                 if rule.path and rule.path ~= "" and (uri == rule.path or uri:sub(1, #rule.path + 1) == rule.path .. "/") then
                     local w = tonumber(rule.windowSeconds) or 60
@@ -1036,7 +1183,7 @@ function _M.handle()
                     if trigger("api", "api-json", "API 仅允许 JSON 请求体", eff.api_protect.action, ct, api_st) then return end
                 end
             end
-            if limit_dict and not is_ua_whitelisted then
+            if ip_verified and limit_dict and not is_ua_whitelisted then
                 local aw = tonumber(eff.api_protect.windowSeconds) or 60
                 local am = tonumber(eff.api_protect.maxRequests) or 300
                 local ac, aerr = limit_dict:incr("api:" .. site_id .. ":" .. ip, 1, 0, aw)
@@ -1062,7 +1209,7 @@ function _M.handle()
         if vmode ~= "off" then
             if trigger("cc", "cc-verify", "CC 主动访问验证", vmode, vmode) then return end
         end
-        if limit_dict then
+        if ip_verified and limit_dict then
             if eff.cc.singleIPEnabled == true then
                 local day_tag = os.date("%Y%m%d", now)
                 local dmax_req = tonumber(eff.cc.dailyMaxRequests) or 5000
@@ -1260,6 +1407,9 @@ function _M.body_filter()
 end
 
 function _M.log_phase()
+    local cfg = _M.cfg
+    local site_id = ngx.ctx.ezwaf_site_id or (cfg and request_site_id(cfg)) or ""
+    local host = ngx.ctx.ezwaf_host or string.lower(ngx.var.host or "")
     local stats = ngx.shared.ezwaf_stats
     local now = ngx.time()
     local st_code = tonumber(ngx.status) or 0
@@ -1289,15 +1439,14 @@ function _M.log_phase()
     end
 
     if _M.monitor_log then
-        local m_ip = ngx.ctx.ezwaf_ip or ngx.var.remote_addr or ""
-        local m_site = ngx.ctx.ezwaf_site_id or ngx.var.ezwaf_site_id or ""
-        local m_host = ngx.ctx.ezwaf_host or string.lower(ngx.var.host or "")
+        local m_ip = ngx.var.ezpanel_access_ip or _M.access_log_ip(site_id) or ""
         local m_req_ms = math.floor((tonumber(ngx.var.request_time or 0) or 0) * 1000 + 0.5)
         local m_line = cjson.encode({
             ts = now,
-            siteId = m_site,
-            host = m_host,
+            siteId = site_id,
+            host = host,
             ip = m_ip,
+            peerIP = ngx.var.realip_remote_addr or ngx.var.remote_addr or "",
             method = string.upper(ngx.req.get_method() or "GET"),
             uri = trunc(ngx.var.uri or "/", 512),
             status = st_code,
@@ -1312,13 +1461,21 @@ function _M.log_phase()
         end
     end
 
-    local cfg = _M.cfg
-    local site_mode = ngx.ctx.ezwaf_mode
-    if not cfg or (not cfg.enabled and site_mode ~= "block" and site_mode ~= "observe") then
-        return
+    if not cfg or ngx.ctx.ezwaf_unverified_ip then return end
+    local site = cfg.sites[site_id]
+    local mode = ngx.ctx.ezwaf_mode or protection_mode(cfg, site)
+    if mode ~= "block" and mode ~= "observe" then return end
+    local eff = ngx.ctx.ezwaf_site_cfg or (site and not site.inherit and site.full) or cfg
+    local ip = ngx.ctx.ezwaf_ip
+    if not ip then
+        -- 内部跳转会重建 ngx.ctx，按原站点重新核验访客地址。
+        if site and site.waf_real_ip then
+            ip = waf_cdn_visitor(cfg, site.waf_real_ip)
+            if not ip then return end
+        else
+            ip = ngx.var.realip_remote_addr or ngx.var.remote_addr or ""
+        end
     end
-    local eff = ngx.ctx.ezwaf_site_cfg or cfg
-    local ip = ngx.ctx.ezwaf_ip or ngx.var.remote_addr or ""
     local limit_dict = ngx.shared.ezwaf_limit
     if ip ~= "" and limit_dict and eff.cc and eff.cc.enabled == true and eff.cc.singleIPEnabled == true then
         if bytes_out > 0 then
@@ -1332,9 +1489,11 @@ function _M.log_phase()
     if st_code ~= 404 or ip == "" or not limit_dict then return end
     local win = tonumber(eff.vuln.dirScanWindow) or 60
     local threshold = tonumber(eff.vuln.dirScanThreshold) or 30
-    local cnt, err = limit_dict:incr("dir404:" .. ip, 1, 0, win)
+    local cnt, err = limit_dict:incr("dir404:" .. (site_id ~= "" and site_id or host) .. "|" .. ip, 1, 0, win)
     if not err and cnt and cnt == threshold then
-        log_event(eff, ngx.ctx.ezwaf_site_id or "", ngx.ctx.ezwaf_host or "", ip, ngx.req.get_method() or "GET", ngx.var.uri or "/", ngx.var.args or "", ngx.var.http_user_agent or "", "scanner", "dir-scan-404", "目录扫描行为检测", eff.vuln.dirScanAction or "block", "404x" .. tostring(cnt) .. "/" .. tostring(win) .. "s", 404)
+        local uri = (ngx.var.request_uri or "/"):match("^[^?]*")
+        local action = mode == "observe" and "observe" or (eff.vuln.dirScanAction or "block")
+        log_event(eff, site_id, host, ip, ngx.req.get_method() or "GET", uri, ngx.var.http_user_agent or "", "scanner", "dir-scan-404", "目录扫描行为检测", action, "", 404)
     end
 end
 

@@ -61,7 +61,7 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (
 }
 func (m *Module) Name() string { return "file" }
 func (m *Module) Routes(g *gin.RouterGroup) {
-	r := g.Group("/api/files")
+	r := g.Group("/api/files", func(c *gin.Context) { auth.RequireAdminSession(c) })
 	r.Use(m.streamSession)
 	r.GET("/list", m.list)
 	r.GET("/directories", m.list)

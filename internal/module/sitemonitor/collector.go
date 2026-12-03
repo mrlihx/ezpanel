@@ -25,6 +25,7 @@ type rawMonitorEvent struct {
 	SiteID   string `json:"siteId"`
 	Host     string `json:"host"`
 	IP       string `json:"ip"`
+	PeerIP   string `json:"peerIP"`
 	Method   string `json:"method"`
 	URI      string `json:"uri"`
 	Status   int    `json:"status"`
@@ -252,7 +253,7 @@ func (m *Module) collectOnce(ctx context.Context) error {
 				if sc, ok := siteMap[siteID]; ok && !sc.Enabled {
 					goto nextLine
 				}
-				if matchExclude(settings.ExcludeRules, ev.Host, ev.IP, ev.Method, ev.URI, ev.Status, ev.UA) {
+				if matchExclude(settings.ExcludeRules, ev.Host, ev.PeerIP, ev.Method, ev.URI, ev.Status, ev.UA) {
 					goto nextLine
 				}
 				detail := geoip.LookupDetail(ev.IP)
@@ -274,6 +275,7 @@ func (m *Module) collectOnce(ctx context.Context) error {
 					SiteID:     siteID,
 					Host:       ev.Host,
 					IP:         ev.IP,
+					PeerIP:     ev.PeerIP,
 					Country:    detail.Country,
 					Province:   normalizeProvince(detail.Province),
 					City:       detail.City,

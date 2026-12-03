@@ -64,15 +64,15 @@ type DetailPayload = {
   eventId?: number;
   occurredAt: number;
   clientIP: string;
+  reportedIP?: string;
+  unverifiedIP?: boolean;
   domain: string;
   method: string;
   uri: string;
-  queryString?: string;
   userAgent: string;
   ruleGroup: string;
   ruleName: string;
-  matchedData: string;
-  rawRequest?: string;
+  matchBytes?: number;
 };
 
 function formatDuration(sec?: number): string {
@@ -103,16 +103,9 @@ function ipToCIDR(ip: string): string {
 }
 
 function buildHTTPPreview(d: DetailPayload): string[] {
-  if (d.rawRequest && d.rawRequest.trim() !== '') {
-    return d.rawRequest.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
-  }
-  const path = d.queryString ? `${d.uri}?${d.queryString}` : d.uri || '/';
-  const lines = [`${d.method || 'GET'} ${path} HTTP/1.1`];
-  if (d.domain) lines.push(`host: ${d.domain}`);
-  if (d.userAgent) lines.push(`user-agent: ${d.userAgent}`);
-  if (d.clientIP) lines.push(`x-forwarded-for: ${d.clientIP}`);
-  if (d.matchedData) lines.push(`x-waf-matched: ${d.matchedData}`);
-  lines.push('connection: keep-alive');
+  const lines = [`${d.method || 'GET'} ${d.uri || '/'}`];
+  if (d.domain) lines.push(`Host: ${d.domain}`);
+  if (d.userAgent) lines.push(`User-Agent: ${d.userAgent}`);
   return lines;
 }
 
@@ -242,15 +235,15 @@ export default function Events({
       eventId: row.id,
       occurredAt: row.occurredAt,
       clientIP: row.clientIP,
+      reportedIP: row.reportedIP,
+      unverifiedIP: row.unverifiedIP,
       domain: row.domain || '-',
       method: row.method || 'GET',
       uri: row.uri || '/',
-      queryString: row.queryString,
       userAgent: row.userAgent || '-',
       ruleGroup: row.ruleGroup || '-',
       ruleName: row.ruleName || row.ruleId || '-',
-      matchedData: row.matchedData || '',
-      rawRequest: row.rawRequest,
+      matchBytes: row.matchBytes,
     });
   };
 
@@ -265,8 +258,7 @@ export default function Events({
       userAgent: row.userAgent || '-',
       ruleGroup: row.ruleGroup || 'ban',
       ruleName: row.reason || row.ruleName || '动态封禁',
-      matchedData: row.matchedData || '',
-      rawRequest: row.rawRequest,
+      matchBytes: row.matchBytes,
     });
   };
 
@@ -309,7 +301,7 @@ export default function Events({
         />
         <Input
           allowClear
-          placeholder="筛选 IP"
+          placeholder="来源或转发 IP"
           style={{ width: LAYOUT.dashboardNetworkSelectWidth }}
           value={ip}
           onChange={(e) => {
@@ -319,7 +311,7 @@ export default function Events({
         />
         <Input
           allowClear
-          placeholder="搜索 URI / 规则 / 命中片段"
+          placeholder="搜索 URI / 域名 / 规则"
           style={{ width: LAYOUT.dashboardProcessSearchWidth }}
           value={keyword}
           onChange={(e) => {
@@ -381,6 +373,19 @@ export default function Events({
                 <Typography.Text style={{ fontFamily: MONO_FONT }}>
                   {val}
                 </Typography.Text>
+                {row.unverifiedIP && (
+                  <Typography.Text type="secondary">
+                    连接 IP（访客未核验）
+                  </Typography.Text>
+                )}
+                {row.reportedIP && (
+                  <Typography.Text
+                    type="secondary"
+                    style={{ overflowWrap: 'anywhere' }}
+                  >
+                    转发头 {row.reportedIP}
+                  </Typography.Text>
+                )}
                 {row.location ? (
                   <Typography.Text type="secondary">
                     {row.location}
@@ -460,7 +465,7 @@ export default function Events({
                     size="small"
                     danger
                     style={{ padding: 0 }}
-                    disabled={!manageable}
+                    disabled={!manageable || row.unverifiedIP}
                     onClick={() => {
                       setBanTarget(row);
                       setBanMinutes(0);
@@ -673,7 +678,11 @@ export default function Events({
               <Descriptions.Item label="时间">
                 {dayjs.unix(detail.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
               </Descriptions.Item>
-              <Descriptions.Item label="攻击IP">
+              <Descriptions.Item
+                label={
+                  detail.unverifiedIP ? '连接 IP（访客未核验）' : '攻击 IP'
+                }
+              >
                 <div
                   style={{
                     display: 'flex',
@@ -694,7 +703,7 @@ export default function Events({
                       size="small"
                       danger
                       style={{ padding: 0 }}
-                      disabled={!manageable}
+                      disabled={!manageable || detail.unverifiedIP}
                       onClick={() => {
                         setBanTarget({
                           id: detail.eventId ?? 0,
@@ -705,13 +714,12 @@ export default function Events({
                           location: '',
                           method: detail.method,
                           uri: detail.uri,
-                          queryString: detail.queryString ?? '',
                           userAgent: detail.userAgent,
                           ruleGroup: detail.ruleGroup,
                           ruleId: detail.ruleName,
                           ruleName: detail.ruleName,
                           action: 'block',
-                          matchedData: detail.matchedData,
+                          matchBytes: detail.matchBytes,
                           statusCode: 403,
                         });
                         setBanMinutes(0);
@@ -720,33 +728,39 @@ export default function Events({
                     >
                       拉黑 IP
                     </Button>
-                    {detail.clientIP.split('.').length === 4 && (
-                      <Popconfirm
-                        title={`封禁 /24 网段（${ipToCIDR(detail.clientIP)}）？`}
-                        description="将永久加入 IP 黑名单并同步至系统防火墙"
-                        disabled={!manageable}
-                        onConfirm={() =>
-                          banMutation.mutate({
-                            ip: ipToCIDR(detail.clientIP),
-                            reason: `攻击日志一键封禁 /24 网段（${detail.ruleName || detail.ruleGroup}）`,
-                            durationSec: 0,
-                          })
-                        }
-                      >
-                        <Button
-                          type="link"
-                          size="small"
-                          danger
-                          style={{ padding: 0 }}
+                    {!detail.unverifiedIP &&
+                      detail.clientIP.split('.').length === 4 && (
+                        <Popconfirm
+                          title={`封禁 /24 网段（${ipToCIDR(detail.clientIP)}）？`}
+                          description="将永久加入 IP 黑名单并同步至系统防火墙"
                           disabled={!manageable}
+                          onConfirm={() =>
+                            banMutation.mutate({
+                              ip: ipToCIDR(detail.clientIP),
+                              reason: `攻击日志一键封禁 /24 网段（${detail.ruleName || detail.ruleGroup}）`,
+                              durationSec: 0,
+                            })
+                          }
                         >
-                          封禁 /24 网段
-                        </Button>
-                      </Popconfirm>
-                    )}
+                          <Button
+                            type="link"
+                            size="small"
+                            danger
+                            style={{ padding: 0 }}
+                            disabled={!manageable}
+                          >
+                            封禁 /24 网段
+                          </Button>
+                        </Popconfirm>
+                      )}
                   </Space>
                 </div>
               </Descriptions.Item>
+              {detail.reportedIP && (
+                <Descriptions.Item label="转发 IP（未核验）" span={2}>
+                  {detail.reportedIP}
+                </Descriptions.Item>
+              )}
               <Descriptions.Item label="类型">
                 {detail.method}
               </Descriptions.Item>
@@ -802,12 +816,11 @@ export default function Events({
               <Descriptions.Item label="过滤规则" span={2}>
                 <span>{detail.ruleName}</span>
               </Descriptions.Item>
-              <Descriptions.Item label="传入值" span={2}>
-                {detail.queryString || '空'}
-              </Descriptions.Item>
-              <Descriptions.Item label="风险值" span={2}>
-                {detail.matchedData || '空'}
-              </Descriptions.Item>
+              {Boolean(detail.matchBytes) && (
+                <Descriptions.Item label="命中内容长度" span={2}>
+                  {detail.matchBytes} 字节
+                </Descriptions.Item>
+              )}
             </Descriptions>
 
             <div>
@@ -815,7 +828,7 @@ export default function Events({
                 strong
                 style={{ display: 'block', marginBottom: 8 }}
               >
-                HTTP
+                请求摘要
               </Typography.Text>
               <div
                 style={{

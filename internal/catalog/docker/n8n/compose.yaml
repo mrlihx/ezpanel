@@ -1,0 +1,16 @@
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:5678"
+    environment:
+      GENERIC_TIMEZONE: ${EZPANEL_STORE_TZ}
+      N8N_WEBHOOK_URL: ${N8N_PUBLIC_URL}
+      N8N_EDITOR_BASE_URL: ${N8N_PUBLIC_URL}
+      N8N_PROXY_HOPS: ${N8N_PROXY_HOPS}
+      N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE}
+    volumes:
+      - n8n_data:/home/node/.n8n
+volumes:
+  n8n_data:

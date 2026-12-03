@@ -37,6 +37,7 @@ export type Database = {
   createdAt?: string;
   username: string;
   userHost: string;
+  userHosts?: string[];
   localAccess?: boolean;
   hasPassword: boolean;
   backupCount: number;

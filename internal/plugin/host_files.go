@@ -167,6 +167,13 @@ func (m *Module) hostPath(c *gin.Context, p string, write, follow bool) (*os.Roo
 	if e != nil {
 		return nil, "", e
 	}
+	if write {
+		for _, systemDir := range []string{"/etc", "/root", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var/lib/systemd", "/var/lib/docker"} {
+			if within(real, systemDir) {
+				return nil, "", errors.New("插件不可写入宿主机系统目录")
+			}
+		}
+	}
 	for _, root := range identity(c).manifest.FSRoots {
 		if within(real, root) {
 			if write && real == root {
