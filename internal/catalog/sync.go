@@ -28,7 +28,7 @@ import (
 const (
 	maxBundleBytes   = 8 << 20
 	githubCatalogURL = "https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/catalog.json"
-	giteeCatalogURL  = "https://gitee.com/mrlihx/ezpanel/raw/catalog-data/catalog.json"
+	giteeCatalogURL  = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/contents/catalog.json?ref=catalog-data"
 )
 
 type envelope struct {
@@ -192,6 +192,17 @@ func fetchCatalog(ctx context.Context, url string) ([]byte, error) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("目录服务器返回 HTTP %d", res.StatusCode)
+	}
+	if url == giteeCatalogURL {
+		// Gitee 的内容接口将文件字节封装为 Base64。
+		var file struct {
+			Encoding string `json:"encoding"`
+			Content  []byte `json:"content"`
+		}
+		if err := json.NewDecoder(io.LimitReader(res.Body, 2*maxBundleBytes)).Decode(&file); err != nil || file.Encoding != "base64" || len(file.Content) == 0 || len(file.Content) > maxBundleBytes {
+			return nil, errors.New("Gitee 目录文件响应无效")
+		}
+		return file.Content, nil
 	}
 	return readLimited(res.Body)
 }
