@@ -38,7 +38,8 @@ case "$1" in
           { echo "Gitee 已有同名附件且内容不同：$name" >&2; exit 1; }
         continue
       fi
-      curl -fsS --max-time 180 --form-string "access_token=$GITEE_TOKEN" \
+      echo "正在同步附件：$name"
+      curl -fsS --max-time 900 --form-string "access_token=$GITEE_TOKEN" \
         --form "file=@$file" "$api/$id/attach_files" >/dev/null
     done
     ;;

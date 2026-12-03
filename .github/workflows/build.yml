@@ -7,12 +7,18 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mirror_tag:
+        description: '重新同步到 Gitee 的发行标签，留空时执行常规构建'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.mirror_tag }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -129,7 +135,10 @@ jobs:
           gh release edit "$TAG" --draft=false "${flags[@]}"
 
   mirror-release:
-    if: github.repository == 'mrlihx/ezpanel' && github.ref_type == 'tag'
+    if: >-
+      ${{ !cancelled() && github.repository == 'mrlihx/ezpanel' &&
+      ((github.ref_type == 'tag' && needs.release.result == 'success') ||
+      (github.ref == 'refs/heads/main' && inputs.mirror_tag)) }}
     needs: release
     runs-on: ubuntu-24.04
     steps:
@@ -139,9 +148,15 @@ jobs:
       - name: Mirror the signed GitHub Release to Gitee
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.mirror_tag || github.ref_name }}
+          MIRROR_TAG: ${{ inputs.mirror_tag }}
           GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
         run: |
+          if [[ -n $MIRROR_TAG ]]; then
+            [[ $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-r[1-9][0-9]*)?$ ]]
+            test -n "$GITEE_TOKEN"
+            git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          fi
           if [[ -n $GITEE_TOKEN ]]; then
             gh release download "$TAG" --dir "$RUNNER_TEMP/mirror"
             (cd "$RUNNER_TEMP/mirror" && sha256sum --check SHA256SUMS)
