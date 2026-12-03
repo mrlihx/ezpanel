@@ -1,0 +1,17 @@
+services:
+  stirling-pdf:
+    image: stirlingtools/stirling-pdf:3.5.0
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8080"
+    environment:
+      SECURITY_INITIALLOGIN_USERNAME: ${STIRLING_ADMIN_USER}
+      SECURITY_INITIALLOGIN_PASSWORD: ${STIRLING_ADMIN_PASSWORD}
+      SECURITY_ENABLELOGIN: ${SECURITY_ENABLELOGIN}
+      SYSTEM_DEFAULTLOCALE: ${SYSTEM_DEFAULTLOCALE}
+    volumes:
+      - stirling_data:/configs
+      - stirling_storage:/storage
+volumes:
+  stirling_data:
+  stirling_storage:

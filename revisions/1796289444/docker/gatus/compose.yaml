@@ -1,0 +1,44 @@
+services:
+  gatus-init:
+    image: alpine:3.24.0
+    entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      GATUS_AUTH_USER_YAML: ${GATUS_AUTH_USER_YAML:-}
+      GATUS_AUTH_PASSWORD_HASH: ${GATUS_AUTH_PASSWORD_HASH:-}
+    command:
+      - |
+        if [ ! -f /config/config.yaml ]; then
+          cat > /config/config.yaml <<'CONFIG'
+        storage:
+          type: sqlite
+          path: /data/gatus.db
+        endpoints:
+          - name: Gatus
+            url: http://127.0.0.1:8080/health
+            interval: 1m
+            conditions:
+              - "[STATUS] == 200"
+        CONFIG
+          if [ -n "$$GATUS_AUTH_PASSWORD_HASH" ]; then
+            printf 'security:\n  basic:\n    username: %s\n    password-bcrypt-base64: "%s"\n' \
+              "$$GATUS_AUTH_USER_YAML" "$$GATUS_AUTH_PASSWORD_HASH" >> /config/config.yaml
+          fi
+        fi
+    volumes:
+      - gatus_config:/config
+  gatus:
+    image: ghcr.io/twin/gatus:v5.38.0
+    restart: unless-stopped
+    depends_on:
+      gatus-init:
+        condition: service_completed_successfully
+    ports:
+      - "{{PORT}}:8080"
+    environment:
+      GATUS_CONFIG_PATH: /config/config.yaml
+    volumes:
+      - gatus_config:/config
+      - gatus_data:/data
+volumes:
+  gatus_config:
+  gatus_data:

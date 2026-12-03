@@ -1,0 +1,18 @@
+id: domain-admin
+name: Domain Admin
+category: 效率/工具
+description: 域名和 TLS 证书到期监控，可集中发送提醒。使用内置 SQLite。
+image: mouday/domain-admin:v1.6.80
+defaultPort: 8000
+envFields:
+- label: 管理员账号
+  key: ADMIN_USERNAME
+  defaultValue: admin
+  required: true
+- label: 管理员密码
+  key: ADMIN_PASSWORD
+  secret: true
+  required: true
+architectures:
+- amd64
+- arm64

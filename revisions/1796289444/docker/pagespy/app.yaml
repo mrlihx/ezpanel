@@ -1,0 +1,17 @@
+id: pagespy
+name: PageSpy
+category: 效率/工具
+description: 网页远程调试工具，查看接入页面的控制台、网络请求和设备信息。
+image: ghcr.io/huolalatech/page-spy-web:v2.4.10
+defaultPort: 6752
+envFields:
+- label: 控制台登录密码
+  key: PAGESPY_PASSWORD
+  secret: true
+  required: true
+- label: 会话签名密钥
+  key: PAGESPY_JWT_SECRET
+  secret: true
+  autoGenerate: true
+  required: true
+requirements: 调试会话可能包含敏感数据，控制台使用部署时设置的密码登录。

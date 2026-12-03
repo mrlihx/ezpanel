@@ -1,0 +1,6 @@
+id: uptime-kuma
+name: Uptime Kuma
+category: 效率/工具
+description: 高颜值自托管服务可用性监控工具，支持 HTTP/TCP/Ping 与多种通知渠道。
+image: louislam/uptime-kuma:2.5.13
+defaultPort: 3001

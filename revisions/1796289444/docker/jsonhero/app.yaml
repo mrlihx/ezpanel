@@ -1,0 +1,17 @@
+id: jsonhero
+name: JsonHero
+category: 效率/工具
+description: 用于浏览、搜索和分享 JSON 文档的 Web 工具。
+image: ezpanel-store/jsonhero:1515705
+registryUrl: https://github.com/triggerdotdev/jsonhero-web/tree/15157053174ba7a0a79c77b2925fbde7e05a6334
+defaultPort: 8787
+envFields:
+- label: 会话密钥
+  key: SESSION_SECRET
+  secret: true
+  autoGenerate: true
+  required: true
+requirements: 首次安装从固定上游版本构建镜像，需要访问 GitHub 和 npm。分享链接可读取其对应文档，请在受信网络使用。
+architectures:
+- amd64
+- arm64

@@ -1,0 +1,20 @@
+services:
+  goploy:
+    image: zhenorzz/goploy:v1.18.1
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    environment:
+      DB_HOST: ${MYSQL_HOSTNAME}
+      DB_PORT: ${MYSQL_PORT}
+      DB_USER: ${MYSQL_USER}
+      DB_USER_PASSWORD: ${MYSQL_PASSWORD}
+      DB_NAME: ${MYSQL_DATABASE}
+    volumes:
+      - goploy_data:/opt/goploy/repository
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  goploy_data:

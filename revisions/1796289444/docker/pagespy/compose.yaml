@@ -1,0 +1,15 @@
+services:
+  pagespy:
+    image: ghcr.io/huolalatech/page-spy-web:v2.4.10
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:6752"
+    environment:
+      AUTH_PASSWORD: ${PAGESPY_PASSWORD}
+      JWT_SECRET: ${PAGESPY_JWT_SECRET}
+    volumes:
+      - pagespy_logs:/app/log
+      - pagespy_data:/app/data
+volumes:
+  pagespy_logs:
+  pagespy_data:

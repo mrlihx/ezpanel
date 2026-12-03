@@ -1,0 +1,19 @@
+services:
+  lxserver:
+    image: xcq0607/lxserver:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:9527"
+    environment:
+      NODE_ENV: production
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD}"
+      ENABLE_WEBPLAYER_AUTH: "true"
+      WEBPLAYER_PASSWORD: "${WEBPLAYER_PASSWORD}"
+    volumes:
+      - lxserver_data:/server/data
+      - lxserver_cache:/server/cache
+      - lxserver_music:/server/music
+volumes:
+  lxserver_data:
+  lxserver_cache:
+  lxserver_music:

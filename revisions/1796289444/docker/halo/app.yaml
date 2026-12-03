@@ -1,0 +1,9 @@
+id: halo
+name: Halo
+category: 建站/博客
+description: 强大易用的现代化开源建站工具，支持丰富主题与插件生态。
+image: halohub/halo:2.20
+defaultPort: 8090
+databases:
+- mysql
+publicUrlKey: HALO_EXTERNAL_URL

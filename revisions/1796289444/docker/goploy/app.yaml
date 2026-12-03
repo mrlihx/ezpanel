@@ -1,0 +1,11 @@
+id: goploy
+name: Goploy
+category: DevOps
+description: 持续部署、版本回滚和服务器管理工具，使用面板管理的 MySQL。
+image: zhenorzz/goploy:v1.18.1
+defaultPort: 8089
+databases:
+- mysql
+requirements: 此镜像仅提供 Linux amd64。首次启动会在专用 MySQL 数据库中安装表结构。首次使用 admin 和 admin!@# 登录后立即修改密码。
+architectures:
+- amd64

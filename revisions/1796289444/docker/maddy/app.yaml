@@ -1,0 +1,36 @@
+id: maddy
+name: Maddy Mail Server
+category: 邮局
+description: 支持 SMTP、IMAP 和 DKIM 的轻量邮件服务器，使用内置 SQLite。
+image: foxcpp/maddy:0.9.8
+defaultPort: 25
+envFields:
+- label: 邮件服务器域名（FQDN）
+  key: MADDY_HOSTNAME
+  required: true
+- label: 邮箱主域名
+  key: MADDY_DOMAIN
+  required: true
+- label: 初始邮箱地址
+  key: MADDY_ACCOUNT
+  required: true
+- label: 初始邮箱密码
+  key: MADDY_PASSWORD
+  secret: true
+  required: true
+- label: SMTPS 映射端口
+  key: SMTPS_PORT
+  defaultValue: '465'
+  required: true
+- label: 邮件提交映射端口
+  key: SUBMISSION_PORT
+  defaultValue: '587'
+  required: true
+- label: IMAPS 映射端口
+  key: IMAPS_PORT
+  defaultValue: '993'
+  required: true
+requirements: 主端口用于接收外部 SMTP，公网收信须使用 TCP 25。首次启动创建邮箱并生成自签名证书，公开使用前更换 maddy_data 卷内 tls 目录的证书并配置域名 DNS。
+architectures:
+- amd64
+- arm64

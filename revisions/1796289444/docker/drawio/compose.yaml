@@ -1,0 +1,6 @@
+services:
+  drawio:
+    image: jgraph/drawio:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8080"
