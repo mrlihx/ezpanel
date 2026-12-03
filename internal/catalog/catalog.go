@@ -55,10 +55,11 @@ type App struct {
 }
 
 type Bundle struct {
-	Schema        int      `json:"schema"`
-	Revision      uint64   `json:"revision"`
-	Apps          []App    `json:"apps"`
-	DockerMirrors []string `json:"dockerMirrors"`
+	Schema        int                 `json:"schema"`
+	Revision      uint64              `json:"revision"`
+	Apps          []App               `json:"apps"`
+	DockerMirrors []string            `json:"dockerMirrors"`
+	Files         map[string]AppFiles `json:"files,omitempty"`
 }
 
 var appID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,56}$`)
@@ -103,7 +104,11 @@ func readYAML(files fs.FS, name string, target any) error {
 		return err
 	}
 	defer f.Close()
-	decoder := yaml.NewDecoder(f)
+	return decodeYAML(f, name, target)
+}
+
+func decodeYAML(reader io.Reader, name string, target any) error {
+	decoder := yaml.NewDecoder(reader)
 	decoder.KnownFields(true)
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -136,13 +141,22 @@ func (b *Bundle) validate() error {
 	if len(b.Apps) == 0 || len(b.Apps) > 500 || len(b.DockerMirrors) > 32 {
 		return errors.New("应用目录或镜像源数量无效")
 	}
+	if b.Files != nil && (b.Revision == 0 || len(b.Files) != len(b.Apps)) {
+		return errors.New("应用目录文件清单不完整")
+	}
 	seen := make(map[string]bool, len(b.Apps))
 	for _, app := range b.Apps {
 		if seen[app.ID] || !appID.MatchString(app.ID) || strings.TrimSpace(app.Name) == "" || strings.TrimSpace(app.Category) == "" || len([]rune(app.Name)) > 100 || strings.IndexFunc(app.Name, unicode.IsControl) >= 0 {
 			return fmt.Errorf("应用标识、名称或分类无效：%s", app.ID)
 		}
 		seen[app.ID] = true
-		if err := app.validate(); err != nil {
+		var err error
+		if b.Files != nil {
+			err = validateAppFiles(b.Revision, app, b.Files[app.ID])
+		} else {
+			err = app.validate()
+		}
+		if err != nil {
 			return fmt.Errorf("应用 %s：%w", app.ID, err)
 		}
 	}

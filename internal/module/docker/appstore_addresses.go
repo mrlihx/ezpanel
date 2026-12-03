@@ -14,9 +14,8 @@ import (
 func (m *Module) SetPublicIP(resolve func(context.Context) string) { m.publicIP = resolve }
 
 func (m *Module) listStoreAddresses(c *gin.Context) {
-	app, ok := lookupStoreApp(m.appCatalog.Snapshot().Apps, c.Query("appId"))
+	app, ok := m.loadStoreApp(c, m.appCatalog.Snapshot(), c.Query("appId"))
 	if !ok {
-		response.Fail(c, response.Invalid, "未找到对应的 Docker 应用模板")
 		return
 	}
 	response.OK(c, gin.H{"addresses": m.storeAddresses(c.Request.Context(), app.EnvFields, nil)})

@@ -88,6 +88,34 @@ func (m *Module) refreshDockerAppStore(c *gin.Context) {
 	response.OK(c, nil)
 }
 
+func (m *Module) loadStoreApp(c *gin.Context, snapshot *catalog.Bundle, id string) (DockerAppSpec, bool) {
+	app, ok := lookupStoreApp(snapshot.Apps, id)
+	if !ok {
+		response.Fail(c, response.Invalid, "未找到对应的 Docker 应用模板")
+		return DockerAppSpec{}, false
+	}
+	full, err := m.appCatalog.LoadApp(c.Request.Context(), snapshot, catalog.App(app))
+	if err != nil {
+		response.Fail(c, response.System, "读取应用配置失败："+response.Summary(err.Error()))
+		return DockerAppSpec{}, false
+	}
+	return DockerAppSpec(full), true
+}
+
+func (m *Module) getStoreAppConfig(c *gin.Context) {
+	snapshot := m.appCatalog.Snapshot()
+	if revision := c.Query("revision"); revision != "" && revision != strconv.FormatUint(snapshot.Revision, 10) {
+		response.Fail(c, response.Conflict, "应用目录已更新，请刷新列表后重试")
+		return
+	}
+	app, ok := m.loadStoreApp(c, snapshot, c.Param("id"))
+	if !ok {
+		return
+	}
+	response.OK(c, gin.H{"envFields": app.deployFields(), "databases": app.Databases,
+		"publicUrlKey": app.PublicURLKey, "requirements": app.Requirements})
+}
+
 func (m *Module) listDockerAppStore(c *gin.Context) {
 	ctx := c.Request.Context()
 	snapshot := m.appCatalog.Snapshot()
@@ -228,9 +256,8 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 		response.Fail(c, response.Conflict, "应用目录已更新，请关闭弹窗后重新选择应用")
 		return
 	}
-	app, ok := lookupStoreApp(snapshot.Apps, strings.TrimSpace(in.AppID))
+	app, ok := m.loadStoreApp(c, snapshot, strings.TrimSpace(in.AppID))
 	if !ok {
-		response.Fail(c, response.Invalid, "未找到对应的 Docker 应用模板")
 		return
 	}
 	if unavailable := app.storeUnavailable(); unavailable != "" {

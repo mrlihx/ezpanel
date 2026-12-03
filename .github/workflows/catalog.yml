@@ -6,6 +6,9 @@ on:
     paths:
       - 'internal/catalog/docker/**'
       - 'internal/catalog/sources/**'
+      - 'internal/catalog/files.go'
+      - 'cmd/catalog-pack/**'
+      - '.github/workflows/catalog.yml'
   workflow_dispatch:
     inputs:
       revision:
@@ -38,7 +41,7 @@ jobs:
           REVISION=${REVISION:-$(date +%s)}
           echo "CATALOG_REVISION=$REVISION" >> "$GITHUB_ENV"
           [[ "$REVISION" =~ ^[1-9][0-9]{0,15}$ ]]
-          go run ./cmd/catalog-pack -official -revision "$REVISION" -out "$RUNNER_TEMP/catalog.json"
+          go run ./cmd/catalog-pack -official -revision "$REVISION" -out "$RUNNER_TEMP/catalog.json" -index-dir "$RUNNER_TEMP/catalog-files"
       - name: Publish catalog
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,7 +67,8 @@ jobs:
             exit 1
           fi
           cp "$RUNNER_TEMP/catalog.json" catalog.json
-          git add catalog.json
+          cp -a "$RUNNER_TEMP/catalog-files/." .
+          git add catalog.json index.json revisions
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Publish catalog $REVISION"
           git push origin HEAD:refs/heads/catalog-data
           if [[ -n $GITEE_TOKEN ]]; then

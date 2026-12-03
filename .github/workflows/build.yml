@@ -101,7 +101,7 @@ jobs:
           EPANEL_RELEASE_PRIVATE_KEY: ${{ secrets.EPANEL_RELEASE_PRIVATE_KEY }}
         run: |
           test -n "$EPANEL_RELEASE_PRIVATE_KEY"
-          (cd source && go run ./cmd/catalog-pack -official -revision "$(date +%s)" -out ../dist/catalog.json)
+          (cd source && go run ./cmd/catalog-pack -official -revision 1 -out ../dist/catalog.json)
           cd dist
           sha256sum --check SHA256SUMS
           sha256sum catalog.json >> SHA256SUMS

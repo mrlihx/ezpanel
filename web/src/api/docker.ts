@@ -312,6 +312,16 @@ export const dockerAppStore = (signal?: AbortSignal) =>
     },
   );
 
+export const dockerAppConfig = (id: string, revision?: number) =>
+  request<
+    Pick<
+      DockerAppItem,
+      'envFields' | 'databases' | 'publicUrlKey' | 'requirements'
+    >
+  >(`/api/docker/appstore/apps/${encodeURIComponent(id)}/config`, {
+    params: { revision },
+  });
+
 export const refreshDockerAppStore = () =>
   request<null>('/api/docker/appstore/refresh', { method: 'POST' });
 

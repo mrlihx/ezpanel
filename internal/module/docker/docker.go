@@ -183,6 +183,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.DELETE("/volumes/:id", func(c *gin.Context) { m.remove(c, "volumes") })
 	r.POST("/prune/:kind", m.prune)
 	r.GET("/appstore", m.listDockerAppStore)
+	r.GET("/appstore/apps/:id/config", m.getStoreAppConfig)
 	r.POST("/appstore/refresh", m.refreshDockerAppStore)
 	r.GET("/appstore/source", m.getDockerAppStoreSource)
 	r.PUT("/appstore/source", m.saveDockerAppStoreSource)

@@ -56,9 +56,8 @@ func (m *Module) listDockerAppMySQL(c *gin.Context) {
 }
 
 func (m *Module) listStoreDatabases(c *gin.Context) {
-	app, ok := lookupStoreApp(m.appCatalog.Snapshot().Apps, c.Query("appId"))
+	app, ok := m.loadStoreApp(c, m.appCatalog.Snapshot(), c.Query("appId"))
 	if !ok {
-		response.Fail(c, response.Invalid, "未找到对应的 Docker 应用模板")
 		return
 	}
 	instances := make(map[string][]appDatabaseOption, len(app.Databases))

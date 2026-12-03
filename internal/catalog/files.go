@@ -1,0 +1,155 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type SignedFile struct {
+	Path string `json:"path"`
+	Hash string `json:"sha256"`
+}
+
+type AppFiles struct {
+	Config  SignedFile  `json:"config"`
+	Compose *SignedFile `json:"compose,omitempty"`
+}
+
+func appPath(revision uint64, id string) string {
+	return path.Join("revisions", strconv.FormatUint(revision, 10), "docker", id)
+}
+
+func validateAppFiles(revision uint64, app App, files AppFiles) error {
+	dir := appPath(revision, app.ID)
+	valid := func(f SignedFile, name string) bool {
+		digest, err := hex.DecodeString(f.Hash)
+		return f.Path == path.Join(dir, name) && err == nil && len(digest) == sha256.Size
+	}
+	if !valid(files.Config, "app.yaml") ||
+		(files.Compose == nil && app.Unavailable == "") ||
+		(files.Compose != nil && !valid(*files.Compose, "compose.yaml")) {
+		return errors.New("应用文件清单无效")
+	}
+	if app.RegistryURL != "" {
+		_, err := httpsURL(app.RegistryURL, true)
+		return err
+	}
+	return nil
+}
+
+func hashFile(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// WriteOfficialIndex 以原始 YAML 字节生成文件摘要，并将模板独立发布。
+func WriteOfficialIndex(b *Bundle, source fs.FS, dir, privateKey string) error {
+	index := Bundle{
+		Schema: b.Schema, Revision: b.Revision, DockerMirrors: b.DockerMirrors,
+		Files: make(map[string]AppFiles, len(b.Apps)),
+	}
+	for _, app := range b.Apps {
+		output := appPath(b.Revision, app.ID)
+		write := func(name string, data []byte) (SignedFile, error) {
+			target := path.Join(output, name)
+			err := saveCache(filepath.Join(dir, filepath.FromSlash(target)), data)
+			return SignedFile{Path: target, Hash: hashFile(data)}, err
+		}
+		raw, err := fs.ReadFile(source, path.Join("docker", app.ID, "app.yaml"))
+		if err != nil {
+			return err
+		}
+		config, err := write("app.yaml", raw)
+		if err != nil {
+			return err
+		}
+		files := AppFiles{Config: config}
+		if app.ComposeTemplate != "" {
+			compose, err := write("compose.yaml", []byte(app.ComposeTemplate))
+			if err != nil {
+				return err
+			}
+			files.Compose = &compose
+		}
+		index.Files[app.ID] = files
+		app.ComposeTemplate, app.PublicURLKey = "", ""
+		app.EnvFields, app.PostgresExtensions = nil, nil
+		index.Apps = append(index.Apps, app)
+	}
+	signed, err := SignOfficial(&index, privateKey)
+	if err != nil {
+		return err
+	}
+	return saveCache(filepath.Join(dir, "index.json"), signed)
+}
+
+func (s *Store) fetchOfficial(ctx context.Context, name, expected string) ([]byte, error) {
+	urls := [2]string{githubCatalogRoot + name, giteeCatalogRoot + name + "?ref=catalog-data"}
+	if value, _ := os.ReadFile(s.sourceFile); strings.TrimSpace(string(value)) == "gitee" {
+		urls[0], urls[1] = urls[1], urls[0]
+	}
+	var err error
+	for _, url := range urls {
+		var data []byte
+		data, err = fetchCatalog(ctx, url)
+		if err == nil {
+			if expected != "" && hashFile(data) != expected {
+				err = errors.New("应用配置 SHA-256 校验失败")
+				continue
+			}
+			return data, nil
+		}
+	}
+	return nil, err
+}
+
+// LoadApp 只从本次验签的目录版本读取应用，防止更新期间混用不同批次的配置。
+func (s *Store) LoadApp(ctx context.Context, b *Bundle, app App) (App, error) {
+	if b.Files == nil {
+		return app, nil
+	}
+	files := b.Files[app.ID]
+	read := func(f SignedFile) ([]byte, error) {
+		cache := filepath.Join(filepath.Dir(s.cacheFile), "files", f.Hash)
+		if data, err := readLimitedFile(cache); err == nil && hashFile(data) == f.Hash {
+			return data, nil
+		}
+		data, err := s.fetchOfficial(ctx, f.Path, f.Hash)
+		if err != nil {
+			return nil, err
+		}
+		if err := saveCache(cache, data); err != nil {
+			return nil, err
+		}
+		return data, nil
+	}
+	raw, err := read(files.Config)
+	if err != nil {
+		return App{}, err
+	}
+	var full App
+	if err := decodeYAML(bytes.NewReader(raw), files.Config.Path, &full); err != nil {
+		return App{}, err
+	}
+	if full.ID != app.ID {
+		return App{}, fmt.Errorf("应用配置标识与目录不一致：%s", app.ID)
+	}
+	if files.Compose != nil {
+		compose, err := read(*files.Compose)
+		if err != nil {
+			return App{}, err
+		}
+		full.ComposeTemplate = string(compose)
+	}
+	return full, full.validate()
+}

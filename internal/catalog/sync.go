@@ -26,9 +26,9 @@ import (
 )
 
 const (
-	maxBundleBytes   = 8 << 20
-	githubCatalogURL = "https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/catalog.json"
-	giteeCatalogURL  = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/contents/catalog.json?ref=catalog-data"
+	maxBundleBytes    = 8 << 20
+	githubCatalogRoot = "https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/"
+	giteeCatalogRoot  = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/contents/"
 )
 
 type envelope struct {
@@ -72,18 +72,31 @@ type Store struct {
 // Open 优先加载最后一份已验签的目录；后台同步无需等待外网即可启动面板。
 func Open(source Source, cacheFile, sourceFile string) *Store {
 	s := &Store{source: source, cacheFile: cacheFile, sourceFile: sourceFile}
-	data, err := readLimitedFile(cacheFile)
-	if err == nil {
+	files := []string{cacheFile}
+	if source.url == "" {
+		files = []string{s.indexCacheFile(), cacheFile}
+	}
+	for _, file := range files {
+		data, err := readLimitedFile(file)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			slog.Warn("无法读取应用目录缓存", "error", err)
+			continue
+		}
 		b, err := source.verify(data)
 		if err == nil {
 			s.current.Store(b)
-		} else {
-			slog.Warn("应用目录缓存校验失败", "error", err)
+			break
 		}
-	} else if !os.IsNotExist(err) {
-		slog.Warn("无法读取应用目录缓存", "error", err)
+		slog.Warn("应用目录缓存校验失败", "error", err)
 	}
 	return s
+}
+
+func (s *Store) indexCacheFile() string {
+	return filepath.Join(filepath.Dir(s.cacheFile), "index.json")
 }
 
 func (s *Store) Snapshot() *Bundle {
@@ -140,20 +153,15 @@ func (s *Store) Refresh(ctx context.Context) error {
 	s.mu.Lock()
 	source := s.source
 	s.mu.Unlock()
-	urls := []string{source.url}
-	if source.url == "" {
-		urls = []string{githubCatalogURL, giteeCatalogURL}
-		if value, _ := os.ReadFile(s.sourceFile); strings.TrimSpace(string(value)) == "gitee" {
-			urls[0], urls[1] = urls[1], urls[0]
-		}
-	}
 	var data []byte
 	var err error
-	for _, url := range urls {
-		data, err = fetchCatalog(ctx, url)
-		if err == nil {
-			break
+	if source.url == "" {
+		data, err = s.fetchOfficial(ctx, "index.json", "")
+		if err != nil && ctx.Err() == nil && s.Snapshot().Revision == 0 {
+			data, err = s.fetchOfficial(ctx, "catalog.json", "")
 		}
+	} else {
+		data, err = fetchCatalog(ctx, source.url)
 	}
 	if err != nil {
 		return err
@@ -168,10 +176,15 @@ func (s *Store) Refresh(ctx context.Context) error {
 	if source.url != s.source.url || !bytes.Equal(source.key, s.source.key) {
 		return errors.New("应用目录配置已更改，请重新刷新")
 	}
-	if b.Revision <= s.Snapshot().Revision {
+	current := s.Snapshot()
+	if b.Revision < current.Revision || (b.Revision == current.Revision && (current.Files != nil || b.Files == nil)) {
 		return nil
 	}
-	if err := saveCache(s.cacheFile, data); err != nil {
+	file := s.cacheFile
+	if b.Files != nil {
+		file = s.indexCacheFile()
+	}
+	if err := saveCache(file, data); err != nil {
 		return err
 	}
 	s.current.Store(b)
@@ -193,7 +206,7 @@ func fetchCatalog(ctx context.Context, url string) ([]byte, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("目录服务器返回 HTTP %d", res.StatusCode)
 	}
-	if url == giteeCatalogURL {
+	if strings.HasPrefix(url, giteeCatalogRoot) {
 		// Gitee 的内容接口将文件字节封装为 Base64。
 		var file struct {
 			Encoding string `json:"encoding"`
@@ -232,6 +245,9 @@ func (s Source) verify(data []byte) (*Bundle, error) {
 	}
 	if bundle.Revision == 0 {
 		return nil, errors.New("远程目录版本必须为正整数")
+	}
+	if s.url != "" && bundle.Files != nil {
+		return nil, errors.New("自定义应用目录需要完整的签名目录文件")
 	}
 	return &bundle, bundle.validate()
 }

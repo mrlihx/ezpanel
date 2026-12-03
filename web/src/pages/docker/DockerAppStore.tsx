@@ -28,6 +28,7 @@ import {
   deployDockerApp,
   dockerAppAddresses,
   dockerAppDatabaseInstances,
+  dockerAppConfig,
   dockerAppStore,
   refreshDockerAppStore,
   retryDockerApp,
@@ -214,6 +215,12 @@ export default function DockerAppStore() {
         .includes(term);
     });
   }, [query.data?.list, category, keyword]);
+
+  const loadConfig = useMutation({
+    mutationFn: (app: DockerAppItem) =>
+      dockerAppConfig(app.id, app.catalogRevision),
+    onSuccess: (details, app) => openDeploy({ ...app, ...details }),
+  });
 
   function openDeploy(app: DockerAppItem) {
     const envDefaults: Record<string, string> = {};
@@ -489,7 +496,12 @@ export default function DockerAppStore() {
                         type="primary"
                         size="small"
                         icon={<Rocket size={13} />}
-                        onClick={() => openDeploy(app)}
+                        loading={
+                          loadConfig.isPending &&
+                          loadConfig.variables?.id === app.id
+                        }
+                        disabled={loadConfig.isPending}
+                        onClick={() => loadConfig.mutate(app)}
                       >
                         {app.installed ? '新建实例' : '一键部署'}
                       </Button>
