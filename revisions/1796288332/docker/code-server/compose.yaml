@@ -1,0 +1,15 @@
+services:
+  code-server:
+    image: ghcr.io/linuxserver/code-server:4.146.0-ls379
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8443"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      PASSWORD: ${CODE_SERVER_PASSWORD}
+      DEFAULT_WORKSPACE: /config/workspace
+    volumes:
+      - code_server_config:/config
+volumes:
+  code_server_config:

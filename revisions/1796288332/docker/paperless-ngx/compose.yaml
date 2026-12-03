@@ -1,0 +1,26 @@
+services:
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8000"
+    environment:
+      PAPERLESS_DBENGINE: sqlite
+      PAPERLESS_ADMIN_USER: ${PAPERLESS_ADMIN_USER}
+      PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD}
+      PAPERLESS_REDIS: ${REDIS_URL}
+      PAPERLESS_TIME_ZONE: ${EZPANEL_STORE_TZ}
+      PAPERLESS_SECRET_KEY: "${PAPERLESS_SECRET_KEY}"
+      PAPERLESS_URL: "${PAPERLESS_URL}"
+    volumes:
+      - paperless_data:/usr/src/paperless/data
+      - paperless_media:/usr/src/paperless/media
+      - ./consume:/usr/src/paperless/consume
+      - ./export:/usr/src/paperless/export
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  paperless_data:
+  paperless_media:

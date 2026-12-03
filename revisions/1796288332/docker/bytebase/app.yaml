@@ -1,0 +1,13 @@
+id: bytebase
+name: Bytebase
+category: DevOps
+description: 数据库变更审批、迁移和 SQL 审核平台，使用面板管理的 PostgreSQL 保存元数据。
+image: bytebase/bytebase:3.25.0
+defaultPort: 8093
+databases:
+- postgresql
+requirements: 使用 PostgreSQL 16 或更高版本，应用账号需能在专用数据库中创建对象。首次访问时注册管理员。
+publicUrlKey: BYTEBASE_EXTERNAL_URL
+architectures:
+- amd64
+- arm64

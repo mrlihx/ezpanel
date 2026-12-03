@@ -1,0 +1,12 @@
+id: ollama
+name: Ollama
+category: AI/大模型
+description: 本地大语言模型推理引擎，安装后可下载模型，API 默认仅对本机及面板容器网络开放。
+image: ollama/ollama:latest
+defaultPort: 11434
+envFields:
+- label: 监听地址
+  key: OLLAMA_HOST
+  defaultValue: 0.0.0.0
+- label: 跨域白名单
+  key: OLLAMA_ORIGINS

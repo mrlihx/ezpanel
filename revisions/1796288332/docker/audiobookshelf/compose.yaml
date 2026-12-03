@@ -1,0 +1,14 @@
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    volumes:
+      - audiobookshelf_config:/config
+      - audiobookshelf_metadata:/metadata
+      - ./audiobooks:/audiobooks
+      - ./podcasts:/podcasts
+volumes:
+  audiobookshelf_config:
+  audiobookshelf_metadata:

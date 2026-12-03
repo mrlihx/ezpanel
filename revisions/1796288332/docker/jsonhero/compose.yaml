@@ -1,0 +1,20 @@
+services:
+  jsonhero:
+    image: ezpanel-store/jsonhero:1515705
+    build:
+      context: https://github.com/triggerdotdev/jsonhero-web.git#15157053174ba7a0a79c77b2925fbde7e05a6334
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        exec ./node_modules/.bin/miniflare --host 0.0.0.0 --kv-persist /data \
+          --binding "SESSION_SECRET=$$SESSION_SECRET"
+    ports:
+      - "{{PORT}}:8787"
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET}
+    volumes:
+      - jsonhero_data:/data
+volumes:
+  jsonhero_data:

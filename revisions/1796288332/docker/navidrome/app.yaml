@@ -1,0 +1,6 @@
+id: navidrome
+name: Navidrome
+category: 网盘/文件
+description: 自托管音乐库，兼容 Subsonic 客户端。将音乐放入项目目录下的 music 文件夹。
+image: navidrome/navidrome:latest
+defaultPort: 4533

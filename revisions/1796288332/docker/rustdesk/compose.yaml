@@ -1,0 +1,23 @@
+services:
+  hbbs:
+    image: rustdesk/rustdesk-server:1.1.16
+    command: ["hbbs", "-r", "${RUSTDESK_RELAY_HOST}:${RUSTDESK_RELAY_PORT}", "-k", "_"]
+    restart: unless-stopped
+    ports:
+      - "${RUSTDESK_NAT_PORT}:21115/tcp"
+      - "{{PORT}}:21116/tcp"
+      - "{{PORT}}:21116/udp"
+    volumes:
+      - rustdesk_data:/root
+  hbbr:
+    image: rustdesk/rustdesk-server:1.1.16
+    command: ["hbbr", "-k", "_"]
+    restart: unless-stopped
+    depends_on:
+      - hbbs
+    ports:
+      - "${RUSTDESK_RELAY_PORT}:21117/tcp"
+    volumes:
+      - rustdesk_data:/root
+volumes:
+  rustdesk_data:

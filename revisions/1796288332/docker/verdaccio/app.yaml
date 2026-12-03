@@ -1,0 +1,19 @@
+id: verdaccio
+name: Verdaccio
+category: DevOps
+description: 私有 npm 包仓库，支持缓存上游包。
+image: verdaccio/verdaccio:6.11.4
+defaultPort: 4873
+envFields:
+- label: 仓库账号
+  key: VERDACCIO_USER
+  defaultValue: npmadmin
+  required: true
+- label: 仓库密码
+  key: VERDACCIO_PASSWORD
+  secret: true
+  required: true
+requirements: 部署时创建初始仓库账号。对外开放前，在 config.yaml 中配置注册限制和包访问权限。
+architectures:
+- amd64
+- arm64

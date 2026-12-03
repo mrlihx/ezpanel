@@ -1,0 +1,22 @@
+services:
+  myip:
+    image: jason5ng32/myip:v8.3.0
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:18966"
+    environment:
+      ALLOWED_DOMAINS: ${ALLOWED_DOMAINS}
+      MAXMIND_ACCOUNT_ID: ${MAXMIND_ACCOUNT_ID}
+      MAXMIND_LICENSE_KEY: ${MAXMIND_LICENSE_KEY}
+    volumes:
+      - myip_maxmind:/app/common/maxmind-db
+      - myip_as_org:/app/common/as-org-db
+      - myip_as_rel:/app/common/as-rel-db
+      - myip_peeringdb:/app/common/peeringdb-db
+      - myip_oui:/app/common/oui-db
+volumes:
+  myip_maxmind:
+  myip_as_org:
+  myip_as_rel:
+  myip_peeringdb:
+  myip_oui:

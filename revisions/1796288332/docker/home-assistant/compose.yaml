@@ -1,0 +1,11 @@
+services:
+  home-assistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.11.3
+    restart: unless-stopped
+    stop_grace_period: 60s
+    ports:
+      - "{{PORT}}:8123"
+    volumes:
+      - home_assistant_config:/config
+volumes:
+  home_assistant_config:

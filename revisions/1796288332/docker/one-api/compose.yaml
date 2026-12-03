@@ -1,0 +1,12 @@
+services:
+  new-api:
+    image: calciumion/new-api:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:3000"
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET}
+    volumes:
+      - new_api_data:/data
+volumes:
+  new_api_data:

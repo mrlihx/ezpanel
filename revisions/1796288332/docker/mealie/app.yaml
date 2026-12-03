@@ -1,0 +1,7 @@
+id: mealie
+name: Mealie
+category: 效率/工具
+description: 家庭食谱管理、膳食计划与购物清单。使用官方初始账号登录后，请立即修改密码。
+image: ghcr.io/mealie-recipes/mealie:v3.31.0
+defaultPort: 9925
+publicUrlKey: BASE_URL
