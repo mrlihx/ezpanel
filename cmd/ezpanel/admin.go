@@ -28,7 +28,8 @@ import (
 
 const (
 	panelUnit        = "ezpanel.service"
-	installScriptURL = "https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install.sh"
+	githubInstallURL = "https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install.sh"
+	giteeInstallURL  = "https://gitee.com/mrlihx/ezpanel/raw/main/scripts/install.sh"
 )
 
 type adminOptions struct {
@@ -502,7 +503,15 @@ func upgradePanel(installDir string) error {
 		return fmt.Errorf("找不到 bash：%w", err)
 	}
 	fmt.Println("正在获取官方升级脚本...")
-	scriptPath, cleanup, err := downloadInstallScript()
+	urls := [2]string{githubInstallURL, giteeInstallURL}
+	source, _ := os.ReadFile(filepath.Join(installDir, "data", "panel-release-source"))
+	if strings.TrimSpace(string(source)) == "gitee" {
+		urls[0], urls[1] = urls[1], urls[0]
+	}
+	scriptPath, cleanup, err := downloadInstallScript(urls[0])
+	if err != nil {
+		scriptPath, cleanup, err = downloadInstallScript(urls[1])
+	}
 	if err != nil {
 		localScript := filepath.Join(installDir, "scripts", "install.sh")
 		if info, statErr := os.Stat(localScript); statErr == nil && !info.IsDir() {
@@ -521,9 +530,9 @@ func upgradePanel(installDir string) error {
 	return cmd.Run()
 }
 
-func downloadInstallScript() (string, func(), error) {
+func downloadInstallScript(sourceURL string) (string, func(), error) {
 	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(installScriptURL)
+	resp, err := client.Get(sourceURL)
 	if err != nil {
 		return "", nil, err
 	}

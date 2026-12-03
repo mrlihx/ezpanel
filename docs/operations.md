@@ -125,30 +125,21 @@ ezpanel help reset-port
 
 应用表单保存在 `internal/catalog/docker/<应用 ID>/app.yaml`，容器定义保存在同目录的 `compose.yaml`。新增应用时把 ID 加到 `docker/index.yaml`。推荐镜像源由同一个目录中的 `sources/docker-mirrors.yaml` 管理。
 
-1. 在可信环境生成目录专用密钥。将私钥 PEM 保存到 GitHub Actions 密钥 `EPANEL_CATALOG_PRIVATE_KEY`，将公钥 PEM 配到启用同步的面板。
+目录源码合入 `main` 后，**Publish App Catalog** 会校验并用官方发布密钥签名，再把同一份 `catalog.json` 发布到两个仓库的 `catalog-data` 分支。也可以手动运行工作流，目录版本默认使用 Unix 时间戳。回退模板时以更大的目录版本重新发布。
 
-   ```bash
-   umask 077
-   openssl genpkey -algorithm ED25519 -out catalog-private.pem
-   openssl pkey -in catalog-private.pem -pubout -out catalog-public.pem
-   ```
+正式版二进制不内置应用模板。发行版会附带初始签名目录，安装器校验后存到 `data/catalog/catalog.json`。面板启动后尝试同步，随后每 30 分钟刷新，也可在应用商店即时刷新。下载或验签失败时沿用有效缓存。已装应用继续读取原项目的 Compose、`.env` 和卷。
 
-2. 把目录变更合入 `main`，运行 GitHub Actions 的 **Publish App Catalog**，输入从 1 开始的递增版本。工作流会校验并签名，随后把 `catalog.json` 发布到 `catalog-data` 分支。也可以用 `go run ./cmd/catalog-pack -check` 做本地格式校验，或通过 `-revision` 和 `-out` 打包并托管到任意 HTTPS 静态站点。
-3. 在安装目录下的 `config.yaml` 配置发布地址和实际公钥，重启面板。使用本仓库工作流时，地址如下。
-
-   ```yaml
-   catalogUrl: https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/catalog.json
-   catalogPublicKey: |
-     -----BEGIN PUBLIC KEY-----
-     替换为目录公钥正文
-     -----END PUBLIC KEY-----
-   ```
-
-面板启动后立即尝试同步，随后每 30 分钟刷新。远端故障或验签失败时沿用最后一份有效缓存，首次运行用内置目录。要恢复旧内容，按更大的版本号重新发布。已装应用继续用本地 Compose、`.env` 和卷。Docker 基础配置里可以添加推荐镜像源，点击「保存配置」后才会应用到 Docker。
+如需自定义目录，用 Ed25519 密钥通过 `go run ./cmd/catalog-pack -revision <版本> -out catalog.json` 签名并发布到 HTTPS 下载地址。在「Docker → 设置 → 应用商店」填写地址和公钥。地址留空使用官方目录。Docker 推荐镜像源仍可在基础配置中选择，保存后应用到 Docker。
 
 远程模板使用面板支持的 Compose 字段，挂载范围限于项目相对路径和声明的数据卷。已有的 Portainer、CrossDesk Server、JSON Hero、OpenVPN 依赖额外宿主权限或构建能力，远程包可发布经过面板审核的对应 Compose 原文。调整这些特殊模板的部署能力需要随面板版本发布。
 
 ---
+
+## 官方双源发布
+
+GitHub Actions 负责构建和签名，Gitee 复用同一个标签和全部发行附件。启用自动同步时，在 GitHub 仓库的 Actions Secrets 添加 `EPANEL_GITEE_TOKEN`，令牌需要能推送 `mrlihx/ezpanel` 并创建发行版和上传附件。签名私钥继续使用已有的 `EPANEL_RELEASE_PRIVATE_KEY`。
+
+Gitee 的仓库默认分支建议设为 `main`。发行附件按 Gitee 的可用容量保留，历史源码及标签仍可访问。
 
 ## 升级、回滚与卸载
 

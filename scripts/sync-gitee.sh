@@ -25,7 +25,7 @@ case "$1" in
       id=$(curl -fsS --max-time 30 \
         --data-urlencode "access_token=$GITEE_TOKEN" \
         --data-urlencode "tag_name=$tag" \
-        --data-urlencode "target_commitish=$tag" \
+        --data-urlencode "target_commitish=$(git rev-list -n 1 "$tag")" \
         --data-urlencode "name=EzPanel ${tag#v}" \
         --data-urlencode "body=同版本发行说明：https://github.com/mrlihx/ezpanel/releases/tag/$tag" \
         --data-urlencode "prerelease=$prerelease" "$api" | jq -er '.id')
