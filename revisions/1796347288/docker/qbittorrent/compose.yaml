@@ -1,0 +1,48 @@
+services:
+  qbittorrent-init:
+    image: alpine:3.24.0
+    entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      QBITTORRENT_ADMIN_USER: ${QBITTORRENT_ADMIN_USER}
+      QBITTORRENT_PASSWORD_HASH: ${QBITTORRENT_PASSWORD_HASH}
+    command:
+      - |
+        mkdir -p /config/qBittorrent
+        config=/config/qBittorrent/qBittorrent.conf
+        if [ ! -e "$$config" ]; then
+          umask 077
+          cat > "$$config" <<'CONFIG'
+        [LegalNotice]
+        Accepted=true
+        [Preferences]
+        Connection\UPnP=false
+        Downloads\SavePath=/downloads/
+        Downloads\TempPath=/downloads/incomplete/
+        WebUI\Address=*
+        WebUI\ServerDomains=*
+        CONFIG
+          printf '%s\n' "WebUI\\Username=\"$$QBITTORRENT_ADMIN_USER\"" "WebUI\\Password_PBKDF2=\"@ByteArray($$QBITTORRENT_PASSWORD_HASH)\"" >> "$$config"
+        fi
+    volumes:
+      - qbittorrent_config:/config
+  qbittorrent:
+    image: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491
+    restart: unless-stopped
+    depends_on:
+      qbittorrent-init:
+        condition: service_completed_successfully
+    ports:
+      - "{{PORT}}:{{PORT}}"
+      - "${TORRENTING_PORT}:${TORRENTING_PORT}/tcp"
+      - "${TORRENTING_PORT}:${TORRENTING_PORT}/udp"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      WEBUI_PORT: "{{PORT}}"
+      TORRENTING_PORT: ${TORRENTING_PORT}
+    volumes:
+      - qbittorrent_config:/config
+      - qbittorrent_downloads:/downloads
+volumes:
+  qbittorrent_config:
+  qbittorrent_downloads:

@@ -1,0 +1,10 @@
+id: home-assistant
+name: Home Assistant
+category: 效率/工具
+description: Home Assistant Container，用于管理智能家居设备和自动化。首次访问时创建管理员。
+image: ghcr.io/home-assistant/home-assistant:2026.11.3
+defaultPort: 8123
+requirements: 模板使用桥接网络。依赖局域网组播发现或本地设备的集成需要额外配置网络或设备映射。
+architectures:
+- amd64
+- arm64

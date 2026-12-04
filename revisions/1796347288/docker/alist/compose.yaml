@@ -1,0 +1,33 @@
+services:
+  alist:
+    image: xhofe/alist:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:5244"
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      UMASK: ${UMASK}
+    secrets:
+      - alist_admin_password
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -e data/data.db ]; then
+          umask "$$UMASK"
+          chown "$$PUID:$$PGID" data
+          # 上游首次初始化会打印密码，仅保留失败状态。
+          if ! ALIST_ADMIN_PASSWORD="$$(cat /run/secrets/alist_admin_password)" su-exec "$$PUID:$$PGID" ./alist admin >/dev/null 2>&1; then
+            echo "AList 管理员初始化失败" >&2
+            exit 1
+          fi
+        fi
+        exec /entrypoint.sh
+    volumes:
+      - alist_data:/opt/alist/data
+volumes:
+  alist_data:
+secrets:
+  alist_admin_password:
+    environment: ALIST_ADMIN_PASSWORD

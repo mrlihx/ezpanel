@@ -1,0 +1,21 @@
+id: stirling-pdf
+name: Stirling PDF
+category: 效率/工具
+description: 本地部署的一站式 PDF 工具箱，支持合并、拆分、转换、OCR 与加解密。
+image: stirlingtools/stirling-pdf:3.5.0
+defaultPort: 8082
+envFields:
+- label: 启用登录鉴权
+  key: SECURITY_ENABLELOGIN
+  defaultValue: 'true'
+- label: 默认语言
+  key: SYSTEM_DEFAULTLOCALE
+  defaultValue: zh-CN
+- label: 初始管理员账号
+  key: STIRLING_ADMIN_USER
+  defaultValue: admin
+  required: true
+- label: 初始管理员密码
+  key: STIRLING_ADMIN_PASSWORD
+  secret: true
+  required: true

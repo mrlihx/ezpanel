@@ -1,0 +1,6 @@
+id: qinglong
+name: 青龙面板
+category: 效率/工具
+description: 定时任务管理面板，支持脚本、日志和环境变量管理。
+image: whyour/qinglong:2.24.0
+defaultPort: 5700

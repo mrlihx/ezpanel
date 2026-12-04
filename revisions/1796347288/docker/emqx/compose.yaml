@@ -1,0 +1,19 @@
+services:
+  emqx:
+    image: emqx/emqx:6.3.3
+    restart: unless-stopped
+    hostname: emqx
+    ports:
+      - "{{PORT}}:18083"
+      - "${EMQX_MQTT_PORT}:1883"
+      - "${EMQX_WS_PORT}:8083"
+    environment:
+      EMQX_NODE__NAME: emqx@emqx
+      EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_ADMIN_USERNAME}
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_ADMIN_PASSWORD}
+    volumes:
+      - emqx_data:/opt/emqx/data
+      - emqx_logs:/opt/emqx/log
+volumes:
+  emqx_data:
+  emqx_logs:

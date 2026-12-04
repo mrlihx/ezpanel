@@ -1,0 +1,17 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.0-management
+    restart: unless-stopped
+    hostname: rabbitmq
+    ports:
+      - "{{PORT}}:15672"
+      - "${RABBITMQ_AMQP_PORT}:5672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - rabbitmq_config:/etc/rabbitmq
+volumes:
+  rabbitmq_data:
+  rabbitmq_config:

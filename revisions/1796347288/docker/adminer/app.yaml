@@ -1,0 +1,7 @@
+id: adminer
+name: Adminer
+category: 效率/工具
+description: 浏览器数据库管理工具。登录时填写目标数据库地址及凭据。
+image: adminer:5.4.2
+defaultPort: 8087
+requirements: 可连接面板共享网络内的数据库。请在受信网络使用管理界面。

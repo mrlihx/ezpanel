@@ -1,0 +1,17 @@
+services:
+  bytebase:
+    image: bytebase/bytebase:3.25.0
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8080"
+    environment:
+      PG_URL: ${PG_URL}
+    command: ["--port", "8080", "--data", "/var/opt/bytebase", "--external-url", "${BYTEBASE_EXTERNAL_URL}"]
+    volumes:
+      - bytebase_data:/var/opt/bytebase
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  bytebase_data:

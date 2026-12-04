@@ -1,0 +1,22 @@
+id: qbittorrent
+name: qBittorrent
+category: 效率/工具
+description: 带 Web 管理界面的 BitTorrent 客户端，独立持久化配置和下载文件。
+image: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491
+defaultPort: 8081
+envFields:
+- label: BT 监听端口（TCP 和 UDP）
+  key: TORRENTING_PORT
+  defaultValue: '6881'
+- label: Web UI 账号
+  key: QBITTORRENT_ADMIN_USER
+  defaultValue: admin
+  required: true
+- label: Web UI 密码
+  key: QBITTORRENT_ADMIN_PASSWORD
+  secret: true
+  required: true
+requirements: 首次部署使用表单填写的 Web UI 账号和密码。
+architectures:
+- amd64
+- arm64

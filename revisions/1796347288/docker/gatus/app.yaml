@@ -1,0 +1,13 @@
+id: gatus
+name: Gatus
+category: 效率/工具
+description: 服务可用性监控和状态页，使用 SQLite 保存检查历史。
+image: ghcr.io/twin/gatus:v5.38.0
+defaultPort: 8083
+envFields:
+- label: 状态页认证账号
+  key: GATUS_AUTH_USER
+- label: 状态页认证密码
+  key: GATUS_AUTH_PASSWORD
+  secret: true
+requirements: 安装后可修改 gatus_config/config.yaml 添加监控目标，再重启服务。

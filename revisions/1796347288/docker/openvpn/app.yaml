@@ -1,0 +1,18 @@
+id: openvpn
+name: OpenVPN
+category: 效率/工具
+description: 官方 OpenVPN Access Server，提供管理界面和 VPN 接入。
+image: openvpn/openvpn-as:3.2.4-f3c295a7-Ubuntu26
+defaultPort: 943
+envFields:
+- label: VPN TCP 端口
+  key: OVPN_TCP_PORT
+  defaultValue: '4443'
+- label: VPN UDP 端口
+  key: OVPN_UDP_PORT
+  defaultValue: '1194'
+- label: 初始管理员密码
+  key: OVPN_ADMIN_PASSWORD
+  secret: true
+  required: true
+requirements: 主机需要 /dev/net/tun 和 Docker Compose 2.30 或更新版本。使用 openvpn 账号和部署时设置的密码访问 HTTPS /admin。完成订阅激活和向导后即可配置 VPN 客户端。

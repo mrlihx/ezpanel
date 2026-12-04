@@ -1,0 +1,14 @@
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:v3.31.0
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:9000"
+    environment:
+      DB_ENGINE: sqlite
+      ALLOW_SIGNUP: "false"
+      BASE_URL: "${BASE_URL}"
+    volumes:
+      - mealie_data:/app/data
+volumes:
+  mealie_data:

@@ -1,0 +1,82 @@
+id: fastgpt
+name: FastGPT
+category: AI/大模型
+description: 开源知识库与可视化工作流平台，使用独立的 MongoDB 副本集、pgvector、Redis 和 RustFS。
+image: ghcr.io/labring/fastgpt:v4.17.6
+defaultPort: 3005
+envFields:
+- label: 首次登录密码
+  key: FASTGPT_INITIAL_PASSWORD
+  secret: true
+  required: true
+- label: MongoDB 密码
+  key: FASTGPT_MONGO_PASSWORD
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+- label: 向量库密码
+  key: FASTGPT_VECTOR_PASSWORD
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+- label: Redis 密码
+  key: FASTGPT_REDIS_PASSWORD
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+- label: RustFS 访问密钥
+  key: FASTGPT_STORAGE_SECRET
+  secret: true
+  autoGenerate: true
+  required: true
+- label: AI Proxy 数据库密码
+  key: FASTGPT_PROXY_DB_PASSWORD
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+- label: AI Proxy 令牌
+  key: FASTGPT_PROXY_TOKEN
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 插件服务令牌
+  key: FASTGPT_PLUGIN_TOKEN
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 代码沙盒令牌
+  key: FASTGPT_CODE_TOKEN
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 系统 API 密钥
+  key: FASTGPT_ROOT_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 应用加密密钥
+  key: FASTGPT_AES_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 文件访问密钥
+  key: FASTGPT_FILE_TOKEN_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 调用签名密钥
+  key: FASTGPT_INVOKE_TOKEN
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+requirements: 建议至少 8 GB 内存，CPU 需支持 MongoDB 8.x。首次以 root 和部署时设置的密码登录，按界面提示激活。包含代码沙盒，Agent 沙盒需单独配置。
+publicUrlKey: FASTGPT_PUBLIC_URL
+architectures:
+- amd64
+- arm64
+startupTimeout: 300
