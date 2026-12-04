@@ -5,6 +5,7 @@ import { App, Button, Card, Space, Switch, Table, Tag, Typography } from 'antd';
 import {
   listWAFSites,
   saveWAFSiteCDN,
+  saveWAFSiteStatus,
   updateWAFSitePolicy,
   type WAFSitePolicy,
   type WAFSiteRow,
@@ -38,22 +39,35 @@ export default function Sites() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<WAFSiteRow | null>(null);
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
 
   const sitesQuery = useQuery({
-    queryKey: ['waf-sites'],
-    queryFn: listWAFSites,
+    queryKey: ['waf-sites', page, size],
+    queryFn: ({ signal }) => listWAFSites(page, size, signal),
   });
 
   const quickToggle = useMutation({
-    mutationFn: (payload: { siteId: string; policy: WAFSitePolicy }) =>
-      updateWAFSitePolicy(payload.siteId, payload.policy),
-    onSuccess: (_, vars) => {
+    mutationFn: async (
+      payload:
+        | { siteId: string; policy: WAFSitePolicy }
+        | { siteId: string; enabled: boolean },
+    ) => {
+      if ('policy' in payload) {
+        await updateWAFSitePolicy(payload.siteId, payload.policy);
+      } else {
+        await saveWAFSiteStatus(payload.siteId, payload.enabled);
+      }
+    },
+    onSuccess: async (_, { siteId }) => {
       message.success('网站防护状态已更新');
-      void queryClient.invalidateQueries({ queryKey: ['waf-sites'] });
-      void queryClient.invalidateQueries({
-        queryKey: ['waf-site-config', vars.siteId],
-      });
-      void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['waf-sites'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['waf-site-config', siteId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['waf-overview'] }),
+      ]);
     },
   });
 
@@ -87,7 +101,17 @@ export default function Sites() {
         scroll={{ x: 'max-content' }}
         loading={sitesQuery.isLoading}
         dataSource={sitesQuery.data?.list ?? []}
-        pagination={false}
+        pagination={{
+          current: page,
+          pageSize: size,
+          total: sitesQuery.data?.total,
+          showSizeChanger: true,
+          hideOnSinglePage: true,
+          onChange(next, nextSize) {
+            setPage(nextSize === size ? next : 1);
+            setSize(nextSize);
+          },
+        }}
         locale={{ emptyText: '暂无托管网站' }}
         columns={[
           {
@@ -203,23 +227,26 @@ export default function Sites() {
           },
           {
             title: '状态',
-            width: 144,
+            width: 192,
             render: (_, row) => (
               <Space size={6}>
                 <Switch
                   size="small"
-                  aria-label="网站防护"
-                  checked={row.policy.mode !== 'off'}
+                  aria-label={`${row.name} 防护`}
+                  checked={row.effectiveMode !== 'off'}
                   loading={quickToggle.isPending}
-                  onChange={(checked) =>
-                    updateRowPolicy(row, (p) => {
-                      p.mode = checked ? 'block' : 'off';
-                    })
+                  onChange={(enabled) =>
+                    quickToggle.mutate({ siteId: row.siteId, enabled })
                   }
                 />
                 <Tag color={row.policy.inheritGlobal ? 'blue' : 'default'}>
                   {row.policy.inheritGlobal ? '跟随全局' : '独立配置'}
                 </Tag>
+                {row.effectiveMode === 'block' ? (
+                  <Tag color="green">拦截</Tag>
+                ) : row.effectiveMode === 'observe' ? (
+                  <Tag color="gold">观察</Tag>
+                ) : null}
               </Space>
             ),
           },

@@ -10,7 +10,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
-import { App, Button, Result, Spin } from 'antd';
+import { Alert, App, Button, Result, Spin } from 'antd';
 import {
   useLocation,
   useNavigate,
@@ -82,8 +82,8 @@ function relativePath(input: string) {
 export default function PluginPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const query = usePluginList();
-  if (query.error)
+  const query = usePluginList(false, true);
+  if (query.isLoadingError)
     return (
       <Result
         status="error"
@@ -104,11 +104,16 @@ export default function PluginPage() {
       />
     );
   return (
-    <PluginRuntime
-      key={`${id}:${plugin.version}`}
-      id={id}
-      version={plugin.version}
-    />
+    <>
+      {query.isRefetchError && (
+        <Alert type="warning" message={query.error.message} />
+      )}
+      <PluginRuntime
+        key={`${id}:${plugin.version}`}
+        id={id}
+        version={plugin.version}
+      />
+    </>
   );
 }
 export function PluginRuntime({

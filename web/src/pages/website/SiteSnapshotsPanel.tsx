@@ -34,10 +34,11 @@ export default function SiteSnapshotsPanel({
   const [note, setNote] = useState('');
   const [creating, setCreating] = useState(false);
   const [restoringId, setRestoringId] = useState<string>();
+  const [page, setPage] = useState(1);
 
   const query = useQuery({
-    queryKey: ['website-snapshots', id],
-    queryFn: () => siteSnapshots(id),
+    queryKey: ['website-snapshots', id, page],
+    queryFn: ({ signal }) => siteSnapshots(id, page, signal),
   });
 
   const handleCreate = async () => {
@@ -46,7 +47,8 @@ export default function SiteSnapshotsPanel({
       await createSiteSnapshot(id, note);
       setNote('');
       void message.success('配置快照已保存');
-      void query.refetch();
+      if (page === 1) void query.refetch();
+      else setPage(1);
     } catch (e) {
       void message.error(e instanceof Error ? e.message : '保存快照失败');
     } finally {
@@ -103,7 +105,14 @@ export default function SiteSnapshotsPanel({
         size="small"
         loading={query.isLoading}
         dataSource={query.data?.list ?? []}
-        pagination={{ pageSize: 8, hideOnSinglePage: true }}
+        pagination={{
+          current: page,
+          pageSize: 8,
+          total: query.data?.total,
+          hideOnSinglePage: true,
+          showSizeChanger: false,
+          onChange: setPage,
+        }}
         columns={[
           {
             title: '快照版本',

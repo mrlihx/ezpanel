@@ -2,6 +2,7 @@ import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useSectionRefresh } from '../../hooks/useSectionRefresh';
 import {
   Alert,
   App,
@@ -67,7 +68,6 @@ export default function AppStorePage() {
   const query = useQuery({
     queryKey: ['software-catalog'],
     queryFn: ({ signal }) => catalog(signal),
-    staleTime: 60000,
   });
   const running = useQuery({
     queryKey: ['software-tasks', 'running'],
@@ -127,6 +127,7 @@ export default function AppStorePage() {
       query.isPending &&
       (params.has('install') || params.has('settings')),
   );
+  useSectionRefresh(`${activeCategory}:${view}`, query.refetch);
   const applications = query.data?.list ?? [];
   const phpApps = applications.filter((app) => app.id.startsWith('php-'));
   const phpInstalled = phpApps.filter((app) => app.installed);

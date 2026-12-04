@@ -26,9 +26,11 @@ import (
 )
 
 const (
-	maxBundleBytes    = 8 << 20
-	githubCatalogRoot = "https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/"
-	giteeCatalogRoot  = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/contents/"
+	maxBundleBytes     = 8 << 20
+	githubCatalogRoot  = "https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/"
+	giteeCatalogRoot   = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/contents/"
+	githubCatalogIndex = githubCatalogRoot + "index.json"
+	giteeCatalogIndex  = giteeCatalogRoot + "index.json?ref=catalog-data"
 )
 
 type envelope struct {
@@ -72,7 +74,7 @@ type Store struct {
 // Open 优先加载最后一份已验签的目录；后台同步无需等待外网即可启动面板。
 func Open(source Source, cacheFile, sourceFile string) *Store {
 	s := &Store{source: source, cacheFile: cacheFile, sourceFile: sourceFile}
-	files := []string{cacheFile}
+	files := []string{s.customCacheFile(source), cacheFile}
 	if source.url == "" {
 		files = []string{s.indexCacheFile(), cacheFile}
 	}
@@ -99,6 +101,11 @@ func (s *Store) indexCacheFile() string {
 	return filepath.Join(filepath.Dir(s.cacheFile), "index.json")
 }
 
+func (s *Store) customCacheFile(source Source) string {
+	id := hashFile(append([]byte(source.url+"\x00"), source.key...))
+	return filepath.Join(filepath.Dir(s.cacheFile), "custom-"+id+".json")
+}
+
 func (s *Store) Snapshot() *Bundle {
 	if s != nil {
 		if b := s.current.Load(); b != nil {
@@ -106,6 +113,13 @@ func (s *Store) Snapshot() *Bundle {
 		}
 	}
 	return Builtin()
+}
+
+func (s *Store) DefaultURL() string {
+	if value, _ := os.ReadFile(s.sourceFile); strings.TrimSpace(string(value)) == "gitee" {
+		return giteeCatalogIndex
+	}
+	return githubCatalogIndex
 }
 
 var catalogClient = &http.Client{
@@ -122,7 +136,7 @@ func (s *Store) Run(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 	for {
-		if err := s.Refresh(ctx); err != nil && ctx.Err() == nil {
+		if err := s.refresh(ctx, false); err != nil && ctx.Err() == nil {
 			slog.Warn("应用目录同步失败，沿用本地目录", "error", err)
 		}
 		select {
@@ -133,42 +147,62 @@ func (s *Store) Run(ctx context.Context) {
 	}
 }
 
-func (s *Store) Configure(source Source, save func() error) error {
+func (s *Store) Configure(ctx context.Context, source Source, save func() error) error {
+	s.mu.Lock()
+	previous := s.source
+	if source.url == previous.url && bytes.Equal(source.key, previous.key) {
+		defer s.mu.Unlock()
+		return save()
+	}
+	s.mu.Unlock()
+
+	data, b, err := s.fetchBundle(ctx, source, true)
+	if err != nil {
+		return err
+	}
+	if err := s.cacheApps(ctx, b); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if previous.url != s.source.url || !bytes.Equal(previous.key, s.source.key) {
+		return errors.New("应用目录地址已更改，请重新打开设置")
+	}
+	if err := s.saveBundle(source, b, data); err != nil {
+		return err
+	}
 	if err := save(); err != nil {
 		return err
 	}
-	if !bytes.Equal(source.key, s.source.key) {
-		s.current.Store(nil)
-	}
 	s.source = source
+	s.current.Store(b)
 	return nil
 }
 
 func (s *Store) Refresh(ctx context.Context) error {
+	return s.refresh(ctx, true)
+}
+
+func (s *Store) refresh(ctx context.Context, manual bool) error {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	source := s.source
 	s.mu.Unlock()
-	var data []byte
-	var err error
-	if source.url == "" {
-		data, err = s.fetchOfficial(ctx, "index.json", "")
-		if err != nil && ctx.Err() == nil && s.Snapshot().Revision == 0 {
-			data, err = s.fetchOfficial(ctx, "catalog.json", "")
+	data, b, err := s.fetchBundle(ctx, source, s.Snapshot().Revision == 0)
+	if err != nil {
+		return err
+	}
+	// 新版部署配置完整落盘后才切换清单。手动刷新也会补齐当前版本缺失的文件。
+	current := s.Snapshot()
+	if manual && b.Revision < current.Revision {
+		return s.cacheApps(ctx, current)
+	}
+	if b.Revision >= current.Revision && (manual || b.Revision > current.Revision || current.Files == nil) {
+		if err := s.cacheApps(ctx, b); err != nil {
+			return err
 		}
-	} else {
-		data, err = fetchCatalog(ctx, source.url)
-	}
-	if err != nil {
-		return err
-	}
-	b, err := source.verify(data)
-	if err != nil {
-		return err
 	}
 	// 手动刷新和后台同步可能同时返回，按版本顺序写入缓存。
 	s.mu.Lock()
@@ -176,20 +210,44 @@ func (s *Store) Refresh(ctx context.Context) error {
 	if source.url != s.source.url || !bytes.Equal(source.key, s.source.key) {
 		return errors.New("应用目录配置已更改，请重新刷新")
 	}
-	current := s.Snapshot()
+	current = s.Snapshot()
 	if b.Revision < current.Revision || (b.Revision == current.Revision && (current.Files != nil || b.Files == nil)) {
 		return nil
 	}
-	file := s.cacheFile
-	if b.Files != nil {
-		file = s.indexCacheFile()
-	}
-	if err := saveCache(file, data); err != nil {
+	if err := s.saveBundle(source, b, data); err != nil {
 		return err
 	}
 	s.current.Store(b)
 	slog.Info("已更新应用目录", "revision", b.Revision, "apps", len(b.Apps))
 	return nil
+}
+
+func (s *Store) fetchBundle(ctx context.Context, source Source, allowLegacy bool) ([]byte, *Bundle, error) {
+	var data []byte
+	var err error
+	if source.url == "" {
+		data, err = s.fetchOfficial(ctx, "index.json", "")
+		if err != nil && ctx.Err() == nil && allowLegacy {
+			data, err = s.fetchOfficial(ctx, "catalog.json", "")
+		}
+	} else {
+		data, err = fetchCatalog(ctx, source.url)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := source.verify(data)
+	return data, b, err
+}
+
+func (s *Store) saveBundle(source Source, b *Bundle, data []byte) error {
+	file := s.cacheFile
+	if source.url != "" {
+		file = s.customCacheFile(source)
+	} else if b.Files != nil {
+		file = s.indexCacheFile()
+	}
+	return saveCache(file, data)
 }
 
 func fetchCatalog(ctx context.Context, url string) ([]byte, error) {

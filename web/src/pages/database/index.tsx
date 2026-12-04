@@ -1,4 +1,4 @@
-import { useState, type Key } from 'react';
+import { useState } from 'react';
 import {
   useLocation,
   useNavigate,
@@ -28,7 +28,7 @@ import {
   Typography,
   Grid,
 } from 'antd';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCw, Settings, Trash2 } from 'lucide-react';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import ApplicationInstallGuide from '../../components/ApplicationInstallGuide';
@@ -46,6 +46,7 @@ import ResourceActions, {
   useResourceActions,
 } from '../../plugins/ResourceActions';
 import {
+  databaseCatalog,
   databaseList,
   environment,
   servers,
@@ -61,6 +62,8 @@ import NoSQL from './NoSQL';
 import PostgresPage from './PostgresPage';
 import SqlitePage from './SqlitePage';
 import DatabaseInstanceControl from './DatabaseInstanceControl';
+import { removeCachedRows } from '../../utils/removeCachedRows';
+import { useDatabaseRowSelection } from './useDatabaseRowSelection';
 import { useDatabaseSelection } from './useDatabaseSelection';
 import DatabasePassword from './DatabasePassword';
 import InlineRemark from '../../components/InlineRemark';
@@ -123,7 +126,6 @@ function MySQLPage() {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const { message, modal } = App.useApp();
   const [keyword, setKeyword] = useState('');
-  const [selectedDBs, setSelectedDBs] = useState<Key[]>([]);
   const [batchAction, setBatchAction] = useState<
     DatabaseBatchAction | 'backup'
   >('access');
@@ -207,11 +209,14 @@ function MySQLPage() {
   }>();
   const [confirmName, setConfirmName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [task, setTask] = useState<{ id: string; title: string }>();
+  const [task, setTask] = useState<{
+    id: string;
+    title: string;
+    removedDatabase?: { serverId: string; name: string };
+  }>();
   const env = useQuery({
     queryKey: ['db-env'],
     queryFn: environment,
-    staleTime: 60000,
   });
   const list = useQuery({ queryKey: ['db-servers'], queryFn: servers });
   const { selected, setSid } = useDatabaseSelection('mysql', list.data);
@@ -239,29 +244,63 @@ function MySQLPage() {
     : selected && selected.running !== false
       ? [selected]
       : [];
-  const allDbQueries = useQueries({
-    queries: targetServers.map((s) => ({
-      queryKey: ['db-databases', s.id],
-      queryFn: () => databaseList(s.id),
-    })),
-  });
   type DatabaseRow = Database & { _serverId?: string; _location?: string };
-  const mergedDatabases: DatabaseRow[] = targetServers.flatMap((s, idx) =>
-    (allDbQueries[idx]?.data ?? []).map((row) => ({
+  type CatalogRow = Database & { instanceId: string };
+  const serverIds = targetServers.map((server) => server.id);
+  const catalog = useQuery({
+    queryKey: ['db-databases', 'catalog', serverIds, page, size, keyword],
+    queryFn: ({ signal }) =>
+      databaseCatalog<Database>(
+        'mysql',
+        serverIds,
+        page,
+        size,
+        keyword,
+        signal,
+      ),
+    enabled: serverIds.length > 0,
+  });
+  const pageDatabases: DatabaseRow[] = (catalog.data?.list ?? []).map(
+    (row) => ({
       ...row,
-      _serverId: s.id,
-      _location: mysqlLabel(s),
-    })),
+      _serverId: row.instanceId,
+      _location: mysqlLabel(
+        targetServers.find((server) => server.id === row.instanceId)!,
+      ),
+    }),
   );
+  const rowKey = (row: DatabaseRow) => row._serverId + ':' + row.name;
+  const {
+    selected: selectedDBs,
+    selectedRows: selectedDatabases,
+    setSelected: setSelectedDBs,
+  } = useDatabaseRowSelection(pageDatabases, rowKey);
+  const removeDatabaseRow = (removed: { serverId: string; name: string }) =>
+    removeCachedRows<CatalogRow>(
+      client,
+      ['db-databases', 'catalog'],
+      (row) => row.instanceId === removed.serverId && row.name === removed.name,
+    );
   const databases = {
-    data: mergedDatabases,
-    isFetching: allDbQueries.some((q) => q.isFetching),
-    error: allDbQueries.find((q) => q.error)?.error ?? null,
-    dataUpdatedAt: allDbQueries.reduce(
-      (max, q) => Math.max(max, q.dataUpdatedAt),
-      0,
-    ),
-    refetch: () => client.invalidateQueries({ queryKey: ['db-databases'] }),
+    data: pageDatabases,
+    isLoading: catalog.isLoading,
+    error:
+      catalog.error ??
+      (catalog.data?.failed.length
+        ? new Error(
+            catalog.data.failed
+              .map(
+                (item) =>
+                  (list.data?.find((server) => server.id === item.instanceId)
+                    ?.name ?? item.instanceId) +
+                  '：' +
+                  item.message,
+              )
+              .join('；'),
+          )
+        : null),
+    dataUpdatedAt: catalog.dataUpdatedAt,
+    refetch: catalog.refetch,
   };
   const [previousId, setPreviousId] = useState(id);
   if (previousId !== id) {
@@ -293,11 +332,11 @@ function MySQLPage() {
       void users.refetch();
     void client.invalidateQueries({ queryKey: ['backups'] });
   };
-  const perform = async (job: () => Promise<unknown>) => {
+  const perform = async (job: () => Promise<unknown>, reload = true) => {
     setBusy(true);
     try {
       await job();
-      refresh();
+      if (reload) refresh();
     } finally {
       setBusy(false);
     }
@@ -338,24 +377,6 @@ function MySQLPage() {
     });
     setOp(operation);
   };
-  const filteredDatabases =
-    databases.data?.filter(
-      (database) =>
-        !database.system &&
-        database.name.toLowerCase().includes(keyword.toLowerCase()),
-    ) ?? [];
-  const currentPage = Math.min(
-    page,
-    Math.max(1, Math.ceil(filteredDatabases.length / size)),
-  );
-  const rowKey = (row: DatabaseRow) => `${row._serverId ?? id}:${row.name}`;
-  const pageDatabases = filteredDatabases.slice(
-    (currentPage - 1) * size,
-    currentPage * size,
-  );
-  const selectedDatabases = filteredDatabases.filter((database) =>
-    selectedDBs.includes(rowKey(database)),
-  );
   const batchServerId = selectedDatabases[0]?._serverId ?? id;
   const batchServer = list.data?.find((server) => server.id === batchServerId);
   const canBackup =
@@ -520,7 +541,7 @@ function MySQLPage() {
                 },
               );
               await client.invalidateQueries({
-                queryKey: ['db-databases', rowSid],
+                queryKey: ['db-databases'],
               });
             }}
           />
@@ -587,9 +608,9 @@ function MySQLPage() {
     env.error ??
     (tab === 'users' ? users.error : databases.error);
   const needsInstallation =
-    env.isSuccess &&
+    !!env.data &&
     !env.data.localInstalled &&
-    list.isSuccess &&
+    !!list.data &&
     list.data.length === 0;
   const activeInstallTask = env.data?.activeTaskId;
   return (
@@ -837,7 +858,8 @@ function MySQLPage() {
                     getCheckboxProps: (row) => ({ disabled: row.system }),
                   }}
                   pagination={{
-                    current: currentPage,
+                    current: page,
+                    total: catalog.data?.total,
                     pageSize: size,
                     showSizeChanger: true,
                     onChange: (p, s) => {
@@ -845,8 +867,8 @@ function MySQLPage() {
                       setSize(s);
                     },
                   }}
-                  loading={databases.isFetching}
-                  dataSource={filteredDatabases}
+                  loading={databases.isLoading}
+                  dataSource={pageDatabases}
                   footer={() => (
                     <Flex align="center" gap={SPACING.md} wrap>
                       <DatabaseSelectAll
@@ -913,7 +935,7 @@ function MySQLPage() {
             rowKey={(u) => `${u.username}@${u.host}`}
             pagination={false}
             dataSource={users.data}
-            loading={users.isFetching}
+            loading={users.isLoading}
             columns={[
               { title: '用户名', dataIndex: 'username' },
               { title: '主机', dataIndex: 'host' },
@@ -984,7 +1006,7 @@ function MySQLPage() {
                                       ),
                                   ),
                               );
-                            }),
+                            }, false),
                         })
                       }
                     >
@@ -1062,7 +1084,7 @@ function MySQLPage() {
                     rows?.filter((row) => row.id !== server.id),
                   );
                   if (id === server.id) setSid(undefined);
-                }),
+                }, false),
             )
           }
         />
@@ -1093,18 +1115,20 @@ function MySQLPage() {
               recyclable={delRecyclable}
               onClose={() => setDeleting(undefined)}
               onDeleted={(result) => {
-                const removed = deleting;
-                client.setQueryData<Database[]>(
-                  ['db-databases', removed.serverId],
-                  (rows) => rows?.filter((row) => row.name !== removed.name),
-                );
-                setSelectedDBs((prev) =>
-                  prev.filter(
-                    (key) => key !== `${removed.serverId}:${removed.name}`,
-                  ),
-                );
-                if (result.taskId)
-                  setTask({ id: result.taskId, title: '删除数据库' });
+                if (result.taskId) {
+                  setTask({
+                    id: result.taskId,
+                    title: '删除数据库',
+                    removedDatabase: deleting,
+                  });
+                } else {
+                  void removeDatabaseRow(deleting);
+                  setSelectedDBs((keys) =>
+                    keys.filter(
+                      (key) => key !== deleting.serverId + ':' + deleting.name,
+                    ),
+                  );
+                }
               }}
             />
           );
@@ -1137,9 +1161,8 @@ function MySQLPage() {
           onClose={() => setOp(undefined)}
           onRemote={() => setRemoteOpen(true)}
           onCreated={async (server) => {
-            const queryKey = ['db-databases', server];
-            await client.cancelQueries({ queryKey, exact: true });
-            await client.invalidateQueries({ queryKey, exact: true });
+            const queryKey = ['db-databases'];
+            await client.invalidateQueries({ queryKey });
             setSid(server);
             setPage(1);
             setSelectedDBs([]);
@@ -1295,7 +1318,43 @@ function MySQLPage() {
         title={task?.title ?? '数据库任务'}
         open={!!task}
         onClose={() => setTask(undefined)}
-        onSettled={refresh}
+        onSettled={(finished) => {
+          if (finished.action === 'delete' && finished.batch) {
+            const removed = new Set(
+              finished.batch.results
+                .filter((row) => row.code === 0)
+                .map((row) => row.target),
+            );
+            void removeCachedRows<CatalogRow>(
+              client,
+              ['db-databases', 'catalog'],
+              (row) =>
+                row.instanceId === finished.resourceId && removed.has(row.name),
+            );
+            void client.invalidateQueries({
+              queryKey: ['database-trash'],
+              refetchType: 'none',
+            });
+            return;
+          }
+          if (!task?.removedDatabase) {
+            refresh();
+            return;
+          }
+          if (finished.status === 'success') {
+            const removed = task.removedDatabase;
+            void removeDatabaseRow(removed);
+            setSelectedDBs((keys) =>
+              keys.filter(
+                (key) => key !== removed.serverId + ':' + removed.name,
+              ),
+            );
+            void client.invalidateQueries({
+              queryKey: ['database-trash'],
+              refetchType: 'none',
+            });
+          }
+        }}
       />
     </>
   );

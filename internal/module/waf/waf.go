@@ -37,6 +37,8 @@ type Module struct {
 	firewall        *security.Module
 	alertSender     AlertSender
 	syncMu          sync.Mutex
+	geoRevision     uint64
+	geoIndexVersion string
 	alertMu         sync.Mutex
 	lastAlertAt     map[string]int64
 	challengeSecret string
@@ -98,6 +100,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.PUT("/lists/:kind", m.saveList)
 	r.POST("/lists/:kind/import", m.importList)
 	r.DELETE("/lists/:kind", m.clearList)
+	r.DELETE("/lists/:kind/item", m.deleteListItem)
 	r.POST("/engine/sync", m.syncEngineHandler)
 	r.GET("/rules", m.listRules)
 	r.PUT("/rules/builtin/:id", m.updateBuiltinRule)
@@ -105,8 +108,10 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.PUT("/rules/custom/:id", m.updateCustomRule)
 	r.DELETE("/rules/custom/:id", m.deleteCustomRule)
 	r.GET("/sites", m.listSites)
+	r.GET("/sites/options", m.listSiteOptions)
 	r.GET("/sites/:id", m.getSitePolicy)
 	r.PUT("/sites/:id", m.updateSitePolicy)
+	r.PUT("/sites/:id/status", m.saveSiteProtectionStatus)
 	r.GET("/sites/:id/config", m.getSiteConfig)
 	r.PUT("/sites/:id/config", m.saveSiteConfig)
 	protectionCDN := r.Group("/sites/:id/cdn", m.withCDNSite)
@@ -267,15 +272,11 @@ func (m *Module) overview(c *gin.Context) {
 		if !w.Enabled {
 			continue
 		}
-		if p, ok := pm[w.ID]; ok {
-			if p.InheritGlobal {
-				if cfg.Enabled {
-					protectedSites++
-				}
-			} else if p.Mode == "block" || p.Mode == "observe" {
-				protectedSites++
-			}
-		} else if cfg.Enabled {
+		p, ok := pm[w.ID]
+		if !ok {
+			p = defaultSitePolicy(w.ID, cfg)
+		}
+		if p.protectionEnabled(cfg) {
 			protectedSites++
 		}
 	}
@@ -806,7 +807,33 @@ func (m *Module) getList(c *gin.Context) {
 	if cfg.ListRemarks != nil && cfg.ListRemarks[kind] != nil {
 		remarks = cfg.ListRemarks[kind]
 	}
-	response.OK(c, gin.H{"list": nonNilSlice(*slot), "remarks": remarks})
+	list, count := nonNilSlice(*slot), len(*slot)
+	total := count
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 100, 20)
+		if !ok {
+			return
+		}
+		if keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword"))); keyword != "" {
+			filtered := []string{}
+			for _, entry := range list {
+				if strings.Contains(strings.ToLower(entry), keyword) || strings.Contains(strings.ToLower(remarks[entry]), keyword) {
+					filtered = append(filtered, entry)
+				}
+			}
+			list = filtered
+		}
+		total = len(list)
+		list = response.PageSlice(list, page, size)
+		visibleRemarks := map[string]string{}
+		for _, entry := range list {
+			if remark := remarks[entry]; remark != "" {
+				visibleRemarks[entry] = remark
+			}
+		}
+		remarks = visibleRemarks
+	}
+	response.OK(c, gin.H{"list": list, "remarks": remarks, "total": total, "count": count})
 }
 
 func (m *Module) saveList(c *gin.Context) {
@@ -910,7 +937,47 @@ func (m *Module) importList(c *gin.Context) {
 	if kind == "deny_ip" {
 		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot, cfg.ListRemarks["deny_ip"])
 	}
-	response.OK(c, gin.H{"list": *slot, "remarks": cfg.ListRemarks[kind]})
+	if c.Query("summary") == "1" {
+		response.OK(c, gin.H{"count": len(*slot)})
+	} else {
+		response.OK(c, gin.H{"list": *slot, "remarks": cfg.ListRemarks[kind]})
+	}
+}
+
+func (m *Module) deleteListItem(c *gin.Context) {
+	var input struct {
+		Value string `json:"value"`
+	}
+	if !response.Bind(c, &input) {
+		return
+	}
+	ctx := c.Request.Context()
+	cfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		response.Fail(c, response.System, "读取名单失败")
+		return
+	}
+	kind := c.Param("kind")
+	slot, ok := listSlot(&cfg, kind)
+	if !ok {
+		response.Fail(c, response.Invalid, "名单类型无效")
+		return
+	}
+	if !slices.Contains(*slot, input.Value) {
+		response.Fail(c, response.NotFound, "名单条目不存在")
+		return
+	}
+	oldList := slices.Clone(*slot)
+	*slot = slices.DeleteFunc(*slot, func(value string) bool { return value == input.Value })
+	delete(cfg.ListRemarks[kind], input.Value)
+	if err := m.persistGlobalConfig(ctx, &cfg); err != nil {
+		response.Fail(c, response.Invalid, err.Error())
+		return
+	}
+	if kind == "deny_ip" {
+		m.syncDenyIPsFirewall(ctx, oldList, *slot, cfg.ListRemarks[kind])
+	}
+	response.OK(c, gin.H{"count": len(*slot)})
 }
 
 func (m *Module) clearList(c *gin.Context) {
@@ -1042,16 +1109,54 @@ func (m *Module) simulateAttack(c *gin.Context) {
 	})
 }
 
-func (m *Module) listSites(c *gin.Context) {
-	ctx := c.Request.Context()
-	global, _ := m.loadGlobalConfig(ctx)
-	var websites []store.Website
-	if err := m.db.WithContext(ctx).Select("id, name, domains, enabled, project_type").Order("name ASC").Find(&websites).Error; err != nil {
+func (m *Module) listSiteOptions(c *gin.Context) {
+	type option struct {
+		SiteID string `json:"siteId"`
+		Name   string `json:"name"`
+	}
+	rows := []option{}
+	if m.db.WithContext(c.Request.Context()).Model(&store.Website{}).
+		Select("id AS site_id, name").Order("name, id").Scan(&rows).Error != nil {
 		response.Fail(c, response.System, "读取站点列表失败")
 		return
 	}
+	response.OK(c, gin.H{"list": rows})
+}
+
+func (m *Module) listSites(c *gin.Context) {
+	ctx := c.Request.Context()
+	global, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		response.Fail(c, response.System, "读取全局防护配置失败")
+		return
+	}
+	var websites []store.Website
+	query := m.db.WithContext(ctx).Model(&store.Website{})
+	var total int64
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 100, 20)
+		if !ok {
+			return
+		}
+		if query.Count(&total).Error != nil {
+			response.Fail(c, response.System, "读取站点列表失败")
+			return
+		}
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	if err := query.Select("id, name, domains, enabled, project_type").Order("name, id").Find(&websites).Error; err != nil {
+		response.Fail(c, response.System, "读取站点列表失败")
+		return
+	}
+	ids := make([]string, 0, len(websites))
+	for _, website := range websites {
+		ids = append(ids, website.ID)
+	}
 	var policies []SitePolicy
-	_ = m.db.WithContext(ctx).Find(&policies).Error
+	if err := m.db.WithContext(ctx).Where("site_id IN ?", ids).Find(&policies).Error; err != nil {
+		response.Fail(c, response.System, "读取站点防护策略失败")
+		return
+	}
 	pm := make(map[string]SitePolicy, len(policies))
 	for _, p := range policies {
 		pm[p.SiteID] = p
@@ -1065,7 +1170,7 @@ func (m *Module) listSites(c *gin.Context) {
 	var todayCounts []siteCount
 	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
 		Select("site_id, COUNT(*) AS count").
-		Where("occurred_at >= ? AND action != 'observe'", todayStart).
+		Where("site_id IN ? AND occurred_at >= ? AND action != 'observe'", ids, todayStart).
 		Group("site_id").
 		Scan(&todayCounts).Error
 	cm := make(map[string]int64, len(todayCounts))
@@ -1076,7 +1181,7 @@ func (m *Module) listSites(c *gin.Context) {
 	var totalCounts []siteCount
 	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
 		Select("site_id, COUNT(DISTINCT client_ip) AS count").
-		Where("action != 'observe'").
+		Where("site_id IN ? AND action != 'observe'", ids).
 		Group("site_id").
 		Scan(&totalCounts).Error
 	tcm := make(map[string]int64, len(totalCounts))
@@ -1085,14 +1190,15 @@ func (m *Module) listSites(c *gin.Context) {
 	}
 
 	type siteRow struct {
-		SiteID       string     `json:"siteId"`
-		Name         string     `json:"name"`
-		ProjectType  string     `json:"projectType"`
-		Domains      []string   `json:"domains"`
-		SiteEnabled  bool       `json:"siteEnabled"`
-		TodayBlocked int64      `json:"todayBlocked"`
-		TotalBlocked int64      `json:"totalBlocked"`
-		Policy       SitePolicy `json:"policy"`
+		SiteID        string     `json:"siteId"`
+		Name          string     `json:"name"`
+		ProjectType   string     `json:"projectType"`
+		Domains       []string   `json:"domains"`
+		SiteEnabled   bool       `json:"siteEnabled"`
+		EffectiveMode string     `json:"effectiveMode"`
+		TodayBlocked  int64      `json:"todayBlocked"`
+		TotalBlocked  int64      `json:"totalBlocked"`
+		Policy        SitePolicy `json:"policy"`
 	}
 	out := make([]siteRow, 0, len(websites))
 	for _, w := range websites {
@@ -1101,6 +1207,7 @@ func (m *Module) listSites(c *gin.Context) {
 			p = defaultSitePolicy(w.ID, global)
 		} else {
 			if p.InheritGlobal {
+				p.InheritMode = true
 				if !global.Enabled {
 					p.Mode = "off"
 				} else {
@@ -1121,17 +1228,18 @@ func (m *Module) listSites(c *gin.Context) {
 			p.DisabledGroups = nonNilSlice(p.DisabledGroups)
 		}
 		out = append(out, siteRow{
-			SiteID:       w.ID,
-			Name:         w.Name,
-			ProjectType:  w.ProjectType,
-			Domains:      extractSiteDisplayDomains(w.Domains),
-			SiteEnabled:  w.Enabled,
-			TodayBlocked: cm[w.ID],
-			TotalBlocked: tcm[w.ID],
-			Policy:       p,
+			SiteID:        w.ID,
+			Name:          w.Name,
+			ProjectType:   w.ProjectType,
+			Domains:       extractSiteDisplayDomains(w.Domains),
+			SiteEnabled:   w.Enabled,
+			EffectiveMode: p.effectiveMode(global),
+			TodayBlocked:  cm[w.ID],
+			TotalBlocked:  tcm[w.ID],
+			Policy:        p,
 		})
 	}
-	response.OK(c, gin.H{"list": out})
+	response.OK(c, gin.H{"list": out, "total": max(total, int64(len(out)))})
 }
 
 func defaultSitePolicy(id string, global GlobalConfig) SitePolicy {
@@ -1140,7 +1248,7 @@ func defaultSitePolicy(id string, global GlobalConfig) SitePolicy {
 		mode = "off"
 	}
 	return SitePolicy{
-		SiteID: id, InheritGlobal: true, Mode: mode,
+		SiteID: id, InheritGlobal: true, InheritMode: true, Mode: mode,
 		CCEnabled: global.CCEnabled, CCWindowSeconds: global.CCWindowSeconds,
 		CCMaxRequests: global.CCMaxRequests, CCAction: global.CCAction,
 		GeoBlockForeign:  global.GeoBlockForeign.Enabled,
@@ -1149,6 +1257,39 @@ func defaultSitePolicy(id string, global GlobalConfig) SitePolicy {
 		AllowIPs:         []string{}, DenyIPs: []string{}, AllowPaths: []string{},
 		DenyPaths: []string{}, DisabledGroups: []string{},
 	}
+}
+
+func (p SitePolicy) protectionEnabled(global GlobalConfig) bool {
+	if p.ProtectionEnabled != nil {
+		return *p.ProtectionEnabled
+	}
+	if p.InheritGlobal {
+		return global.Enabled
+	}
+	return p.Mode == "block" || p.Mode == "observe"
+}
+
+func (p SitePolicy) protectionMode(global GlobalConfig) string {
+	if p.InheritGlobal || p.InheritMode {
+		return global.Mode
+	}
+	if p.Mode == "block" || p.Mode == "observe" {
+		return p.Mode
+	}
+	// 旧版用 off 表示关闭，关闭前选用的模式仍保存在独立配置里。
+	var saved struct{ Mode string }
+	if p.ConfigJSON != "" && json.Unmarshal([]byte(p.ConfigJSON), &saved) == nil &&
+		(saved.Mode == "block" || saved.Mode == "observe") {
+		return saved.Mode
+	}
+	return global.Mode
+}
+
+func (p SitePolicy) effectiveMode(global GlobalConfig) string {
+	if !p.protectionEnabled(global) {
+		return "off"
+	}
+	return p.protectionMode(global)
 }
 
 func (m *Module) getSitePolicy(c *gin.Context) {
@@ -1192,7 +1333,7 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 		return
 	}
 	var prev SitePolicy
-	err := m.db.WithContext(ctx).Select("inherit_global", "config_json", "cdn_enabled", "cdn_config_json").First(&prev, "site_id = ?", siteID).Error
+	err := m.db.WithContext(ctx).Select("inherit_global", "config_json", "cdn_enabled", "protection_enabled").First(&prev, "site_id = ?", siteID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Fail(c, response.System, "读取站点防护策略失败")
 		return
@@ -1216,8 +1357,9 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 		fc.GeoBlockDomestic.Enabled = in.GeoBlockDomestic
 		fc.SpiderPool.Enabled = in.CrawlerProtect
 	}
-	fc.RealIP = protectionCDN(prev)
+	fc.RealIP = RealIPConfig{}
 	in.CDNEnabled = prev.CDNEnabled
+	in.ProtectionEnabled = prev.ProtectionEnabled
 	if raw, err := json.Marshal(fc); err == nil {
 		in.ConfigJSON = string(raw)
 	}
@@ -1226,11 +1368,47 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	c.Set("panel.auditAction", "修改 WAF 策略")
 	c.Set("panel.auditName", site.Name)
 	c.Set("panel.auditResource", siteID)
-	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON").Clauses(clause.OnConflict{UpdateAll: true}).Create(&in).Error; err != nil {
+	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON", "ProtectionEnabled").Clauses(clause.OnConflict{UpdateAll: true}).Create(&in).Error; err != nil {
 		response.Fail(c, response.System, "保存站点防护策略失败")
 		return
 	}
 
+	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, in)
+}
+
+func (m *Module) saveSiteProtectionStatus(c *gin.Context) {
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	if in.Enabled == nil {
+		response.Fail(c, response.Invalid, "请选择网站防护状态")
+		return
+	}
+	ctx, id := c.Request.Context(), c.Param("id")
+	var site store.Website
+	if err := m.db.WithContext(ctx).Select("id", "name").First(&site, "id = ?", id).Error; err != nil {
+		response.Fail(c, response.NotFound, "站点不存在")
+		return
+	}
+	p := defaultSitePolicy(id, DefaultGlobalConfig())
+	p.ProtectionEnabled, p.UpdatedAt = in.Enabled, time.Now().UTC()
+	c.Set("panel.auditModule", "website")
+	c.Set("panel.auditAction", "切换网站防护状态")
+	c.Set("panel.auditName", site.Name)
+	c.Set("panel.auditResource", id)
+	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{
+		DoUpdates: clause.AssignmentColumns([]string{"protection_enabled", "updated_at"}),
+	}).Create(&p).Error; err != nil {
+		response.Fail(c, response.System, "保存网站防护状态失败")
+		return
+	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
 		response.Fail(c, response.System, err.Error())
 		return
@@ -1247,13 +1425,33 @@ func (m *Module) listBans(c *gin.Context) {
 	if !includeExpired {
 		q = q.Where("(status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", now)
 	}
-	if err := q.Order("created_at DESC").Limit(500).Find(&list).Error; err != nil {
-		response.Fail(c, response.System, "读取封禁列表失败")
-		return
-	}
 	searchQ := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	if searchQ == "" {
 		searchQ = strings.ToLower(strings.TrimSpace(c.Query("ip")))
+	}
+	if searchQ != "" {
+		q = q.Where(`(instr(lower(ip), ?) > 0 OR instr(lower(reason), ?) > 0 OR instr(lower(location), ?) > 0 OR EXISTS (
+			SELECT 1 FROM waf_events AS e WHERE e.id = (SELECT MAX(id) FROM waf_events WHERE client_ip = waf_bans.ip)
+			AND (instr(lower(e.domain), ?) > 0 OR instr(lower(e.uri), ?) > 0)
+		))`, searchQ, searchQ, searchQ, searchQ, searchQ)
+	}
+	var total int64
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 100, 20)
+		if !ok {
+			return
+		}
+		if q.Count(&total).Error != nil {
+			response.Fail(c, response.System, "读取封禁列表失败")
+			return
+		}
+		q = q.Offset((page - 1) * size).Limit(size)
+	} else {
+		q = q.Limit(500)
+	}
+	if err := q.Order("created_at DESC, id DESC").Find(&list).Error; err != nil {
+		response.Fail(c, response.System, "读取封禁列表失败")
+		return
 	}
 	ipSet := make(map[string]struct{}, len(list))
 	ips := make([]string, 0, len(list))
@@ -1276,6 +1474,7 @@ func (m *Module) listBans(c *gin.Context) {
 	type banItem struct {
 		Ban
 		Domain     string `json:"domain"`
+		Scheme     string `json:"scheme,omitempty"`
 		URI        string `json:"uri"`
 		Method     string `json:"method"`
 		UserAgent  string `json:"userAgent"`
@@ -1308,6 +1507,7 @@ func (m *Module) listBans(c *gin.Context) {
 		}
 		if ev, ok := latestEvByIP[b.IP]; ok {
 			item.Domain = ev.Domain
+			item.Scheme = ev.Scheme
 			item.URI = ev.URI
 			item.Method = ev.Method
 			item.UserAgent = ev.UserAgent
@@ -1317,19 +1517,9 @@ func (m *Module) listBans(c *gin.Context) {
 			item.StatusCode = ev.StatusCode
 			item.EventID = ev.ID
 		}
-		if searchQ != "" {
-			matched := strings.Contains(strings.ToLower(item.IP), searchQ) ||
-				strings.Contains(strings.ToLower(item.Domain), searchQ) ||
-				strings.Contains(strings.ToLower(item.URI), searchQ) ||
-				strings.Contains(strings.ToLower(item.Reason), searchQ) ||
-				strings.Contains(strings.ToLower(item.Location), searchQ)
-			if !matched {
-				continue
-			}
-		}
 		out = append(out, item)
 	}
-	response.OK(c, gin.H{"list": out})
+	response.OK(c, gin.H{"list": out, "total": max(total, int64(len(out)))})
 }
 
 func (m *Module) createBan(c *gin.Context) {
@@ -1571,21 +1761,7 @@ func escapeLike(s string) string {
 	return r.Replace(s)
 }
 
-func (m *Module) listEvents(c *gin.Context) {
-	ctx := c.Request.Context()
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	rawSize := c.Query("page_size")
-	if rawSize == "" {
-		rawSize = c.DefaultQuery("pageSize", "20")
-	}
-	pageSize, _ := strconv.Atoi(rawSize)
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
-
+func eventLogFilters(c *gin.Context) (string, []any) {
 	var conds []string
 	var args []any
 	if siteID := strings.TrimSpace(c.Query("siteId")); siteID != "" {
@@ -1610,9 +1786,27 @@ func (m *Module) listEvents(c *gin.Context) {
 		conds = append(conds, "(uri LIKE ? ESCAPE '\\' OR domain LIKE ? ESCAPE '\\' OR rule_name LIKE ? ESCAPE '\\')")
 		args = append(args, like, like, like)
 	}
+	return strings.Join(conds, " AND "), args
+}
+
+func (m *Module) listEvents(c *gin.Context) {
+	ctx := c.Request.Context()
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	rawSize := c.Query("page_size")
+	if rawSize == "" {
+		rawSize = c.DefaultQuery("pageSize", "20")
+	}
+	pageSize, _ := strconv.Atoi(rawSize)
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	filters, args := eventLogFilters(c)
 	whereSQL := ""
-	if len(conds) > 0 {
-		whereSQL = "WHERE " + strings.Join(conds, " AND ")
+	if filters != "" {
+		whereSQL = "WHERE " + filters
 	}
 
 	// 未匹配到站点的事件按域名区分。
@@ -1666,9 +1860,17 @@ func (m *Module) listEvents(c *gin.Context) {
 func (m *Module) getSiteConfig(c *gin.Context) {
 	ctx := c.Request.Context()
 	siteID := c.Param("id")
-	global, _ := m.loadGlobalConfig(ctx)
+	global, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		response.Fail(c, response.System, "读取全局防护配置失败")
+		return
+	}
 	var p SitePolicy
-	err := m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error
+	err = m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Fail(c, response.System, "读取站点防护配置失败")
+		return
+	}
 	inheritGlobal := true
 	cfg := global
 	if err == nil {
@@ -1680,17 +1882,15 @@ func (m *Module) getSiteConfig(c *gin.Context) {
 					cfg = parsed
 				}
 			}
-			cfg.Enabled = p.Mode != "off"
-			if p.Mode == "observe" || p.Mode == "block" {
-				cfg.Mode = p.Mode
-			}
 			cfg.CCEnabled = p.CCEnabled
 			cfg.GeoBlockForeign.Enabled = p.GeoBlockForeign
 			cfg.GeoBlockDomestic.Enabled = p.GeoBlockDomestic
 			cfg.SpiderPool.Enabled = p.CrawlerProtect
 		}
+		cfg.Enabled = p.protectionEnabled(global)
+		cfg.Mode = p.protectionMode(global)
 	}
-	cfg.RealIP = protectionCDN(p)
+	cfg.RealIP = RealIPConfig{Enabled: p.CDNEnabled, Headers: []string{}, TrustedProxies: []string{}}
 	response.OK(c, gin.H{
 		"inheritGlobal": inheritGlobal,
 		"config":        cfg,
@@ -1708,11 +1908,13 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 	}
 	var in struct {
 		InheritGlobal bool         `json:"inheritGlobal"`
+		ModeChanged   *bool        `json:"modeChanged"`
 		Config        GlobalConfig `json:"config"`
 	}
 	if !response.Bind(c, &in) {
 		return
 	}
+	in.Config.RealIP = RealIPConfig{}
 	if err := validateGlobalConfig(&in.Config); err != nil {
 		response.Fail(c, response.Invalid, err.Error())
 		return
@@ -1724,15 +1926,21 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 		response.Fail(c, response.System, "读取站点防护配置失败")
 		return
 	}
-	in.Config.RealIP = protectionCDN(existing)
 	raw, err := json.Marshal(in.Config)
 	if err != nil {
 		response.Fail(c, response.Invalid, "站点配置序列化失败")
 		return
 	}
-	existing.InheritGlobal = in.InheritGlobal
 	existing.ConfigJSON = string(raw)
-	if !in.InheritGlobal {
+	if in.InheritGlobal {
+		existing.InheritMode = true
+		existing.ProtectionEnabled = nil
+	} else {
+		keepMode := in.ModeChanged != nil && !*in.ModeChanged
+		existing.InheritMode = keepMode && (existing.InheritGlobal || existing.InheritMode)
+		if in.ModeChanged == nil && existing.ProtectionEnabled != nil {
+			existing.ProtectionEnabled = &in.Config.Enabled
+		}
 		if !in.Config.Enabled {
 			existing.Mode = "off"
 		} else if in.Config.Mode == "observe" {
@@ -1747,6 +1955,7 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 		existing.GeoBlockDomestic = in.Config.GeoBlockDomestic.Enabled
 		existing.CrawlerProtect = in.Config.SpiderPool.Enabled
 	}
+	existing.InheritGlobal = in.InheritGlobal
 	existing.UpdatedAt = time.Now().UTC()
 	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON").Save(&existing).Error; err != nil {
 		response.Fail(c, response.System, "保存站点配置失败")
@@ -1756,6 +1965,7 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
+	in.Config.RealIP = RealIPConfig{Enabled: existing.CDNEnabled, Headers: []string{}, TrustedProxies: []string{}}
 	response.OK(c, gin.H{
 		"inheritGlobal": existing.InheritGlobal,
 		"config":        in.Config,
@@ -1764,12 +1974,17 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 }
 
 func (m *Module) clearEvents(c *gin.Context) {
-	ctx := c.Request.Context()
-	if err := m.wafDB.WithContext(ctx).Exec("DELETE FROM waf_events").Error; err != nil {
-		response.Fail(c, response.System, "清空攻击日志失败")
+	filters, args := eventLogFilters(c)
+	if filters == "" {
+		response.Fail(c, response.Invalid, "请先设置攻击日志筛选条件")
 		return
 	}
-	response.OK(c, gin.H{"cleared": true})
+	result := m.wafDB.WithContext(c.Request.Context()).Where(filters, args...).Delete(&Event{})
+	if result.Error != nil {
+		response.Fail(c, response.System, "清理攻击日志失败")
+		return
+	}
+	response.OK(c, gin.H{"cleared": true, "deleted": result.RowsAffected})
 }
 
 func (m *Module) allowFromEvent(c *gin.Context) {

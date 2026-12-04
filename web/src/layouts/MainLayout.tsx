@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listTasks, subscribeTaskChanges } from '../api/task';
+import { markPanelActivity } from '../api/client';
 import { useMessageBox } from '../stores/messageBox';
 import { usePluginList } from '../api/plugin';
 import { pluginIcon } from '../plugins/iconMap';
@@ -55,7 +56,6 @@ import { useTheme } from '../stores/theme';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import MessageBox from '../components/MessageBox';
 import PanelUpdateModal from '../components/PanelUpdateModal';
-import { useIdleSession } from '../hooks/useIdleSession';
 import {
   buildMenuLayout,
   lockedMenuKeys,
@@ -97,7 +97,18 @@ const mobileDockItems = [
 ];
 
 export default function MainLayout() {
-  useIdleSession();
+  useEffect(() => {
+    const noteActivity = (event: Event) => {
+      if (event.isTrusted) markPanelActivity();
+    };
+    const events = ['pointerdown', 'click', 'keydown', 'input'];
+    for (const event of events)
+      window.addEventListener(event, noteActivity, true);
+    return () => {
+      for (const event of events)
+        window.removeEventListener(event, noteActivity, true);
+    };
+  }, []);
   const { token } = theme.useToken();
   const messageBox = useMessageBox();
   const user = useAuth((s) => s.user);

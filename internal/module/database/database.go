@@ -49,6 +49,7 @@ func LockKey(sid string) string { return "database:" + sid }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/db")
 	r.GET("/env", m.environment)
+	r.GET("/catalog/:engine", m.databaseCatalog)
 	r.GET("/instances/:engine/:instance/diagnostics/:view", m.databaseDiagnostics)
 	r.DELETE("/instances/:engine/:instance/diagnostics/:view", m.databaseDiagnostics)
 	r.GET("/columns", m.columns)

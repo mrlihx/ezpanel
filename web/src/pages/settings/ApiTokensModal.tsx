@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -109,7 +110,11 @@ export default function ApiTokensModal({
 
   async function handleRevoke(id: string) {
     await deleteAPIToken(id);
-    await refreshTokens();
+    await removeCachedRows(
+      queryClient,
+      ['panel-api-tokens'],
+      (row) => row.id === id,
+    );
     message.success('API 令牌已吊销');
   }
 

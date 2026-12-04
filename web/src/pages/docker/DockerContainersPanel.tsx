@@ -201,7 +201,7 @@ export default function DockerContainersPanel({
         fillColumn="Names"
         growColumns={['Image']}
         rowKey="Id"
-        loading={containerList.isFetching}
+        loading={containerList.isLoading}
         rowSelection={{
           selectedRowKeys: selected,
           onChange: setSelected,

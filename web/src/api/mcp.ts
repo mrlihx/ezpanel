@@ -101,9 +101,15 @@ export const getMcpCredentialSecret = (id: string, signal: AbortSignal) =>
     { signal, silentError: true },
   );
 
-export const listMcpLogs = (limit = 100, credentialId?: string) =>
-  request<{ list: McpLogItem[] }>('/api/mcp/logs', {
-    params: { limit, credentialId },
+export const listMcpLogs = (
+  page: number,
+  size: number,
+  credentialId?: string,
+  signal?: AbortSignal,
+) =>
+  request<{ list: McpLogItem[]; total: number }>('/api/mcp/logs', {
+    params: { page, page_size: size, credentialId },
+    signal,
   });
 
 export const clearMcpLogs = () =>

@@ -148,7 +148,7 @@ export default function DiskUsageModal({
         <Table<DiskUsageItem>
           size="small"
           rowKey="path"
-          loading={query.isFetching}
+          loading={query.isLoading}
           dataSource={query.data?.items ?? []}
           pagination={{ pageSize: 15, showSizeChanger: false }}
           scroll={{ y: 420 }}

@@ -102,24 +102,6 @@ func matchUASubstringList(ua string, list []string) (string, bool) {
 	return "", false
 }
 
-func isChinaIPAddr(ipStr string) bool {
-	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
-	if err != nil {
-		return false
-	}
-	addr = addr.Unmap()
-	if addr.IsLoopback() || addr.IsPrivate() {
-		return true
-	}
-	for _, cidr := range chinaCIDRs {
-		if prefix, err := netip.ParsePrefix(cidr); err == nil && prefix.Contains(addr) {
-			return true
-		}
-	}
-	loc := geoip.Location(addr.String())
-	return strings.Contains(loc, "中国") && !strings.Contains(loc, "香港") && !strings.Contains(loc, "澳门") && !strings.Contains(loc, "台湾")
-}
-
 func matchCustomOperator(operator, value, target string) bool {
 	switch strings.ToLower(operator) {
 	case "exact":
@@ -236,9 +218,10 @@ func (m *Module) evaluateSimulationRequest(ctx context.Context, req SimulateRequ
 	}
 
 	// 3. Geo blocking
-	if ip != "" {
+	if ip != "" && (cfg.GeoBlockForeign.Enabled || cfg.GeoBlockDomestic.Enabled) {
+		region := geoip.RegionOf(ip)
 		if cfg.GeoBlockForeign.Enabled {
-			if _, excluded := matchPathPrefixList(uri, cfg.GeoBlockForeign.ExcludePaths); !excluded && !isChinaIPAddr(ip) {
+			if _, excluded := matchPathPrefixList(uri, cfg.GeoBlockForeign.ExcludePaths); !excluded && region == geoip.RegionOverseas {
 				return SimulateResponse{
 					Matched: true, Action: resolveAction(cfg, cfg.GeoBlockForeign.Action), RuleGroup: "geo",
 					RuleID: "geo-foreign", RuleName: "禁止境外访问",
@@ -247,7 +230,7 @@ func (m *Module) evaluateSimulationRequest(ctx context.Context, req SimulateRequ
 			}
 		}
 		if cfg.GeoBlockDomestic.Enabled {
-			if _, excluded := matchPathPrefixList(uri, cfg.GeoBlockDomestic.ExcludePaths); !excluded && isChinaIPAddr(ip) {
+			if _, excluded := matchPathPrefixList(uri, cfg.GeoBlockDomestic.ExcludePaths); !excluded && region == geoip.RegionMainland {
 				return SimulateResponse{
 					Matched: true, Action: resolveAction(cfg, cfg.GeoBlockDomestic.Action), RuleGroup: "geo",
 					RuleID: "geo-domestic", RuleName: "禁止境内访问",

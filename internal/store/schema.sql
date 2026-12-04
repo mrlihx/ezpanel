@@ -491,6 +491,8 @@ CREATE TABLE IF NOT EXISTS waf_exemptions (
 CREATE TABLE IF NOT EXISTS waf_site_policies (
   site_id TEXT PRIMARY KEY,
   inherit_global BOOLEAN NOT NULL DEFAULT 1,
+  inherit_mode BOOLEAN NOT NULL DEFAULT 0,
+  protection_enabled BOOLEAN,
   mode TEXT NOT NULL DEFAULT 'block',
   cc_enabled BOOLEAN NOT NULL DEFAULT 0,
   cc_window_seconds INTEGER NOT NULL DEFAULT 60,

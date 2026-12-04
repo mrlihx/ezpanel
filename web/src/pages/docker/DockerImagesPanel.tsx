@@ -88,7 +88,7 @@ export default function DockerImagesPanel({
                 dataSource={imageList.data?.filter((r) =>
                   match(`${(r.RepoTags ?? []).join(' ')} ${r.Id}`),
                 )}
-                loading={imageList.isFetching}
+                loading={imageList.isLoading}
                 columns={[
                   {
                     title: '镜像ID',
@@ -216,7 +216,7 @@ export default function DockerImagesPanel({
               <ContentSizedTable
                 fillColumn="description"
                 rowKey="name"
-                loading={search.isFetching}
+                loading={search.isLoading}
                 dataSource={search.data}
                 locale={{
                   emptyText: '输入关键词搜索，或使用完整仓库地址拉取',

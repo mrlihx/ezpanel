@@ -30,6 +30,8 @@ export type FirewallConfig = {
 export type FirewallState = {
   config: FirewallConfig;
   rules: FirewallRule[];
+  total: number;
+  counts: Partial<Record<FirewallRule['kind'], number>>;
   inventoryNotice: string;
   active: boolean;
   available: boolean;
@@ -45,8 +47,12 @@ export type FirewallState = {
   listenersKnown: boolean;
   externalFirewalls: string[];
 };
-export const firewall = () =>
-  request<FirewallState>('/api/security/firewall', { silentError: true });
+export const firewall = (params?: URLSearchParams, signal?: AbortSignal) =>
+  request<FirewallState>('/api/security/firewall', {
+    params,
+    signal,
+    silentError: true,
+  });
 export const saveFirewall = ({
   enabled,
   blockPing,

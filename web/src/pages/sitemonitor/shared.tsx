@@ -118,13 +118,15 @@ export function formatTrafficRate(bytesPerSec: number): string {
 }
 
 export function SiteSelect({
-  value,
+  value = '',
   onChange,
   includeAll = true,
+  showLabel = true,
 }: {
-  value: string;
-  onChange: (v: string) => void;
+  value?: string;
+  onChange?: (v: string) => void;
   includeAll?: boolean;
+  showLabel?: boolean;
 }) {
   const { data } = useQuery({
     queryKey: ['monitor-site-options'],
@@ -140,7 +142,7 @@ export function SiteSelect({
   ];
   return (
     <Space size={6}>
-      <Typography.Text type="secondary">网站：</Typography.Text>
+      {showLabel && <Typography.Text type="secondary">网站：</Typography.Text>}
       <Select
         value={value}
         onChange={onChange}

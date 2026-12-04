@@ -226,7 +226,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
         fillColumn="name"
         rowKey={(row) => row.name + (row.scope ?? '')}
         size="small"
-        loading={isNode ? manifest.isFetching : packages.isFetching}
+        loading={isNode ? manifest.isLoading : packages.isLoading}
         dataSource={rows}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
         locale={{ emptyText: '暂无依赖' }}

@@ -42,7 +42,7 @@ export default function RsyncWorkspace({
       void client.invalidateQueries({ queryKey: ['software-tasks'] });
     },
   });
-  if (config.error)
+  if (config.isLoadingError)
     return <Alert type="error" message={config.error.message} />;
   if (!config.data) return <Skeleton active />;
   const data = config.data;

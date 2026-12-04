@@ -79,6 +79,7 @@ type Entry struct {
 	IsDir          bool      `json:"isDir"`
 	IsLink         bool      `json:"isLink"`
 	Protected      bool      `json:"protected"`
+	Shared         bool      `json:"shared,omitempty"`
 	Size           *int64    `json:"size"`
 	Mode           string    `json:"mode"`
 	Owner          string    `json:"owner"`

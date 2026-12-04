@@ -51,8 +51,16 @@ export type SQLiteQueryResult = {
   message: string;
 };
 
-export const sqliteFiles = (signal?: AbortSignal) =>
-  request<{ list: SQLiteFile[] }>('/api/db/sqlite/files', { signal });
+export const sqliteFiles = (
+  page: number,
+  size: number,
+  keyword: string,
+  signal?: AbortSignal,
+) =>
+  request<{ list: SQLiteFile[]; total: number }>('/api/db/sqlite/files', {
+    params: { page, page_size: size, keyword },
+    signal,
+  });
 
 export const sqliteAddFile = (data: { name?: string; path: string }) =>
   request<SQLiteFile>('/api/db/sqlite/files', { method: 'POST', data });
@@ -114,10 +122,15 @@ export const sqliteQuery = (id: string, sql: string) =>
     { method: 'POST', data: { sql } },
   );
 
-export const sqliteBackups = (id: string, signal?: AbortSignal) =>
-  request<{ list: SQLiteBackup[] }>(
+export const sqliteBackups = (
+  id: string,
+  page: number,
+  size: number,
+  signal?: AbortSignal,
+) =>
+  request<{ list: SQLiteBackup[]; total: number }>(
     `/api/db/sqlite/files/${encodeURIComponent(id)}/backups`,
-    { signal },
+    { params: { page, page_size: size }, signal },
   );
 
 export const sqliteCreateBackup = (id: string, silentError = false) =>

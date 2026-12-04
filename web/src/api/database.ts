@@ -1,4 +1,25 @@
 import { request } from './client';
+
+export function databaseCatalog<Row>(
+  engine: 'mysql' | 'postgresql' | 'mongodb',
+  instanceIds: string[],
+  page: number,
+  size: number,
+  keyword: string,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(size),
+    keyword,
+  });
+  for (const id of instanceIds) params.append('instance', id);
+  return request<{
+    list: (Row & { instanceId: string })[];
+    total: number;
+    failed: { instanceId: string; message: string }[];
+  }>(`/api/db/catalog/${engine}`, { params, signal });
+}
 import type { Application } from './software';
 export type Server = {
   local: boolean;

@@ -41,19 +41,26 @@ export default function Sites() {
   const queryClient = useQueryClient();
   const [range, setRange] = useState('today');
   const [date, setDate] = useState('');
+  const [page, setPage] = useState(1);
+  const [pvOrder, setPVOrder] = useState<'asc' | 'desc'>('desc');
   const [editing, setEditing] = useState<MonitorSiteItem | null>(null);
   const [cdnSetupSiteId, setCDNSetupSiteId] = useState<string>();
   const [form] = Form.useForm();
 
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['monitor-sites', range, date],
-    queryFn: () =>
-      getMonitorSites({
-        range: date ? undefined : range,
-        date: date || undefined,
-      }),
+    queryKey: ['monitor-sites', range, date, page, pvOrder],
+    queryFn: ({ signal }) =>
+      getMonitorSites(
+        {
+          range: date ? undefined : range,
+          date: date || undefined,
+          page,
+          page_size: 10,
+          pvOrder,
+        },
+        signal,
+      ),
     refetchInterval: 10000,
-    placeholderData: (prev) => prev,
   });
 
   const toggleMutation = useMutation({
@@ -101,9 +108,10 @@ export default function Sites() {
   const shiftDate = (delta: number) => {
     const base = date ? dayjs(date) : dayjs();
     setDate(base.add(delta, 'day').format('YYYY-MM-DD'));
+    setPage(1);
   };
 
-  if (isLoading && !data) {
+  if (isLoading && !data && page === 1) {
     return <Skeleton active paragraph={{ rows: 8 }} />;
   }
 
@@ -127,6 +135,7 @@ export default function Sites() {
               onChange={(v) => {
                 setDate('');
                 setRange(String(v));
+                setPage(1);
               }}
               options={[
                 { label: '今日', value: 'today' },
@@ -137,7 +146,10 @@ export default function Sites() {
             />
             <DatePicker
               value={date ? dayjs(date) : null}
-              onChange={(d) => setDate(d ? d.format('YYYY-MM-DD') : '')}
+              onChange={(d) => {
+                setDate(d ? d.format('YYYY-MM-DD') : '');
+                setPage(1);
+              }}
               placeholder="指定日期"
             />
             <Button onClick={() => shiftDate(-1)}>前一天</Button>
@@ -188,9 +200,24 @@ export default function Sites() {
       <Card size="small">
         <Table
           rowKey="siteId"
+          loading={isLoading}
           dataSource={data?.items ?? []}
           locale={{ emptyText: <Empty description="暂无网站" /> }}
-          pagination={{ pageSize: 10, showTotal: (t) => `共 ${t} 条` }}
+          pagination={{
+            current: page,
+            pageSize: 10,
+            total: data?.total ?? 0,
+            showSizeChanger: false,
+            showTotal: (t) => `共 ${t} 条`,
+          }}
+          onChange={(pagination, _, sorter, extra) => {
+            if (extra.action === 'sort' && !Array.isArray(sorter)) {
+              setPVOrder(sorter.order === 'ascend' ? 'asc' : 'desc');
+              setPage(1);
+            } else if (extra.action === 'paginate') {
+              setPage(pagination.current ?? 1);
+            }
+          }}
           scroll={{ x: 1070 }}
           columns={[
             {
@@ -213,8 +240,9 @@ export default function Sites() {
             {
               title: '浏览量',
               dataIndex: 'pv',
-              sorter: (a, b) => a.pv - b.pv,
-              defaultSortOrder: 'descend',
+              sorter: true,
+              sortOrder: pvOrder === 'asc' ? 'ascend' : 'descend',
+              sortDirections: ['descend', 'ascend', 'descend'],
             },
             { title: '访客数', dataIndex: 'uv' },
             { title: 'IP数', dataIndex: 'ips' },

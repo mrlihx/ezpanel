@@ -9,7 +9,8 @@ import { configureErrors } from './api/client';
 import { router } from './router';
 const client = new QueryClient({
   defaultOptions: {
-    queries: { retry: false, staleTime: 30000, refetchOnWindowFocus: false },
+    // 页面重新挂载或启用查询时更新，刷新期间继续显示查询缓存。
+    queries: { retry: false, staleTime: 0, refetchOnWindowFocus: false },
   },
 });
 function RoutedContent() {

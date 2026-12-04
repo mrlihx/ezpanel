@@ -18,6 +18,7 @@ import {
 } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../utils/removeCachedRows';
 import ContentSizedTable from './ContentSizedTable';
 import {
   certificate,
@@ -236,11 +237,11 @@ function CertificateFolder({ onDeploy, defaultDomains, siteId }: Props) {
                           throw e;
                         }
                         void message.success('证书已删除');
-                        if (list.data?.list.length === 1 && page > 1)
-                          setPage(page - 1);
-                        await client.invalidateQueries({
-                          queryKey: ['certificates'],
-                        });
+                        await removeCachedRows(
+                          client,
+                          ['certificates'],
+                          (item) => item.id === row.id,
+                        );
                       },
                     })
                   }

@@ -25,7 +25,8 @@ import {
   Grid,
 } from 'antd';
 import { RotateCw } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import {
   sshState,
@@ -40,7 +41,7 @@ import {
   type SSHState,
   type SSHUser,
 } from '../../api/security';
-import { sshLogs } from '../../api/oplog';
+import { sshLogSummary } from '../../api/oplog';
 import { SSHLogs } from '../oplog/Sources';
 import '../oplog/logs.css';
 import { LAYOUT, MONO_FONT } from '../../styles/tokens';
@@ -61,9 +62,8 @@ export default function SSH() {
   const { token } = theme.useToken();
   const query = useQuery({ queryKey: ['security-ssh'], queryFn: sshState });
   const logs = useQuery({
-    queryKey: ['ssh-login-logs'],
-    queryFn: sshLogs,
-    staleTime: 60000,
+    queryKey: ['ssh-login-logs', 'summary'],
+    queryFn: ({ signal }) => sshLogSummary(signal),
   });
   const [working, setWorking] = useState(false);
   const [keys, setKeys] = useState<string>();
@@ -76,40 +76,14 @@ export default function SSH() {
   const tab = route.tab;
   const [logView, setLogView] = useState({ status: 'all', id: 0 });
   const [password, setPassword] = useState<{ name: string; value: string }>();
-  const rows = logs.data?.list ?? [];
-  const count = (success: boolean, days?: number) =>
-    rows.filter(
-      (row) =>
-        row.success === success &&
-        (days === undefined ||
-          Date.parse(row.createdAt) >= logs.dataUpdatedAt - days * 86400000),
-    ).length;
-  const date = (value: Date) =>
-    new Intl.DateTimeFormat('sv-SE', {
-      timeZone: query.data?.timezone || 'Asia/Shanghai',
-    }).format(value);
-  const today = date(new Date(logs.dataUpdatedAt || 0)),
-    yesterday = date(new Date(logs.dataUpdatedAt - 86400000));
+  const summary = logs.data?.summary;
+  const count = (success: boolean) =>
+    (success ? summary?.all.success : summary?.all.failed) ?? 0;
+  const empty = { success: 0, failed: 0 };
   const periods = [
-    {
-      name: '今日',
-      success: rows.filter(
-        (row) => row.success && date(new Date(row.createdAt)) === today,
-      ).length,
-      failed: rows.filter(
-        (row) => !row.success && date(new Date(row.createdAt)) === today,
-      ).length,
-    },
-    {
-      name: '昨日',
-      success: rows.filter(
-        (row) => row.success && date(new Date(row.createdAt)) === yesterday,
-      ).length,
-      failed: rows.filter(
-        (row) => !row.success && date(new Date(row.createdAt)) === yesterday,
-      ).length,
-    },
-    { name: '7天', success: count(true, 7), failed: count(false, 7) },
+    { name: '今日', ...(summary?.today ?? empty) },
+    { name: '昨日', ...(summary?.yesterday ?? empty) },
+    { name: '7天', ...(summary?.last7d ?? empty) },
   ];
   if (route.invalid) return <RouteNotFound back="/security/ssh" />;
   return (
@@ -497,6 +471,7 @@ function Accounts({
 }) {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const { modal, message } = App.useApp();
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: ['security-ssh-users'],
     queryFn: sshUsers,
@@ -534,7 +509,7 @@ function Accounts({
         rowKey="name"
         size="middle"
         dataSource={query.data?.list ?? []}
-        loading={query.isFetching}
+        loading={query.isLoading}
         columns={[
           { title: '账号', dataIndex: 'name', width: 160, ellipsis: true },
           { title: 'UID', dataIndex: 'uid', width: 72 },
@@ -600,7 +575,11 @@ function Accounts({
                             confirmation,
                             removeHome,
                           );
-                          await query.refetch();
+                          await removeCachedRows<SSHUser>(
+                            client,
+                            ['security-ssh-users'],
+                            (item) => item.name === row.name,
+                          );
                           message.success('账号已删除');
                         },
                       });

@@ -11,6 +11,10 @@ import (
 )
 
 func (m *Module) databaseInstances(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 10)
+	if !ok {
+		return
+	}
 	id := c.Param("id")
 	if !pkgmgr.IsDatabaseContainer(id) {
 		response.Fail(c, response.Invalid, "数据库服务无效")
@@ -21,7 +25,20 @@ func (m *Module) databaseInstances(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	response.OK(c, gin.H{"list": items})
+	total := len(items)
+	if response.PageRequested(c) {
+		if focus := c.Query("focus"); focus != "" {
+			for i, item := range items {
+				if item.ID == focus {
+					copy(items[1:i+1], items[:i])
+					items[0] = item
+					break
+				}
+			}
+		}
+		items = response.PageSlice(items, page, size)
+	}
+	response.OK(c, gin.H{"list": items, "total": total})
 }
 
 func (m *Module) databaseInstance(c *gin.Context) {

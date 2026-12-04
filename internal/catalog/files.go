@@ -9,11 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
 type SignedFile struct {
@@ -109,7 +107,7 @@ func WriteOfficialIndex(b *Bundle, source fs.FS, dir, privateKey string) error {
 
 func (s *Store) fetchOfficial(ctx context.Context, name, expected string) ([]byte, error) {
 	urls := [2]string{githubCatalogRoot + name, giteeCatalogRoot + name + "?ref=catalog-data"}
-	if value, _ := os.ReadFile(s.sourceFile); strings.TrimSpace(string(value)) == "gitee" {
+	if s.DefaultURL() == giteeCatalogIndex {
 		urls[0], urls[1] = urls[1], urls[0]
 	}
 	var err error
@@ -131,10 +129,23 @@ func (s *Store) appCacheFile(hash string) string {
 	return filepath.Join(filepath.Dir(s.cacheFile), "files", hash)
 }
 
-// CacheApps 批量下载配置，全部比对签名清单后再写入按摘要寻址的缓存。
-func (s *Store) CacheApps(ctx context.Context) error {
-	b := s.Snapshot()
+// 批量下载配置，全部比对签名清单后再写入按摘要寻址的缓存。
+func (s *Store) cacheApps(ctx context.Context, b *Bundle) error {
 	if b.Files == nil {
+		return nil
+	}
+	missing := make(map[string]SignedFile)
+	for _, app := range b.Files {
+		for _, file := range [2]*SignedFile{&app.Config, app.Compose} {
+			if file == nil {
+				continue
+			}
+			if raw, err := readLimitedFile(s.appCacheFile(file.Hash)); err != nil || hashFile(raw) != file.Hash {
+				missing[file.Hash] = *file
+			}
+		}
+	}
+	if len(missing) == 0 {
 		return nil
 	}
 	data, err := s.fetchOfficial(ctx, packedAppPath(b.Revision), "")
@@ -145,21 +156,14 @@ func (s *Store) CacheApps(ctx context.Context) error {
 	if err := decodeJSON(data, &packed); err != nil {
 		return err
 	}
-	verified := make(map[string][]byte, len(packed))
-	for _, app := range b.Files {
-		for _, file := range [2]*SignedFile{&app.Config, app.Compose} {
-			if file == nil {
-				continue
-			}
-			raw, ok := packed[file.Path]
-			if !ok || hashFile(raw) != file.Hash {
-				return fmt.Errorf("应用配置 SHA-256 校验失败：%s", file.Path)
-			}
-			verified[file.Hash] = raw
+	for _, file := range missing {
+		raw, ok := packed[file.Path]
+		if !ok || hashFile(raw) != file.Hash {
+			return fmt.Errorf("应用配置 SHA-256 校验失败：%s", file.Path)
 		}
 	}
-	for hash, raw := range verified {
-		if err := saveCache(s.appCacheFile(hash), raw); err != nil {
+	for hash, file := range missing {
+		if err := saveCache(s.appCacheFile(hash), packed[file.Path]); err != nil {
 			return err
 		}
 	}

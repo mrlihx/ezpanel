@@ -50,15 +50,12 @@ export default function FilePage() {
   const username = useAuth((state) => state.user!.username);
   const query = useQuery({
     queryKey: ['file-workspace', username],
-    gcTime: 0,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
+    refetchOnMount: false,
     refetchOnReconnect: false,
     queryFn: ({ signal }) => files<Workspace>('/workspace', { signal }),
-    staleTime: 0,
   });
-  if (query.isPending || query.isFetching) return <Skeleton active />;
-  if (query.error)
+  if (query.isPending) return <Skeleton active />;
+  if (query.isLoadingError)
     return (
       <Alert
         type="error"
@@ -67,10 +64,16 @@ export default function FilePage() {
         action={<Button onClick={() => void query.refetch()}>重试</Button>}
       />
     );
-  return <FileWorkspace initial={query.data} />;
+  return <FileWorkspace initial={query.data} username={username} />;
 }
 
-function FileWorkspace({ initial }: { initial: Workspace }) {
+function FileWorkspace({
+  initial,
+  username,
+}: {
+  initial: Workspace;
+  username: string;
+}) {
   const { token } = theme.useToken();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -143,7 +146,10 @@ function FileWorkspace({ initial }: { initial: Workspace }) {
         fetchOptions: { keepalive: true },
       })
         .then(() => {
-          if (saveSeq.current === seq) setSaveError('');
+          if (saveSeq.current === seq) {
+            queryClient.setQueryData(['file-workspace', username], workspace);
+            setSaveError('');
+          }
         })
         .catch(() => {
           if (saveSeq.current === seq)
@@ -151,7 +157,7 @@ function FileWorkspace({ initial }: { initial: Workspace }) {
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [workspace]);
+  }, [queryClient, username, workspace]);
   const activePath =
     workspace.tabs.find((tab) => tab.id === workspace.active)?.path ?? '/';
   if (appliedDirectory !== directory) {

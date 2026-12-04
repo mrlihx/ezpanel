@@ -49,7 +49,6 @@ func TestClassifyAuditDescriptions(t *testing.T) {
 		{"security", "PUT", "/api/security/firewall", "/api/security/firewall", "PUT", "", "security", "修改防火墙全局设置", false},
 		{"auth", "POST", "/api/auth/users", "/api/auth/users", "POST", "alice", "auth", "新增面板用户[alice]", false},
 		{"auth", "POST", "/api/auth/tokens", "/api/auth/tokens", "POST", "ci-bot", "auth", "创建 API 访问令牌[ci-bot]", false},
-		{"auth", "POST", "/api/auth/activity", "/api/auth/activity", "POST", "", "auth", "", true},
 		{"database", "POST", "/api/db/servers/:sid/sessions/:pid/kill", "/api/db/servers/local/sessions/42/kill", "POST", "", "database", "终止数据库会话[42]", false},
 		{"database", "POST", "/api/db/servers/:sid/databases/:name/backup-tables", "/api/db/servers/local/databases/app/backup-tables", "POST", "app", "database", "按表备份数据库[app]", false},
 		{"docker", "POST", "/api/docker/containers/:id/action", "/api/docker/containers/web/action", "restart", "web", "docker", "重启容器[web]", false},

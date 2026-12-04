@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import {
   Alert,
   App,
@@ -70,6 +72,8 @@ export default function ContainerFilesModal({
   const [pathInput, setPathInput] = useState('/');
   const [editingPath, setEditingPath] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const search = useDebouncedValue(keyword);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -104,23 +108,29 @@ export default function ContainerFilesModal({
   const [renameForm] = Form.useForm<{ newName: string }>();
   const [chmodForm] = Form.useForm<{ mode: string }>();
 
+  const client = useQueryClient();
   const query = useQuery({
-    queryKey: ['docker-container-files', containerId, currentPath],
-    queryFn: ({ signal }) => containerFiles(containerId, currentPath, signal),
+    queryKey: [
+      'docker-container-files',
+      containerId,
+      currentPath,
+      page,
+      search,
+    ],
+    queryFn: ({ signal }) =>
+      containerFiles(
+        containerId,
+        { path: currentPath, page, page_size: 50, keyword: search },
+        signal,
+      ),
     retry: false,
   });
-
-  const filteredEntries = useMemo(() => {
-    const entries = query.data?.entries ?? [];
-    const term = keyword.trim().toLowerCase();
-    if (!term) return entries;
-    return entries.filter((item) => item.name.toLowerCase().includes(term));
-  }, [query.data?.entries, keyword]);
 
   function navigateTo(next: string) {
     const cleaned = next.trim() || '/';
     const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
     setCurrentPath(normalized);
+    setPage(1);
     setPathInput(normalized);
     setEditingPath(false);
     setSelectedPaths([]);
@@ -251,11 +261,16 @@ export default function ContainerFilesModal({
     setSubmitting(true);
     try {
       await deleteContainerPaths(containerId, paths);
+      await removeCachedRows<ContainerFileEntry>(
+        client,
+        ['docker-container-files', containerId],
+        (row) => paths.includes(row.path),
+        'entries',
+      );
       message.success(
         paths.length > 1 ? `已删除 ${paths.length} 项` : '删除成功',
       );
       setSelectedPaths((prev) => prev.filter((p) => !paths.includes(p)));
-      void query.refetch();
     } finally {
       setSubmitting(false);
     }
@@ -394,7 +409,10 @@ export default function ContainerFilesModal({
             allowClear
             prefix={<Search size={14} />}
             value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
+            onChange={(e) => {
+              setKeyword(e.target.value);
+              setPage(1);
+            }}
             placeholder="搜索当前目录"
             style={{ width: 200 }}
           />
@@ -451,7 +469,7 @@ export default function ContainerFilesModal({
             )}
           </Space>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            共 {filteredEntries.length} 项
+            共 {query.data?.total ?? 0} 项
           </Typography.Text>
         </Flex>
 
@@ -462,13 +480,20 @@ export default function ContainerFilesModal({
         <Table<ContainerFileEntry>
           size="small"
           rowKey="path"
-          loading={query.isFetching}
-          dataSource={filteredEntries}
+          loading={query.isLoading}
+          dataSource={query.data?.entries}
           rowSelection={{
             selectedRowKeys: selectedPaths,
+            preserveSelectedRowKeys: true,
             onChange: (keys) => setSelectedPaths(keys.map(String)),
           }}
-          pagination={{ pageSize: 50, hideOnSinglePage: true }}
+          pagination={{
+            current: page,
+            pageSize: 50,
+            total: query.data?.total,
+            hideOnSinglePage: true,
+            onChange: setPage,
+          }}
           scroll={{ y: 440, x: 760 }}
           locale={{
             emptyText: (

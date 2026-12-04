@@ -27,6 +27,7 @@ type Props = {
   taskId: string | null;
   title: string;
   open: boolean;
+  watchWhenClosed?: boolean;
   onClose: () => void;
   onSuccess?: () => void;
   onSettled?: (task: Task) => void;
@@ -41,7 +42,7 @@ export default function TaskDrawer(props: Props) {
       open={props.open}
       onClose={props.onClose}
     >
-      {props.open && props.taskId && (
+      {(props.open || props.watchWhenClosed) && props.taskId && (
         <TaskContent
           key={props.taskId}
           {...props}

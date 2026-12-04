@@ -96,7 +96,7 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
       void client.invalidateQueries({ queryKey: ['clamav-history'] });
     },
   });
-  if (visual.error)
+  if (visual.isLoadingError)
     return <Alert type="error" message={visual.error.message} />;
   if (!visual.data) return null;
   const { settings, status, siteRoot } = visual.data;

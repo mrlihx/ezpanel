@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -193,9 +194,10 @@ export default function McpPanel({ publicUrl }: Props) {
     McpCredential,
     'id' | 'name'
   > | null>();
+  const [logsPage, setLogsPage] = useState(1);
   const logsQuery = useQuery({
-    queryKey: ['mcp-logs', logsScope?.id],
-    queryFn: () => listMcpLogs(100, logsScope?.id),
+    queryKey: ['mcp-logs', logsScope?.id, logsPage],
+    queryFn: ({ signal }) => listMcpLogs(logsPage, 20, logsScope?.id, signal),
     enabled: logsScope !== undefined,
   });
 
@@ -255,11 +257,11 @@ export default function McpPanel({ publicUrl }: Props) {
     setServiceBusy(true);
     try {
       await setMcpService({ enabled: next });
-      void queryClient.invalidateQueries({ queryKey: ['mcp-status'] });
       message.success(next ? 'MCP 服务已启动' : 'MCP 服务已停止');
     } catch {
       // 请求层显示监听或保存错误。
     } finally {
+      void queryClient.invalidateQueries({ queryKey: ['mcp-status'] });
       setServiceBusy(false);
     }
   };
@@ -375,8 +377,15 @@ export default function McpPanel({ publicUrl }: Props) {
 
   const handleDeleteCred = async (cred: McpCredential) => {
     await deleteMcpCredential(cred.id);
-    void queryClient.invalidateQueries({ queryKey: ['mcp-credentials'] });
-    void queryClient.invalidateQueries({ queryKey: ['mcp-status'] });
+    await removeCachedRows(
+      queryClient,
+      ['mcp-credentials'],
+      (row) => row.id === cred.id,
+    );
+    void queryClient.invalidateQueries({
+      queryKey: ['mcp-status'],
+      refetchType: 'none',
+    });
     message.success('凭据已删除');
   };
 
@@ -475,7 +484,10 @@ export default function McpPanel({ publicUrl }: Props) {
             type="link"
             size="small"
             icon={<FileTextOutlined />}
-            onClick={() => setLogsScope(row)}
+            onClick={() => {
+              setLogsPage(1);
+              setLogsScope(row);
+            }}
           >
             日志
           </Button>
@@ -625,7 +637,10 @@ export default function McpPanel({ publicUrl }: Props) {
             </Button>
             <Button
               icon={<FileTextOutlined />}
-              onClick={() => setLogsScope(null)}
+              onClick={() => {
+                setLogsPage(1);
+                setLogsScope(null);
+              }}
             >
               日志
             </Button>
@@ -732,7 +747,7 @@ export default function McpPanel({ publicUrl }: Props) {
         <Table<McpCredential>
           rowKey="id"
           size="middle"
-          loading={credsQuery.isFetching}
+          loading={credsQuery.isLoading}
           dataSource={credentials}
           columns={columns}
           pagination={false}
@@ -968,11 +983,17 @@ export default function McpPanel({ publicUrl }: Props) {
           key={logsScope?.id ?? 'all'}
           rowKey="id"
           size="small"
-          loading={logsQuery.isFetching}
+          loading={logsQuery.isLoading}
           dataSource={logsQuery.data?.list ?? []}
           columns={logColumns}
           scroll={{ x: 760 }}
-          pagination={{ pageSize: 20, showSizeChanger: false }}
+          pagination={{
+            current: logsPage,
+            pageSize: 20,
+            total: logsQuery.data?.total ?? 0,
+            showSizeChanger: false,
+            onChange: setLogsPage,
+          }}
           locale={{ emptyText: '暂无 MCP 调用记录' }}
         />
       </Drawer>

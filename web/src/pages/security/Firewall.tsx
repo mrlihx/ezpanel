@@ -1,4 +1,4 @@
-import { firewallRuleNames, firewallRuleOriginLabel } from './firewallLabels';
+import { firewallRuleNames, firewallRuleOrigins } from './firewallLabels';
 import { lazy, Suspense, useState } from 'react';
 import {
   Alert,
@@ -25,7 +25,7 @@ import {
   updateFirewallIPPools,
   type FirewallRule,
 } from '../../api/security';
-import { countryLabel } from './countries';
+import { countryOptions } from './countries';
 import { saveBlob } from '../../utils/download';
 function download(name: string, content: string) {
   saveBlob(content, name, 'application/json');
@@ -37,12 +37,47 @@ const FirewallPortDetail = lazy(() => import('./FirewallPortDetail'));
 function useFirewall() {
   const fixedActions = Grid.useBreakpoint().lg ? ('right' as const) : undefined;
   const { message, modal } = App.useApp();
-  const query = useQuery({
-    queryKey: ['security-firewall'],
-    queryFn: firewall,
-  });
   const [kind, setKind] = useState<FirewallRule['kind']>('port');
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
+  const query = useQuery({
+    queryKey: ['security-firewall', kind, keyword, page, size],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        kind,
+        keyword,
+        page: String(page),
+        page_size: String(size),
+      });
+      const search = keyword.toLowerCase().trim();
+      if (search) {
+        if (kind === 'region') {
+          for (const item of countryOptions) {
+            if (item.label.toLowerCase().includes(search))
+              params.append('country', item.value);
+          }
+        }
+        for (const [origin, label] of [
+          ...Object.entries(firewallRuleOrigins),
+          ['database:', '数据库远程访问'],
+        ]) {
+          if (label.toLowerCase().includes(search))
+            params.append('origin', origin);
+        }
+      }
+      return firewall(params, signal);
+    },
+  });
+  const pagination = {
+    current: page,
+    pageSize: size,
+    total: query.data?.total,
+    onChange(next: number, nextSize: number) {
+      setPage(nextSize === size ? next : 1);
+      setSize(nextSize);
+    },
+  };
   const [selected, setSelected] = useState<React.Key[]>([]);
   const [batchAction, setBatchAction] = useState('delete');
   const [editing, setEditing] = useState<FirewallRule | 'new'>();
@@ -100,23 +135,8 @@ function useFirewall() {
           },
     );
   };
-  const displayedRules = query.data?.rules ?? [];
-  const rows = displayedRules
-    .map((row, index) => ({ row, index }))
-    .filter(
-      ({ row }) =>
-        row.kind === kind &&
-        `${row.ports} ${row.peer} ${row.country} ${row.kind === 'region' ? countryLabel(row.country) : ''} ${row.remark} ${row.targetIP} ${row.origin ? firewallRuleOriginLabel(row.origin) : ''}`
-          .toLowerCase()
-          .includes(keyword.toLowerCase()),
-    )
-    .sort((a, b) => {
-      const timeDiff =
-        (Date.parse(b.row.createdAt || '') || 0) -
-        (Date.parse(a.row.createdAt || '') || 0);
-      return timeDiff !== 0 ? timeDiff : b.index - a.index;
-    })
-    .map(({ row }) => row);
+  const counts = query.data?.counts ?? {};
+  const rows = query.data?.rules ?? [];
   const expired = (row: FirewallRule) =>
     !!row.expiresAt && Date.parse(row.expiresAt) <= Date.now();
   const listening = (row: FirewallRule) =>
@@ -135,7 +155,7 @@ function useFirewall() {
     change,
     config,
     detail,
-    displayedRules,
+    counts,
     editing,
     expired,
     fixedActions,
@@ -149,6 +169,7 @@ function useFirewall() {
     open,
     peerMode,
     portMode,
+    pagination,
     query,
     refresh,
     rows,
@@ -159,6 +180,7 @@ function useFirewall() {
     setImporting,
     setJSON,
     setKeyword,
+    setPage,
     setKind,
     setSelected,
     setUpdatingPool,
@@ -174,7 +196,7 @@ export default function Firewall() {
     change,
     config,
     detail,
-    displayedRules,
+    counts,
     editing,
     expired,
     fixedActions,
@@ -188,6 +210,7 @@ export default function Firewall() {
     open,
     peerMode,
     portMode,
+    pagination,
     query,
     refresh,
     rows,
@@ -198,6 +221,7 @@ export default function Firewall() {
     setImporting,
     setJSON,
     setKeyword,
+    setPage,
     setKind,
     setSelected,
     setUpdatingPool,
@@ -281,13 +305,14 @@ export default function Firewall() {
         activeKey={kind}
         onChange={(key) => {
           setKind(key as FirewallRule['kind']);
+          setPage(1);
           setSelected([]);
           setKeyword('');
         }}
         items={(Object.keys(firewallRuleNames) as FirewallRule['kind'][]).map(
           (key) => ({
             key,
-            label: `${firewallRuleNames[key]}：${displayedRules.filter((row) => row.kind === key).length}`,
+            label: `${firewallRuleNames[key]}：${counts[key] ?? 0}`,
           }),
         )}
       />
@@ -308,16 +333,17 @@ export default function Firewall() {
           导入规则
         </Button>
         <Button
-          onClick={() =>
+          onClick={async () => {
+            const { config } = await firewall();
             download(
-              `firewall-${kind}.json`,
+              'firewall-' + kind + '.json',
               JSON.stringify(
-                config?.rules.filter((row) => row.kind === kind) ?? [],
+                config.rules.filter((row) => row.kind === kind),
                 null,
                 2,
               ),
-            )
-          }
+            );
+          }}
         >
           导出规则
         </Button>
@@ -386,7 +412,11 @@ export default function Firewall() {
                   : '搜索端口、目标 IP 或备注'
           }
           allowClear
-          onSearch={setKeyword}
+          onSearch={(value) => {
+            setKeyword(value);
+            setPage(1);
+            setSelected([]);
+          }}
         />
       </div>
       {kind === 'region' && (
@@ -407,6 +437,7 @@ export default function Firewall() {
           modal={modal}
           open={open}
           query={query}
+          pagination={pagination}
           rows={rows}
           selected={selected}
           setBatchAction={setBatchAction}

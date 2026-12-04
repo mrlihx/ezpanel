@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -169,16 +170,27 @@ func verifySQLiteFile(path string) error {
 }
 
 func (m *Module) sqliteListFiles(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 20)
+	if !ok {
+		return
+	}
 	list, err := m.readSQLiteEntries()
 	if err != nil {
 		response.Fail(c, response.System, "读取 SQLite 列表失败")
 		return
 	}
+	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
+	list = slices.DeleteFunc(list, func(item sqliteEntry) bool {
+		return item.Removed || (keyword != "" &&
+			!strings.Contains(strings.ToLower(item.Name), keyword) &&
+			!strings.Contains(strings.ToLower(item.Path), keyword))
+	})
+	total := len(list)
+	if response.PageRequested(c) {
+		list = response.PageSlice(list, page, size)
+	}
 	out := make([]sqliteFileView, 0, len(list))
 	for _, item := range list {
-		if item.Removed {
-			continue
-		}
 		v := sqliteFileView{sqliteEntry: item}
 		if info, err := os.Stat(item.Path); err == nil && info.Mode().IsRegular() {
 			v.Exists = true
@@ -190,7 +202,7 @@ func (m *Module) sqliteListFiles(c *gin.Context) {
 		}
 		out = append(out, v)
 	}
-	response.OK(c, gin.H{"list": out})
+	response.OK(c, gin.H{"list": out, "total": total})
 }
 
 func (m *Module) sqliteAddFile(c *gin.Context) {
@@ -841,6 +853,10 @@ func (m *Module) readSQLiteBackups(id string) ([]sqliteBackupItem, error) {
 }
 
 func (m *Module) sqliteListBackups(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 20)
+	if !ok {
+		return
+	}
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
 		response.Fail(c, response.NotFound, err.Error())
@@ -851,7 +867,11 @@ func (m *Module) sqliteListBackups(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
-	response.OK(c, gin.H{"list": list})
+	total := len(list)
+	if response.PageRequested(c) {
+		list = response.PageSlice(list, page, size)
+	}
+	response.OK(c, gin.H{"list": list, "total": total})
 }
 
 func (m *Module) sqliteCreateBackup(c *gin.Context) {

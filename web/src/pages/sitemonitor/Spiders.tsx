@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -7,7 +8,6 @@ import {
   Checkbox,
   Col,
   DatePicker,
-  Descriptions,
   Empty,
   Flex,
   Form,
@@ -47,6 +47,8 @@ import {
   type MonitorAccessLogItem,
 } from '../../api/siteMonitor';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
+import { requestAddress } from '../../utils/requestAddress';
+import RequestLogDetail from './RequestLogDetail';
 import { QuickRangeBar, SiteSelect } from './shared';
 
 echarts.use([
@@ -85,6 +87,7 @@ export default function Spiders() {
   const [mergeSeries, setMergeSeries] = useState(false);
   const [logPage, setLogPage] = useState(1);
   const [logPageSize, setLogPageSize] = useState(20);
+  const [urlPage, setURLPage] = useState(1);
   const [logDetail, setLogDetail] = useState<MonitorAccessLogItem | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [form] = Form.useForm();
@@ -126,7 +129,6 @@ export default function Spiders() {
         pageSize: logPageSize,
       }),
     enabled: subTab === 'logs',
-    placeholderData: (prev) => prev,
   });
 
   const urlsQuery = useQuery({
@@ -137,22 +139,28 @@ export default function Spiders() {
       customDates?.[0]?.format('YYYY-MM-DD') ?? '',
       customDates?.[1]?.format('YYYY-MM-DD') ?? '',
       selectedSpiders,
+      urlPage,
     ],
-    queryFn: () =>
-      getMonitorSpiderURLs({
-        siteId: siteId || undefined,
-        range: customDates ? undefined : range,
-        startDate: customDates?.[0]?.format('YYYY-MM-DD'),
-        endDate: customDates?.[1]?.format('YYYY-MM-DD'),
-        spiderTypes: spiderFilterParam,
-      }),
+    queryFn: ({ signal }) =>
+      getMonitorSpiderURLs(
+        {
+          siteId: siteId || undefined,
+          range: customDates ? undefined : range,
+          startDate: customDates?.[0]?.format('YYYY-MM-DD'),
+          endDate: customDates?.[1]?.format('YYYY-MM-DD'),
+          spiderTypes: spiderFilterParam,
+          page: urlPage,
+          page_size: 15,
+        },
+        signal,
+      ),
     enabled: subTab === 'urls',
-    placeholderData: (prev) => prev,
   });
 
   const configQuery = useQuery({
     queryKey: ['monitor-spiders-config'],
     queryFn: getMonitorSpiderConfigs,
+    enabled: subTab === 'config',
   });
 
   const allSpiderOptions = Array.from(
@@ -193,10 +201,12 @@ export default function Spiders() {
 
   const deleteMut = useMutation({
     mutationFn: deleteMonitorSpiderConfig,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['monitor-spiders-config'],
-      });
+    onSuccess: async (_, id) => {
+      await removeCachedRows(
+        queryClient,
+        ['monitor-spiders-config'],
+        (row) => row.id === id,
+      );
       void message.success('已删除蜘蛛规则');
     },
   });
@@ -252,7 +262,14 @@ export default function Spiders() {
   const renderRangeAndSpiderFilter = (withSearch = false) => (
     <Flex vertical gap={10}>
       <Space size={12} wrap>
-        <SiteSelect value={siteId} onChange={setSiteId} />
+        <SiteSelect
+          value={siteId}
+          onChange={(next) => {
+            setSiteId(next);
+            setLogPage(1);
+            setURLPage(1);
+          }}
+        />
         <Space size={8} wrap>
           <Typography.Text type="secondary">时间：</Typography.Text>
           <Segmented
@@ -261,6 +278,7 @@ export default function Spiders() {
               setCustomDates(null);
               setRange(String(v));
               setLogPage(1);
+              setURLPage(1);
             }}
             options={[
               { label: '今日', value: 'today' },
@@ -279,6 +297,7 @@ export default function Spiders() {
                 setCustomDates(null);
               }
               setLogPage(1);
+              setURLPage(1);
             }}
           />
         </Space>
@@ -292,6 +311,7 @@ export default function Spiders() {
           onChange={(vals) => {
             setSelectedSpiders(vals);
             setLogPage(1);
+            setURLPage(1);
           }}
           placeholder="点击选择蜘蛛类型"
           style={{ minWidth: 340, flex: 1 }}
@@ -352,7 +372,14 @@ export default function Spiders() {
             children: (
               <Flex vertical gap={SPACING.md}>
                 <Space size={12} wrap>
-                  <SiteSelect value={siteId} onChange={setSiteId} />
+                  <SiteSelect
+                    value={siteId}
+                    onChange={(next) => {
+                      setSiteId(next);
+                      setLogPage(1);
+                      setURLPage(1);
+                    }}
+                  />
                   <QuickRangeBar
                     range={range}
                     onRangeChange={setRange}
@@ -481,6 +508,7 @@ export default function Spiders() {
                 <Table
                   size="small"
                   rowKey="id"
+                  loading={logsQuery.isLoading}
                   dataSource={logsQuery.data?.items ?? []}
                   locale={{ emptyText: <Empty description="暂无数据" /> }}
                   pagination={{
@@ -555,14 +583,27 @@ export default function Spiders() {
                 {renderRangeAndSpiderFilter(false)}
                 <Table
                   size="small"
-                  rowKey={(r) => `${r.uri}-${r.spiderType}`}
-                  dataSource={urlsQuery.data ?? []}
+                  rowKey={(r) => JSON.stringify([r.host, r.uri, r.spiderType])}
+                  loading={urlsQuery.isLoading}
+                  dataSource={urlsQuery.data?.items ?? []}
                   locale={{
                     emptyText: <Empty description="暂无蜘蛛 URL 排行" />,
                   }}
-                  pagination={{ pageSize: 15 }}
+                  pagination={{
+                    current: urlPage,
+                    pageSize: 15,
+                    total: urlsQuery.data?.total ?? 0,
+                    showSizeChanger: false,
+                    onChange: setURLPage,
+                  }}
                   columns={[
-                    { title: 'URI', dataIndex: 'uri', ellipsis: true },
+                    {
+                      title: 'URI',
+                      dataIndex: 'uri',
+                      ellipsis: true,
+                      render: (_, row) =>
+                        requestAddress(row.host, row.uri, row.scheme),
+                    },
                     {
                       title: '蜘蛛类型',
                       dataIndex: 'spiderType',
@@ -680,35 +721,11 @@ export default function Spiders() {
         </Form>
       </Modal>
 
-      <Modal
-        open={!!logDetail}
+      <RequestLogDetail
+        row={logDetail}
         title="蜘蛛访问详情"
-        footer={null}
-        onCancel={() => setLogDetail(null)}
-      >
-        {logDetail && (
-          <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="日期">
-              {dayjs.unix(logDetail.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
-            </Descriptions.Item>
-            <Descriptions.Item label="访问 IP">
-              <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                {logDetail.ip}
-              </Typography.Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="蜘蛛类型">
-              {logDetail.spiderType}
-            </Descriptions.Item>
-            <Descriptions.Item label="状态码 / 方法">
-              {logDetail.status} / {logDetail.method}
-            </Descriptions.Item>
-            <Descriptions.Item label="URL">{logDetail.uri}</Descriptions.Item>
-            <Descriptions.Item label="User-Agent">
-              {logDetail.ua}
-            </Descriptions.Item>
-          </Descriptions>
-        )}
-      </Modal>
+        onClose={() => setLogDetail(null)}
+      />
     </Card>
   );
 }

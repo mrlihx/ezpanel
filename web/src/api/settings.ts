@@ -10,6 +10,7 @@ export type PanelSettings = {
   idleMinutes: number;
   siteRoot: string;
   backupRoot: string;
+  geoIpSource: 'ip2region' | 'qqwry';
   hiddenMenus: string[];
   menuOrder: string[];
   menuGroups: MenuGroup[];
@@ -37,7 +38,7 @@ export const panelSettings = () =>
 export const saveBasic = (
   data: Pick<
     PanelSettings,
-    'alias' | 'idleMinutes' | 'siteRoot' | 'backupRoot'
+    'alias' | 'idleMinutes' | 'siteRoot' | 'backupRoot' | 'geoIpSource'
   >,
 ) => request<PanelSettings>('/api/settings/basic', { method: 'PUT', data });
 export const savePanelMenus = (data: {
@@ -88,8 +89,15 @@ export type BackupChannel = {
   unavailable?: boolean;
   fields?: Record<string, string>;
 };
-export const backupChannels = () =>
-  request<BackupChannel[]>('/api/backups/channels');
+export const backupChannels = (
+  page: number,
+  size: number,
+  signal?: AbortSignal,
+) =>
+  request<{ list: BackupChannel[]; total: number }>('/api/backups/channels', {
+    params: { page, page_size: size },
+    signal,
+  });
 export type BackupChannelInput = Omit<
   BackupChannel,
   'id' | 'provider' | 'unavailable'

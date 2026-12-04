@@ -24,6 +24,7 @@ type rawMonitorEvent struct {
 	TS       int64  `json:"ts"`
 	SiteID   string `json:"siteId"`
 	Host     string `json:"host"`
+	Scheme   string `json:"scheme"`
 	IP       string `json:"ip"`
 	PeerIP   string `json:"peerIP"`
 	Method   string `json:"method"`
@@ -274,6 +275,7 @@ func (m *Module) collectOnce(ctx context.Context) error {
 					OccurredAt: ev.TS,
 					SiteID:     siteID,
 					Host:       ev.Host,
+					Scheme:     ev.Scheme,
 					IP:         ev.IP,
 					PeerIP:     ev.PeerIP,
 					Country:    detail.Country,

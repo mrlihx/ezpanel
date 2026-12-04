@@ -199,7 +199,7 @@ export default function DatabaseImportModal({
               rowKey="taskId"
               fillColumn="startedAt"
               size="small"
-              loading={logs.isFetching}
+              loading={logs.isLoading}
               dataSource={logs.data?.list}
               locale={{ emptyText: '暂无导入记录' }}
               pagination={{
@@ -247,7 +247,7 @@ export default function DatabaseImportModal({
               }
               fillColumn="name"
               size="small"
-              loading={files.isFetching}
+              loading={files.isLoading}
               dataSource={files.data?.list}
               locale={{ emptyText: keyword ? '无匹配文件' : '暂无备份文件' }}
               pagination={{

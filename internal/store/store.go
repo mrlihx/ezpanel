@@ -84,6 +84,8 @@ func Open(path string) (*gorm.DB, error) {
 		{"cdn_config_json", "ALTER TABLE waf_site_policies ADD COLUMN cdn_config_json TEXT NOT NULL DEFAULT ''"},
 		{"crawler_protect", "ALTER TABLE waf_site_policies ADD COLUMN crawler_protect BOOLEAN NOT NULL DEFAULT 0"},
 		{"config_json", "ALTER TABLE waf_site_policies ADD COLUMN config_json TEXT NOT NULL DEFAULT ''"},
+		{"inherit_mode", "ALTER TABLE waf_site_policies ADD COLUMN inherit_mode BOOLEAN NOT NULL DEFAULT 0"},
+		{"protection_enabled", "ALTER TABLE waf_site_policies ADD COLUMN protection_enabled BOOLEAN"},
 	} {
 		if !db.Migrator().HasColumn("waf_site_policies", col.name) {
 			if e = db.Exec(col.ddl).Error; e != nil {

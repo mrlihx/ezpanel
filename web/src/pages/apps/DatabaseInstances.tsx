@@ -31,12 +31,18 @@ export default function DatabaseInstances({
   const { modal, message } = App.useApp();
   const client = useQueryClient();
   const [connectionId, setConnectionId] = useState<string>();
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
   const instances = useQuery({
-    queryKey: ['database-instances', app.id],
-    queryFn: ({ signal }) => databaseInstances(app.id, signal),
+    queryKey: ['database-instances', app.id, initialInstance, page, size],
+    queryFn: ({ signal }) =>
+      databaseInstances(app.id, signal, {
+        page,
+        page_size: size,
+        focus: initialInstance,
+      }),
   });
   const rows = instances.data?.list;
-  const focused = rows?.find((row) => row.id === initialInstance);
   const connection = rows?.find((row) => row.id === connectionId);
   function refresh() {
     void instances.refetch();
@@ -120,13 +126,18 @@ export default function DatabaseInstances({
           fillColumn="name"
           rowKey="id"
           loading={instances.isPending}
-          dataSource={
-            focused
-              ? [focused, ...rows!.filter((row) => row.id !== focused.id)]
-              : rows
-          }
+          dataSource={rows}
           locale={{ emptyText: '暂无已部署实例' }}
-          pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+          pagination={{
+            current: page,
+            pageSize: size,
+            total: instances.data?.total,
+            showSizeChanger: true,
+            onChange(next, nextSize) {
+              setPage(nextSize === size ? next : 1);
+              setSize(nextSize);
+            },
+          }}
           columns={[
             { title: '实例名称', dataIndex: 'name' },
             {

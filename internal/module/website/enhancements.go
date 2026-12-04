@@ -399,6 +399,10 @@ func (m *Module) saveSnapshotForSite(row store.Website, note string) (SiteSnapsh
 
 // GET /api/websites/:id/snapshots
 func (m *Module) listSnapshots(c *gin.Context) {
+	page, size, valid := response.Page(c, 100, 8)
+	if !valid {
+		return
+	}
 	row, ok := m.row(c)
 	if !ok {
 		return
@@ -406,7 +410,7 @@ func (m *Module) listSnapshots(c *gin.Context) {
 	dir := m.siteSnapshotsDir(row.ID)
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		response.OK(c, gin.H{"list": []SiteSnapshot{}})
+		response.OK(c, gin.H{"list": []SiteSnapshot{}, "total": 0})
 		return
 	}
 	if err != nil {
@@ -423,12 +427,10 @@ func (m *Module) listSnapshots(c *gin.Context) {
 		if err != nil {
 			continue
 		}
-		noteBytes, _ := os.ReadFile(filepath.Join(dir, id+".note"))
 		list = append(list, SiteSnapshot{
 			ID:        id,
 			CreatedAt: info.ModTime(),
 			Size:      info.Size(),
-			Note:      strings.TrimSpace(string(noteBytes)),
 		})
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -437,7 +439,15 @@ func (m *Module) listSnapshots(c *gin.Context) {
 		}
 		return list[i].ID > list[j].ID
 	})
-	response.OK(c, gin.H{"list": list})
+	total := len(list)
+	if response.PageRequested(c) {
+		list = response.PageSlice(list, page, size)
+	}
+	for i := range list {
+		note, _ := os.ReadFile(filepath.Join(dir, list[i].ID+".note"))
+		list[i].Note = strings.TrimSpace(string(note))
+	}
+	response.OK(c, gin.H{"list": list, "total": total})
 }
 
 // POST /api/websites/:id/snapshots

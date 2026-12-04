@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS waf_events (
 	occurred_at INTEGER NOT NULL,
 	site_id TEXT NOT NULL,
 	domain TEXT NOT NULL,
+	scheme TEXT NOT NULL DEFAULT '',
 	client_ip TEXT NOT NULL,
 	reported_ip TEXT NOT NULL DEFAULT '',
 	unverified_ip BOOLEAN NOT NULL DEFAULT 0,
@@ -115,6 +116,7 @@ func openWAFDB(path string) (*gorm.DB, error) {
 		"ALTER TABLE waf_events ADD COLUMN reported_ip TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE waf_events ADD COLUMN unverified_ip BOOLEAN NOT NULL DEFAULT 0",
 		"ALTER TABLE waf_events ADD COLUMN match_bytes INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE waf_events ADD COLUMN scheme TEXT NOT NULL DEFAULT ''",
 	} {
 		if err = db.Exec(stmt).Error; err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") && !errors.Is(err, gorm.ErrInvalidDB) {
 			_ = sqlDB.Close()

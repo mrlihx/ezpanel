@@ -18,13 +18,17 @@ import (
 type xdbReader struct {
 	mu        sync.Mutex
 	createdAt uint32
+	countries countryIndex
 	*xdb.Searcher
 }
 
 var databases struct {
 	sync.RWMutex
-	xdb  [2]*xdbReader
-	mmdb *maxminddb.Reader
+	xdb           [2]*xdbReader
+	mmdb          *maxminddb.Reader
+	mmdbCountries [2]countryIndex
+	qqwry         *qqwryDB
+	qqwryEnabled  func() bool
 }
 
 var xdbFiles = []struct {
@@ -36,7 +40,7 @@ var xdbFiles = []struct {
 }
 
 // Open 优先加载已有库，后台下载期间面板可以继续提供查询。
-func Open(parent context.Context, dir string) func() {
+func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
 	var updated [2]time.Time
 	downloadDir := filepath.Join(dir, "managed")
 	for i, source := range xdbFiles {
@@ -63,8 +67,13 @@ func Open(parent context.Context, dir string) func() {
 		path := filepath.Join(dir, name)
 		reader, err := maxminddb.Open(path)
 		if err == nil {
+			countries, err := readMMDBCountries(reader)
+			if err != nil {
+				slog.Warn("无法读取 MaxMind 地域网段", "path", path, "error", err)
+			}
 			databases.Lock()
 			databases.mmdb = reader
+			databases.mmdbCountries = countries
 			databases.Unlock()
 			break
 		}
@@ -73,17 +82,31 @@ func Open(parent context.Context, dir string) func() {
 		}
 	}
 
+	var qqwry *qqwryDB
+	if qqwryEnabled() {
+		path := filepath.Join(downloadDir, "qqwry.dat")
+		var err error
+		qqwry, err = openQQWry(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("无法打开纯真 QQWry", "path", path, "error", err)
+		}
+	}
+
 	ctx, cancel := context.WithCancel(parent)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		updateDatabases(ctx, downloadDir, updated)
-	}()
+	databases.Lock()
+	databases.qqwry = qqwry
+	databases.qqwryEnabled = qqwryEnabled
+	databases.Unlock()
+	notifyRegionChange()
+	var workers sync.WaitGroup
+	workers.Go(func() { updateDatabases(ctx, downloadDir, updated) })
+	workers.Go(func() { updateQQWry(ctx, downloadDir, qqwryEnabled) })
 	return func() {
 		cancel()
-		<-done
+		workers.Wait()
 		databases.Lock()
 		defer databases.Unlock()
+		databases.qqwry, databases.qqwryEnabled = nil, nil
 		for i, reader := range databases.xdb {
 			if reader != nil {
 				reader.Close()
@@ -94,6 +117,7 @@ func Open(parent context.Context, dir string) func() {
 			_ = databases.mmdb.Close()
 			databases.mmdb = nil
 		}
+		databases.mmdbCountries = [2]countryIndex{}
 	}
 }
 
@@ -130,6 +154,10 @@ func readXDB(file *os.File, version *xdb.Version) (*xdbReader, error) {
 		int64(header.EndIndexPtr)+int64(version.SegmentIndexSize) > info.Size() {
 		return nil, errors.New("数据库索引不完整")
 	}
+	countries, err := readXDBCountries(file, info.Size(), header, version)
+	if err != nil {
+		return nil, err
+	}
 	index, err := xdb.LoadVectorIndex(file)
 	if err != nil {
 		return nil, err
@@ -138,7 +166,7 @@ func readXDB(file *os.File, version *xdb.Version) (*xdbReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &xdbReader{createdAt: header.CreatedAt, Searcher: reader}, nil
+	return &xdbReader{createdAt: header.CreatedAt, countries: countries, Searcher: reader}, nil
 }
 
 type names map[string]string
@@ -163,6 +191,15 @@ func Location(value string) string {
 }
 
 func LookupDetail(value string) Detail {
+	return lookupDetail(value, true)
+}
+
+// LookupDefault 为面板更新选择保留原有的数据来源。
+func LookupDefault(value string) Detail {
+	return lookupDetail(value, false)
+}
+
+func lookupDetail(value string, usePreferred bool) Detail {
 	ip, err := netip.ParseAddr(value)
 	if err != nil {
 		return Detail{}
@@ -178,12 +215,17 @@ func LookupDetail(value string) Detail {
 	}
 
 	databases.RLock()
+	defer databases.RUnlock()
 	mmdbReader := databases.mmdb
 	xdbReader := databases.xdb[1]
 	if ip.Is4() {
 		xdbReader = databases.xdb[0]
+		if usePreferred && databases.qqwry != nil && databases.qqwryEnabled() {
+			if detail := databases.qqwry.lookup(ip); detail.Display != "" {
+				return detail
+			}
+		}
 	}
-	databases.RUnlock()
 
 	if mmdbReader != nil {
 		var record struct {

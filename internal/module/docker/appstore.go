@@ -263,6 +263,10 @@ func parseContainerLsOutput(dirPath, output string) []ContainerFileEntry {
 }
 
 func (m *Module) listContainerFiles(c *gin.Context) {
+	page, size, valid := response.Page(c, 100, 50)
+	if !valid {
+		return
+	}
 	id, ok := resource(c)
 	if !ok {
 		return
@@ -297,9 +301,23 @@ func (m *Module) listContainerFiles(c *gin.Context) {
 		}
 	}
 	entries := parseContainerLsOutput(dirPath, out)
+	if keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword"))); keyword != "" {
+		filtered := entries[:0]
+		for _, entry := range entries {
+			if strings.Contains(strings.ToLower(entry.Name), keyword) {
+				filtered = append(filtered, entry)
+			}
+		}
+		entries = filtered
+	}
+	total := len(entries)
+	if response.PageRequested(c) {
+		entries = response.PageSlice(entries, page, size)
+	}
 	response.OK(c, gin.H{
 		"path":    dirPath,
 		"entries": entries,
+		"total":   total,
 	})
 }
 

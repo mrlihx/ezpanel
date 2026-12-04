@@ -6,7 +6,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Alert, App, Button, Form, Card, Skeleton, Space } from 'antd';
 import SectionTabs from '../../components/SectionTabs';
 import {
-  listSystemdServices,
   scanCleanup,
   toolboxData,
   saveToolbox,
@@ -122,11 +121,6 @@ function useToolboxPage() {
     queryFn: () => toolboxData('audit', auditPage),
     enabled: section === 'audit',
   });
-  const systemd = useQuery({
-    queryKey: ['toolbox', 'systemd'],
-    queryFn: () => listSystemdServices(),
-    enabled: section === 'systemd',
-  });
   const queries: Record<
     string,
     { error: Error | null; isPending: boolean; refetch: () => Promise<unknown> }
@@ -140,7 +134,6 @@ function useToolboxPage() {
     hosts,
     mirrors,
     audit,
-    systemd,
   };
   const formProps = {
     layout: 'horizontal' as const,
@@ -206,7 +199,6 @@ function useToolboxPage() {
     setTaskId,
     setTaskTitle,
     swap,
-    systemd,
     taskId,
     taskTitle,
     time,
@@ -254,7 +246,6 @@ export default function ToolsPage() {
     setTaskId,
     setTaskTitle,
     swap,
-    systemd,
     taskId,
     taskTitle,
     time,
@@ -350,7 +341,7 @@ export default function ToolsPage() {
         }}
       />
     ),
-    systemd: <ToolSystemdPanel systemd={systemd} />,
+    systemd: <ToolSystemdPanel active={section === 'systemd'} />,
   };
   return (
     <div
@@ -365,7 +356,7 @@ export default function ToolsPage() {
           const current = queries[key];
           const inner = (
             <>
-              {current.error && (
+              {current?.error && (
                 <Alert
                   type="error"
                   message={current.error.message}
@@ -374,7 +365,7 @@ export default function ToolsPage() {
                   }
                 />
               )}
-              {current.isPending ? (
+              {current?.isPending ? (
                 <Skeleton active />
               ) : (
                 <Suspense fallback={<Skeleton active />}>

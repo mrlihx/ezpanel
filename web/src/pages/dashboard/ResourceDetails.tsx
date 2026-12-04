@@ -74,7 +74,7 @@ function TopProcesses({ sort, live }: { sort: 'cpu' | 'mem'; live: boolean }) {
       <Typography.Text strong>
         {sort === 'cpu' ? 'CPU' : '内存'}占用率前 5 的进程
       </Typography.Text>
-      {list.isError ? (
+      {list.isLoadingError ? (
         <Alert type="error" message="进程信息读取失败" />
       ) : (
         <ContentSizedTable<Process>

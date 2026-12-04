@@ -2,6 +2,7 @@ package sitemonitor
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"gorm.io/gorm"
 )
 
 func readTailLines(path string, maxBytes int64, maxLines int) []string {
@@ -398,6 +400,11 @@ func (m *Module) overview(c *gin.Context) {
 }
 
 func (m *Module) listSites(c *gin.Context) {
+	paged := response.PageRequested(c)
+	page, size, ok := response.Page(c, 100, 10)
+	if !ok {
+		return
+	}
 	startTS, endTS, _, _, _ := parseTimeRange(c)
 	ctx := c.Request.Context()
 	var sites []struct {
@@ -503,6 +510,16 @@ func (m *Module) listSites(c *gin.Context) {
 	if list == nil {
 		list = []siteStat{}
 	}
+	siteCount := len(list)
+	if paged {
+		switch c.Query("pvOrder") {
+		case "asc":
+			sort.SliceStable(list, func(i, j int) bool { return list[i].PV < list[j].PV })
+		case "desc":
+			sort.SliceStable(list, func(i, j int) bool { return list[i].PV > list[j].PV })
+		}
+		list = response.PageSlice(list, page, size)
+	}
 	response.OK(c, gin.H{
 		"summary": gin.H{
 			"pv":       total.PV,
@@ -514,6 +531,7 @@ func (m *Module) listSites(c *gin.Context) {
 			"qps":      float64(int64(totalQPS*100+0.5)) / 100,
 		},
 		"items": list,
+		"total": siteCount,
 	})
 }
 
@@ -870,11 +888,15 @@ func (m *Module) spiderURLs(c *gin.Context) {
 	spiderTypesParam := strings.TrimSpace(c.Query("spiderTypes"))
 	startTS, endTS, _, _, _ := parseTimeRange(c)
 	type urlRank struct {
+		Host       string `json:"host"`
+		Scheme     string `json:"scheme,omitempty"`
 		URI        string `json:"uri"`
 		SpiderType string `json:"spiderType"`
 		Count      int64  `json:"count"`
 	}
-	q := m.monDB.Model(&AccessLogRow{}).Select("uri, spider_type, COUNT(*) AS count").
+	db := m.monDB.WithContext(c.Request.Context())
+	q := db.Model(&AccessLogRow{}).Select(`host, uri, spider_type, COUNT(*) AS count,
+		CASE WHEN MIN(NULLIF(scheme, '')) = MAX(NULLIF(scheme, '')) THEN MAX(scheme) ELSE '' END AS scheme`).
 		Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", startTS, endTS)
 	if siteID != "" {
 		q = q.Where("site_id = ?", siteID)
@@ -891,10 +913,30 @@ func (m *Module) spiderURLs(c *gin.Context) {
 			q = q.Where("spider_type IN ?", list)
 		}
 	}
-	var items []urlRank
-	_ = q.Group("uri, spider_type").Order("count DESC").Limit(100).Scan(&items).Error
-	if items == nil {
-		items = []urlRank{}
+	const rankLimit = 100
+	q = q.Group("host, uri, spider_type").Order("count DESC, host, uri, spider_type")
+	items := []urlRank{}
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, rankLimit, 15)
+		if !ok {
+			return
+		}
+		var total int64
+		if db.Table("(?) AS ranked", q.Limit(rankLimit)).Count(&total).Error != nil {
+			response.Fail(c, response.Internal, "读取蜘蛛 URL 排行失败")
+			return
+		}
+		offset := (page - 1) * size
+		if offset < int(total) && q.Offset(offset).Limit(min(size, int(total)-offset)).Scan(&items).Error != nil {
+			response.Fail(c, response.Internal, "读取蜘蛛 URL 排行失败")
+			return
+		}
+		response.OK(c, gin.H{"items": items, "total": total})
+		return
+	}
+	if q.Limit(rankLimit).Scan(&items).Error != nil {
+		response.Fail(c, response.Internal, "读取蜘蛛 URL 排行失败")
+		return
 	}
 	response.OK(c, items)
 }
@@ -1042,6 +1084,11 @@ func (m *Module) clientStats(c *gin.Context) {
 }
 
 func (m *Module) uriSourceStats(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 12)
+	if !ok {
+		return
+	}
+	section := c.Query("section")
 	siteID := strings.TrimSpace(c.Query("siteId"))
 	startTS, endTS, _, _, _ := parseTimeRange(c)
 	customOnly := c.Query("custom") == "1"
@@ -1062,33 +1109,24 @@ func (m *Module) uriSourceStats(c *gin.Context) {
 		}
 		_ = rq.Find(&rules).Error
 		for _, rule := range rules {
-			var res uriItem
-			q := m.monDB.Model(&AccessLogRow{}).
-				Select("COUNT(*) AS requests, COALESCE(SUM(CASE WHEN is_pv=1 THEN 1 ELSE 0 END),0) AS pv, COUNT(DISTINCT CASE WHEN is_pv=1 THEN ip END) AS uv, COALESCE(SUM(bytes_out),0) AS traffic").
-				Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
-			if siteID != "" {
-				q = q.Where("site_id = ?", siteID)
+			stats, err := m.readCustomURIStats(c.Request.Context(), rule, siteID, startTS, endTS)
+			if err != nil {
+				response.Fail(c, response.Internal, "读取自定义 URI 统计失败")
+				return
 			}
-			switch rule.MatchType {
-			case "exact":
-				q = q.Where("uri = ?", rule.URI)
-			case "contains":
-				q = q.Where("uri LIKE ?", "%"+rule.URI+"%")
-			default:
-				q = q.Where("uri LIKE ?", rule.URI+"%")
-			}
-			_ = q.Scan(&res).Error
-			res.URI = rule.URI
-			uris = append(uris, res)
+			uris = append(uris, uriItem{rule.URI, stats.Requests, stats.PV, stats.UV, stats.Traffic})
 		}
-	} else {
+	} else if section != "source" {
 		q := m.monDB.Model(&AccessLogRow{}).
 			Select("uri, COUNT(*) AS requests, COALESCE(SUM(CASE WHEN is_pv=1 THEN 1 ELSE 0 END),0) AS pv, COUNT(DISTINCT CASE WHEN is_pv=1 THEN ip END) AS uv, COALESCE(SUM(bytes_out),0) AS traffic").
 			Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
 		if siteID != "" {
 			q = q.Where("site_id = ?", siteID)
 		}
-		_ = q.Group("uri").Order("requests DESC").Limit(100).Scan(&uris).Error
+		if q.Group("uri").Order("requests DESC, uri").Limit(100).Scan(&uris).Error != nil {
+			response.Fail(c, response.Internal, "读取 URI 统计失败")
+			return
+		}
 	}
 
 	type srcItem struct {
@@ -1096,13 +1134,18 @@ func (m *Module) uriSourceStats(c *gin.Context) {
 		Requests int64  `json:"requests"`
 	}
 	var sources []srcItem
-	sq := m.monDB.Model(&AccessLogRow{}).
-		Select("CASE WHEN referer = '' THEN '直接访问' ELSE referer END AS source, COUNT(*) AS requests").
-		Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
-	if siteID != "" {
-		sq = sq.Where("site_id = ?", siteID)
+	if section != "uri" {
+		sq := m.monDB.Model(&AccessLogRow{}).
+			Select("CASE WHEN referer = '' THEN '直接访问' ELSE referer END AS source, COUNT(*) AS requests").
+			Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+		if siteID != "" {
+			sq = sq.Where("site_id = ?", siteID)
+		}
+		if sq.Group("source").Order("requests DESC, source").Limit(100).Scan(&sources).Error != nil {
+			response.Fail(c, response.Internal, "读取来源统计失败")
+			return
+		}
 	}
-	_ = sq.Group("source").Order("requests DESC").Limit(100).Scan(&sources).Error
 
 	if uris == nil {
 		uris = []uriItem{}
@@ -1110,52 +1153,170 @@ func (m *Module) uriSourceStats(c *gin.Context) {
 	if sources == nil {
 		sources = []srcItem{}
 	}
-	response.OK(c, gin.H{"uris": uris, "sources": sources})
+	uriTotal, sourceTotal := len(uris), len(sources)
+	if response.PageRequested(c) {
+		var value func(uriItem) int64
+		switch c.Query("sort") {
+		case "pv":
+			value = func(row uriItem) int64 { return row.PV }
+		case "uv":
+			value = func(row uriItem) int64 { return row.UV }
+		case "traffic":
+			value = func(row uriItem) int64 { return row.Traffic }
+		}
+		order := c.Query("order")
+		if value != nil && (order == "ascend" || order == "descend") {
+			sort.SliceStable(uris, func(i, j int) bool {
+				if order == "ascend" {
+					return value(uris[i]) < value(uris[j])
+				}
+				return value(uris[i]) > value(uris[j])
+			})
+		}
+		uris = response.PageSlice(uris, page, size)
+		sources = response.PageSlice(sources, page, size)
+	}
+	response.OK(c, gin.H{"uris": uris, "sources": sources, "uriTotal": uriTotal, "sourceTotal": sourceTotal})
 }
 
 func (m *Module) listCustomURIs(c *gin.Context) {
-	var rows []siteMonitorCustomURIRow
-	_ = m.db.WithContext(c.Request.Context()).Order("created_at DESC").Find(&rows).Error
-	if rows == nil {
-		rows = []siteMonitorCustomURIRow{}
+	ctx := c.Request.Context()
+	q := m.db.WithContext(ctx).Model(&siteMonitorCustomURIRow{})
+	siteID := strings.TrimSpace(c.Query("siteId"))
+	if siteID != "" {
+		q = q.Where("site_id IN ?", []string{"", siteID})
 	}
-	response.OK(c, rows)
-}
-
-func (m *Module) createCustomURI(c *gin.Context) {
-	var req struct {
-		SiteID    string `json:"siteId"`
-		Name      string `json:"name"`
-		URI       string `json:"uri"`
-		MatchType string `json:"matchType"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.URI) == "" {
-		response.Fail(c, response.Invalid, "请输入 URI")
+	rows := []siteMonitorCustomURIRow{}
+	if !response.PageRequested(c) {
+		if q.Order("created_at DESC, id DESC").Find(&rows).Error != nil {
+			response.Fail(c, response.Internal, "读取自定义 URI 规则失败")
+			return
+		}
+		response.OK(c, rows)
 		return
 	}
-	mt := req.MatchType
-	if mt != "exact" && mt != "contains" {
-		mt = "prefix"
+	page, size, ok := response.Page(c, 100, 15)
+	if !ok {
+		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = strings.TrimSpace(req.URI)
+	var total int64
+	if q.Count(&total).Error != nil || q.Order("created_at DESC, id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
+		response.Fail(c, response.Internal, "读取自定义 URI 规则失败")
+		return
 	}
-	row := siteMonitorCustomURIRow{
-		ID:        randomID("uri"),
-		SiteID:    strings.TrimSpace(req.SiteID),
-		Name:      name,
-		URI:       strings.TrimSpace(req.URI),
-		MatchType: mt,
-		CreatedAt: time.Now().Unix(),
+	start, end, _, _, _ := parseTimeRange(c)
+	type item struct {
+		siteMonitorCustomURIRow
+		Stats customURIStats `json:"stats"`
 	}
-	_ = m.db.WithContext(c.Request.Context()).Create(&row).Error
+	items := make([]item, 0, len(rows))
+	for _, row := range rows {
+		stats, err := m.readCustomURIStats(ctx, row, siteID, start, end)
+		if err != nil {
+			response.Fail(c, response.Internal, "读取自定义 URI 统计失败")
+			return
+		}
+		items = append(items, item{row, stats})
+	}
+	response.OK(c, gin.H{"list": items, "total": total})
+}
+
+type customURIStats struct {
+	Requests int64 `json:"requests"`
+	PV       int64 `json:"pv"`
+	UV       int64 `json:"uv"`
+	Traffic  int64 `json:"traffic"`
+}
+
+func (m *Module) readCustomURIStats(ctx context.Context, rule siteMonitorCustomURIRow, siteID string, start, end int64) (customURIStats, error) {
+	q := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("COUNT(*) AS requests, COALESCE(SUM(CASE WHEN is_pv=1 THEN 1 ELSE 0 END),0) AS pv, COUNT(DISTINCT CASE WHEN is_pv=1 THEN ip END) AS uv, COALESCE(SUM(bytes_out),0) AS traffic").
+		Where("occurred_at >= ? AND occurred_at < ?", start, end)
+	if rule.SiteID != "" {
+		siteID = rule.SiteID
+	}
+	if siteID != "" {
+		q = q.Where("site_id = ?", siteID)
+	}
+	switch rule.MatchType {
+	case "exact":
+		q = q.Where("uri = ?", rule.URI)
+	case "contains":
+		q = q.Where("instr(lower(uri), lower(?)) > 0", rule.URI)
+	default:
+		q = q.Where("instr(lower(uri), lower(?)) = 1", rule.URI)
+	}
+	var stats customURIStats
+	err := q.Scan(&stats).Error
+	return stats, err
+}
+
+func (m *Module) createCustomURI(c *gin.Context) { m.saveCustomURI(c, "") }
+
+func (m *Module) updateCustomURI(c *gin.Context) { m.saveCustomURI(c, c.Param("id")) }
+
+func (m *Module) saveCustomURI(c *gin.Context, id string) {
+	var row siteMonitorCustomURIRow
+	if !response.Bind(c, &row) {
+		return
+	}
+	row.URI, row.Name, row.SiteID = strings.TrimSpace(row.URI), strings.TrimSpace(row.Name), strings.TrimSpace(row.SiteID)
+	if row.URI == "" || len(row.URI) > 512 || len(row.Name) > 128 {
+		response.Fail(c, response.Invalid, "请输入有效的名称和 URI")
+		return
+	}
+	if row.Name == "" && len(row.URI) <= 128 {
+		row.Name = row.URI
+	}
+	switch row.MatchType {
+	case "":
+		row.MatchType = "prefix"
+	case "exact", "contains", "prefix":
+	default:
+		response.Fail(c, response.Invalid, "匹配方式无效")
+		return
+	}
+	db := m.db.WithContext(c.Request.Context())
+	if row.SiteID != "" {
+		var site store.Website
+		if err := db.Select("id").First(&site, "id = ?", row.SiteID).Error; err != nil {
+			response.Fail(c, response.NotFound, "站点不存在")
+			return
+		}
+	}
+	if id == "" {
+		row.ID, row.CreatedAt = randomID("uri"), time.Now().Unix()
+		if db.Create(&row).Error != nil {
+			response.Fail(c, response.Internal, "添加自定义 URI 规则失败")
+			return
+		}
+	} else {
+		var existing siteMonitorCustomURIRow
+		if db.First(&existing, "id = ?", id).Error != nil {
+			response.Fail(c, response.NotFound, "自定义 URI 规则不存在")
+			return
+		}
+		row.ID, row.CreatedAt = existing.ID, existing.CreatedAt
+		result := db.Model(&existing).Select("site_id", "name", "uri", "match_type").Updates(row)
+		if result.Error != nil || result.RowsAffected == 0 {
+			response.Fail(c, response.Internal, "更新自定义 URI 规则失败")
+			return
+		}
+	}
 	response.OK(c, row)
 }
 
 func (m *Module) deleteCustomURI(c *gin.Context) {
 	id := c.Param("id")
-	_ = m.db.WithContext(c.Request.Context()).Delete(&siteMonitorCustomURIRow{}, "id = ?", id).Error
+	result := m.db.WithContext(c.Request.Context()).Delete(&siteMonitorCustomURIRow{}, "id = ?", id)
+	if result.Error != nil {
+		response.Fail(c, response.Internal, "删除自定义 URI 规则失败")
+		return
+	}
+	if result.RowsAffected == 0 {
+		response.Fail(c, response.NotFound, "自定义 URI 规则不存在")
+		return
+	}
 	response.OK(c, gin.H{"deleted": true})
 }
 
@@ -1261,6 +1422,10 @@ func classifyErrorLine(line string) string {
 }
 
 func (m *Module) errorLogs(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 20)
+	if !ok {
+		return
+	}
 	siteID := strings.TrimSpace(c.Query("siteId"))
 	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
 	category := strings.TrimSpace(c.Query("category"))
@@ -1290,7 +1455,7 @@ func (m *Module) errorLogs(c *gin.Context) {
 		"lua":      0,
 		"other":    0,
 	}
-	var lines []errLine
+	lines := []errLine{}
 	for _, s := range sites {
 		dirName := strings.TrimSpace(s.LogDirectory)
 		if dirName == "" {
@@ -1342,10 +1507,11 @@ func (m *Module) errorLogs(c *gin.Context) {
 			}
 		}
 	}
-	if lines == nil {
-		lines = []errLine{}
+	total := len(lines)
+	if response.PageRequested(c) {
+		lines = response.PageSlice(lines, page, size)
 	}
-	response.OK(c, gin.H{"stats": stats, "items": lines})
+	response.OK(c, gin.H{"stats": stats, "items": lines, "total": total})
 }
 
 func (m *Module) accessLogs(c *gin.Context) {
@@ -1357,9 +1523,6 @@ func (m *Module) slowLogs(c *gin.Context) {
 }
 
 func (m *Module) queryAccessLogs(c *gin.Context, slowOnly bool) {
-	siteID := strings.TrimSpace(c.Query("siteId"))
-	keyword := strings.TrimSpace(c.Query("keyword"))
-	ip := strings.TrimSpace(c.Query("ip"))
 	startTS, endTS, _, _, _ := parseTimeRange(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
@@ -1370,43 +1533,52 @@ func (m *Module) queryAccessLogs(c *gin.Context, slowOnly bool) {
 		pageSize = 20
 	}
 
-	q := m.monDB.Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+	q := m.filteredAccessLogs(c, slowOnly, startTS, endTS)
+	var total int64
+	items := []AccessLogRow{}
+	if q.Count(&total).Error != nil || q.Order("occurred_at DESC, id DESC").Offset((page-1)*pageSize).Limit(pageSize).Find(&items).Error != nil {
+		response.Fail(c, response.Internal, "读取网站日志失败")
+		return
+	}
+	response.OK(c, gin.H{"total": total, "items": items, "startAt": startTS, "endAt": endTS})
+}
+
+func (m *Module) filteredAccessLogs(c *gin.Context, slowOnly bool, startTS, endTS int64) *gorm.DB {
+	q := m.monDB.WithContext(c.Request.Context()).Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
 	if slowOnly {
 		q = q.Where("is_slow = 1")
 	}
-	if siteID != "" {
+	if siteID := strings.TrimSpace(c.Query("siteId")); siteID != "" {
 		q = q.Where("site_id = ?", siteID)
 	}
-	if ip != "" {
-		q = q.Where("ip LIKE ?", "%"+ip+"%")
+	if ip := strings.TrimSpace(c.Query("ip")); ip != "" {
+		q = q.Where("instr(lower(ip), lower(?)) > 0", ip)
 	}
-	if keyword != "" {
-		q = q.Where("(uri LIKE ? OR ua LIKE ? OR host LIKE ?)", "%"+keyword+"%", "%"+keyword+"%", "%"+keyword+"%")
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		q = q.Where("(instr(lower(uri), lower(?)) > 0 OR instr(lower(ua), lower(?)) > 0 OR instr(lower(host), lower(?)) > 0)", keyword, keyword, keyword)
 	}
-	var total int64
-	_ = q.Count(&total).Error
-	var items []AccessLogRow
-	_ = q.Order("occurred_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error
-	if items == nil {
-		items = []AccessLogRow{}
-	}
-	response.OK(c, gin.H{"total": total, "items": items})
+	return q
 }
 
 func (m *Module) clearLogs(c *gin.Context) {
 	kind := c.Param("kind")
-	switch kind {
-	case "access":
-		_ = m.monDB.Where("1 = 1").Delete(&AccessLogRow{}).Error
-	case "slow":
-		_ = m.monDB.Where("is_slow = 1").Delete(&AccessLogRow{}).Error
-	case "sessions":
-		_ = m.monDB.Where("1 = 1").Delete(&VisitorSessionRow{}).Error
-	default:
+	if kind != "access" && kind != "slow" {
 		response.Fail(c, response.Invalid, "不支持的日志类型")
 		return
 	}
-	response.OK(c, gin.H{"cleared": true})
+	// 使用列表返回的实际起止时间，避免跨午夜时相对时间指向另一批日志。
+	start, startErr := strconv.ParseInt(c.Query("startAt"), 10, 64)
+	end, endErr := strconv.ParseInt(c.Query("endAt"), 10, 64)
+	if startErr != nil || endErr != nil || start <= 0 || end <= start {
+		response.Fail(c, response.Invalid, "清理日志需要有效的时间范围")
+		return
+	}
+	result := m.filteredAccessLogs(c, kind == "slow", start, end).Delete(&AccessLogRow{})
+	if result.Error != nil {
+		response.Fail(c, response.Internal, "清理网站日志失败")
+		return
+	}
+	response.OK(c, gin.H{"cleared": true, "deleted": result.RowsAffected})
 }
 
 func (m *Module) getSettings(c *gin.Context) {

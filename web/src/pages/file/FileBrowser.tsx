@@ -41,6 +41,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import TransferConflictModal, {
   type PasteConflict,
 } from './TransferConflictModal';
@@ -52,7 +53,6 @@ import {
   resumeUploadThreshold,
   uploadInChunks,
   downloadFile as download,
-  listFileShares,
   type Batch,
   type FileEntry,
   type TrashConfig,
@@ -191,20 +191,6 @@ export default function FileBrowser({
   const favoritePaths = new Set(
     favoriteDirs.map((dir) => normalizeFavoritePath(dir.path)),
   );
-  const sharesQuery = useQuery({
-    enabled: active,
-    queryKey: ['file-shares'],
-    queryFn: () => listFileShares(),
-    staleTime: 30_000,
-  });
-  const sharedPaths = new Set(
-    (sharesQuery.data?.list ?? [])
-      .filter(
-        (item) =>
-          !item.expiresAt || new Date(item.expiresAt).getTime() > Date.now(),
-      )
-      .map((item) => item.filePath),
-  );
   const [dropped, setDropped] = useState<UploadEntry[]>([]);
   const readingUpload = useRef(false);
   const [importing, setImporting] = useState<'upload' | 'download' | 'git'>();
@@ -222,12 +208,26 @@ export default function FileBrowser({
       search
         ? files<{ list: FileEntry[]; truncated: boolean }>(
             searchMode === 'name' ? '/search' : '/content-search',
-            { params: { path: searchPath, keyword: search }, signal },
+            {
+              params: {
+                path: searchPath,
+                keyword: search,
+                include_shares: true,
+              },
+              signal,
+            },
           ).then((r) => ({ ...r, total: r.list.length }))
         : files<{ list: FileEntry[]; total: number; truncated?: boolean }>(
             '/list',
             {
-              params: { path, page, page_size: pageSize, sort, order },
+              params: {
+                path,
+                page,
+                page_size: pageSize,
+                sort,
+                order,
+                include_shares: true,
+              },
               signal,
             },
           ),
@@ -1140,7 +1140,7 @@ export default function FileBrowser({
         )}
         <FileTable
           entries={entries}
-          loading={list.isFetching}
+          loading={list.isLoading}
           search={Boolean(search)}
           total={list.data?.total ?? 0}
           page={page}
@@ -1151,7 +1151,6 @@ export default function FileBrowser({
           mobileSelect={mobileSelect}
           cutPaths={clipboard?.type === 'move' ? clipboard.paths : []}
           favoritePaths={favoritePaths}
-          sharedPaths={sharedPaths}
           onSelect={setSelection}
           onPage={(next, size) => {
             setPage(next);
@@ -1223,10 +1222,7 @@ export default function FileBrowser({
         mode={shareModal.mode}
         targetPath={shareModal.path}
         targetName={shareModal.name}
-        onClose={() => {
-          setShareModal((prev) => ({ ...prev, open: false }));
-          void sharesQuery.refetch();
-        }}
+        onClose={() => setShareModal((prev) => ({ ...prev, open: false }))}
       />
       <FileOpLogsModal open={opLogsOpen} onClose={() => setOpLogsOpen(false)} />
       <FavoriteDirsModal
@@ -1465,8 +1461,38 @@ export default function FileBrowser({
         taskId={task}
         title="文件操作"
         open={taskOpen}
+        watchWhenClosed
         onClose={() => setTaskOpen(false)}
-        onSettled={refresh}
+        onSettled={(finished) => {
+          if (
+            finished.action !== 'delete' &&
+            finished.action !== 'trash-delete'
+          ) {
+            refresh();
+            return;
+          }
+          const removed = new Set(
+            finished.batch?.results
+              .filter((row) => row.code === 0)
+              .map((row) => row.target),
+          );
+          if (finished.action === 'trash-delete') {
+            void removeCachedRows(queryClient, ['trash'], (row) =>
+              removed.has(String(row.id)),
+            );
+            void queryClient.invalidateQueries({
+              queryKey: ['trash-config'],
+              refetchType: 'none',
+            });
+            return;
+          }
+          void removeCachedRows<FileEntry>(queryClient, ['files'], (row) =>
+            removed.has(row.path),
+          );
+          setSelection((keys) =>
+            keys.filter((key) => !removed.has(String(key))),
+          );
+        }}
         onRetry={retryTask}
       />
     </>

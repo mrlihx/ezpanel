@@ -31,8 +31,9 @@ export default function SiteCertificateReminder({
   const [form] = Form.useForm<ReminderInput>();
   const client = useQueryClient();
   const rules = useQuery({
-    queryKey: ['settings-alerts', 'rules'],
-    queryFn: alertRules,
+    queryKey: ['settings-alerts', 'rules', 'certificate', target],
+    queryFn: ({ signal }) =>
+      alertRules({ kind: 'certificate', target }, signal),
     enabled: !!target && !!canManage,
   });
   const channels = useQuery({

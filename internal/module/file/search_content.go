@@ -117,6 +117,9 @@ func (m *Module) searchContent(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	if c.Query("include_shares") == "true" {
+		m.markSharedEntries(c.Request.Context(), items)
+	}
 	for i := range rows {
 		rows[i].Entry = items[i]
 	}

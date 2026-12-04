@@ -263,7 +263,36 @@ export default function RedisBrowser({
         title="Redis键删除"
         open={!!task}
         onClose={() => setTask(undefined)}
-        onSettled={refresh}
+        onSettled={async (finished) => {
+          const removed = new Set(
+            finished.batch?.results
+              .filter((row) => row.code === 0)
+              .map((row) => row.target),
+          );
+          if (!removed.size) return;
+          const filters = { queryKey: ['redis-keys', prefix, database] };
+          await client.cancelQueries(filters);
+          client.setQueriesData<typeof keys.data>(
+            filters,
+            (data) =>
+              data && {
+                ...data,
+                pages: data.pages.map((part) => ({
+                  ...part,
+                  list: part.list.filter((row) => !removed.has(row.name)),
+                })),
+              },
+          );
+          setSelected((values) =>
+            values.filter((key) => !removed.has(String(key))),
+          );
+          if (editing && removed.has(editing)) onEdit(null);
+          void client.invalidateQueries({ ...filters, refetchType: 'none' });
+          void client.invalidateQueries({
+            queryKey: ['nosql-databases', 'redis', prefix],
+            refetchType: 'none',
+          });
+        }}
       />
       {editing !== null && (
         <RedisEditor

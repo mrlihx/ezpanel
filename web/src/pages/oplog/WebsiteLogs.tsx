@@ -320,7 +320,7 @@ function SiteLogs({
                       size="small"
                       rowKey="name"
                       dataSource={item.data}
-                      loading={query.isFetching}
+                      loading={query.isLoading}
                       columns={[
                         {
                           title: item.title,

@@ -10,6 +10,7 @@ import { Button, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import { formatTime } from '../../utils/format';
 import { countryLabel } from './countries';
 import type { FirewallPageState } from './Firewall';
+import { useQueryClient } from '@tanstack/react-query';
 export default function FirewallRuleTable({
   batchAction,
   expired,
@@ -20,6 +21,7 @@ export default function FirewallRuleTable({
   modal,
   open,
   query,
+  pagination,
   rows,
   selected,
   setBatchAction,
@@ -38,6 +40,7 @@ export default function FirewallRuleTable({
   | 'modal'
   | 'open'
   | 'query'
+  | 'pagination'
   | 'rows'
   | 'selected'
   | 'setBatchAction'
@@ -46,6 +49,27 @@ export default function FirewallRuleTable({
   | 'setWorking'
   | 'working'
 >) {
+  const client = useQueryClient();
+  const removeRules = async (ids: string[]) => {
+    const keys = { queryKey: ['security-firewall'] };
+    await client.cancelQueries(keys);
+    client.setQueriesData<typeof query.data>(keys, (data) => {
+      if (!data) return data;
+      const rules = data.rules.filter((rule) => !ids.includes(rule.id));
+      const deleted = data.rules.length - rules.length;
+      if (!deleted) return data;
+      return {
+        ...data,
+        rules,
+        total: Math.max(0, data.total - deleted),
+        counts: {
+          ...data.counts,
+          [kind]: Math.max(0, (data.counts[kind] ?? 0) - deleted),
+        },
+      };
+    });
+    void client.invalidateQueries({ ...keys, refetchType: 'none' });
+  };
   const common = [
     {
       title: '策略',
@@ -225,14 +249,15 @@ export default function FirewallRuleTable({
         rowKey="id"
         rowSelection={{
           selectedRowKeys: selected,
+          preserveSelectedRowKeys: true,
           onChange: setSelected,
           getCheckboxProps: (row) => ({ disabled: row.readOnly }),
         }}
-        loading={query.isFetching}
+        loading={query.isLoading}
         dataSource={rows}
         size="middle"
         pagination={{
-          defaultPageSize: 20,
+          ...pagination,
           showSizeChanger: true,
           showTotal: (total) => `共 ${total} 条`,
         }}
@@ -295,7 +320,7 @@ export default function FirewallRuleTable({
                         content: row.ports || row.peer || row.country,
                         onOk: async () => {
                           await deleteFirewallRule(row.id);
-                          await query.refetch();
+                          await removeRules([row.id]);
                         },
                       })
                     }
@@ -327,8 +352,10 @@ export default function FirewallRuleTable({
                 setWorking(true);
                 try {
                   await batchFirewallRules(selected.map(String), batchAction);
+                  if (batchAction === 'delete')
+                    await removeRules(selected.map(String));
+                  else await query.refetch();
                   setSelected([]);
-                  await query.refetch();
                   message.success('批量操作已完成');
                 } finally {
                   setWorking(false);

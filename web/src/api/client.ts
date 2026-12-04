@@ -20,6 +20,31 @@ const client = axios.create({
   baseURL: '/',
   headers: { 'X-Panel-Request': '1' },
 });
+
+let activityUntil = 0;
+
+export function markPanelActivity() {
+  activityUntil = Date.now() + 2000;
+}
+
+client.interceptors.request.use(
+  (config) => {
+    if (
+      Date.now() < activityUntil &&
+      !document.hidden &&
+      config.url?.startsWith('/api/') &&
+      useAuth.getState().user
+    ) {
+      // 把操作标记附在已有请求上，每次操作只标记一次。
+      activityUntil = 0;
+      config.headers.set('X-Panel-Activity', '1');
+    }
+    return config;
+  },
+  undefined,
+  { synchronous: true },
+);
+
 export async function request<T>(
   url: string,
   options: Options = {},
@@ -44,7 +69,7 @@ export async function request<T>(
           );
     const sessionEnded =
       failure.status === 404 &&
-      (url === '/api/auth/me' || url === '/api/auth/activity') &&
+      url === '/api/auth/me' &&
       Boolean(useAuth.getState().user);
     if ((failure.code === 1002 && url !== '/api/auth/login') || sessionEnded) {
       useAuth.getState().setUser(null);

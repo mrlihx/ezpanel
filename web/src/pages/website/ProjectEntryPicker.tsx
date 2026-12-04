@@ -102,7 +102,7 @@ export default function ProjectEntryPicker({
         fillColumn="name"
         rowKey="path"
         size="small"
-        loading={entries.isFetching}
+        loading={entries.isLoading}
         dataSource={entries.data?.list}
         scroll={{ y: 320 }}
         pagination={{

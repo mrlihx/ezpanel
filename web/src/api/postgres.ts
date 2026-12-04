@@ -140,11 +140,13 @@ export const pgQuery = (instance: string, dbName: string, sql: string) =>
 export const pgBackups = (
   instance: string,
   dbName: string,
+  page: number,
+  size: number,
   signal?: AbortSignal,
 ) =>
-  request<{ list: PGBackup[] }>(
+  request<{ list: PGBackup[]; total: number }>(
     `/api/db/postgresql/${encodeURIComponent(instance)}/databases/${encodeURIComponent(dbName)}/backups`,
-    { signal },
+    { params: { page, page_size: size }, signal },
   );
 
 export const pgCreateBackup = (

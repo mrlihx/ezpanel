@@ -12,9 +12,13 @@ local ffi = require "ffi"
 ffi.cdef[[
 int inet_pton(int af, const char *src, void *dst);
 const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);
+uint32_t ntohl(uint32_t netlong);
+typedef struct { uint32_t start; uint8_t region; uint8_t padding[3]; } ezwaf_geo4;
+typedef struct { uint32_t a, b, c, d; uint8_t region; uint8_t padding[3]; } ezwaf_geo6;
 ]]
 local ipv6_bytes = ffi.new("uint8_t[16]")
 local ipv6_text = ffi.new("char[46]")
+local geo_ipv6_words = ffi.new("uint32_t[4]")
 
 local _M = {
     version = "",
@@ -143,23 +147,51 @@ local function is_private_or_loopback_u32(ip, u)
     return false
 end
 
-local function is_cn_ipv4(cn_ranges, u)
-    if not u or type(cn_ranges) ~= "table" or #cn_ranges == 0 then
-        return false
+local function load_geo_index()
+    local data = read_file(_M.base_dir .. "/regions.bin")
+    if not data or #data < 32 then return nil end
+    local raw = ffi.cast("const uint8_t *", data)
+    local count4 = tonumber(ffi.cast("const uint32_t *", raw)[0])
+    local offset6 = 4 + count4 * ffi.sizeof("ezwaf_geo4")
+    local count6 = (#data - offset6) / ffi.sizeof("ezwaf_geo6")
+    if count4 < 1 or count6 < 1 or count6 ~= math.floor(count6) then return nil end
+    -- FFI 指针指向 Lua 字符串，随索引保留字符串本身。
+    return { data = data, v4 = ffi.cast("const ezwaf_geo4 *", raw + 4), n4 = count4,
+             v6 = ffi.cast("const ezwaf_geo6 *", raw + offset6), n6 = count6 }
+end
+
+local function geo_ipv4(index, ip, address)
+    if is_private_or_loopback_u32(ip, address) then return 0 end
+    local lo, hi = 0, index.n4
+    while hi - lo > 1 do
+        local mid = math.floor((hi + lo) / 2)
+        if address < index.v4[mid].start then hi = mid else lo = mid end
     end
-    local lo, hi = 1, #cn_ranges
-    while lo <= hi do
-        local mid = math.floor((lo + hi) / 2)
-        local r = cn_ranges[mid]
-        if u < r[1] then
-            hi = mid - 1
-        elseif u > r[2] then
-            lo = mid + 1
+    return index.v4[lo].region
+end
+
+local function geo_region(index, ip, address)
+    if not index then return 0 end
+    if address then return geo_ipv4(index, ip, address) end
+    if ffi.C.inet_pton(10, ip, geo_ipv6_words) ~= 1 then return 0 end
+    local a, b, c, d = ffi.C.ntohl(geo_ipv6_words[0]), ffi.C.ntohl(geo_ipv6_words[1]),
+                        ffi.C.ntohl(geo_ipv6_words[2]), ffi.C.ntohl(geo_ipv6_words[3])
+    if a == 0 and b == 0 and c == 65535 then return geo_ipv4(index, ip, d) end
+    if (a == 0 and b == 0 and c == 0 and d <= 1) or
+        (a >= 0xfc000000 and a <= 0xfdffffff) or
+        (a >= 0xfe800000 and a <= 0xfebfffff) or a >= 0xff000000 then return 0 end
+    local lo, hi = 0, index.n6
+    while hi - lo > 1 do
+        local mid = math.floor((hi + lo) / 2)
+        local entry = index.v6[mid]
+        if a < entry.a or (a == entry.a and (b < entry.b or
+            (b == entry.b and (c < entry.c or (c == entry.c and d < entry.d))))) then
+            hi = mid
         else
-            return true
+            lo = mid
         end
     end
-    return false
+    return index.v6[lo].region
 end
 
 local function compile_bool_map(list)
@@ -255,7 +287,6 @@ compile_config = function(raw)
         http_methods = compile_bool_map(http_filter.allowedMethods),
         geo_foreign = raw.geoBlockForeign or {},
         geo_domestic = raw.geoBlockDomestic or {},
-        cn_ranges = raw.cnRanges or {},
         url_type = url_type,
         api_protect = raw.apiProtect or {},
         spider_pool = raw.spiderPool or {},
@@ -319,6 +350,7 @@ compile_config = function(raw)
             cfg.sites[site_id] = {
                 inherit = s.inheritGlobal ~= false,
                 mode = s.mode or "block",
+                effective_mode = s.effectiveMode,
                 cc_enabled = s.ccEnabled == true,
                 cc_window = tonumber(s.ccWindowSeconds) or 60,
                 cc_max = tonumber(s.ccMaxRequests) or 120,
@@ -333,7 +365,7 @@ compile_config = function(raw)
                 disabled_groups = compile_bool_map(s.disabledGroups),
                 full = full_compiled,
                 project_real_ip = s.projectRealIP and compile_real_ip(s.projectRealIP),
-                waf_real_ip = s.wafRealIP and compile_real_ip(s.wafRealIP),
+                cdn_enabled = s.cdnEnabled == true,
             }
         end
     end
@@ -355,7 +387,23 @@ function _M.load(force)
         ngx.log(ngx.ERR, "ezwaf: failed to parse config.json")
         return false
     end
-    _M.cfg = compile_config(parsed)
+    local cfg = compile_config(parsed)
+    local geo_version = parsed.geoIndexVersion
+    if geo_version then
+        local previous = _M.cfg
+        if previous and previous.geo_index_version == geo_version then
+            cfg.geo_index = previous.geo_index
+        else
+            cfg.geo_index = load_geo_index()
+        end
+        if cfg.geo_index then
+            cfg.geo_index_version = geo_version
+        else
+            ngx.log(ngx.ERR, "ezwaf: failed to load regions.bin")
+            cfg.geo_index = previous and previous.geo_index
+        end
+    end
+    _M.cfg = cfg
     _M.version = ver
     return true
 end
@@ -513,7 +561,7 @@ local function resolve_client_ip(policy, enabled, trust_all, origins)
     return remote, parse_ipv4_u32(remote)
 end
 
-local function waf_cdn_visitor(cfg, site_policy)
+local function waf_cdn_visitor(cfg)
     local peer, peer_u32 = normalize_client_ip(ngx.var.realip_remote_addr or ngx.var.remote_addr or "")
     if not peer then return nil end
     local matched
@@ -524,9 +572,6 @@ local function waf_cdn_visitor(cfg, site_policy)
             matched = origin
             break
         end
-    end
-    if not matched and match_ip_set(site_policy.trusted, peer, peer_u32) then
-        matched = { headers = { site_policy.headers[1] }, trusted = site_policy.trusted }
     end
     if not matched then return nil end
     -- 只读取与该回源绑定的请求头，拒绝使用共享代理地址冒充访客。
@@ -603,6 +648,7 @@ local function log_event(cfg, site_id, domain, ip, method, uri, ua, group, rule_
         ts = ngx.time(),
         siteId = site_id,
         domain = domain,
+        scheme = ngx.var.scheme or "",
         ip = ip,
         reportedIP = reported_ip,
         unverifiedIP = ngx.ctx.ezwaf_unverified_ip == true,
@@ -751,6 +797,7 @@ local function request_site_id(cfg)
 end
 
 local function protection_mode(cfg, site)
+    if site and site.effective_mode then return site.effective_mode end
     if site and not site.inherit then return site.mode end
     if cfg.enabled then return cfg.mode end
     return "off"
@@ -776,7 +823,6 @@ function _M.handle()
     local site_id = request_site_id(cfg)
     local site = site_id ~= "" and cfg.sites[site_id] or nil
 
-    -- 确定有效模式：站点若未继承全局，则按站点独立模式；否则遵循全局开关与模式
     local mode = protection_mode(cfg, site)
     if mode ~= "block" and mode ~= "observe" then
         return
@@ -786,12 +832,12 @@ function _M.handle()
     ngx.ctx.ezwaf_site_cfg = eff
 
     local headers = ngx.req.get_headers(120)
-    local cdn = site and site.waf_real_ip
+    local cdn = site and site.cdn_enabled
     local ip = ngx.var.remote_addr or ""
     local ip_u32 = parse_ipv4_u32(ip)
     local ip_verified = true
     if cdn then
-        local visitor_ip, visitor_u32 = waf_cdn_visitor(cfg, cdn)
+        local visitor_ip, visitor_u32 = waf_cdn_visitor(cfg)
         if visitor_ip then
             ip, ip_u32 = visitor_ip, visitor_u32
         else
@@ -973,15 +1019,12 @@ function _M.handle()
         geo_foreign = site.geo_foreign == true
         geo_domestic = site.geo_domestic == true
     end
-    if ip_verified and ip_u32 and not is_private_or_loopback_u32(ip, ip_u32) then
-        if geo_foreign and not match_prefix_list(eff.geo_foreign.excludePaths, uri) then
-            if not is_cn_ipv4(cfg.cn_ranges, ip_u32) then
-                if trigger("geo", "geo-foreign", "禁止国外访问", "close", ip) then return end
-            end
-        elseif geo_domestic and not match_prefix_list(eff.geo_domestic.excludePaths, uri) then
-            if is_cn_ipv4(cfg.cn_ranges, ip_u32) then
-                if trigger("geo", "geo-domestic", "禁止国内访问", "close", ip) then return end
-            end
+    if ip_verified and (geo_foreign or geo_domestic) then
+        local region = geo_region(cfg.geo_index, ip, ip_u32)
+        if region == 2 and geo_foreign and not match_prefix_list(eff.geo_foreign.excludePaths, uri) then
+            if trigger("geo", "geo-foreign", "禁止国外访问", "close", ip) then return end
+        elseif region == 1 and geo_domestic and not match_prefix_list(eff.geo_domestic.excludePaths, uri) then
+            if trigger("geo", "geo-domestic", "禁止国内访问", "close", ip) then return end
         end
     end
 
@@ -1346,8 +1389,8 @@ end
 function _M.header_filter()
     local cfg = _M.cfg
     if not cfg then return end
-    local site_mode = ngx.ctx.ezwaf_mode
-    if not cfg.enabled and site_mode ~= "block" and site_mode ~= "observe" then return end
+    local site_mode = ngx.ctx.ezwaf_mode or protection_mode(cfg, cfg.sites[request_site_id(cfg)])
+    if site_mode ~= "block" and site_mode ~= "observe" then return end
     local eff = ngx.ctx.ezwaf_site_cfg or cfg
     local need_replace = eff.sensitive_replace and eff.sensitive_replace.enabled == true and #(eff.sensitive_replace.rules or {}) > 0
     local need_mask = eff.vuln and eff.vuln.sensitiveEnabled == true
@@ -1445,6 +1488,7 @@ function _M.log_phase()
             ts = now,
             siteId = site_id,
             host = host,
+            scheme = ngx.var.scheme or "",
             ip = m_ip,
             peerIP = ngx.var.realip_remote_addr or ngx.var.remote_addr or "",
             method = string.upper(ngx.req.get_method() or "GET"),
@@ -1469,8 +1513,8 @@ function _M.log_phase()
     local ip = ngx.ctx.ezwaf_ip
     if not ip then
         -- 内部跳转会重建 ngx.ctx，按原站点重新核验访客地址。
-        if site and site.waf_real_ip then
-            ip = waf_cdn_visitor(cfg, site.waf_real_ip)
+        if site and site.cdn_enabled then
+            ip = waf_cdn_visitor(cfg)
             if not ip then return end
         else
             ip = ngx.var.realip_remote_addr or ngx.var.remote_addr or ""

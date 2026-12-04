@@ -496,25 +496,27 @@ type CustomRule struct {
 func (CustomRule) TableName() string { return "waf_custom_rules" }
 
 type SitePolicy struct {
-	SiteID           string    `json:"siteId" gorm:"column:site_id;primaryKey"`
-	InheritGlobal    bool      `json:"inheritGlobal" gorm:"column:inherit_global"`
-	Mode             string    `json:"mode" gorm:"column:mode"` // off | observe | block
-	CCEnabled        bool      `json:"ccEnabled" gorm:"column:cc_enabled"`
-	CCWindowSeconds  int       `json:"ccWindowSeconds" gorm:"column:cc_window_seconds"`
-	CCMaxRequests    int       `json:"ccMaxRequests" gorm:"column:cc_max_requests"`
-	CCAction         string    `json:"ccAction" gorm:"column:cc_action"`
-	GeoBlockForeign  bool      `json:"geoBlockForeign" gorm:"column:geo_block_foreign"`
-	GeoBlockDomestic bool      `json:"geoBlockDomestic" gorm:"column:geo_block_domestic"`
-	CDNEnabled       bool      `json:"cdnEnabled" gorm:"column:cdn_enabled"`
-	CDNConfigJSON    string    `json:"-" gorm:"column:cdn_config_json"`
-	CrawlerProtect   bool      `json:"crawlerProtect" gorm:"column:crawler_protect"`
-	AllowIPs         []string  `json:"allowIPs" gorm:"column:allow_ips;serializer:json"`
-	DenyIPs          []string  `json:"denyIPs" gorm:"column:deny_ips;serializer:json"`
-	AllowPaths       []string  `json:"allowPaths" gorm:"column:allow_paths;serializer:json"`
-	DenyPaths        []string  `json:"denyPaths" gorm:"column:deny_paths;serializer:json"`
-	DisabledGroups   []string  `json:"disabledGroups" gorm:"column:disabled_groups;serializer:json"`
-	ConfigJSON       string    `json:"-" gorm:"column:config_json;type:text"`
-	UpdatedAt        time.Time `json:"updatedAt" gorm:"column:updated_at"`
+	SiteID            string    `json:"siteId" gorm:"column:site_id;primaryKey"`
+	InheritGlobal     bool      `json:"inheritGlobal" gorm:"column:inherit_global"`
+	InheritMode       bool      `json:"inheritMode" gorm:"column:inherit_mode"`
+	ProtectionEnabled *bool     `json:"protectionEnabled,omitempty" gorm:"column:protection_enabled"` // nil 沿用原策略的启停状态
+	Mode              string    `json:"mode" gorm:"column:mode"`                                      // off | observe | block
+	CCEnabled         bool      `json:"ccEnabled" gorm:"column:cc_enabled"`
+	CCWindowSeconds   int       `json:"ccWindowSeconds" gorm:"column:cc_window_seconds"`
+	CCMaxRequests     int       `json:"ccMaxRequests" gorm:"column:cc_max_requests"`
+	CCAction          string    `json:"ccAction" gorm:"column:cc_action"`
+	GeoBlockForeign   bool      `json:"geoBlockForeign" gorm:"column:geo_block_foreign"`
+	GeoBlockDomestic  bool      `json:"geoBlockDomestic" gorm:"column:geo_block_domestic"`
+	CDNEnabled        bool      `json:"cdnEnabled" gorm:"column:cdn_enabled"`
+	CDNConfigJSON     string    `json:"-" gorm:"column:cdn_config_json"`
+	CrawlerProtect    bool      `json:"crawlerProtect" gorm:"column:crawler_protect"`
+	AllowIPs          []string  `json:"allowIPs" gorm:"column:allow_ips;serializer:json"`
+	DenyIPs           []string  `json:"denyIPs" gorm:"column:deny_ips;serializer:json"`
+	AllowPaths        []string  `json:"allowPaths" gorm:"column:allow_paths;serializer:json"`
+	DenyPaths         []string  `json:"denyPaths" gorm:"column:deny_paths;serializer:json"`
+	DisabledGroups    []string  `json:"disabledGroups" gorm:"column:disabled_groups;serializer:json"`
+	ConfigJSON        string    `json:"-" gorm:"column:config_json;type:text"`
+	UpdatedAt         time.Time `json:"updatedAt" gorm:"column:updated_at"`
 }
 
 func (SitePolicy) TableName() string { return "waf_site_policies" }
@@ -537,6 +539,7 @@ type Event struct {
 	OccurredAt   int64  `json:"occurredAt" gorm:"column:occurred_at"`
 	SiteID       string `json:"siteId" gorm:"column:site_id"`
 	Domain       string `json:"domain" gorm:"column:domain"`
+	Scheme       string `json:"scheme,omitempty" gorm:"column:scheme"`
 	ClientIP     string `json:"clientIP" gorm:"column:client_ip"`
 	ReportedIP   string `json:"reportedIP,omitempty" gorm:"column:reported_ip"`
 	UnverifiedIP bool   `json:"unverifiedIP,omitempty" gorm:"column:unverified_ip"`

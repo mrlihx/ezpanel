@@ -76,6 +76,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/uri-source", m.uriSourceStats)
 	r.GET("/uri-source/custom", m.listCustomURIs)
 	r.POST("/uri-source/custom", m.createCustomURI)
+	r.PUT("/uri-source/custom/:id", m.updateCustomURI)
 	r.DELETE("/uri-source/custom/:id", m.deleteCustomURI)
 	r.GET("/status-codes", m.statusCodeStats)
 	r.GET("/logs/error", m.errorLogs)

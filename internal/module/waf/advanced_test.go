@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestIPRangeValidationAndGeoCN(t *testing.T) {
+func TestIPRangeValidation(t *testing.T) {
 	list, err := normalizeIPOrCIDRList([]string{
 		"192.168.1.1",
 		"10.0.0.0/8",
@@ -28,13 +28,6 @@ func TestIPRangeValidationAndGeoCN(t *testing.T) {
 
 	if _, err := normalizeIPOrCIDRList([]string{"192.168.2.50-192.168.2.10"}, 10); err == nil {
 		t.Fatal("expected error for reversed IP range")
-	}
-
-	if !isChinaIPv4("223.5.5.5") {
-		t.Fatal("expected 223.5.5.5 (AliDNS) to match CN IPv4 ranges")
-	}
-	if isChinaIPv4("8.8.8.8") {
-		t.Fatal("expected 8.8.8.8 (Google DNS) not to match CN IPv4 ranges")
 	}
 }
 

@@ -14,17 +14,19 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/geoip"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
 	"golang.org/x/sys/unix"
 )
 
-func (m *Module) wafLuaDir() string      { return m.cfg.Layout().WAFDir() }
-func (m *Module) wafConfPath() string    { return m.cfg.Layout().WAFConf() }
-func (m *Module) wafLogDir() string      { return m.cfg.Layout().WAFLogDir() }
-func (m *Module) wafEventLog() string    { return m.cfg.Layout().WAFEventLog() }
-func (m *Module) wafConfigFile() string  { return filepath.Join(m.wafLuaDir(), "config.json") }
-func (m *Module) wafVersionFile() string { return filepath.Join(m.wafLuaDir(), "version.txt") }
+func (m *Module) wafLuaDir() string       { return m.cfg.Layout().WAFDir() }
+func (m *Module) wafConfPath() string     { return m.cfg.Layout().WAFConf() }
+func (m *Module) wafLogDir() string       { return m.cfg.Layout().WAFLogDir() }
+func (m *Module) wafEventLog() string     { return m.cfg.Layout().WAFEventLog() }
+func (m *Module) wafConfigFile() string   { return filepath.Join(m.wafLuaDir(), "config.json") }
+func (m *Module) wafVersionFile() string  { return filepath.Join(m.wafLuaDir(), "version.txt") }
+func (m *Module) wafGeoIndexFile() string { return filepath.Join(m.wafLuaDir(), "regions.bin") }
 
 type engineConfig struct {
 	CDNOrigins         []cdnOriginRule             `json:"cdnOrigins"`
@@ -50,7 +52,9 @@ type engineConfig struct {
 	HTTPFilter         HTTPFilterConfig            `json:"httpFilter"`
 	GeoBlockForeign    GeoBlockConfig              `json:"geoBlockForeign"`
 	GeoBlockDomestic   GeoBlockConfig              `json:"geoBlockDomestic"`
-	CNRanges           [][2]uint32                 `json:"cnRanges,omitempty"`
+	GeoIndexEnabled    bool                        `json:"-"`
+	GeoIndexVersion    string                      `json:"geoIndexVersion,omitempty"`
+	LegacyCNRanges     json.RawMessage             `json:"cnRanges,omitempty"`
 	URLTypeBlock       URLTypeBlockConfig          `json:"urlTypeBlock"`
 	APIProtect         APIProtectConfig            `json:"apiProtect"`
 	SpiderPool         SpiderPoolConfig            `json:"spiderPool"`
@@ -96,6 +100,7 @@ type engineBan struct {
 type engineSitePolicy struct {
 	InheritGlobal    bool          `json:"inheritGlobal"`
 	Mode             string        `json:"mode"`
+	EffectiveMode    string        `json:"effectiveMode"`
 	CCEnabled        bool          `json:"ccEnabled"`
 	CCWindowSeconds  int           `json:"ccWindowSeconds"`
 	CCMaxRequests    int           `json:"ccMaxRequests"`
@@ -110,7 +115,7 @@ type engineSitePolicy struct {
 	DisabledGroups   []string      `json:"disabledGroups"`
 	FullConfig       *GlobalConfig `json:"fullConfig,omitempty"`
 	ProjectRealIP    *RealIPConfig `json:"projectRealIP,omitempty"`
-	WAFRealIP        *RealIPConfig `json:"wafRealIP,omitempty"`
+	CDNEnabled       bool          `json:"cdnEnabled,omitempty"`
 }
 
 type EngineStatus struct {
@@ -135,6 +140,26 @@ func (m *Module) SyncEngine(ctx context.Context, forceReload bool) error {
 	payload, err := m.buildEngineConfig(ctx)
 	if err != nil {
 		return err
+	}
+	if payload.GeoIndexEnabled {
+		revision := geoip.RegionRevision()
+		if m.geoIndexVersion == "" || m.geoRevision != revision || !fileExists(m.wafGeoIndexFile()) {
+			if err := atomicWriteFile(m.wafGeoIndexFile(), geoip.RegionIndex(), 0644); err != nil {
+				return err
+			}
+			m.geoRevision = revision
+			m.geoIndexVersion = strconv.FormatInt(time.Now().UnixNano(), 10)
+		}
+		payload.GeoIndexVersion = m.geoIndexVersion
+	}
+	// 更新脚本时，仍在退出过程中的旧工作进程可能读到新配置。
+	if scriptsChanged {
+		var previous struct {
+			CNRanges json.RawMessage `json:"cnRanges"`
+		}
+		if raw, err := os.ReadFile(m.wafConfigFile()); err == nil && json.Unmarshal(raw, &previous) == nil {
+			payload.LegacyCNRanges = previous.CNRanges
+		}
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -301,7 +326,7 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 			anySiteGeo = true
 		}
 		sp := engineSitePolicy{
-			InheritGlobal: p.InheritGlobal, Mode: p.Mode,
+			InheritGlobal: p.InheritGlobal, Mode: p.Mode, EffectiveMode: p.effectiveMode(global),
 			CCEnabled: p.CCEnabled, CCWindowSeconds: p.CCWindowSeconds,
 			CCMaxRequests: p.CCMaxRequests, CCAction: p.CCAction,
 			GeoBlockForeign: p.GeoBlockForeign, GeoBlockDomestic: p.GeoBlockDomestic,
@@ -316,10 +341,7 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 				TrustedProxies: nonNilSlice(slices.DeleteFunc(cdn.TrustedProxies, unrestrictedProxy)),
 			}
 		}
-		if p.CDNEnabled {
-			cfg := protectionCDN(p)
-			sp.WAFRealIP = &cfg
-		}
+		sp.CDNEnabled = p.CDNEnabled
 		if !p.InheritGlobal && p.ConfigJSON != "" {
 			var fc GlobalConfig
 			if json.Unmarshal([]byte(p.ConfigJSON), &fc) == nil {
@@ -350,11 +372,6 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 				unbanned[b.IP] = b.UnbannedAt
 			}
 		}
-	}
-
-	var cnRanges [][2]uint32
-	if global.GeoBlockForeign.Enabled || global.GeoBlockDomestic.Enabled || anySiteGeo {
-		cnRanges = chinaIPv4Ranges()
 	}
 
 	return engineConfig{
@@ -397,7 +414,7 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 		HTTPFilter:         global.HTTPFilter,
 		GeoBlockForeign:    global.GeoBlockForeign,
 		GeoBlockDomestic:   global.GeoBlockDomestic,
-		CNRanges:           cnRanges,
+		GeoIndexEnabled:    global.GeoBlockForeign.Enabled || global.GeoBlockDomestic.Enabled || anySiteGeo,
 		URLTypeBlock:       global.URLTypeBlock,
 		APIProtect:         global.APIProtect,
 		SpiderPool:         global.SpiderPool,

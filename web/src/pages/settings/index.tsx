@@ -1,7 +1,8 @@
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSectionRefresh } from '../../hooks/useSectionRefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -56,6 +57,15 @@ import {
 import TOTPModal from './TOTPModal';
 import UsersModal from './UsersModal';
 import DirectoryPicker from '../file/DirectoryPicker';
+
+const BASIC_FIELDS = [
+  'alias',
+  'idleMinutes',
+  'siteRoot',
+  'backupRoot',
+  'geoIpSource',
+] as const;
+
 export default function SettingsPage() {
   const [params] = useSearchParams();
   const { section, alertTab } = useParams();
@@ -82,6 +92,10 @@ export default function SettingsPage() {
     queryKey: ['panel-settings'],
     queryFn: panelSettings,
   });
+  useSectionRefresh(
+    tab,
+    tab === 'basic' || tab === 'network' ? query.refetch : undefined,
+  );
   const totpQuery = useQuery({
     queryKey: ['panel-totp'],
     queryFn: totpStatus,
@@ -113,6 +127,24 @@ export default function SettingsPage() {
   const [choosingDir, setChoosingDir] = useState<'siteRoot' | 'backupRoot'>();
   const [basicForm] = Form.useForm();
   const [networkForm] = Form.useForm();
+  useEffect(() => {
+    const data = query.data;
+    if (!data) return;
+    // 后台刷新仅同步未编辑的字段，保留当前输入和焦点。
+    if (tab === 'basic') {
+      basicForm.setFields(
+        BASIC_FIELDS.filter((name) => !basicForm.isFieldTouched(name)).map(
+          (name) => ({ name, value: data[name], touched: false }),
+        ),
+      );
+    } else if (tab === 'network') {
+      networkForm.setFields(
+        (['port', 'entry', 'boundDomain'] as const)
+          .filter((name) => !networkForm.isFieldTouched(name))
+          .map((name) => ({ name, value: data[name], touched: false })),
+      );
+    }
+  }, [basicForm, networkForm, query.data, tab]);
   const setUser = useAuth((s) => s.setUser);
   const { mode, setMode } = useTheme();
   const pluginsQuery = usePluginList();
@@ -127,6 +159,15 @@ export default function SettingsPage() {
     try {
       const data = await job();
       client.setQueryData(['panel-settings'], data);
+      if (tab === 'basic') {
+        basicForm.setFields(
+          BASIC_FIELDS.map((name) => ({
+            name,
+            value: data[name],
+            touched: false,
+          })),
+        );
+      }
       setUser(await me());
       void client.invalidateQueries({ queryKey: ['app-versions'] });
       void client.invalidateQueries({ queryKey: ['software-catalog'] });
@@ -153,7 +194,7 @@ export default function SettingsPage() {
   if (invalid || (alertTab && section !== 'alerts'))
     return <RouteNotFound back="/settings" />;
   if (query.isPending || loading) return <Skeleton active />;
-  if (query.error)
+  if (query.isLoadingError)
     return (
       <Alert
         type="error"
@@ -212,7 +253,6 @@ export default function SettingsPage() {
             children: (
               <Form
                 {...formProps}
-                key={query.dataUpdatedAt}
                 form={basicForm}
                 initialValues={data}
                 onFinish={(v) => void save(() => saveBasic(v))}
@@ -244,7 +284,7 @@ export default function SettingsPage() {
                   normalize={(value: number | null) =>
                     value == null ? value : Math.round(value * 60)
                   }
-                  extra="超过指定时间没有操作面板，自动退出登录；监控刷新不计入操作。支持1–168小时，按整小时设置；单次登录最长30天，到期需重新登录。"
+                  extra="操作触发的面板请求会更新活动时间。后台刷新不会续期。支持 1–168 小时，按整小时设置。单次登录最长 30 天。"
                 >
                   <InputNumber
                     readOnly={!isAdmin}
@@ -253,6 +293,32 @@ export default function SettingsPage() {
                     precision={0}
                     step={1}
                     addonAfter="小时"
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="IP 归属地库"
+                  name="geoIpSource"
+                  extra={
+                    <>
+                      用于 IP 归属地展示和 WAF 地域规则。选择纯真后自动更新 IPv4
+                      库，IPv6 和下载期间使用原有库。数据来源为
+                      <Typography.Link
+                        href="https://www.cz88.net/geo-public"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        纯真 CZ88
+                      </Typography.Link>
+                      ，由 GitHub 社区仓库同步。
+                    </>
+                  }
+                >
+                  <Select
+                    disabled={!isAdmin}
+                    options={[
+                      { value: 'ip2region', label: 'ip2region（默认）' },
+                      { value: 'qqwry', label: '纯真 QQWry（IPv4）' },
+                    ]}
                   />
                 </Form.Item>
                 <Form.Item
@@ -322,12 +388,7 @@ export default function SettingsPage() {
             key: 'network',
             label: '安全设置',
             children: (
-              <Form
-                {...formProps}
-                key={`network-${query.dataUpdatedAt}`}
-                form={networkForm}
-                initialValues={data}
-              >
+              <Form {...formProps} form={networkForm} initialValues={data}>
                 <Form.Item label="当前访问地址">
                   <Typography.Text copyable>
                     {

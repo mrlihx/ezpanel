@@ -22,6 +22,10 @@ func runtimeProjects(db *gorm.DB, id string) *gorm.DB {
 }
 
 func (m *Module) runtimeEnvironments(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 10)
+	if !ok {
+		return
+	}
 	id := c.Param("id")
 	if !pkgmgr.IsRuntimeEnvironment(id) {
 		response.Fail(c, response.Invalid, "运行环境无效")
@@ -31,6 +35,10 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	total := len(items)
+	if response.PageRequested(c) {
+		items = response.PageSlice(items, page, size)
 	}
 	type project struct {
 		ID   string `json:"id"`
@@ -43,8 +51,12 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 	}
 	var sites []store.Website
 	if len(items) > 0 {
+		ids := make([]string, 0, len(items))
+		for _, env := range items {
+			ids = append(ids, env.ID)
+		}
 		err = runtimeProjects(m.db.WithContext(c.Request.Context()), id).
-			Select("id", "name", "runtime_environment").Where("runtime_environment <> ''").
+			Select("id", "name", "runtime_environment").Where("runtime_environment IN ?", ids).
 			Order("name").Find(&sites).Error
 		if err != nil {
 			response.Fail(c, response.Internal, "")
@@ -59,5 +71,5 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 	for _, item := range items {
 		list = append(list, environment{ID: item.ID, Version: item.Version, Projects: append([]project{}, projects[item.ID]...)})
 	}
-	response.OK(c, gin.H{"list": list})
+	response.OK(c, gin.H{"list": list, "total": total})
 }

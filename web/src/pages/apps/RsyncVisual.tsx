@@ -61,7 +61,7 @@ export default function RsyncVisual({
     },
   });
   const data = config.data;
-  if (config.error)
+  if (config.isLoadingError)
     return <Alert type="error" message={config.error.message} />;
   if (!data) return null;
   return (

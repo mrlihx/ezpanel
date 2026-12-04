@@ -10,6 +10,7 @@ export type FileEntry = {
   linkTarget?: string;
   linkIsDir?: boolean;
   protected: boolean;
+  shared?: boolean;
   size: number | null;
   mode: string;
   owner: string;
@@ -248,8 +249,15 @@ export type FileShare = {
   createdAt: string;
 };
 
-export const listFileShares = (path?: string) =>
-  files<{ list: FileShare[] }>('/shares', { params: { path } });
+export const listFileShares = (
+  page: number,
+  path?: string,
+  signal?: AbortSignal,
+) =>
+  files<{ list: FileShare[]; total: number }>('/shares', {
+    params: { page, page_size: 8, path },
+    signal,
+  });
 
 export const createFileShare = (data: {
   path: string;

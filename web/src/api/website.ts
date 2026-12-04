@@ -474,10 +474,10 @@ export type SiteSnapshot = {
   note: string;
 };
 
-export const siteSnapshots = (id: string) =>
-  request<{ list: SiteSnapshot[] }>(
+export const siteSnapshots = (id: string, page: number, signal?: AbortSignal) =>
+  request<{ list: SiteSnapshot[]; total: number }>(
     `/api/websites/${encodeURIComponent(id)}/snapshots`,
-    { silentError: true },
+    { params: { page, page_size: 8 }, signal, silentError: true },
   );
 
 export const createSiteSnapshot = (id: string, note: string) =>

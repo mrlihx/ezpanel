@@ -26,6 +26,7 @@ type rawEvent struct {
 	TS           int64  `json:"ts"`
 	SiteID       string `json:"siteId"`
 	Domain       string `json:"domain"`
+	Scheme       string `json:"scheme"`
 	IP           string `json:"ip"`
 	ReportedIP   string `json:"reportedIP"`
 	UnverifiedIP bool   `json:"unverifiedIP"`
@@ -62,6 +63,10 @@ func (m *Module) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-geoip.RegionChanges():
+			if err := m.SyncEngine(ctx, false); err != nil && ctx.Err() == nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+				slog.Warn("WAF 地域索引同步失败", "error", err)
+			}
 		case <-tailTicker.C:
 			if err := m.collectOnce(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("WAF 日志采集失败", "error", err)
@@ -202,6 +207,7 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 						OccurredAt:   ts,
 						SiteID:       raw.SiteID,
 						Domain:       raw.Domain,
+						Scheme:       raw.Scheme,
 						ClientIP:     raw.IP,
 						ReportedIP:   raw.ReportedIP,
 						UnverifiedIP: raw.UnverifiedIP,

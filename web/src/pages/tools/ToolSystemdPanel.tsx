@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {
   Alert,
   App,
@@ -16,11 +17,11 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   getSystemdLogs,
+  listSystemdServices,
   runSystemdAction,
   type SystemdAction,
   type SystemdService,
 } from '../../api/toolbox';
-import type { ToolboxPageState } from './index';
 
 const stateOptions = [
   { value: 'all', label: '全部状态' },
@@ -66,15 +67,29 @@ function renderStateTag(row: SystemdService) {
   return <Tag color="default">已停止{sub}</Tag>;
 }
 
-export default function ToolSystemdPanel({
-  systemd,
-}: Pick<ToolboxPageState, 'systemd'>) {
+export default function ToolSystemdPanel({ active }: { active: boolean }) {
   const { message, modal } = App.useApp();
   const [search, setSearch] = useState('');
+  const q = useDebouncedValue(search.trim());
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(15);
   const [stateFilter, setStateFilter] = useState('all');
   const [enabledFilter, setEnabledFilter] = useState('all');
   const [logTarget, setLogTarget] = useState<string | null>(null);
   const [logLines, setLogLines] = useState(200);
+
+  const params = {
+    q,
+    page,
+    page_size: size,
+    state: stateFilter,
+    enabled: enabledFilter,
+  };
+  const systemd = useQuery({
+    queryKey: ['toolbox', 'systemd', 'services', params],
+    queryFn: ({ signal }) => listSystemdServices(params, signal),
+    enabled: active,
+  });
 
   const actionMutation = useMutation({
     mutationFn: ({ name, action }: { name: string; action: SystemdAction }) =>
@@ -90,39 +105,6 @@ export default function ToolSystemdPanel({
     queryFn: () => getSystemdLogs(logTarget!, logLines),
     enabled: !!logTarget,
   });
-
-  const filteredList = useMemo(() => {
-    const items = systemd.data?.list ?? [];
-    const q = search.trim().toLowerCase();
-    return items.filter((svc) => {
-      if (q) {
-        const hit =
-          svc.name.toLowerCase().includes(q) ||
-          svc.description.toLowerCase().includes(q);
-        if (!hit) return false;
-      }
-      if (stateFilter === 'active' && svc.activeState !== 'active') {
-        return false;
-      }
-      if (
-        stateFilter === 'inactive' &&
-        svc.activeState !== 'inactive' &&
-        svc.activeState !== 'deactivating'
-      ) {
-        return false;
-      }
-      if (stateFilter === 'failed' && svc.activeState !== 'failed') {
-        return false;
-      }
-      if (enabledFilter === 'enabled' && !svc.enabled) {
-        return false;
-      }
-      if (enabledFilter === 'disabled' && svc.enabled) {
-        return false;
-      }
-      return true;
-    });
-  }, [systemd.data?.list, search, stateFilter, enabledFilter]);
 
   if (systemd.data && !systemd.data.supported) {
     return (
@@ -161,20 +143,29 @@ export default function ToolSystemdPanel({
             allowClear
             placeholder="搜索服务名或描述"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             style={{ width: 260 }}
           />
           <Select
             aria-label="运行状态筛选"
             value={stateFilter}
-            onChange={setStateFilter}
+            onChange={(value) => {
+              setStateFilter(value);
+              setPage(1);
+            }}
             options={stateOptions}
             style={{ width: 140 }}
           />
           <Select
             aria-label="开机自启筛选"
             value={enabledFilter}
-            onChange={setEnabledFilter}
+            onChange={(value) => {
+              setEnabledFilter(value);
+              setPage(1);
+            }}
             options={enabledOptions}
             style={{ width: 150 }}
           />
@@ -187,14 +178,21 @@ export default function ToolSystemdPanel({
         </Button>
       </Space>
 
+      {systemd.error && <Alert type="error" message={systemd.error.message} />}
       <Table<SystemdService>
         rowKey="name"
         size="middle"
-        loading={systemd.isFetching}
-        dataSource={filteredList}
+        loading={systemd.isLoading}
+        dataSource={systemd.data?.list}
         locale={{ emptyText: '暂无匹配的 Systemd 服务' }}
         pagination={{
-          defaultPageSize: 15,
+          current: page,
+          pageSize: size,
+          total: systemd.data?.total,
+          onChange(next, nextSize) {
+            setPage(nextSize === size ? next : 1);
+            setSize(nextSize);
+          },
           showSizeChanger: true,
           showTotal: (total) => `共 ${total} 个服务`,
         }}

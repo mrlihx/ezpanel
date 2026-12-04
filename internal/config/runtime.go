@@ -59,12 +59,18 @@ func (c Config) Apply(change func(*Config) error) (Config, error) {
 	c.runtime.value.Store(&next)
 	return next, nil
 }
+
 var (
 	runtimePathPattern        = regexp.MustCompile(`^/[a-zA-Z0-9/._-]+$`)
 	runtimeDomainLabelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 func validatePanel(c Config) error {
+	switch c.GeoIPSource {
+	case "", GeoIPSourceIP2Region, GeoIPSourceQQWry:
+	default:
+		return errors.New("IP 归属地库来源无效")
+	}
 	switch c.PHPMyAdminPHPVersion {
 	case "", "7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5":
 	default:

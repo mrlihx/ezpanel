@@ -260,6 +260,9 @@ func (m *Module) list(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	if c.Query("include_shares") == "true" {
+		m.markSharedEntries(c.Request.Context(), rows)
+	}
 	response.OK(c, gin.H{"list": rows, "total": total, "path": path})
 }
 func (m *Module) content(c *gin.Context) {
@@ -457,6 +460,9 @@ func (m *Module) search(c *gin.Context) {
 	if e := m.loadRemarks(rows); e != nil {
 		fail(c, e)
 		return
+	}
+	if c.Query("include_shares") == "true" {
+		m.markSharedEntries(c.Request.Context(), rows)
 	}
 	response.OK(c, gin.H{"list": rows, "truncated": truncated})
 }

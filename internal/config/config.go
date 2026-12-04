@@ -19,6 +19,11 @@ import (
 	_ "time/tzdata"
 )
 
+const (
+	GeoIPSourceIP2Region = "ip2region"
+	GeoIPSourceQQWry     = "qqwry"
+)
+
 type Config struct {
 	PHPMyAdminPHPVersion string            `yaml:"phpMyAdminPHPVersion,omitempty" json:"-"`
 	PanelCertificateID   string            `yaml:"panelCertificateId,omitempty" json:"-"`
@@ -30,6 +35,7 @@ type Config struct {
 	IdleMinutes          int               `yaml:"idleMinutes" json:"idleMinutes"`
 	SiteRoot             string            `yaml:"siteRoot" json:"siteRoot"`
 	BackupRoot           string            `yaml:"backupRoot" json:"backupRoot"`
+	GeoIPSource          string            `yaml:"geoIpSource,omitempty" json:"geoIpSource"`
 	ShareRoots           []string          `yaml:"shareRoots,omitempty" json:"-"`
 	CatalogURL           string            `yaml:"catalogUrl,omitempty" json:"-"`
 	CatalogPublicKey     string            `yaml:"catalogPublicKey,omitempty" json:"-"`
@@ -58,7 +64,7 @@ type Config struct {
 
 func (c Config) DataDir() string { return filepath.Join(c.InstallDir, "data") }
 func defaults(install string) Config {
-	return Config{TerminalFontSize: 14, Alias: "Ezpanel", IdleMinutes: 60, SiteRoot: "/www/wwwroot", BackupRoot: "/www/backup", SoftwareSources: map[string]string{}, InstallDir: install, ListenAddr: "127.0.0.1", Timezone: "Asia/Shanghai", TrashMaxBytes: 10 << 30, ExtractMaxBytes: 10 << 30, ExtractMaxEntries: 100000, TaskLogMaxBytes: 10 << 20, TaskRetentionDays: 30, OpLogRetentionDays: 90}
+	return Config{TerminalFontSize: 14, Alias: "Ezpanel", IdleMinutes: 60, SiteRoot: "/www/wwwroot", BackupRoot: "/www/backup", GeoIPSource: GeoIPSourceIP2Region, SoftwareSources: map[string]string{}, InstallDir: install, ListenAddr: "127.0.0.1", Timezone: "Asia/Shanghai", TrashMaxBytes: 10 << 30, ExtractMaxBytes: 10 << 30, ExtractMaxEntries: 100000, TaskLogMaxBytes: 10 << 20, TaskRetentionDays: 30, OpLogRetentionDays: 90}
 }
 func New(installDir string) (Config, error) {
 	c := defaults(installDir)

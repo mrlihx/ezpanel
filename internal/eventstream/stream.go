@@ -20,13 +20,17 @@ func (s Stream) Send(event, id string, value any) bool {
 	if err != nil {
 		return false
 	}
-	_ = s.controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if id != "" {
-		if _, err := fmt.Fprintf(s.writer, "id: %s\n", id); err != nil {
-			return false
-		}
+		return s.writeFrame("id: %s\nevent: %s\ndata: %s\n\n", id, event, data)
 	}
-	_, err = fmt.Fprintf(s.writer, "event: %s\ndata: %s\n\n", event, data)
+	return s.writeFrame("event: %s\ndata: %s\n\n", event, data)
+}
+
+func (s Stream) writeFrame(format string, args ...any) bool {
+	// 写入超时只约束本次发送，避免在下次心跳前关闭空闲流。
+	_ = s.controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	defer s.controller.SetWriteDeadline(time.Time{})
+	_, err := fmt.Fprintf(s.writer, format, args...)
 	return err == nil && s.controller.Flush() == nil
 }
 
@@ -39,8 +43,7 @@ func ServeModule(c *gin.Context, service *auth.Service, module string, done <-ch
 	c.Header("Cache-Control", "no-store, no-transform")
 	c.Header("X-Accel-Buffering", "no")
 	s := Stream{writer: c.Writer, controller: http.NewResponseController(c.Writer)}
-	_ = s.controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if _, err := fmt.Fprint(s.writer, "retry: 2000\n\n"); err != nil || s.controller.Flush() != nil {
+	if !s.writeFrame("retry: 2000\n\n") {
 		return
 	}
 	if !send(s) {
@@ -67,8 +70,7 @@ func ServeModule(c *gin.Context, service *auth.Service, module string, done <-ch
 				return
 			}
 		case <-heartbeat.C:
-			_ = s.controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if _, err := fmt.Fprint(s.writer, ": ping\n\n"); err != nil || s.controller.Flush() != nil {
+			if !s.writeFrame(": ping\n\n") {
 				return
 			}
 		case _, ok := <-changes:

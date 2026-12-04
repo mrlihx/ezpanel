@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useEffect, useState } from 'react';
 import {
   App,
@@ -82,6 +83,7 @@ export default function FileShareModal({
     code: string;
   }>();
   const [creating, setCreating] = useState(false);
+  const [page, setPage] = useState(1);
   const [closingToken, setClosingToken] = useState<string | null>(null);
   const [detailState, setDetailState] = useState<{
     share: FileShare;
@@ -92,9 +94,9 @@ export default function FileShareModal({
     setDetailState({ share, openedAt: Date.now() });
 
   const sharesQuery = useQuery({
-    queryKey: targetPath ? ['file-shares', targetPath] : ['file-shares'],
+    queryKey: ['file-shares', targetPath, page],
     enabled: open && mode === 'list',
-    queryFn: () => listFileShares(targetPath),
+    queryFn: ({ signal }) => listFileShares(page, targetPath, signal),
     refetchOnWindowFocus: false,
   });
 
@@ -142,6 +144,7 @@ export default function FileShareModal({
         expireDays: values.expireDays,
         code: values.code?.trim() || '',
       });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
       await queryClient.invalidateQueries({ queryKey: ['file-shares'] });
       message.success('分享外链已创建');
       onClose();
@@ -159,7 +162,15 @@ export default function FileShareModal({
       if (detailShare?.token === token) {
         setDetailState(null);
       }
-      await queryClient.invalidateQueries({ queryKey: ['file-shares'] });
+      await removeCachedRows<FileShare>(
+        queryClient,
+        ['file-shares'],
+        (row) => row.token === token,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: ['files'],
+        refetchType: 'none',
+      });
     } finally {
       setClosingToken(null);
     }
@@ -245,9 +256,15 @@ export default function FileShareModal({
         <Table<FileShare>
           size="small"
           rowKey="token"
-          loading={sharesQuery.isFetching}
+          loading={sharesQuery.isLoading}
           dataSource={sharesQuery.data?.list ?? []}
-          pagination={{ pageSize: 8, showSizeChanger: false }}
+          pagination={{
+            current: page,
+            pageSize: 8,
+            total: sharesQuery.data?.total ?? 0,
+            showSizeChanger: false,
+            onChange: setPage,
+          }}
           locale={{ emptyText: '暂无分享记录' }}
           columns={[
             {

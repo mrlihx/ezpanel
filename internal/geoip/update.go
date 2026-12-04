@@ -86,6 +86,7 @@ func updateDatabases(ctx context.Context, dir string, updated [2]time.Time) {
 			previous := databases.xdb[i]
 			databases.xdb[i] = reader
 			databases.Unlock()
+			notifyRegionChange()
 			if previous != nil {
 				previous.Close()
 			}
@@ -165,6 +166,14 @@ func SyncNow(ctx context.Context, dir string) error {
 		},
 	}
 	var allErrs []error
+	databases.RLock()
+	sourceEnabled := databases.qqwryEnabled
+	databases.RUnlock()
+	if sourceEnabled != nil && sourceEnabled() {
+		if err := syncQQWry(ctx, downloadDir, true); err != nil {
+			allErrs = append(allErrs, fmt.Errorf("纯真 QQWry: %w", err))
+		}
+	}
 	for i, source := range xdbFiles {
 		path := filepath.Join(downloadDir, source.name)
 		var reader *xdbReader
@@ -188,6 +197,7 @@ func SyncNow(ctx context.Context, dir string) error {
 			previous := databases.xdb[i]
 			databases.xdb[i] = reader
 			databases.Unlock()
+			notifyRegionChange()
 			if previous != nil {
 				previous.Close()
 			}

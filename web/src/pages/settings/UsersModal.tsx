@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -176,7 +177,11 @@ export default function UsersModal({
 
   async function handleDeleteUser(record: PanelUser) {
     await deleteUser(record.id);
-    await refreshUsers();
+    await removeCachedRows(
+      queryClient,
+      ['panel-users'],
+      (row) => row.id === record.id,
+    );
     message.success('账号已删除');
   }
 

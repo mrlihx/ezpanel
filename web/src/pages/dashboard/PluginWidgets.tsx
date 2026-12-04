@@ -52,7 +52,7 @@ function PluginWidget({ plugin }: { plugin: Plugin }) {
     >
       {summary.isPending ? (
         <Skeleton active paragraph={false} />
-      ) : summary.isError ? (
+      ) : summary.isLoadingError ? (
         <Button type="link" onClick={() => void summary.refetch()}>
           重新加载
         </Button>

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { requestAddress } from '../../utils/requestAddress';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -29,7 +31,7 @@ import {
   importWAFList,
   listWAFBans,
   listWAFEvents,
-  listWAFSites,
+  listWAFSiteOptions,
   type WAFBan,
   type WAFEvent,
 } from '../../api/waf';
@@ -67,6 +69,7 @@ type DetailPayload = {
   reportedIP?: string;
   unverifiedIP?: boolean;
   domain: string;
+  scheme?: string;
   method: string;
   uri: string;
   userAgent: string;
@@ -113,7 +116,7 @@ export default function Events({
   fixedSiteId,
   manageable = true,
 }: { fixedSiteId?: string; manageable?: boolean } = {}) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<'events' | 'bans'>('events');
@@ -128,45 +131,45 @@ export default function Events({
   const [ip, setIP] = useState('');
   const [keyword, setKeyword] = useState('');
   const [banIPSearch, setBanIPSearch] = useState('');
+  const [banPage, setBanPage] = useState(1);
+  const [banPageSize, setBanPageSize] = useState(20);
   const [detail, setDetail] = useState<DetailPayload | null>(null);
   const [banTarget, setBanTarget] = useState<WAFEvent | null>(null);
   const [banMinutes, setBanMinutes] = useState<number>(0);
   const [banSegment, setBanSegment] = useState(false);
+  const eventFilters = {
+    siteId: siteId || undefined,
+    ruleGroup: ruleGroup || undefined,
+    action: action || undefined,
+    ip: ip.trim() || undefined,
+    keyword: keyword.trim() || undefined,
+  };
 
   const sitesQuery = useQuery({
-    queryKey: ['waf-sites'],
-    queryFn: listWAFSites,
+    queryKey: ['waf-site-options'],
+    queryFn: listWAFSiteOptions,
     enabled: !fixedSiteId,
   });
 
   const eventsQuery = useQuery({
-    queryKey: [
-      'waf-events',
-      page,
-      pageSize,
-      siteId,
-      ruleGroup,
-      action,
-      ip,
-      keyword,
-    ],
-    queryFn: () =>
-      listWAFEvents({
-        page,
-        pageSize,
-        siteId: siteId || undefined,
-        ruleGroup: ruleGroup || undefined,
-        action: action || undefined,
-        ip: ip || undefined,
-        keyword: keyword || undefined,
-      }),
+    queryKey: ['waf-events', eventFilters, page, pageSize],
+    queryFn: ({ signal }) =>
+      listWAFEvents({ ...eventFilters, page, pageSize }, signal),
     enabled: subTab === 'events',
   });
 
   const bansQuery = useQuery({
-    queryKey: ['waf-bans-history', banIPSearch],
-    queryFn: () =>
-      listWAFBans({ q: banIPSearch || undefined, includeExpired: true }),
+    queryKey: ['waf-bans-history', banIPSearch, banPage, banPageSize],
+    queryFn: ({ signal }) =>
+      listWAFBans(
+        {
+          q: banIPSearch || undefined,
+          includeExpired: true,
+          page: banPage,
+          size: banPageSize,
+        },
+        signal,
+      ),
     enabled: !fixedSiteId && subTab === 'bans',
   });
 
@@ -180,11 +183,27 @@ export default function Events({
 
   const unbanMutation = useMutation({
     mutationFn: deleteWAFBan,
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      const history = { queryKey: ['waf-bans-history'] };
+      await queryClient.cancelQueries(history);
+      queryClient.setQueriesData<Awaited<ReturnType<typeof listWAFBans>>>(
+        history,
+        (data) =>
+          data && {
+            ...data,
+            list: data.list.map((row) =>
+              row.id === id
+                ? { ...row, status: 'unbanned', active: false }
+                : row,
+            ),
+          },
+      );
+      await removeCachedRows(queryClient, ['waf-bans'], (row) => row.id === id);
       void message.success('已解封该 IP');
-      void queryClient.invalidateQueries({ queryKey: ['waf-bans-history'] });
-      void queryClient.invalidateQueries({ queryKey: ['waf-bans'] });
-      void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-overview'],
+        refetchType: 'none',
+      });
     },
   });
 
@@ -214,11 +233,21 @@ export default function Events({
 
   const clearMutation = useMutation({
     mutationFn: clearWAFEvents,
-    onSuccess: () => {
-      void message.success('攻击日志已清空');
-      setPage(1);
-      void queryClient.invalidateQueries({ queryKey: ['waf-events'] });
-      void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
+    onSuccess: async ({ deleted }, filters) => {
+      await queryClient.cancelQueries({ queryKey: ['waf-events'] });
+      queryClient.setQueriesData<Awaited<ReturnType<typeof listWAFEvents>>>(
+        { queryKey: ['waf-events', filters] },
+        (data) => data && { ...data, list: [], total: 0 },
+      );
+      void message.success(`已删除 ${deleted} 条匹配的攻击日志`);
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-events'],
+        refetchType: 'none',
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-overview'],
+        refetchType: 'none',
+      });
     },
   });
 
@@ -238,6 +267,7 @@ export default function Events({
       reportedIP: row.reportedIP,
       unverifiedIP: row.unverifiedIP,
       domain: row.domain || '-',
+      scheme: row.scheme,
       method: row.method || 'GET',
       uri: row.uri || '/',
       userAgent: row.userAgent || '-',
@@ -253,6 +283,7 @@ export default function Events({
       occurredAt: row.createdAt,
       clientIP: row.ip,
       domain: row.domain || '-',
+      scheme: row.scheme,
       method: row.method || 'GET',
       uri: row.uri || '/',
       userAgent: row.userAgent || '-',
@@ -320,20 +351,46 @@ export default function Events({
           }}
         />
         <div className="waf-toolbar-right">
-          {!fixedSiteId && (
-            <Popconfirm
-              title="确认清空全部攻击日志？"
-              onConfirm={() => clearMutation.mutate()}
+          {!fixedSiteId && manageable && (
+            <Tooltip
+              title={
+                Object.values(eventFilters).some(Boolean)
+                  ? undefined
+                  : '请先设置至少一项筛选条件'
+              }
             >
-              <Button danger loading={clearMutation.isPending}>
+              <Button
+                danger
+                loading={clearMutation.isPending}
+                disabled={
+                  !Object.values(eventFilters).some(Boolean) ||
+                  !eventsQuery.data?.total ||
+                  eventsQuery.isError
+                }
+                onClick={() =>
+                  modal.confirm({
+                    title: '清空当前筛选的攻击日志？',
+                    content:
+                      '按当前站点、规则组、动作、IP 和关键词清理匹配的日志，包含其他分页。',
+                    okText: '清空匹配日志',
+                    okButtonProps: { danger: true },
+                    onOk: () => clearMutation.mutateAsync(eventFilters),
+                  })
+                }
+              >
                 清空日志
               </Button>
-            </Popconfirm>
+            </Tooltip>
           )}
           <Button
             icon={<RefreshCw size={14} />}
+            aria-label="刷新防护日志"
             loading={eventsQuery.isFetching}
-            onClick={() => void eventsQuery.refetch()}
+            onClick={() => {
+              // 清空后原页可能超出范围，手动刷新时从最新一页读取。
+              if (page > 1 && !eventsQuery.data?.list.length) setPage(1);
+              else void eventsQuery.refetch();
+            }}
           />
         </div>
       </div>
@@ -525,7 +582,10 @@ export default function Events({
           placeholder="搜索 IP / 域名 / URL / 原因 / 归属地"
           style={{ width: 280 }}
           value={banIPSearch}
-          onChange={(e) => setBanIPSearch(e.target.value)}
+          onChange={(e) => {
+            setBanIPSearch(e.target.value);
+            setBanPage(1);
+          }}
         />
         <div className="waf-toolbar-right">
           <Button
@@ -540,7 +600,16 @@ export default function Events({
         rowKey="id"
         loading={bansQuery.isLoading}
         dataSource={bansQuery.data?.list ?? []}
-        pagination={{ pageSize: 20, showSizeChanger: true }}
+        pagination={{
+          current: banPage,
+          pageSize: banPageSize,
+          total: bansQuery.data?.total ?? 0,
+          showSizeChanger: true,
+          onChange(next, size) {
+            setBanPage(size === banPageSize ? next : 1);
+            setBanPageSize(size);
+          },
+        }}
         columns={[
           {
             title: '时间',
@@ -779,7 +848,7 @@ export default function Events({
                   <Typography.Text
                     style={{ fontFamily: MONO_FONT, wordBreak: 'break-all' }}
                   >
-                    {detail.uri}
+                    {requestAddress(detail.domain, detail.uri, detail.scheme)}
                   </Typography.Text>
                   {isRootURI(detail.uri) ? (
                     <Tooltip title="访问网站根目录禁止加白">

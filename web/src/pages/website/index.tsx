@@ -45,6 +45,7 @@ import {
 import SectionTabs from '../../components/SectionTabs';
 import { SiteWAFConfigModal } from '../waf/GlobalSettings';
 import TaskDrawer from '../../components/TaskDrawer';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import BackupsModal from '../../components/BackupsModal';
 import InlineRemark from '../../components/InlineRemark';
 import WebsiteStatus from './WebsiteStatus';
@@ -159,10 +160,10 @@ export default function WebsitePage() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [task, setTask] = useState<{ id: string; title: string }>();
+  const [closedTask, setClosedTask] = useState<string>();
   const env = useQuery({
     queryKey: ['website-env'],
     queryFn: environment,
-    staleTime: 60000,
   });
   const columnSettings = useQuery({
     queryKey: ['website-columns'],
@@ -260,23 +261,23 @@ export default function WebsitePage() {
       const deletedId = deleting.id;
       const result = await deleteWebsite(deletedId, deleteFiles, confirmName);
       setDeleting(undefined);
-      client.setQueryData<{ list: Website[]; total: number }>(
-        ['websites', page, size, keyword, projectType],
-        (old) =>
-          old
-            ? {
-                ...old,
-                list: old.list.filter((item) => item.id !== deletedId),
-                total: Math.max(0, old.total - 1),
-              }
-            : old,
-      );
       if (result.taskId)
         setTask({ id: result.taskId, title: '删除站点与目录' });
       else {
+        await removeCachedRows<Website>(
+          client,
+          ['websites'],
+          (row) => row.id === deletedId,
+        );
         void message.success('站点配置已删除，目录已保留');
-        void client.invalidateQueries({ queryKey: ['software-catalog'] });
-        void client.invalidateQueries({ queryKey: ['runtime-environments'] });
+        void client.invalidateQueries({
+          queryKey: ['software-catalog'],
+          refetchType: 'none',
+        });
+        void client.invalidateQueries({
+          queryKey: ['runtime-environments'],
+          refetchType: 'none',
+        });
       }
     } catch (e) {
       setError(errorText(e));
@@ -878,9 +879,34 @@ export default function WebsitePage() {
           key={task.id}
           taskId={task.id}
           title={task.title}
-          open
-          onClose={() => setTask(undefined)}
-          onSettled={refresh}
+          open={closedTask !== task.id}
+          watchWhenClosed={task.title === '删除站点与目录'}
+          onClose={() => {
+            if (task.title === '删除站点与目录') setClosedTask(task.id);
+            else setTask(undefined);
+          }}
+          onSettled={(finished) => {
+            if (task.title !== '删除站点与目录') {
+              refresh();
+              return;
+            }
+            const result = finished.result as { siteDeleted?: boolean } | null;
+            if (finished.status === 'success' || result?.siteDeleted) {
+              void removeCachedRows<Website>(
+                client,
+                ['websites'],
+                (row) => row.id === finished.resourceId,
+              );
+              void client.invalidateQueries({
+                queryKey: ['software-catalog'],
+                refetchType: 'none',
+              });
+              void client.invalidateQueries({
+                queryKey: ['runtime-environments'],
+                refetchType: 'none',
+              });
+            }
+          }}
           onRetry={
             task.title === '安装 OpenResty'
               ? () => {

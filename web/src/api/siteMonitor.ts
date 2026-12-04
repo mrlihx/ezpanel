@@ -75,6 +75,7 @@ export interface MonitorSiteItem {
 }
 
 export interface MonitorSitesResponse {
+  total: number;
   summary: MonitorSummaryCounts & { qps: number };
   items: MonitorSiteItem[];
 }
@@ -131,6 +132,7 @@ export interface MonitorAccessLogItem {
   occurredAt: number;
   siteId: string;
   host: string;
+  scheme?: string;
   ip: string;
   peerIP?: string;
   country: string;
@@ -168,6 +170,8 @@ export interface MonitorClientsResponse {
 }
 
 export interface MonitorURISourceResponse {
+  uriTotal: number;
+  sourceTotal: number;
   uris: {
     uri: string;
     requests: number;
@@ -187,6 +191,11 @@ export interface MonitorCustomURIRule {
   createdAt: number;
 }
 
+export type MonitorCustomURIInput = Pick<
+  MonitorCustomURIRule,
+  'siteId' | 'name' | 'uri' | 'matchType'
+>;
+
 export interface MonitorStatusCodesResponse {
   dates: string[];
   totalSeries: number[];
@@ -205,6 +214,7 @@ export interface MonitorErrorLogLine {
 }
 
 export interface MonitorErrorLogsResponse {
+  total: number;
   stats: {
     total: number;
     notFound: number;
@@ -309,8 +319,17 @@ export const getMonitorOverview = (params: {
 export const getMonitorSummaryAll = () =>
   request<MonitorSummaryAll>('/api/site-monitor/summary-all');
 
-export const getMonitorSites = (params: { range?: string; date?: string }) =>
-  request<MonitorSitesResponse>('/api/site-monitor/sites', { params });
+export const getMonitorSites = (
+  params: {
+    range?: string;
+    date?: string;
+    page: number;
+    page_size: number;
+    pvOrder?: 'asc' | 'desc';
+  },
+  signal?: AbortSignal,
+) =>
+  request<MonitorSitesResponse>('/api/site-monitor/sites', { params, signal });
 
 export const updateMonitorSite = (
   siteId: string,
@@ -375,17 +394,28 @@ export const getMonitorSpiderLogs = (params: {
     { params },
   );
 
-export const getMonitorSpiderURLs = (params: {
-  siteId?: string;
-  range?: string;
-  startDate?: string;
-  endDate?: string;
-  spiderTypes?: string;
-}) =>
-  request<{ uri: string; spiderType: string; count: number }[]>(
-    '/api/site-monitor/spiders/urls',
-    { params },
-  );
+export const getMonitorSpiderURLs = (
+  params: {
+    siteId?: string;
+    range?: string;
+    startDate?: string;
+    endDate?: string;
+    spiderTypes?: string;
+    page: number;
+    page_size: number;
+  },
+  signal?: AbortSignal,
+) =>
+  request<{
+    total: number;
+    items: {
+      host: string;
+      uri: string;
+      scheme?: string;
+      spiderType: string;
+      count: number;
+    }[];
+  }>('/api/site-monitor/spiders/urls', { params, signal });
 
 export const getMonitorSpiderConfigs = () =>
   request<MonitorSpiderRule[]>('/api/site-monitor/spiders/config');
@@ -414,30 +444,60 @@ export const deleteMonitorSpiderConfig = (id: string) =>
 export const getMonitorClients = (params: { siteId?: string; days?: number }) =>
   request<MonitorClientsResponse>('/api/site-monitor/clients', { params });
 
-export const getMonitorURISource = (params: {
-  siteId?: string;
-  range?: string;
-  date?: string;
-  custom?: string;
-}) =>
-  request<MonitorURISourceResponse>('/api/site-monitor/uri-source', { params });
-
-export const listMonitorCustomURIs = () =>
-  request<MonitorCustomURIRule[]>('/api/site-monitor/uri-source/custom');
-
-export const createMonitorCustomURI = (payload: {
-  siteId?: string;
-  name?: string;
-  uri: string;
-  matchType: 'exact' | 'prefix' | 'contains';
-}) =>
-  request<MonitorCustomURIRule>('/api/site-monitor/uri-source/custom', {
-    method: 'POST',
-    data: payload,
+export const getMonitorURISource = (
+  params: {
+    siteId?: string;
+    range?: string;
+    date?: string;
+    custom?: string;
+    page: number;
+    page_size: number;
+    section: 'uri' | 'source';
+    sort?: string;
+    order?: string;
+  },
+  signal?: AbortSignal,
+) =>
+  request<MonitorURISourceResponse>('/api/site-monitor/uri-source', {
+    params,
+    signal,
   });
 
+export const listMonitorCustomURIs = (
+  params: {
+    siteId?: string;
+    range?: string;
+    date?: string;
+    page: number;
+    page_size: number;
+  },
+  signal?: AbortSignal,
+) =>
+  request<{
+    total: number;
+    list: (MonitorCustomURIRule & {
+      stats: { requests: number; pv: number; uv: number; traffic: number };
+    })[];
+  }>('/api/site-monitor/uri-source/custom', { params, signal });
+
+export const saveMonitorCustomURI = (
+  id: string | undefined,
+  payload: MonitorCustomURIInput,
+) =>
+  request<MonitorCustomURIRule>(
+    id
+      ? `/api/site-monitor/uri-source/custom/${encodeURIComponent(id)}`
+      : '/api/site-monitor/uri-source/custom',
+    {
+      method: id ? 'PUT' : 'POST',
+      data: payload,
+    },
+  );
+
 export const deleteMonitorCustomURI = (id: string) =>
-  request(`/api/site-monitor/uri-source/custom/${id}`, { method: 'DELETE' });
+  request(`/api/site-monitor/uri-source/custom/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 
 export const getMonitorStatusCodes = (params: {
   siteId?: string;
@@ -447,50 +507,58 @@ export const getMonitorStatusCodes = (params: {
     params,
   });
 
-export const getMonitorErrorLogs = (params: {
-  siteId?: string;
-  range?: string;
-  startDate?: string;
-  endDate?: string;
-  category?: string;
-  keyword?: string;
-}) =>
+export const getMonitorErrorLogs = (
+  params: {
+    siteId?: string;
+    range?: string;
+    startDate?: string;
+    endDate?: string;
+    category?: string;
+    keyword?: string;
+    page?: number;
+    page_size?: number;
+  },
+  signal?: AbortSignal,
+) =>
   request<MonitorErrorLogsResponse>('/api/site-monitor/logs/error', {
     params,
+    signal,
   });
 
-export const getMonitorAccessLogs = (params: {
+type MonitorLogFilters = {
   siteId?: string;
+  keyword?: string;
+  ip?: string;
+};
+
+type MonitorLogQuery = MonitorLogFilters & {
   range?: string;
   startDate?: string;
   endDate?: string;
-  keyword?: string;
-  ip?: string;
   page?: number;
   pageSize?: number;
-}) =>
-  request<{ total: number; items: MonitorAccessLogItem[] }>(
-    '/api/site-monitor/logs/access',
-    { params },
+};
+
+type MonitorLogBounds = { startAt: number; endAt: number };
+
+export const getMonitorLogs = (
+  kind: 'access' | 'slow',
+  params: MonitorLogQuery,
+  signal?: AbortSignal,
+) =>
+  request<MonitorLogBounds & { total: number; items: MonitorAccessLogItem[] }>(
+    `/api/site-monitor/logs/${kind}`,
+    { params, signal },
   );
 
-export const getMonitorSlowLogs = (params: {
-  siteId?: string;
-  range?: string;
-  startDate?: string;
-  endDate?: string;
-  keyword?: string;
-  ip?: string;
-  page?: number;
-  pageSize?: number;
-}) =>
-  request<{ total: number; items: MonitorAccessLogItem[] }>(
-    '/api/site-monitor/logs/slow',
-    { params },
-  );
-
-export const clearMonitorLogs = (kind: 'access' | 'slow' | 'sessions') =>
-  request(`/api/site-monitor/logs/${kind}`, { method: 'DELETE' });
+export const clearMonitorLogs = (
+  kind: 'access' | 'slow',
+  params: MonitorLogFilters & MonitorLogBounds,
+) =>
+  request<{ deleted: number }>(`/api/site-monitor/logs/${kind}`, {
+    method: 'DELETE',
+    params,
+  });
 
 export const getMonitorSettings = () =>
   request<MonitorGlobalSettings>('/api/site-monitor/settings');

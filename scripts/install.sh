@@ -201,6 +201,9 @@ ensure_bootstrap_deps() {
   local missing=()
   command -v curl >/dev/null 2>&1 || missing+=(curl)
   command -v openssl >/dev/null 2>&1 || missing+=(openssl)
+  if [[ ${1:-} == jq ]]; then
+    command -v jq >/dev/null 2>&1 || missing+=(jq)
+  fi
   if [[ ${#missing[@]} -gt 0 ]]; then
     ui_info "检测到缺少基础下载工具（${missing[*]}），正在自动安装..."
     install_os_packages "${missing[@]}" ca-certificates || fail "自动安装基础依赖（${missing[*]}）失败，请手工安装后重试"
@@ -371,20 +374,32 @@ select_official_sources() {
 }
 
 fetch_latest_official_tag() {
-  local api=$1 status
-  status=$(curl --silent --show-error --proto '=https' --connect-timeout 5 --max-time 12 \
-    --output "$work/release.json" --write-out '%{http_code}' "$api/latest") || return 1
-  if [[ $status == 404 ]]; then
-    curl --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 12 \
-      --output "$work/release.json" "$api?per_page=1" || return 1
-  elif [[ $status != 200 ]]; then
-    return 1
-  fi
-  local tag
-  tag=$(grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' "$work/release.json" |
-    sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)"$/\1/' | sed -n '1p') || return 1
-  [[ $tag =~ $version_pattern ]] || return 1
-  printf '%s' "$tag"
+  local api=$1 list candidates channel tag id assets remaining deadline=$((SECONDS + 16))
+  list=$(curl --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 12 \
+    "$api?per_page=20") || return 1
+  candidates=$(jq -r '.[] | select(.draft != true) |
+    [ (if .prerelease then 1 else 0 end), .tag_name, .id ] | @tsv' <<< "$list" |
+    sort -t $'\t' -k1,1n -k2,2Vr) || return 1
+  while IFS=$'\t' read -r channel tag id; do
+    [[ $tag =~ $version_pattern ]] || continue
+    if [[ $api == "$gitee_api" ]]; then
+      [[ $id =~ ^[0-9]+$ ]] || continue
+      remaining=$((deadline - SECONDS))
+      (( remaining > 0 )) || break
+      assets=$(curl --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time "$remaining" \
+        "$api/$id/attach_files") || continue
+    else
+      assets=$(jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag) | .assets' <<< "$list") || continue
+    fi
+    if jq -e --arg bin "$artifact" '
+      [.[] | select(.size > 0 and (.state // "uploaded") == "uploaded") | .name] as $names |
+      ($names | index($bin) != null and index("SHA256SUMS") != null and index("SHA256SUMS.sig") != null)
+    ' <<< "$assets" >/dev/null; then
+      printf '%s\t%s\n' "$channel" "$tag"
+      return 0
+    fi
+  done <<< "$candidates"
+  return 1
 }
 
 run_uninstall() {
@@ -463,11 +478,25 @@ if [[ -z $release_dir && -z $release_url ]]; then
   select_official_sources
   if [[ -z $version || $version == latest ]]; then
     automatic_version=true
-    if ! latest_tag=$(fetch_latest_official_tag "$release_api"); then
-      latest_tag=$(fetch_latest_official_tag "$fallback_api") || fail '无法读取 GitHub 或 Gitee 发布版本'
+    ensure_bootstrap_deps jq
+    fetch_latest_official_tag "$release_api" > "$work/preferred-release" &
+    preferred_pid=$!
+    fetch_latest_official_tag "$fallback_api" > "$work/fallback-release" &
+    fallback_pid=$!
+    wait "$preferred_pid" || true
+    wait "$fallback_pid" || true
+    preferred_channel= latest_tag=
+    alternate_channel= alternate_tag=
+    IFS=$'\t' read -r preferred_channel latest_tag < "$work/preferred-release" || true
+    IFS=$'\t' read -r alternate_channel alternate_tag < "$work/fallback-release" || true
+    if [[ -n $alternate_tag ]] && { [[ -z $latest_tag || $alternate_channel < $preferred_channel ]] ||
+      [[ $alternate_channel == "$preferred_channel" && $alternate_tag != "$latest_tag" &&
+         $(printf '%s\n' "$latest_tag" "$alternate_tag" | sort -V | tail -n 1) == "$alternate_tag" ]]; }; then
+      latest_tag=$alternate_tag
       fetch_repo=$fallback_repo
       fallback_repo=$release_repo
     fi
+    [[ -n $latest_tag ]] || fail 'GitHub 和 Gitee 均未找到含完整签名附件的发行版'
     version=$latest_tag
   else
     latest_tag=$version

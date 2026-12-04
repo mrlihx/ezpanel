@@ -199,7 +199,9 @@ func run(args []string) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	defer geoip.Open(ctx, filepath.Join(cfg.DataDir(), "geoip"))()
+	defer geoip.Open(ctx, filepath.Join(cfg.DataDir(), "geoip"), func() bool {
+		return cfg.Current().GeoIPSource == config.GeoIPSourceQQWry
+	})()
 	tasks, e := task.New(ctx, db, cfg)
 	if e != nil {
 		return e
@@ -310,6 +312,7 @@ func run(args []string) error {
 	router.RegisterModule(siteMonitorMod)
 	mcpMod := mcpmodule.New(db, cfg)
 	mcpMod.SetWAFReader(wafMod)
+	mcpMod.SetFirewallPortSync(security.SyncMCPPort)
 	files.SetMCPPort(mcpMod.ManagementPort)
 	managementPorts := func() []int {
 		ports := plugins.ManagementPorts()
@@ -343,7 +346,7 @@ func run(args []string) error {
 		if err := entrance.Apply(next); err != nil {
 			return err
 		}
-		if err := mcpMod.SyncPanelListener(next); err != nil {
+		if err := mcpMod.SyncPanelListener(ctx, next); err != nil {
 			slog.Warn("MCP 监听未启动", "error", err)
 		}
 		return nil
@@ -381,7 +384,9 @@ func run(args []string) error {
 	shutdown, finish := context.WithTimeout(context.Background(), 10*time.Second)
 	defer finish()
 	_ = entrance.Close(shutdown)
-	_ = mcpMod.Close(shutdown)
+	if err := mcpMod.Close(shutdown); err != nil {
+		slog.Warn("关闭 MCP 监听或清理端口规则失败", "error", err)
+	}
 	return serveErr
 }
 func randomUsername() (string, error) {

@@ -205,16 +205,12 @@ export function SSHLogs({
     [keyword, setKeyword] = useState(''),
     [page, setPage] = useState(1),
     [size, setSize] = useState(20);
+  const params = { status, keyword, page, page_size: size };
   const query = useQuery({
-    queryKey: ['ssh-login-logs'],
-    queryFn: sshLogs,
-    staleTime: 60000,
+    queryKey: ['ssh-login-logs', params],
+    queryFn: ({ signal }) => sshLogs(params, signal),
   });
-  const filtered = query.data?.list.filter(
-    (row) =>
-      (status === 'all' || String(row.success) === status) &&
-      `${row.address} ${row.username}`.includes(keyword),
-  );
+
   return (
     <>
       <div className="logs-toolbar">
@@ -258,15 +254,16 @@ export function SSHLogs({
         fillColumn="address"
         rowKey="id"
         size="middle"
-        dataSource={filtered}
-        loading={query.isFetching}
+        dataSource={query.data?.list}
+        loading={query.isLoading}
         pagination={{
           current: page,
           pageSize: size,
+          total: query.data?.total,
           showSizeChanger: true,
           showTotal: (total) => `共 ${total} 条`,
           onChange: (p, s) => {
-            setPage(p);
+            setPage(s === size ? p : 1);
             setSize(s);
           },
         }}

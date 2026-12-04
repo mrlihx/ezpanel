@@ -309,6 +309,7 @@ export type WAFCustomRule = {
 export type WAFSitePolicy = {
   siteId: string;
   inheritGlobal: boolean;
+  inheritMode: boolean;
   mode: 'off' | 'observe' | 'block';
   ccEnabled: boolean;
   ccWindowSeconds: number;
@@ -331,6 +332,7 @@ export type WAFSiteRow = {
   projectType: string;
   domains: string[];
   siteEnabled: boolean;
+  effectiveMode: WAFSitePolicy['mode'];
   todayBlocked: number;
   totalBlocked: number;
   policy: WAFSitePolicy;
@@ -349,6 +351,7 @@ export type WAFBan = {
   expiresAt: number;
   createdAt: number;
   domain?: string;
+  scheme?: string;
   uri?: string;
   method?: string;
   userAgent?: string;
@@ -366,6 +369,7 @@ export type WAFEvent = {
   occurredAt: number;
   siteId: string;
   domain: string;
+  scheme?: string;
   clientIP: string;
   reportedIP?: string;
   unverifiedIP?: boolean;
@@ -454,23 +458,23 @@ export const listWAFAlertChannels = () =>
 export type WAFListKind =
   'allow_ip' | 'deny_ip' | 'allow_ua' | 'deny_ua' | 'allow_url' | 'deny_url';
 
-export const getWAFList = (kind: WAFListKind) =>
-  request<{ list: string[]; remarks?: Record<string, string> }>(
-    `/api/waf/lists/${kind}`,
-  );
-
-export const saveWAFList = (
+export const getWAFList = (
   kind: WAFListKind,
-  list: string[],
-  remarks?: Record<string, string>,
+  params?: { page: number; page_size: number; keyword: string },
+  signal?: AbortSignal,
 ) =>
-  request<{ list: string[]; remarks?: Record<string, string> }>(
-    `/api/waf/lists/${kind}`,
-    {
-      method: 'PUT',
-      data: { list, ...(remarks ? { remarks } : {}) },
-    },
-  );
+  request<{
+    list: string[];
+    remarks: Record<string, string>;
+    total: number;
+    count: number;
+  }>(`/api/waf/lists/${kind}`, { params, signal });
+
+export const deleteWAFListItem = (kind: WAFListKind, value: string) =>
+  request<{ count: number }>(`/api/waf/lists/${kind}/item`, {
+    method: 'DELETE',
+    data: { value },
+  });
 
 export const importWAFList = (
   kind: WAFListKind,
@@ -478,13 +482,11 @@ export const importWAFList = (
   mode: 'append' | 'replace' = 'append',
   remarks?: Record<string, string>,
 ) =>
-  request<{ list: string[]; remarks?: Record<string, string> }>(
-    `/api/waf/lists/${kind}/import`,
-    {
-      method: 'POST',
-      data: { list, mode, ...(remarks ? { remarks } : {}) },
-    },
-  );
+  request<{ count: number }>(`/api/waf/lists/${kind}/import`, {
+    method: 'POST',
+    params: { summary: '1' },
+    data: { list, mode, ...(remarks ? { remarks } : {}) },
+  });
 
 export const clearWAFList = (kind: WAFListKind) =>
   request<{ list: string[] }>(`/api/waf/lists/${kind}`, { method: 'DELETE' });
@@ -513,8 +515,21 @@ export const updateWAFCustomRule = (
 export const deleteWAFCustomRule = (id: string) =>
   request(`/api/waf/rules/custom/${id}`, { method: 'DELETE' });
 
-export const listWAFSites = () =>
-  request<{ list: WAFSiteRow[] }>('/api/waf/sites');
+export const listWAFSites = (
+  page: number,
+  size: number,
+  signal?: AbortSignal,
+) =>
+  request<{ list: WAFSiteRow[]; total: number }>('/api/waf/sites', {
+    params: { page, page_size: size },
+    signal,
+  });
+
+export const listWAFSiteOptions = ({ signal }: { signal: AbortSignal }) =>
+  request<{ list: { siteId: string; name: string }[] }>(
+    '/api/waf/sites/options',
+    { signal },
+  );
 
 type WAFTrustedProxy = { header: string; ranges: string[] };
 
@@ -530,11 +545,13 @@ export const saveWAFTrustedProxies = (data: WAFTrustedProxy) =>
 export const updateWAFSitePolicy = (siteId: string, data: WAFSitePolicy) =>
   request<WAFSitePolicy>(`/api/waf/sites/${siteId}`, { method: 'PUT', data });
 
-export const saveWAFSiteCDN = (
-  siteId: string,
-  data: Pick<WAFRealIPConfig, 'enabled'> &
-    Partial<Pick<WAFRealIPConfig, 'headers' | 'trustedProxies'>>,
-) =>
+export const saveWAFSiteStatus = (siteId: string, enabled: boolean) =>
+  request(`/api/waf/sites/${encodeURIComponent(siteId)}/status`, {
+    method: 'PUT',
+    data: { enabled },
+  });
+
+export const saveWAFSiteCDN = (siteId: string, data: { enabled: boolean }) =>
   request(`/api/waf/sites/${encodeURIComponent(siteId)}/cdn`, {
     method: 'PUT',
     data,
@@ -549,7 +566,11 @@ export const getWAFSiteConfig = (siteId: string) =>
 
 export const saveWAFSiteConfig = (
   siteId: string,
-  payload: { inheritGlobal: boolean; config: WAFGlobalConfig },
+  payload: {
+    inheritGlobal: boolean;
+    config: WAFGlobalConfig;
+    modeChanged?: boolean;
+  },
 ) =>
   request<{
     inheritGlobal: boolean;
@@ -558,20 +579,19 @@ export const saveWAFSiteConfig = (
   }>(`/api/waf/sites/${siteId}/config`, { method: 'PUT', data: payload });
 
 export const listWAFBans = (
-  ipOrParams:
-    string | { q?: string; ip?: string; includeExpired?: boolean } = '',
+  filters: { q?: string; includeExpired?: boolean; page: number; size: number },
+  signal?: AbortSignal,
 ) => {
-  const params =
-    typeof ipOrParams === 'string'
-      ? ipOrParams
-        ? { q: ipOrParams }
-        : undefined
-      : {
-          ...(ipOrParams.q ? { q: ipOrParams.q } : {}),
-          ...(ipOrParams.ip ? { ip: ipOrParams.ip } : {}),
-          ...(ipOrParams.includeExpired ? { includeExpired: '1' } : {}),
-        };
-  return request<{ list: WAFBan[] }>('/api/waf/bans', { params });
+  const { q, includeExpired, page, size } = filters;
+  return request<{ list: WAFBan[]; total: number }>('/api/waf/bans', {
+    params: {
+      q,
+      includeExpired: includeExpired ? '1' : undefined,
+      page,
+      page_size: size,
+    },
+    signal,
+  });
 };
 
 export const createWAFBan = (data: {
@@ -588,22 +608,25 @@ export const deleteWAFBan = (id: number) =>
 export const syncWAFBanFirewall = (id: number) =>
   request<WAFBan>(`/api/waf/bans/${id}/firewall`, { method: 'POST' });
 
-export const listWAFEvents = (params: {
-  page?: number;
-  pageSize?: number;
+type WAFEventFilters = {
   siteId?: string;
   ip?: string;
   ruleGroup?: string;
   action?: string;
   keyword?: string;
-}) =>
+};
+
+export const listWAFEvents = (
+  params: WAFEventFilters & { page?: number; pageSize?: number },
+  signal?: AbortSignal,
+) =>
   request<{ list: WAFEvent[]; total: number; page: number; pageSize: number }>(
     '/api/waf/events',
-    { params },
+    { params, signal },
   );
 
-export const clearWAFEvents = () =>
-  request('/api/waf/events', { method: 'DELETE' });
+export const clearWAFEvents = (params: WAFEventFilters) =>
+  request<{ deleted: number }>('/api/waf/events', { method: 'DELETE', params });
 
 export const listWAFExemptions = () =>
   request<{ list: WAFExemption[] }>('/api/waf/exemptions');

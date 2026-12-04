@@ -9,6 +9,7 @@ export const firewallRuleOrigins: Record<string, string> = {
   builtin: '面板内置',
   system: '系统默认',
   website: '建站自动放行',
+  mcp: 'MCP 自动放行',
   manual: '手动添加',
   imported: '规则导入',
   external: '系统其他规则',

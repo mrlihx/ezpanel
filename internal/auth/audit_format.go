@@ -271,8 +271,6 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	if module == "auth" {
 		targetID := firstNonEmpty(name, c.Param("id"))
 		switch {
-		case strings.HasSuffix(path, "/activity"):
-			return "auth", "", true
 		case strings.Contains(path, "/users") && method == "POST":
 			return "auth", withBracket("新增面板用户", targetID), false
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/status"):

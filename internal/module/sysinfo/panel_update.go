@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -38,6 +39,9 @@ const (
 	giteeRepoURL     = "https://gitee.com/mrlihx/ezpanel"
 	giteeReleaseAPI  = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/releases"
 )
+
+//go:embed update_apply.sh
+var panelUpdateScript []byte
 
 var releaseTagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-r[1-9][0-9]*)?$`)
 
@@ -229,61 +233,91 @@ func isNewerPanelRelease(current, latestVersion string) bool {
 	return latestRevision > currentRevision
 }
 
+type releaseAsset struct {
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	State string `json:"state"`
+}
+
 type githubRelease struct {
-	TagName     string `json:"tag_name"`
-	HTMLURL     string `json:"html_url"`
-	Body        string `json:"body"`
-	PublishedAt string `json:"published_at"`
+	ID          int64          `json:"id"`
+	TagName     string         `json:"tag_name"`
+	HTMLURL     string         `json:"html_url"`
+	Body        string         `json:"body"`
+	PublishedAt string         `json:"published_at"`
+	CreatedAt   string         `json:"created_at"`
+	Prerelease  bool           `json:"prerelease"`
+	Draft       bool           `json:"draft"`
+	Assets      []releaseAsset `json:"assets"`
+}
+
+func releasePreferred(candidate, current githubRelease) bool {
+	if current.TagName == "" {
+		return true
+	}
+	if candidate.Prerelease != current.Prerelease {
+		return !candidate.Prerelease
+	}
+	return isNewerPanelRelease(current.TagName, candidate.TagName)
+}
+
+func releaseComplete(assets []releaseAsset) bool {
+	available := make(map[string]bool, len(assets))
+	for _, asset := range assets {
+		available[asset.Name] = asset.Size > 0 && (asset.State == "" || asset.State == "uploaded")
+	}
+	return available["ezpanel-linux-"+runtime.GOARCH] && available["SHA256SUMS"] && available["SHA256SUMS.sig"]
 }
 
 func fetchLatestRelease(ctx context.Context, releaseAPI string) (githubRelease, error) {
-	client := &http.Client{Timeout: 12 * time.Second}
-	fetch := func(url string) (*http.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	client := &http.Client{}
+	fetch := func(url string, result any) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "ezpanel/"+version.Version)
-		return client.Do(req)
-	}
-	resp, err := fetch(releaseAPI + "/latest")
-	if err != nil {
-		return githubRelease{}, errors.New("无法连接 发布源 获取最新版本")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		var rel githubRelease
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&rel); err != nil {
-			return githubRelease{}, errors.New("解析 发布源 发布信息失败")
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
 		}
-		if !releaseTagPattern.MatchString(rel.TagName) {
-			return githubRelease{}, errors.New("官方发布标签格式无效")
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("发布源 API 返回异常状态 (%d)", resp.StatusCode)
 		}
-		return rel, nil
-	}
-	if resp.StatusCode != http.StatusNotFound {
-		return githubRelease{}, fmt.Errorf("发布源 API 返回异常状态 (%d)", resp.StatusCode)
-	}
-	// 无正式版时回退读取最新发布（含预览版）
-	resp2, err := fetch(releaseAPI + "?per_page=20")
-	if err != nil {
-		return githubRelease{}, errors.New("无法连接 发布源 获取预览版列表")
-	}
-	defer resp2.Body.Close()
-	if resp2.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("发布源 API 返回异常状态 (%d)", resp2.StatusCode)
+		return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(result)
 	}
 	var list []githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp2.Body, 512<<10)).Decode(&list); err != nil || len(list) == 0 {
-		return githubRelease{}, errors.New("尚未找到可用的官方发布版本")
+	if err := fetch(releaseAPI+"?per_page=20", &list); err != nil {
+		return githubRelease{}, err
 	}
+	var latest githubRelease
 	for _, rel := range list {
-		if releaseTagPattern.MatchString(rel.TagName) {
-			return rel, nil
+		if rel.Draft || !releaseTagPattern.MatchString(rel.TagName) || !releasePreferred(rel, latest) {
+			continue
+		}
+		assets := rel.Assets
+		if releaseAPI == giteeReleaseAPI && rel.ID > 0 {
+			assets = nil
+			if err := fetch(fmt.Sprintf("%s/%d/attach_files", releaseAPI, rel.ID), &assets); err != nil {
+				continue
+			}
+		}
+		if releaseComplete(assets) {
+			if releaseAPI == giteeReleaseAPI {
+				rel.HTMLURL = giteeRepoURL + "/releases/tag/" + rel.TagName
+				rel.PublishedAt = rel.CreatedAt
+			}
+			latest = rel
 		}
 	}
-	return githubRelease{}, errors.New("官方发布标签格式无效")
+	if latest.TagName == "" {
+		return latest, errors.New("没有找到含完整签名附件的发行版")
+	}
+	return latest, nil
 }
 
 func (m *Module) releaseSource() string {
@@ -298,7 +332,7 @@ func (m *Module) releaseSource() string {
 func (m *Module) releaseAPIs(ctx context.Context) [2]string {
 	source := m.releaseSource()
 	if source == "auto" {
-		detail := geoip.LookupDetail(m.PublicIP(ctx))
+		detail := geoip.LookupDefault(m.PublicIP(ctx))
 		if detail.Country == "中国" || detail.Country == "China" || detail.Country == "中国大陆" {
 			switch detail.Province {
 			case "香港", "澳门", "台湾", "Hong Kong", "Macau", "Taiwan":
@@ -321,13 +355,19 @@ func releaseDownloadBase(api string) string {
 }
 
 func latestFromSources(ctx context.Context, apis [2]string) (githubRelease, error) {
-	for _, api := range apis {
-		rel, err := fetchLatestRelease(ctx, api)
-		if err == nil {
-			return rel, nil
-		}
+	var releases [2]githubRelease
+	var wg sync.WaitGroup
+	for i, api := range apis {
+		wg.Go(func() { releases[i], _ = fetchLatestRelease(ctx, api) })
 	}
-	return githubRelease{}, errors.New("无法读取 GitHub 或 Gitee 的发布版本")
+	wg.Wait()
+	if releases[1].TagName != "" && releasePreferred(releases[1], releases[0]) {
+		return releases[1], nil
+	}
+	if releases[0].TagName != "" {
+		return releases[0], nil
+	}
+	return githubRelease{}, errors.New("GitHub 和 Gitee 均未找到含完整签名附件的发行版")
 }
 
 func (m *Module) saveReleaseSource(c *gin.Context) {
@@ -573,10 +613,7 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = resolved
 	}
-	installDir, err := os.Getwd()
-	if err != nil || installDir == "" {
-		installDir = "/opt/ezpanel"
-	}
+	installDir := m.auth.CurrentConfig().Layout().Root()
 
 	m.panelMeta.mu.Lock()
 	if m.panelMeta.updating {
@@ -683,74 +720,20 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 		return
 	}
 
-	// 备份当前二进制，通过独立 systemd-run 单元执行原子替换 + 健康检查 + 失败自动回退。
-	bakPath := exePath + ".bak"
-	origData, err := os.ReadFile(exePath)
-	if err != nil {
-		response.Fail(c, response.System, "读取当前面板程序备份失败")
-		return
-	}
-	if err := os.WriteFile(bakPath, origData, 0755); err != nil {
-		response.Fail(c, response.System, "写入旧版本备份失败，已中止更新")
-		return
-	}
-
 	errFile := m.panelUpdateErrorFile()
 	_ = os.Remove(errFile)
 	scriptPath := filepath.Join(workDir, "apply.sh")
-	script := fmt.Sprintf(`#!/bin/bash
-set -u
-BIN=%q
-BAK=%q
-NEW=%q
-ERRFILE=%q
-INSTALL_DIR=%q
-WORK=%q
-rm -f "$ERRFILE"
-if ! mv -f "$NEW" "$BIN"; then
-  echo "替换面板程序文件失败，已保持原版本运行。" > "$ERRFILE"
-  rm -rf "$WORK"
-  exit 1
-fi
-chmod 755 "$BIN"
-systemctl restart ezpanel.service
-ok=false
-for i in $(seq 1 25); do
-  if systemctl is-active --quiet ezpanel.service && "$BIN" ready --install-dir "$INSTALL_DIR" >/dev/null 2>&1; then
-    ok=true
-    break
-  fi
-  sleep 1
-done
-if [ "$ok" = true ]; then
-  rm -f "$BAK" "$ERRFILE"
-else
-  reason="新版本启动健康检查未通过，已自动回退到原版本。"
-  last_err=$(journalctl -u ezpanel.service -n 8 --no-pager 2>/dev/null | tail -n 3 | tr '\n' ' ')
-  if [ -n "$last_err" ]; then
-    reason="$reason 最近日志：$last_err"
-  fi
-  printf '%%s\n' "$reason" > "$ERRFILE"
-  if [ -f "$BAK" ]; then
-    mv -f "$BAK" "$BIN"
-    chmod 755 "$BIN"
-    systemctl restart ezpanel.service
-  fi
-fi
-rm -rf "$WORK"
-`, exePath, bakPath, newBinPath, errFile, installDir, workDir)
-
-	if err := os.WriteFile(scriptPath, []byte(script), 0700); err != nil {
-		_ = os.Remove(bakPath)
+	if err := os.WriteFile(scriptPath, panelUpdateScript, 0700); err != nil {
 		response.Fail(c, response.System, "写入更新执行脚本失败")
 		return
 	}
-	job := []string{"--quiet", "--collect", "--unit=ezpanel-self-update", "--on-active=2s", "--timer-property=AccuracySec=1s", "/bin/bash", scriptPath}
+	job := []string{"--quiet", "--collect", "--unit=ezpanel-self-update", "--on-active=2s", "--timer-property=AccuracySec=1s",
+		"/bin/bash", scriptPath, exePath, installDir, workDir}
 	if _, err := executor.Run(ctx, 10*time.Second, systemdRun, job...); err != nil {
-		_ = os.Remove(bakPath)
 		response.Fail(c, response.System, "调度更新任务失败，请检查 systemd 状态")
 		return
 	}
+
 	keepWorkDir = true
 	response.OK(c, gin.H{"updating": true, "targetVersion": targetVer, "targetTag": tag})
 }

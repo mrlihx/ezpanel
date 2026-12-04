@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -21,7 +22,7 @@ import {
   clearWAFList,
   getWAFList,
   importWAFList,
-  saveWAFList,
+  deleteWAFListItem,
   type WAFListKind,
 } from '../../api/waf';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
@@ -83,6 +84,8 @@ export default function BlackWhiteLists() {
 
   const [activeKind, setActiveKind] = useState<WAFListKind>('allow_ip');
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const search = useDebouncedValue(keyword.trim());
   const [addOpen, setAddOpen] = useState(false);
   const [addText, setAddText] = useState('');
   const [addRemark, setAddRemark] = useState('');
@@ -93,15 +96,16 @@ export default function BlackWhiteLists() {
   const meta = LIST_TABS.find((t) => t.key === activeKind)!;
 
   const listQuery = useQuery({
-    queryKey: ['waf-list', activeKind],
-    queryFn: () => getWAFList(activeKind),
+    queryKey: ['waf-list', activeKind, search, page],
+    queryFn: ({ signal }) =>
+      getWAFList(activeKind, { page, page_size: 20, keyword: search }, signal),
   });
 
   const saveMutation = useMutation({
     mutationFn: (payload: {
       list: string[];
       remarks?: Record<string, string>;
-    }) => saveWAFList(activeKind, payload.list, payload.remarks),
+    }) => importWAFList(activeKind, payload.list, 'append', payload.remarks),
     onSuccess: () => {
       message.success('名单已更新并热生效');
       void queryClient.invalidateQueries({
@@ -126,30 +130,24 @@ export default function BlackWhiteLists() {
   });
 
   const clearMutation = useMutation({
-    mutationFn: () => clearWAFList(activeKind),
-    onSuccess: () => {
-      message.success('已清空当前名单');
+    mutationFn: clearWAFList,
+    onSuccess: async (_, kind) => {
+      const filters = { queryKey: ['waf-list', kind] };
+      await queryClient.cancelQueries(filters);
+      queryClient.setQueriesData<Awaited<ReturnType<typeof getWAFList>>>(
+        filters,
+        { list: [], remarks: {}, total: 0, count: 0 },
+      );
       void queryClient.invalidateQueries({
-        queryKey: ['waf-list', activeKind],
+        queryKey: ['waf-config'],
+        refetchType: 'none',
       });
-      void queryClient.invalidateQueries({ queryKey: ['waf-config'] });
+      message.success('已清空当前名单');
     },
   });
 
-  const items = useMemo(() => listQuery.data?.list ?? [], [listQuery.data]);
-  const remarks = useMemo(
-    () => listQuery.data?.remarks ?? {},
-    [listQuery.data],
-  );
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    if (!kw) return items;
-    return items.filter(
-      (item) =>
-        item.toLowerCase().includes(kw) ||
-        (remarks[item] ?? '').toLowerCase().includes(kw),
-    );
-  }, [items, remarks, keyword]);
+  const items = listQuery.data?.list ?? [];
+  const remarks = listQuery.data?.remarks ?? {};
 
   function handleAdd() {
     const entries = splitLines(addText);
@@ -157,16 +155,14 @@ export default function BlackWhiteLists() {
       message.warning('请输入至少一条记录');
       return;
     }
-    const merged = Array.from(new Set([...items, ...entries]));
-    const nextRemarks = { ...remarks };
-    const r = addRemark.trim();
-    if (r) {
-      for (const e of entries) {
-        nextRemarks[e] = r;
-      }
-    }
+    const remark = addRemark.trim();
     saveMutation.mutate(
-      { list: merged, remarks: nextRemarks },
+      {
+        list: entries,
+        remarks: remark
+          ? Object.fromEntries(entries.map((entry) => [entry, remark]))
+          : undefined,
+      },
       {
         onSuccess: () => {
           setAddOpen(false);
@@ -177,17 +173,37 @@ export default function BlackWhiteLists() {
     );
   }
 
-  function handleRemove(target: string) {
-    const nextRemarks = { ...remarks };
-    delete nextRemarks[target];
-    saveMutation.mutate({
-      list: items.filter((item) => item !== target),
-      remarks: nextRemarks,
+  async function handleRemove(target: string) {
+    const kind = activeKind;
+    const { count } = await deleteWAFListItem(kind, target);
+    const filters = { queryKey: ['waf-list', kind] };
+    await queryClient.cancelQueries(filters);
+    queryClient.setQueriesData<Awaited<ReturnType<typeof getWAFList>>>(
+      filters,
+      (data) => {
+        if (!data) return data;
+        const list = data.list.filter((item) => item !== target);
+        const remarks = { ...data.remarks };
+        delete remarks[target];
+        return {
+          list,
+          remarks,
+          count,
+          total: Math.max(0, data.total - data.list.length + list.length),
+        };
+      },
+    );
+    void queryClient.invalidateQueries({ ...filters, refetchType: 'none' });
+    void queryClient.invalidateQueries({
+      queryKey: ['waf-config'],
+      refetchType: 'none',
     });
+    message.success('名单条目已删除');
   }
 
-  function handleExport() {
-    const content = items.join('\n');
+  async function handleExport() {
+    const { list } = await getWAFList(activeKind);
+    const content = list.join('\n');
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -228,6 +244,7 @@ export default function BlackWhiteLists() {
         onChange={(k) => {
           setActiveKind(k as WAFListKind);
           setKeyword('');
+          setPage(1);
         }}
         items={LIST_TABS.map((t) => ({ key: t.key, label: t.label }))}
       />
@@ -246,10 +263,13 @@ export default function BlackWhiteLists() {
               allowClear
               placeholder={`搜索${meta.label}`}
               value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
+              onChange={(e) => {
+                setKeyword(e.target.value);
+                setPage(1);
+              }}
               style={{ width: 240 }}
             />
-            <Tag>共 {items.length} 条</Tag>
+            <Tag>共 {listQuery.data?.count ?? 0} 条</Tag>
           </Space>
 
           <Space wrap>
@@ -268,20 +288,20 @@ export default function BlackWhiteLists() {
             </Button>
             <Button
               icon={<Download size={14} />}
-              disabled={items.length === 0}
+              disabled={!listQuery.data?.count}
               onClick={handleExport}
             >
               导出
             </Button>
             <Popconfirm
               title={`确认清空「${meta.label}」？`}
-              onConfirm={() => clearMutation.mutate()}
+              onConfirm={() => clearMutation.mutate(activeKind)}
             >
               <Button
                 danger
                 icon={<Trash2 size={14} />}
                 loading={clearMutation.isPending}
-                disabled={items.length === 0}
+                disabled={!listQuery.data?.count}
               >
                 清空
               </Button>
@@ -289,12 +309,21 @@ export default function BlackWhiteLists() {
           </Space>
         </Flex>
 
+        {listQuery.error && (
+          <Alert type="error" message={listQuery.error.message} />
+        )}
         <Table
           size="small"
           rowKey={(item) => item}
           loading={listQuery.isLoading}
-          dataSource={filtered}
-          pagination={{ pageSize: 20, showSizeChanger: false }}
+          dataSource={items}
+          pagination={{
+            current: page,
+            pageSize: 20,
+            total: listQuery.data?.total,
+            showSizeChanger: false,
+            onChange: setPage,
+          }}
           columns={[
             {
               title: meta.label,

@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Flex, Form, Input, Modal, Popconfirm, Space } from 'antd';
@@ -47,7 +48,7 @@ export default function PluginCredentialSettings() {
       <ContentSizedTable<PluginCredential>
         fillColumn="name"
         rowKey="id"
-        loading={rows.isFetching}
+        loading={rows.isLoading}
         dataSource={rows.data}
         columns={[
           { title: '名称', dataIndex: 'name' },
@@ -64,7 +65,11 @@ export default function PluginCredentialSettings() {
                   title="删除这项凭据？"
                   onConfirm={async () => {
                     await deletePluginCredential(row.id);
-                    await refresh();
+                    await removeCachedRows(
+                      client,
+                      ['plugin-credentials'],
+                      (item) => item.id === row.id,
+                    );
                   }}
                 >
                   <Button type="link" danger>

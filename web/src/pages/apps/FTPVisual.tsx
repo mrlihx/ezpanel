@@ -58,7 +58,8 @@ export function FTPServiceSettings() {
     },
   });
   const data = query.data;
-  if (query.error) return <Alert type="error" message={query.error.message} />;
+  if (query.isLoadingError)
+    return <Alert type="error" message={query.error.message} />;
   if (!data) return null;
   const host =
     data.address && !['0.0.0.0', '::'].includes(data.address)

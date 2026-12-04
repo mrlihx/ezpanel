@@ -159,7 +159,7 @@ export default function PanelUpdateModal({
     modal.confirm({
       title: `确认更新面板至 ${data.latestVersion} (${data.latestTag})？`,
       content:
-        '更新过程会自动校验官方签名与 SHA-256 并备份旧程序；若新版本启动健康检查失败，将自动回退原版本，不影响网站与数据库运行。',
+        '面板会校验官方签名和 SHA-256，并备份旧程序及面板私有数据。新版未通过启动检查时，会恢复这份快照。',
       okText: '立即更新',
       cancelText: '取消',
       onOk: async () => {

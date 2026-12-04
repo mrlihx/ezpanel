@@ -1,3 +1,5 @@
+import { databaseCatalog } from '../../api/database';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -13,7 +15,7 @@ import {
   Select,
   Space,
 } from 'antd';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../../api/client';
 import { RotateCw } from 'lucide-react';
 import type { Application } from '../../api/software';
@@ -48,6 +50,8 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
   const client = useQueryClient();
   const [rootOpen, setRootOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [mongoPage, setMongoPage] = useState(1);
+  const [mongoSize, setMongoSize] = useState(20);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [deleting, setDeleting] = useState<string>();
   const [editing, setEditing] = useState<Partial<Connection>>();
@@ -113,26 +117,49 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
           ? [current]
           : []
       : [];
-  const mongoQueries = useQueries({
-    queries: mongoTargets.map((conn) => ({
-      queryKey: ['nosql-databases', engine, conn.id],
-      queryFn: () =>
-        request<MongoDatabase[]>(`${base}/connections/${conn.id}/databases`),
-    })),
+  const instanceIds = mongoTargets.map((connection) => connection.id);
+  const mongoCatalog = useQuery({
+    queryKey: [
+      'nosql-databases',
+      'mongodb',
+      'catalog',
+      instanceIds,
+      mongoPage,
+      mongoSize,
+      keyword,
+    ],
+    queryFn: ({ signal }) =>
+      databaseCatalog<MongoDatabase>(
+        'mongodb',
+        instanceIds,
+        mongoPage,
+        mongoSize,
+        keyword,
+        signal,
+      ),
+    enabled: instanceIds.length > 0,
   });
-  const mongoRows: MongoDatabase[] = mongoTargets.flatMap((conn, idx) =>
-    (mongoQueries[idx]?.data ?? []).map((row) => ({
+  const mongoRows: MongoDatabase[] = (mongoCatalog.data?.list ?? []).map(
+    (row) => ({
       ...row,
-      _connectionId: conn.id,
-      _prefix: `${base}/connections/${conn.id}`,
-      _location: connLabel(conn),
-    })),
+      _connectionId: row.instanceId,
+      _prefix: base + '/connections/' + row.instanceId,
+      _location: connLabel(
+        mongoTargets.find((connection) => connection.id === row.instanceId)!,
+      ),
+    }),
   );
-  const mongoFetching = mongoQueries.some((q) => q.isFetching);
+  const removeMongoRows = (id: string, names: string[]) =>
+    removeCachedRows<MongoDatabase & { instanceId: string }>(
+      client,
+      ['nosql-databases', 'mongodb', 'catalog'],
+      (row) => row.instanceId === id && names.includes(row.name),
+    );
   const [previousId, setPreviousId] = useState(current?.id);
   if (previousId !== current?.id) {
     setPreviousId(current?.id);
     setDeleting(undefined);
+    setMongoPage(1);
     setSelected('');
     setRedisEditor(null);
   }
@@ -148,8 +175,23 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
   const activeMongoPrefix = `${base}/connections/${activeConnId || current?.id}`;
   const dbs = {
     data: mongoRows,
-    isFetching: mongoFetching,
-    error: mongoQueries.find((q) => q.error)?.error ?? null,
+    isLoading: mongoCatalog.isLoading,
+    error:
+      mongoCatalog.error ??
+      (mongoCatalog.data?.failed.length
+        ? new Error(
+            mongoCatalog.data.failed
+              .map(
+                (item) =>
+                  (connections.data?.find(
+                    (connection) => connection.id === item.instanceId,
+                  )?.name ?? item.instanceId) +
+                  '：' +
+                  item.message,
+              )
+              .join('；'),
+          )
+        : null),
     refetch: () =>
       client.invalidateQueries({ queryKey: ['nosql-databases', engine] }),
   };
@@ -312,6 +354,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                       setSid(v);
                     }
                     setDeleting(undefined);
+                    setMongoPage(1);
                     setSelected('');
                     setRedisEditor(null);
                   }}
@@ -321,7 +364,10 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                     <Input.Search
                       allowClear
                       placeholder="请输入数据库名称"
-                      onSearch={setKeyword}
+                      onSearch={(value) => {
+                        setKeyword(value);
+                        setMongoPage(1);
+                      }}
                     />
                     <Button
                       aria-label="刷新"
@@ -353,18 +399,20 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
             ) : engine === 'mongodb' ? (
               <>
                 <MongoDatabaseList
-                  key={isAllMongo ? '__all__' : current?.id}
+                  key={(isAllMongo ? '__all__' : current?.id) + ':' + keyword}
                   prefix={prefix}
                   connectionId={current?.id ?? ''}
                   locationLabel={current ? connLabel(current) : label}
-                  loading={dbs.isFetching}
-                  rows={
-                    dbs.data?.filter(
-                      (row) =>
-                        !row.system &&
-                        row.name.toLowerCase().includes(keyword.toLowerCase()),
-                    ) ?? []
-                  }
+                  loading={dbs.isLoading}
+                  rows={dbs.data}
+                  page={mongoPage}
+                  size={mongoSize}
+                  total={mongoCatalog.data?.total}
+                  onPageChange={(next, nextSize) => {
+                    setMongoPage(nextSize === mongoSize ? next : 1);
+                    setMongoSize(nextSize);
+                  }}
+                  onRemoved={removeMongoRows}
                   onData={(name, cid) => {
                     setActiveConnId(cid || current?.id || '');
                     setSelected(name);
@@ -471,10 +519,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
               onDeleted={() => {
                 const removed = deleting;
                 if (targetConnId) {
-                  client.setQueryData<MongoDatabase[]>(
-                    ['nosql-databases', engine, targetConnId],
-                    (rows) => rows?.filter((row) => row.name !== removed),
-                  );
+                  void removeMongoRows(targetConnId, [removed]);
                 }
                 setSelected('');
               }}
@@ -587,9 +632,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
               method: 'POST',
               data: { name: values.name },
             });
-            const queryKey = ['nosql-databases', engine, values.serverId];
-            await client.cancelQueries({ queryKey, exact: true });
-            await client.invalidateQueries({ queryKey, exact: true });
+            setMongoPage(1);
             setSid(values.serverId);
             setSelected('');
             setCreating(false);

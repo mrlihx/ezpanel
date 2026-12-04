@@ -11,7 +11,7 @@ import {
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import {
-  listWAFSites,
+  listWAFSiteOptions,
   simulateWAFRule,
   type WAFSimulateInput,
   type WAFRuleSimulateResult,
@@ -30,8 +30,8 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
   const [error, setError] = useState('');
 
   const sitesQuery = useQuery({
-    queryKey: ['waf-sites-sim'],
-    queryFn: listWAFSites,
+    queryKey: ['waf-site-options'],
+    queryFn: listWAFSiteOptions,
     enabled: open,
   });
 

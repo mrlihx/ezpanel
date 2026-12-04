@@ -159,6 +159,10 @@ jobs:
           fi
           if [[ -n $GITEE_TOKEN ]]; then
             gh release download "$TAG" --dir "$RUNNER_TEMP/mirror"
-            (cd "$RUNNER_TEMP/mirror" && sha256sum --check SHA256SUMS)
+            (cd "$RUNNER_TEMP/mirror" &&
+              openssl dgst -sha256 \
+                -verify <(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' "$GITHUB_WORKSPACE/scripts/install.sh") \
+                -signature SHA256SUMS.sig SHA256SUMS &&
+              sha256sum --check SHA256SUMS)
             bash scripts/sync-gitee.sh release "$TAG" "$RUNNER_TEMP/mirror"
           fi

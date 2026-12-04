@@ -730,7 +730,7 @@ function DisabledFunctions({ id, busy }: ContentProps) {
         fillColumn="name"
         rowKey="name"
         size="small"
-        loading={query.isFetching}
+        loading={query.isLoading}
         pagination={false}
         dataSource={names.map((name) => ({ name }))}
         columns={[
@@ -964,7 +964,7 @@ function Extensions({ id, busy }: ContentProps) {
             fillColumn="name"
             rowKey="module"
             size="small"
-            loading={query.isFetching}
+            loading={query.isLoading}
             dataSource={peclRows}
             columns={installedColumns}
             pagination={false}
@@ -986,7 +986,7 @@ function Extensions({ id, busy }: ContentProps) {
           fillColumn="name"
           rowKey="module"
           size="small"
-          loading={query.isFetching}
+          loading={query.isLoading}
           dataSource={installedRows}
           columns={installedColumns}
           pagination={false}
@@ -998,7 +998,7 @@ function Extensions({ id, busy }: ContentProps) {
           fillColumn="description"
           rowKey="name"
           size="small"
-          loading={query.isFetching}
+          loading={query.isLoading}
           dataSource={query.data?.catalog ?? []}
           pagination={false}
           scroll={{ y: 440 }}

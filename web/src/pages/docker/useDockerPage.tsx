@@ -31,6 +31,8 @@ import { type Operation } from './DockerOperationForm';
 import { listTasks } from '../../api/task';
 import { formatSize } from '../../utils/format';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
+import { useSectionRefresh } from '../../hooks/useSectionRefresh';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { containerOwnership } from './containerOwnership';
 export default function useDockerPage() {
   const navigate = useNavigate();
@@ -108,6 +110,7 @@ export default function useDockerPage() {
     queryKey: ['docker-overview'],
     queryFn: dockerOverview,
   });
+  useSectionRefresh(tab, tab === 'overview' ? overview.refetch : undefined);
   const online = !!overview.data?.running;
   const tasks = useQuery({
     queryKey: ['docker-tasks'],
@@ -228,12 +231,12 @@ export default function useDockerPage() {
     ])
       void client.invalidateQueries({ queryKey });
   };
-  const run = async (job: () => Promise<unknown>) => {
+  const run = async (job: () => Promise<unknown>, reload = true) => {
     setBusy(true);
     try {
       await job();
     } finally {
-      refresh();
+      if (reload) refresh();
       setBusy(false);
     }
   };
@@ -315,25 +318,36 @@ export default function useDockerPage() {
           await request(`/api/docker/${kind}/${encodeURIComponent(id)}`, {
             method: 'DELETE',
           });
-          if (kind === 'containers') {
-            client.setQueryData<Container[]>(['docker-containers'], (rows) =>
-              rows?.filter((item) => item.Id !== id),
-            );
-          } else if (kind === 'images') {
-            client.setQueryData<{ Id: string }[]>(['docker-images'], (rows) =>
-              rows?.filter((item) => item.Id !== id),
-            );
-          } else if (kind === 'volumes') {
-            client.setQueryData<{ Name: string }[]>(
+          if (kind === 'volumes') {
+            await client.cancelQueries({ queryKey: ['docker-volumes'] });
+            client.setQueryData<Awaited<ReturnType<typeof volumes>>>(
               ['docker-volumes'],
-              (rows) => rows?.filter((item) => item.Name !== id),
+              (data) =>
+                data && {
+                  ...data,
+                  Volumes:
+                    data.Volumes?.filter((row) => row.Name !== id) ?? null,
+                },
             );
-          } else if (kind === 'networks') {
-            client.setQueryData<{ Id: string }[]>(['docker-networks'], (rows) =>
-              rows?.filter((item) => item.Id !== id),
+          } else if (kind === 'registries') {
+            await removeCachedRows(
+              client,
+              ['docker-registries'],
+              (row) => row.id === id,
+            );
+          } else {
+            await removeCachedRows<{ Id: string }>(
+              client,
+              ['docker-' + kind],
+              (row) => row.Id === id,
             );
           }
-        }),
+          setSelected((keys) => keys.filter((key) => key !== id));
+          void client.invalidateQueries({
+            queryKey: ['docker-overview'],
+            refetchType: 'none',
+          });
+        }, false),
     });
   };
   const prune = (kind: string) => {

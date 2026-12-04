@@ -88,7 +88,7 @@ export default function FileOpLogsModal({
       <Table<FileOpLog>
         size="small"
         rowKey={(row) => `${row.id}-${row.createdAt}`}
-        loading={logsQuery.isFetching}
+        loading={logsQuery.isLoading}
         dataSource={logsQuery.data?.list ?? []}
         locale={{ emptyText: '暂无文件操作记录' }}
         scroll={{ y: 420 }}

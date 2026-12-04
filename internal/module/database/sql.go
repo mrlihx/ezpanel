@@ -79,97 +79,149 @@ func (m *Module) charsets(c *gin.Context) {
 }
 func (m *Module) databases(c *gin.Context) {
 	m.withDB(c, false, func(ctx context.Context, db *sql.DB) error {
-		rows, e := db.QueryContext(ctx, "SELECT SCHEMA_NAME,DEFAULT_CHARACTER_SET_NAME,DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME")
-		if e != nil {
-			return errors.New("数据库列表查询失败，请检查权限")
-		}
-		out := []gin.H{}
-		for rows.Next() {
-			var name, ch, co string
-			if e = rows.Scan(&name, &ch, &co); e != nil {
-				rows.Close()
-				return errors.New("数据库列表读取失败")
-			}
-			out = append(out, gin.H{"name": name, "charset": ch, "collation": co, "system": protectedDB(name)})
-		}
-		e = rows.Err()
-		rows.Close()
-		if e != nil {
-			return errors.New("数据库列表读取失败")
-		}
-		stats := map[string]struct{ size, count int64 }{}
-		statRows, err := db.QueryContext(ctx, "SELECT TABLE_SCHEMA,COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0),COUNT(*) FROM information_schema.TABLES GROUP BY TABLE_SCHEMA")
-		if err != nil {
-			return errors.New("数据库统计失败，请检查权限")
-		}
-		for statRows.Next() {
-			var name string
-			var size, count int64
-			if err = statRows.Scan(&name, &size, &count); err != nil {
-				break
-			}
-			stats[name] = struct{ size, count int64 }{size, count}
-		}
+		rows, _, err := m.mysqlDatabaseRows(ctx, db, c.Param("sid"), nil)
 		if err == nil {
-			err = statRows.Err()
+			response.OK(c, rows)
 		}
-		statRows.Close()
-		if err != nil {
-			return errors.New("数据库统计读取失败")
-		}
-		var metadata []store.DatabaseMetadata
-		if m.db.Where("server_id = ?", c.Param("sid")).Find(&metadata).Error != nil {
-			return errors.New("数据库备注及账号记录读取失败")
-		}
-		details := map[string]store.DatabaseMetadata{}
-		for _, item := range metadata {
-			details[item.Name] = item
-		}
-		var counts []struct {
-			Database string
-			Count    int64
-		}
-		if m.db.Model(&store.DBBackup{}).Select("\"database\",COUNT(*) AS count").Where("server_id = ? AND id NOT IN (SELECT backup_id FROM database_trash)", c.Param("sid")).Group("database").Scan(&counts).Error != nil {
-			return errors.New("备份数量读取失败")
-		}
-		backups := map[string]int64{}
-		for _, count := range counts {
-			backups[count.Database] = count.Count
-		}
-		var records []databaseRecord
-		if err := m.db.Where("engine = ? AND server_id = ?", "mysql", c.Param("sid")).Find(&records).Error; err != nil {
-			return err
-		}
-		created := map[string]time.Time{}
-		for _, record := range records {
-			created[record.Name] = record.CreatedAt
-		}
-		localSubnet := "localhost"
-		isContainer := false
-		if server, err := m.server(c.Param("sid")); err == nil {
-			if subnet, container, err := m.containerLocalSubnet(ctx, server); err == nil {
-				localSubnet, isContainer = subnet, container
-			}
-		}
-		for _, item := range out {
-			name := item["name"].(string)
-			detail := details[name]
-			if stamp, ok := created[name]; ok {
-				item["createdAt"] = stamp
-			}
-			item["size"] = stats[name].size
-			item["tableCount"] = stats[name].count
-			item["username"] = detail.Username
-			item["userHost"] = detail.Host
-			item["userHosts"] = metadataHosts(detail)
-			item["localAccess"] = detail.AdditionalHosts == "" && (detail.Host == "localhost" || (isContainer && detail.Host == localSubnet))
-			item["hasPassword"] = detail.Username != ""
-			item["remark"] = detail.Remark
-			item["backupCount"] = backups[name]
-		}
-		response.OK(c, out)
-		return nil
+		return err
 	})
+}
+
+func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, window *catalogWindow) ([]gin.H, int, error) {
+	where := ""
+	var args []any
+	total := 0
+	if window != nil {
+		where = " WHERE LOWER(SCHEMA_NAME) NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"
+		if window.keyword != "" {
+			where += " AND LOCATE(?, LOWER(SCHEMA_NAME)) > 0"
+			args = append(args, window.keyword)
+		}
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.SCHEMATA"+where, args...).Scan(&total); err != nil {
+			return nil, 0, errors.New("数据库列表查询失败，请检查权限")
+		}
+		if window.limit == 0 || window.offset >= total {
+			return nil, total, nil
+		}
+	}
+	query := "SELECT SCHEMA_NAME,DEFAULT_CHARACTER_SET_NAME,DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA" + where + " ORDER BY SCHEMA_NAME"
+	if window != nil {
+		query += " LIMIT ? OFFSET ?"
+		args = append(args, window.limit, window.offset)
+	}
+	rows, e := db.QueryContext(ctx, query, args...)
+	if e != nil {
+		return nil, 0, errors.New("数据库列表查询失败，请检查权限")
+	}
+	out := []gin.H{}
+	for rows.Next() {
+		var name, ch, co string
+		if e = rows.Scan(&name, &ch, &co); e != nil {
+			rows.Close()
+			return nil, 0, errors.New("数据库列表读取失败")
+		}
+		out = append(out, gin.H{"name": name, "charset": ch, "collation": co, "system": protectedDB(name)})
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return nil, 0, errors.New("数据库列表读取失败")
+	}
+	if window == nil {
+		total = len(out)
+	}
+	if len(out) == 0 {
+		return out, total, nil
+	}
+	names := make([]any, 0, len(out))
+	for _, row := range out {
+		names = append(names, row["name"])
+	}
+	statsQuery := "SELECT TABLE_SCHEMA,COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0),COUNT(*) FROM information_schema.TABLES"
+	var statsArgs []any
+	if window != nil {
+		statsQuery += " WHERE TABLE_SCHEMA IN (" + strings.TrimSuffix(strings.Repeat("?,", len(names)), ",") + ")"
+		statsArgs = names
+	}
+	stats := map[string]struct{ size, count int64 }{}
+	statRows, err := db.QueryContext(ctx, statsQuery+" GROUP BY TABLE_SCHEMA", statsArgs...)
+	if err != nil {
+		return nil, 0, errors.New("数据库统计失败，请检查权限")
+	}
+	for statRows.Next() {
+		var name string
+		var size, count int64
+		if err = statRows.Scan(&name, &size, &count); err != nil {
+			break
+		}
+		stats[name] = struct{ size, count int64 }{size, count}
+	}
+	if err == nil {
+		err = statRows.Err()
+	}
+	statRows.Close()
+	if err != nil {
+		return nil, 0, errors.New("数据库统计读取失败")
+	}
+	var metadata []store.DatabaseMetadata
+	meta := m.db.WithContext(ctx).Where("server_id = ?", sid)
+	backup := m.db.WithContext(ctx).Model(&store.DBBackup{}).Select("\"database\",COUNT(*) AS count").Where("server_id = ? AND id NOT IN (SELECT backup_id FROM database_trash)", sid)
+	recordsQuery := m.db.WithContext(ctx).Where("engine = ? AND server_id = ?", "mysql", sid)
+	if window != nil {
+		meta = meta.Where("name IN ?", names)
+		backup = backup.Where("\"database\" IN ?", names)
+		recordsQuery = recordsQuery.Where("name IN ?", names)
+	}
+	if meta.Find(&metadata).Error != nil {
+		return nil, 0, errors.New("数据库备注及账号记录读取失败")
+	}
+	details := map[string]store.DatabaseMetadata{}
+	for _, item := range metadata {
+		details[item.Name] = item
+	}
+	var counts []struct {
+		Database string
+		Count    int64
+	}
+	if backup.Group("database").Scan(&counts).Error != nil {
+		return nil, 0, errors.New("备份数量读取失败")
+	}
+	backups := map[string]int64{}
+	for _, count := range counts {
+		backups[count.Database] = count.Count
+	}
+	var records []databaseRecord
+	if err := recordsQuery.Find(&records).Error; err != nil {
+		return nil, 0, err
+	}
+	created := map[string]time.Time{}
+	for _, record := range records {
+		created[record.Name] = record.CreatedAt
+	}
+	localSubnet := "localhost"
+	isContainer := false
+	if server, err := m.server(sid); err == nil {
+		if subnet, container, err := m.containerLocalSubnet(ctx, server); err == nil {
+			localSubnet, isContainer = subnet, container
+		}
+	}
+	for _, item := range out {
+		name := item["name"].(string)
+		detail := details[name]
+		if stamp, ok := created[name]; ok {
+			item["createdAt"] = stamp
+		}
+		item["size"] = stats[name].size
+		item["tableCount"] = stats[name].count
+		item["username"] = detail.Username
+		item["userHost"] = detail.Host
+		item["userHosts"] = metadataHosts(detail)
+		item["localAccess"] = detail.AdditionalHosts == "" && (detail.Host == "localhost" || (isContainer && detail.Host == localSubnet))
+		item["hasPassword"] = detail.Username != ""
+		item["remark"] = detail.Remark
+		item["backupCount"] = backups[name]
+	}
+	return out, total, nil
 }
 
 var ErrDatabaseMissing = errors.New("目标数据库不存在或无权访问")

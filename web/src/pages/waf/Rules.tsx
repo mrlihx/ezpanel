@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -25,7 +26,7 @@ import {
   deleteWAFExemption,
   listWAFExemptions,
   listWAFRules,
-  listWAFSites,
+  listWAFSiteOptions,
   updateWAFCustomRule,
   type WAFCustomRule,
 } from '../../api/waf';
@@ -47,8 +48,8 @@ export default function Rules() {
   });
 
   const sitesQuery = useQuery({
-    queryKey: ['waf-sites'],
-    queryFn: listWAFSites,
+    queryKey: ['waf-site-options'],
+    queryFn: listWAFSiteOptions,
   });
 
   const exemptionsQuery = useQuery({
@@ -74,17 +75,29 @@ export default function Rules() {
 
   const deleteCustomMutation = useMutation({
     mutationFn: deleteWAFCustomRule,
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
       message.success('自定义规则已删除');
-      void queryClient.invalidateQueries({ queryKey: ['waf-rules'] });
+      await queryClient.cancelQueries({ queryKey: ['waf-rules'] });
+      queryClient.setQueryData<Awaited<ReturnType<typeof listWAFRules>>>(
+        ['waf-rules'],
+        (data) =>
+          data && {
+            ...data,
+            custom: data.custom.filter((row) => row.id !== id),
+          },
+      );
     },
   });
 
   const deleteExemptionMutation = useMutation({
     mutationFn: deleteWAFExemption,
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      await removeCachedRows(
+        queryClient,
+        ['waf-exemptions'],
+        (row) => row.id === id,
+      );
       message.success('已移除误报豁免');
-      void queryClient.invalidateQueries({ queryKey: ['waf-exemptions'] });
     },
   });
 

@@ -362,6 +362,7 @@ paths:
       operationId: listDockerStoreApps
       tags: [ docker ]
       summary: 查询 Docker 商店应用
+      description: 返回应用列表和部署状态。部署表单的完整配置由应用配置接口返回。
       x-ezpanel-module: docker
       security:
         - PanelSession: []
@@ -377,11 +378,48 @@ paths:
                   - properties:
                       data:
                         type: object
-                        required: [ list ]
+                        required: [ list, catalogReady ]
                         properties:
+                          catalogReady: { type: boolean }
                           list:
                             type: array
                             items: { $ref: "#/components/schemas/AppStoreItem" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/docker/appstore/apps/{id}/config:
+    get:
+      operationId: getDockerStoreAppConfig
+      tags: [ docker ]
+      summary: 读取应用的完整部署表单配置
+      x-ezpanel-module: docker
+      security:
+        - PanelSession: []
+      x-ezpanel-admin-session: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: revision
+          in: query
+          description: 商店列表返回的 catalogRevision。目录版本变化时请重新获取列表。
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: 返回完整部署字段和配置要求。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ envFields, databases, publicUrlKey, requirements ]
+                        properties:
+                          envFields: { $ref: "#/components/schemas/AppStoreItem/properties/envFields" }
+                          databases: { $ref: "#/components/schemas/AppStoreItem/properties/databases" }
+                          publicUrlKey: { type: string }
+                          requirements: { type: string }
         default: { $ref: "#/components/responses/Error" }
   /api/docker/appstore/addresses:
     get:
@@ -454,7 +492,7 @@ paths:
       operationId: deployDockerStoreApp
       tags: [ docker ]
       summary: 提交一键部署任务
-      description: 从商店查询应用所需的 envFields 和 databases。提交 catalogRevision 可防止表单与更新后的模板不一致。复用面板 Redis 或创建 MySQL 专用库需要 database 权限。
+      description: 查询应用列表取得 catalogRevision，再用同一版本读取应用配置。根据配置里的 envFields 和 databases 填写部署请求，并提交相同的 catalogRevision。复用面板 Redis 或创建 MySQL 专用库需要 database 权限。
       x-ezpanel-module: docker
       security:
         - PanelSession: []

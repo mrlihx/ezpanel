@@ -32,7 +32,8 @@ export default function SSOSettings({
   formId?: string;
 } = {}) {
   const query = useQuery({ queryKey: ['panel-sso'], queryFn: ssoConfig });
-  if (query.error) return <Alert type="error" message={query.error.message} />;
+  if (query.isLoadingError)
+    return <Alert type="error" message={query.error.message} />;
   if (!query.data) return <Skeleton active />;
   return (
     <SSOForm

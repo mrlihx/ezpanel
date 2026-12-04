@@ -77,7 +77,7 @@ func (m *Module) listShares(c *gin.Context) {
 		return
 	}
 	shares := []FileShare{}
-	query := m.db.Order("created_at desc")
+	query := m.db.WithContext(c.Request.Context()).Model(&FileShare{})
 	if input := c.Query("path"); input != "" {
 		path, err := m.policy.Check(input, false)
 		if err != nil {
@@ -86,7 +86,19 @@ func (m *Module) listShares(c *gin.Context) {
 		}
 		query = query.Where("file_path = ?", path)
 	}
-	if err := query.Find(&shares).Error; err != nil {
+	var total int64
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 100, 8)
+		if !ok {
+			return
+		}
+		if query.Count(&total).Error != nil {
+			response.Fail(c, response.System, "获取分享列表失败")
+			return
+		}
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	if err := query.Order("created_at DESC, token DESC").Find(&shares).Error; err != nil {
 		response.Fail(c, response.System, "获取分享列表失败")
 		return
 	}
@@ -97,7 +109,30 @@ func (m *Module) listShares(c *gin.Context) {
 			shares[i].Name = shares[i].FileName
 		}
 	}
-	response.OK(c, gin.H{"list": shares})
+	response.OK(c, gin.H{"list": shares, "total": max(total, int64(len(shares)))})
+}
+
+func (m *Module) markSharedEntries(ctx context.Context, rows []Entry) {
+	if len(rows) == 0 || m.db == nil {
+		return
+	}
+	paths := make([]string, len(rows))
+	for i := range rows {
+		paths[i] = rows[i].Path
+	}
+	var shared []string
+	if err := m.db.WithContext(ctx).Model(&FileShare{}).
+		Where("file_path IN ? AND (expires_at IS NULL OR expires_at > ?)", paths, time.Now().UTC()).
+		Distinct().Pluck("file_path", &shared).Error; err != nil {
+		return
+	}
+	set := make(map[string]bool, len(shared))
+	for _, path := range shared {
+		set[path] = true
+	}
+	for i := range rows {
+		rows[i].Shared = set[rows[i].Path]
+	}
 }
 
 func (m *Module) createShare(c *gin.Context) {

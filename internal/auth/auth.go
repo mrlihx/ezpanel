@@ -428,12 +428,21 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 		frameAsset := origin == "null" && PluginFrameAssetRequest(c)
 		pluginWebhook := c.FullPath() == PluginWebhookPath && c.Request.Method == http.MethodPost
 		shareUnlock := c.FullPath() == ShareUnlockPath && c.Request.Method == http.MethodPost
-		apiToken := s.requestSession(c).IsAPIToken
+		session := s.requestSession(c)
+		apiToken := session.IsAPIToken
 		if shareUnlock && origin != allowed || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook)) {
 			response.Fail(c, 1003, "请求来源不被允许")
 			return
 		}
 		c.Set("panel.origin", currentOrigin)
+		if session.Token != "" && !apiToken && !ws {
+			// 活动标记随已通过来源校验的面板请求发送。用户主动打开面板也算一次操作。
+			apiActivity := strings.HasPrefix(c.FullPath(), "/api/") && c.GetHeader("X-Panel-Request") == "1" && c.GetHeader("X-Panel-Activity") == "1"
+			navigation := c.FullPath() == "" && c.Request.Method == http.MethodGet && c.GetHeader("Sec-Fetch-User") == "?1" && c.GetHeader("Sec-Fetch-Dest") == "document"
+			if apiActivity || navigation {
+				s.Touch(session.Token)
+			}
+		}
 		c.Next()
 	}
 }
@@ -546,7 +555,6 @@ func (s *Service) Routes(g *gin.RouterGroup) {
 		response.OK(c, s.userProfile(Current(c).User))
 	})
 	personal.POST("/logout", s.logout)
-	personal.POST("/activity", s.activity)
 	personal.POST("/password", s.password)
 	personal.GET("/tokens", s.listAPITokens)
 	personal.POST("/tokens", s.createAPIToken)

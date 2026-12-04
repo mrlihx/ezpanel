@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
   Alert,
@@ -207,9 +208,15 @@ export default function AlertRules({
   const [kind, setKind] = useState<AlertRuleKind>();
   const [status, setStatus] = useState<keyof typeof states>();
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
   const rules = useQuery({
-    queryKey: ['settings-alerts', 'rules'],
-    queryFn: alertRules,
+    queryKey: ['settings-alerts', 'rules', page, size, kind, status, keyword],
+    queryFn: ({ signal }) =>
+      alertRules(
+        { page, page_size: size, kind, state: status, keyword },
+        signal,
+      ),
     enabled: active,
     refetchInterval: 15000,
   });
@@ -234,16 +241,6 @@ export default function AlertRules({
       setAlertRuleEnabled(id, enabled),
     onSuccess: refresh,
   });
-  const rows = rules.data?.list.filter((rule) => {
-    const state = rule.enabled ? rule.state : 'disabled';
-    return (
-      (!kind || rule.kind === kind) &&
-      (!status || state === status) &&
-      [rule.title, rule.targetName].some((value) =>
-        value.toLowerCase().includes(keyword),
-      )
-    );
-  });
   const error = rules.error ?? channels.error;
   return (
     <Flex vertical gap={SPACING.lg}>
@@ -262,7 +259,10 @@ export default function AlertRules({
             allowClear
             placeholder="全部类型"
             options={kindOptions}
-            onChange={setKind}
+            onChange={(value) => {
+              setKind(value);
+              setPage(1);
+            }}
           />
           <Select
             aria-label="任务状态"
@@ -273,14 +273,20 @@ export default function AlertRules({
               value,
               label,
             }))}
-            onChange={setStatus}
+            onChange={(value) => {
+              setStatus(value);
+              setPage(1);
+            }}
           />
           <Input.Search
             aria-label="搜索告警任务"
             placeholder="任务名称或检查对象"
             style={{ width: 220, maxWidth: '100%' }}
             allowClear
-            onSearch={(value) => setKeyword(value.trim().toLowerCase())}
+            onSearch={(value) => {
+              setKeyword(value.trim());
+              setPage(1);
+            }}
           />
         </Flex>
       </Flex>
@@ -306,14 +312,23 @@ export default function AlertRules({
         rowKey="id"
         size="middle"
         loading={rules.isLoading}
-        dataSource={rows}
+        dataSource={rules.data?.list}
         locale={{
           emptyText:
             kind || status || keyword
               ? '没有符合条件的告警任务'
               : '暂无告警任务',
         }}
-        pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+        pagination={{
+          current: page,
+          pageSize: size,
+          total: rules.data?.total ?? 0,
+          showSizeChanger: true,
+          onChange(next, nextSize) {
+            setPage(size === nextSize ? next : 1);
+            setSize(nextSize);
+          },
+        }}
         columns={[
           { title: '任务名称', dataIndex: 'title' },
           {
@@ -391,7 +406,11 @@ export default function AlertRules({
                       okButtonProps: { danger: true },
                       onOk: async () => {
                         await deleteAlertRule(row.id);
-                        await refresh();
+                        await removeCachedRows(
+                          client,
+                          ['settings-alerts', 'rules'],
+                          (item) => item.id === row.id,
+                        );
                         void message.success('告警任务已删除');
                       },
                     })

@@ -54,7 +54,7 @@ export default function DockerVolumesPanel({
         fillColumn="Name"
         rowKey="Name"
         dataSource={volumeList.data?.Volumes?.filter((r) => match(r.Name))}
-        loading={volumeList.isFetching}
+        loading={volumeList.isLoading}
         columns={[
           {
             title: '存储卷',

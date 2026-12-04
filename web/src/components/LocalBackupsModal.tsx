@@ -10,7 +10,8 @@ import {
   Typography,
 } from 'antd';
 import { RotateCw } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../utils/removeCachedRows';
 import ContentSizedTable from './ContentSizedTable';
 import { formatSize, formatTime } from '../utils/format';
 import { LAYOUT } from '../styles/tokens';
@@ -38,27 +39,29 @@ export default function LocalBackupsModal({
   queryKey: unknown[];
   allowCreate?: boolean;
   createDisabledReason?: string;
-  fetchList: (signal?: AbortSignal) => Promise<{ list: LocalBackupRow[] }>;
+  fetchList: (
+    page: number,
+    size: number,
+    signal?: AbortSignal,
+  ) => Promise<{ list: LocalBackupRow[]; total: number }>;
   onCreate: () => Promise<unknown>;
   onDelete: (fileName: string) => Promise<unknown>;
   downloadUrl: (fileName: string) => string;
-  onChanged: () => void;
+  onChanged: (deleted?: number) => void;
   onClose: () => void;
 }) {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const { modal, message } = App.useApp();
+  const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const [selected, setSelected] = useState<React.Key[]>([]);
   const [working, setWorking] = useState(false);
 
   const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchList(signal),
+    queryKey: [...queryKey, page, size],
+    queryFn: ({ signal }) => fetchList(page, size, signal),
   });
-
-  const allRows = query.data?.list ?? [];
-  const pagedRows = allRows.slice((page - 1) * size, page * size);
 
   const remove = (names: string[]) =>
     modal.confirm({
@@ -87,12 +90,10 @@ export default function LocalBackupsModal({
           setSelected((keys) =>
             keys.filter((key) => !deleted.includes(String(key))),
           );
-          const nextTotal = Math.max(0, allRows.length - deleted.length);
-          setPage(
-            Math.max(1, Math.min(page, Math.ceil(nextTotal / size) || 1)),
+          await removeCachedRows<LocalBackupRow>(client, queryKey, (row) =>
+            deleted.includes(row.fileName),
           );
-          await query.refetch();
-          onChanged();
+          if (deleted.length) onChanged(deleted.length);
           if (failed.length) {
             modal.error({
               title: `已删除${deleted.length}份，${failed.length}份未删除`,
@@ -176,8 +177,8 @@ export default function LocalBackupsModal({
         fillColumn="fileName"
         rowKey="fileName"
         size="middle"
-        loading={query.isFetching}
-        dataSource={pagedRows}
+        loading={query.isLoading}
+        dataSource={query.data?.list}
         rowSelection={{
           selectedRowKeys: selected,
           onChange: setSelected,
@@ -186,7 +187,7 @@ export default function LocalBackupsModal({
         pagination={{
           current: page,
           pageSize: size,
-          total: allRows.length,
+          total: query.data?.total,
           showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
           showTotal: (total) => `共 ${total} 条`,

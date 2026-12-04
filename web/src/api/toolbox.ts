@@ -240,6 +240,7 @@ export type SystemdService = {
 export type SystemdServicesResult = {
   supported: boolean;
   list: SystemdService[];
+  total?: number;
 };
 
 export type SystemdAction =
@@ -252,13 +253,19 @@ export type SystemdLogsResult = {
   content: string;
 };
 
-export const listSystemdServices = (params?: {
-  q?: string;
-  state?: string;
-  enabled?: string;
-}) =>
+export const listSystemdServices = (
+  params: {
+    q?: string;
+    state?: string;
+    enabled?: string;
+    page: number;
+    page_size: number;
+  },
+  signal?: AbortSignal,
+) =>
   request<SystemdServicesResult>('/api/toolbox/systemd/services', {
     params,
+    signal,
     silentError: true,
   });
 

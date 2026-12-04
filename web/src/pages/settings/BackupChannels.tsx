@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
   Alert,
@@ -68,9 +69,11 @@ export default function BackupChannels() {
   const builtin =
     protocol === 'webdav' || protocol === 'ftp' || protocol === 'sftp';
   const client = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
   const list = useQuery({
-    queryKey: ['backup-channels'],
-    queryFn: backupChannels,
+    queryKey: ['backup-channels', page, size],
+    queryFn: ({ signal }) => backupChannels(page, size, signal),
   });
   const providers = useQuery({
     queryKey: ['backup-channel-providers'],
@@ -105,8 +108,16 @@ export default function BackupChannels() {
   });
   const remove = useMutation({
     mutationFn: deleteBackupChannel,
-    onSuccess: async () => {
-      await refresh();
+    onSuccess: async (_, id) => {
+      await removeCachedRows(
+        client,
+        ['backup-channels'],
+        (row) => row.id === id,
+      );
+      void client.invalidateQueries({
+        queryKey: ['backup-storages'],
+        refetchType: 'none',
+      });
       void message.success('备份渠道已删除');
     },
   });
@@ -176,10 +187,19 @@ export default function BackupChannels() {
         fillColumn="endpoint"
         rowKey="id"
         size="middle"
-        loading={list.isFetching}
-        dataSource={list.data}
+        loading={list.isLoading}
+        dataSource={list.data?.list}
         locale={{ emptyText: '暂无备份渠道' }}
-        pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+        pagination={{
+          current: page,
+          pageSize: size,
+          total: list.data?.total,
+          showSizeChanger: true,
+          onChange(next, nextSize) {
+            setPage(nextSize === size ? next : 1);
+            setSize(nextSize);
+          },
+        }}
         columns={[
           { title: '渠道名称', dataIndex: 'name' },
           {

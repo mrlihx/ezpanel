@@ -48,7 +48,7 @@ export default function ProjectService({
   });
   const data = query.data;
   if (query.isPending) return <Spin />;
-  if (query.error)
+  if (query.isLoadingError)
     return (
       <Alert
         type="error"

@@ -3,7 +3,6 @@ package auth
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"net/url"
@@ -26,11 +25,4 @@ func (s *Service) Touch(raw string) bool {
 	cutoff := now.Add(-time.Duration(s.cfg.Current().IdleMinutes) * time.Minute)
 	result := s.db.Model(&store.AuthSession{}).Where("token_hash = ? AND last_active > ? AND expires_at > ?", tokenHash(raw), cutoff, now).Update("last_active", now)
 	return result.Error == nil && result.RowsAffected == 1
-}
-func (s *Service) activity(c *gin.Context) {
-	if !s.Touch(Current(c).Token) {
-		response.Fail(c, response.Unauthorized, "会话已超时，请重新登录")
-		return
-	}
-	response.OK(c, s.userInfo(Current(c).User))
 }

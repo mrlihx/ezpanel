@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,12 +58,15 @@ export default function AlertUptime({ active }: { active: boolean }) {
   const [saving, setSaving] = useState(false);
   const [checkingId, setCheckingId] = useState<string>();
   const [historyTarget, setHistoryTarget] = useState<UptimeTarget>();
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
+  const [historyPage, setHistoryPage] = useState(1);
   const [form] = Form.useForm<UptimeTargetInput>();
   const probeType = (Form.useWatch('type', form) ?? 'http') as UptimeTargetType;
 
   const listQuery = useQuery({
-    queryKey: ['alert-uptime-targets'],
-    queryFn: uptimeTargets,
+    queryKey: ['alert-uptime-targets', page, size],
+    queryFn: ({ signal }) => uptimeTargets(page, size, signal),
     enabled: active,
     refetchInterval: active ? 15000 : false,
   });
@@ -74,8 +78,9 @@ export default function AlertUptime({ active }: { active: boolean }) {
   });
 
   const historyQuery = useQuery({
-    queryKey: ['alert-uptime-history', historyTarget?.id],
-    queryFn: () => uptimeTargetHistory(historyTarget!.id, 100),
+    queryKey: ['alert-uptime-history', historyTarget?.id, historyPage],
+    queryFn: ({ signal }) =>
+      uptimeTargetHistory(historyTarget!.id, historyPage, signal),
     enabled: !!historyTarget,
   });
 
@@ -153,8 +158,12 @@ export default function AlertUptime({ active }: { active: boolean }) {
 
   async function handleDelete(id: string) {
     await deleteUptimeTarget(id);
+    await removeCachedRows(
+      client,
+      ['alert-uptime-targets'],
+      (row) => row.id === id,
+    );
     message.success('拨测目标已删除');
-    void client.invalidateQueries({ queryKey: ['alert-uptime-targets'] });
   }
 
   const channelOptions = (channelsQuery.data?.list ?? []).map((ch) => ({
@@ -207,7 +216,17 @@ export default function AlertUptime({ active }: { active: boolean }) {
         rowKey="id"
         loading={listQuery.isPending}
         dataSource={listQuery.data?.list ?? []}
-        pagination={{ defaultPageSize: 20, hideOnSinglePage: true }}
+        pagination={{
+          current: page,
+          pageSize: size,
+          total: listQuery.data?.total ?? 0,
+          hideOnSinglePage: true,
+          showSizeChanger: true,
+          onChange(next, nextSize) {
+            setPage(size === nextSize ? next : 1);
+            setSize(nextSize);
+          },
+        }}
         locale={{ emptyText: <Empty description="暂无可用性拨测目标" /> }}
         columns={[
           {
@@ -312,7 +331,10 @@ export default function AlertUptime({ active }: { active: boolean }) {
                   type="link"
                   size="small"
                   style={{ padding: 0 }}
-                  onClick={() => setHistoryTarget(row)}
+                  onClick={() => {
+                    setHistoryPage(1);
+                    setHistoryTarget(row);
+                  }}
                 >
                   历史
                 </Button>
@@ -459,9 +481,16 @@ export default function AlertUptime({ active }: { active: boolean }) {
         <Table<UptimeCheck>
           size="small"
           rowKey="id"
-          loading={historyQuery.isFetching}
+          loading={historyQuery.isLoading}
           dataSource={historyQuery.data?.list ?? []}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          pagination={{
+            current: historyPage,
+            pageSize: 20,
+            total: historyQuery.data?.total ?? 0,
+            hideOnSinglePage: true,
+            showSizeChanger: false,
+            onChange: setHistoryPage,
+          }}
           scroll={{ y: 400 }}
           locale={{ emptyText: <Empty description="暂无检测记录" /> }}
           columns={[

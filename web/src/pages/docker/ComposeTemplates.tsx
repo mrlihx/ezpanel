@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useRef, useState } from 'react';
 import {
   Alert,
@@ -289,9 +290,11 @@ export default function ComposeTemplates({
                       okButtonProps: { danger: true },
                       onOk: async () => {
                         await deleteComposeTemplate(row.id);
-                        await queryClient.invalidateQueries({
-                          queryKey: templateKey,
-                        });
+                        await removeCachedRows(
+                          queryClient,
+                          templateKey,
+                          (item) => item.id === row.id,
+                        );
                       },
                     })
                   }

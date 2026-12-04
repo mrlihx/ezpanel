@@ -136,12 +136,13 @@ export const pluginStatusLabel: Record<string, string> = {
   crashed: '已崩溃',
   failed: '启动失败',
 };
-export function usePluginList(poll = false) {
+export function usePluginList(poll = false, refreshOnMount = false) {
   return useQuery({
     queryKey: ['plugins'],
     queryFn: ({ signal }) =>
       request<Plugin[]>('/api/plugins', { signal, silentError: true }),
     staleTime: Infinity,
+    refetchOnMount: refreshOnMount ? 'always' : true,
     refetchOnWindowFocus: poll ? 'always' : false,
     refetchInterval: (query) => {
       if (!poll) return false;

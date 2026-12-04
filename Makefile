@@ -1,7 +1,7 @@
 VERSION ?= 0.0.0-dev
 RELEASE_TAG ?=
 RELEASE_BUILD_TAGS = $(if $(RELEASE_TAG),-tags remote_catalog)
-LDFLAGS = -X ezpanel/internal/version.Version=$(VERSION) -X ezpanel/internal/version.ReleaseTag=$(RELEASE_TAG)
+LDFLAGS = $(if $(RELEASE_TAG),-s -w) -X ezpanel/internal/version.Version=$(VERSION) -X ezpanel/internal/version.ReleaseTag=$(RELEASE_TAG)
 FRONTEND_DIR = web
 FRONTEND_INDEX = $(FRONTEND_DIR)/dist/index.html
 

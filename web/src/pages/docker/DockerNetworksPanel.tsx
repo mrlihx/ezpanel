@@ -45,7 +45,7 @@ export default function DockerNetworksPanel({
         fillColumn="Name"
         rowKey="Id"
         dataSource={networkList.data?.filter((r) => match(r.Name + ' ' + r.Id))}
-        loading={networkList.isFetching}
+        loading={networkList.isLoading}
         columns={[
           {
             title: '网络名',

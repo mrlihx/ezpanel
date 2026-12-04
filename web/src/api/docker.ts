@@ -325,12 +325,18 @@ export const dockerAppConfig = (id: string, revision?: number) =>
 export const refreshDockerAppStore = () =>
   request<null>('/api/docker/appstore/refresh', { method: 'POST' });
 
-export type DockerAppStoreSource = { url: string; publicKey: string };
+export type DockerAppStoreSource = {
+  url: string;
+  publicKey: string;
+  defaultUrl: string;
+};
 
 export const getDockerAppStoreSource = () =>
   request<DockerAppStoreSource>('/api/docker/appstore/source');
 
-export const saveDockerAppStoreSource = (data: DockerAppStoreSource) =>
+export const saveDockerAppStoreSource = (
+  data: Pick<DockerAppStoreSource, 'url' | 'publicKey'>,
+) =>
   request<DockerAppStoreSource>('/api/docker/appstore/source', {
     method: 'PUT',
     data,
@@ -404,12 +410,12 @@ export type ContainerFileEntry = {
 
 export const containerFiles = (
   id: string,
-  path: string,
+  params: { path: string; page: number; page_size: number; keyword: string },
   signal?: AbortSignal,
 ) =>
-  request<{ path: string; entries: ContainerFileEntry[] }>(
+  request<{ path: string; entries: ContainerFileEntry[]; total: number }>(
     `/api/docker/containers/${encodeURIComponent(id)}/files`,
-    { params: { path }, signal, silentError: true },
+    { params, signal, silentError: true },
   );
 
 export const containerFileContent = (

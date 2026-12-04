@@ -41,6 +41,7 @@ export function useRememberedTab(
     queryFn: () =>
       request<Navigation>('/api/settings/navigation', { silentError: true }),
     enabled: !!username,
+    staleTime: 30_000,
   });
   const saved = preferences.data?.[section];
   const { mutate } = useMutation({

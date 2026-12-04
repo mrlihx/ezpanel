@@ -1249,7 +1249,7 @@ export function PostgresExtensions({
         <Table<PGExtension>
           size="small"
           rowKey="name"
-          loading={query.isFetching}
+          loading={query.isLoading}
           dataSource={list}
           scroll={{ x: 640, y: 'calc(72dvh - 210px)' }}
           pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个扩展` }}

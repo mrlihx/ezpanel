@@ -10,7 +10,6 @@ import {
   Empty,
   Flex,
   Input,
-  Popconfirm,
   Row,
   Segmented,
   Space,
@@ -25,12 +24,12 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import {
   clearMonitorLogs,
-  getMonitorAccessLogs,
   getMonitorErrorLogs,
-  getMonitorSlowLogs,
+  getMonitorLogs,
   type MonitorAccessLogItem,
 } from '../../api/siteMonitor';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
+import RequestLogDetail from './RequestLogDetail';
 import { SiteSelect, formatBytes } from './shared';
 
 const ERR_CAT_LABELS: { key: string; label: string; color?: string }[] = [
@@ -44,7 +43,7 @@ const ERR_CAT_LABELS: { key: string; label: string; color?: string }[] = [
 ];
 
 export default function Logs() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<'error' | 'access' | 'slow'>('error');
@@ -55,64 +54,93 @@ export default function Logs() {
   const [keyword, setKeyword] = useState('');
   const [ip, setIp] = useState('');
   const [page, setPage] = useState(1);
+  const [detail, setDetail] = useState<MonitorAccessLogItem | null>(null);
 
   const timeParams = {
     range: customDates ? undefined : range,
     startDate: customDates?.[0]?.format('YYYY-MM-DD'),
     endDate: customDates?.[1]?.format('YYYY-MM-DD'),
   };
+  const filters = {
+    siteId: siteId || undefined,
+    keyword: keyword.trim() || undefined,
+    ip: ip.trim() || undefined,
+  };
+  const logParams = { ...filters, ...timeParams, page, pageSize: 20 };
 
   const errorQuery = useQuery({
-    queryKey: ['monitor-logs-error', siteId, timeParams, category, keyword],
-    queryFn: () =>
-      getMonitorErrorLogs({
-        siteId: siteId || undefined,
-        ...timeParams,
-        category: category || undefined,
-        keyword: keyword || undefined,
-      }),
+    queryKey: [
+      'monitor-logs-error',
+      siteId,
+      timeParams,
+      category,
+      keyword,
+      page,
+    ],
+    queryFn: ({ signal }) =>
+      getMonitorErrorLogs(
+        {
+          siteId: siteId || undefined,
+          ...timeParams,
+          category: category || undefined,
+          keyword: keyword || undefined,
+          page,
+          page_size: 20,
+        },
+        signal,
+      ),
     enabled: subTab === 'error',
-    placeholderData: (prev) => prev,
   });
 
   const accessQuery = useQuery({
-    queryKey: ['monitor-logs-access', siteId, timeParams, keyword, ip, page],
-    queryFn: () =>
-      getMonitorAccessLogs({
-        siteId: siteId || undefined,
-        ...timeParams,
-        keyword: keyword || undefined,
-        ip: ip || undefined,
-        page,
-        pageSize: 20,
-      }),
+    queryKey: ['monitor-logs-access', logParams],
+    queryFn: ({ signal }) => getMonitorLogs('access', logParams, signal),
     enabled: subTab === 'access',
-    placeholderData: (prev) => prev,
   });
 
   const slowQuery = useQuery({
-    queryKey: ['monitor-logs-slow', siteId, timeParams, keyword, ip, page],
-    queryFn: () =>
-      getMonitorSlowLogs({
-        siteId: siteId || undefined,
-        ...timeParams,
-        keyword: keyword || undefined,
-        ip: ip || undefined,
-        page,
-        pageSize: 20,
-      }),
+    queryKey: ['monitor-logs-slow', logParams],
+    queryFn: ({ signal }) => getMonitorLogs('slow', logParams, signal),
     enabled: subTab === 'slow',
-    placeholderData: (prev) => prev,
   });
 
   const clearMut = useMutation({
-    mutationFn: (kind: 'access' | 'slow') => clearMonitorLogs(kind),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['monitor-logs-access'] });
-      void queryClient.invalidateQueries({ queryKey: ['monitor-logs-slow'] });
-      void message.success('日志已清空');
+    mutationFn: (args: Parameters<typeof clearMonitorLogs>) =>
+      clearMonitorLogs(...args),
+    onSuccess: async ({ deleted }, [kind, scope]) => {
+      const affected = {
+        predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+          queryKey[0] === 'monitor-logs-slow' ||
+          (kind === 'access' && queryKey[0] === 'monitor-logs-access'),
+      };
+      await queryClient.cancelQueries(affected);
+      queryClient.setQueriesData<Awaited<ReturnType<typeof getMonitorLogs>>>(
+        {
+          predicate: (query) => {
+            if (!affected.predicate(query)) return false;
+            const params = query.queryKey[1] as typeof logParams;
+            return (
+              params?.siteId === scope.siteId &&
+              params?.ip === scope.ip &&
+              params?.keyword === scope.keyword
+            );
+          },
+        },
+        (data) =>
+          data?.startAt === scope.startAt && data.endAt === scope.endAt
+            ? { ...data, items: [], total: 0 }
+            : data,
+      );
+      void queryClient.invalidateQueries({ ...affected, refetchType: 'none' });
+      if (kind === 'slow')
+        void queryClient.invalidateQueries({
+          queryKey: ['monitor-logs-access'],
+          refetchType: 'none',
+        });
+      void message.success(`已删除 ${deleted} 条匹配的日志`);
     },
   });
+  const visibleLogs = subTab === 'slow' ? slowQuery : accessQuery;
 
   const accessCols = [
     {
@@ -146,7 +174,26 @@ export default function Logs() {
       width: 72,
       render: (v: string) => <Tag>{v}</Tag>,
     },
-    { title: 'URI', dataIndex: 'uri', ellipsis: true },
+    {
+      title: 'URI',
+      dataIndex: 'uri',
+      ellipsis: true,
+      render: (uri: string, row: MonitorAccessLogItem) => (
+        <Button
+          type="link"
+          size="small"
+          style={{ padding: 0, maxWidth: '100%' }}
+          onClick={() => setDetail(row)}
+        >
+          <Typography.Text
+            ellipsis={{ tooltip: uri }}
+            style={{ color: 'inherit' }}
+          >
+            {uri || '/'}
+          </Typography.Text>
+        </Button>
+      ),
+    },
     {
       title: '状态',
       dataIndex: 'status',
@@ -171,9 +218,9 @@ export default function Logs() {
   ];
 
   const handleRefresh = () => {
-    if (subTab === 'error') void errorQuery.refetch();
-    else if (subTab === 'access') void accessQuery.refetch();
-    else void slowQuery.refetch();
+    const current = subTab === 'error' ? errorQuery : visibleLogs;
+    if (page > 1 && !current.data?.items.length) setPage(1);
+    else void current.refetch();
   };
 
   const stats = errorQuery.data?.stats ?? {
@@ -249,14 +296,28 @@ export default function Logs() {
 
           <Space>
             {subTab !== 'error' && (
-              <Popconfirm
-                title={`确认清空${subTab === 'slow' ? '慢日志' : '网站日志'}？`}
-                onConfirm={() => clearMut.mutate(subTab)}
+              <Button
+                danger
+                disabled={!visibleLogs.data?.total || visibleLogs.isError}
+                loading={clearMut.isPending}
+                icon={<Trash2 size={14} />}
+                onClick={() => {
+                  const { startAt, endAt } = visibleLogs.data!;
+                  modal.confirm({
+                    title: `清空当前筛选的${subTab === 'slow' ? '慢日志' : '网站日志'}？`,
+                    content: `按当前站点、IP 和关键词筛选，清理 ${dayjs.unix(startAt).format('YYYY-MM-DD')} 至 ${dayjs.unix(endAt - 1).format('YYYY-MM-DD')} 的匹配记录，包含其他分页。`,
+                    okText: '清空匹配日志',
+                    okButtonProps: { danger: true },
+                    onOk: () =>
+                      clearMut.mutateAsync([
+                        subTab,
+                        { ...filters, startAt, endAt },
+                      ]),
+                  });
+                }}
               >
-                <Button danger icon={<Trash2 size={14} />}>
-                  清空
-                </Button>
-              </Popconfirm>
+                清空日志
+              </Button>
             )}
             <Button
               icon={<RefreshCw size={14} />}
@@ -299,7 +360,10 @@ export default function Logs() {
                             <Card
                               size="small"
                               hoverable
-                              onClick={() => setCategory(item.key)}
+                              onClick={() => {
+                                setCategory(item.key);
+                                setPage(1);
+                              }}
                               style={{
                                 borderColor: active ? '#1677ff' : undefined,
                               }}
@@ -314,10 +378,17 @@ export default function Logs() {
 
                   <Table
                     size="small"
-                    rowKey={(_, idx) => String(idx)}
+                    rowKey={(_, idx) => `${page}:${idx}`}
+                    loading={errorQuery.isLoading}
                     dataSource={errorQuery.data?.items ?? []}
                     locale={{ emptyText: <Empty description="暂无错误日志" /> }}
-                    pagination={{ pageSize: 20 }}
+                    pagination={{
+                      current: page,
+                      pageSize: 20,
+                      total: errorQuery.data?.total ?? 0,
+                      showSizeChanger: false,
+                      onChange: setPage,
+                    }}
                     columns={[
                       { title: '站点', dataIndex: 'siteName', width: 150 },
                       { title: '时间', dataIndex: 'time', width: 165 },
@@ -357,12 +428,14 @@ export default function Logs() {
                 <Table
                   size="small"
                   rowKey="id"
+                  loading={accessQuery.isLoading}
                   dataSource={accessQuery.data?.items ?? []}
                   locale={{ emptyText: <Empty description="暂无访问日志" /> }}
                   pagination={{
                     current: page,
                     pageSize: 20,
                     total: accessQuery.data?.total ?? 0,
+                    showSizeChanger: false,
                     onChange: setPage,
                   }}
                   columns={accessCols}
@@ -376,12 +449,14 @@ export default function Logs() {
                 <Table
                   size="small"
                   rowKey="id"
+                  loading={slowQuery.isLoading}
                   dataSource={slowQuery.data?.items ?? []}
                   locale={{ emptyText: <Empty description="暂无慢请求日志" /> }}
                   pagination={{
                     current: page,
                     pageSize: 20,
                     total: slowQuery.data?.total ?? 0,
+                    showSizeChanger: false,
                     onChange: setPage,
                   }}
                   columns={accessCols}
@@ -391,6 +466,7 @@ export default function Logs() {
           ]}
         />
       </Card>
+      <RequestLogDetail row={detail} onClose={() => setDetail(null)} />
     </Flex>
   );
 }

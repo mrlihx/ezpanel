@@ -83,9 +83,15 @@ type Module struct {
 	wafReader WAFReader
 	mu        sync.Mutex
 	listener  *server.Listener
+	syncPort  func(context.Context, int) error
 	bound     listenerConfig
 	listenErr string
 	initErr   error
+}
+
+// SetFirewallPortSync 在启动监听前接入面板管理的防火墙。
+func (m *Module) SetFirewallPortSync(sync func(context.Context, int) error) {
+	m.syncPort = sync
 }
 
 // SetWAFReader injects a shared read-only WAF query provider.
@@ -247,7 +253,7 @@ func (m *Module) handleUpdateConfig(c *gin.Context) {
 		next.Port = *in.Port
 	}
 
-	if code, err := m.updateListenerLocked(existing, next, in.Port != nil); err != nil {
+	if code, err := m.updateListenerLocked(c.Request.Context(), existing, next, in.Port != nil); err != nil {
 		response.Fail(c, code, err.Error())
 		return
 	}

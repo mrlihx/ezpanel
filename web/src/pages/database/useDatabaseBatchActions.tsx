@@ -1,5 +1,6 @@
 import { useState, type Key } from 'react';
 import { App, Button, Flex, Select } from 'antd';
+import { useDatabaseRowSelection } from './useDatabaseRowSelection';
 import DatabaseSelectAll from './DatabaseSelectAll';
 import { SPACING } from '../../styles/tokens';
 
@@ -12,29 +13,30 @@ export function useDatabaseBatchActions<Row extends object>({
   deleteNotice,
   operate,
   onChanged,
+  serverPagination,
 }: {
   rows: Row[];
   rowKey: (row: Row) => Key;
   describe: (row: Row) => string;
   deleteNotice: string;
   operate: (row: Row, action: BatchAction) => Promise<unknown>;
-  onChanged: () => void;
+  onChanged: (action: BatchAction, completed: Key[]) => void;
+  serverPagination: {
+    current: number;
+    pageSize: number;
+    total?: number;
+    onChange: (page: number, size: number) => void;
+  };
 }) {
   const { message, modal } = App.useApp();
-  const [selected, setSelected] = useState<Key[]>([]);
+  const {
+    selected,
+    selectedRows: targets,
+    setSelected: select,
+  } = useDatabaseRowSelection(rows, rowKey);
   const [action, setAction] = useState<BatchAction>('backup');
   const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const current = Math.min(
-    page,
-    Math.max(1, Math.ceil(rows.length / pageSize)),
-  );
-  const pageKeys = rows
-    .slice((current - 1) * pageSize, current * pageSize)
-    .map(rowKey);
-  const selectedSet = new Set(selected);
-  const targets = rows.filter((row) => selectedSet.has(rowKey(row)));
+  const pageKeys = rows.map(rowKey);
 
   function confirm() {
     if (targets.length > 100) {
@@ -68,10 +70,12 @@ export function useDatabaseBatchActions<Row extends object>({
       onOk: async () => {
         setBusy(true);
         const failed: { key: Key; label: string; reason: string }[] = [];
+        const completed: Key[] = [];
         try {
           for (const row of targets) {
             try {
               await operate(row, action);
+              completed.push(rowKey(row));
             } catch (error) {
               failed.push({
                 key: rowKey(row),
@@ -80,8 +84,8 @@ export function useDatabaseBatchActions<Row extends object>({
               });
             }
           }
-          setSelected(failed.map(({ key }) => key));
-          onChanged();
+          select(failed.map(({ key }) => key));
+          onChanged(action, completed);
           if (failed.length) {
             modal.warning({
               title: `批量${title}完成，成功 ${targets.length - failed.length} 项，失败 ${failed.length} 项`,
@@ -113,29 +117,22 @@ export function useDatabaseBatchActions<Row extends object>({
 
   return {
     reset() {
-      setSelected([]);
-      setPage(1);
+      select([]);
+      serverPagination.onChange(1, serverPagination.pageSize);
     },
     rowSelection: {
       selectedRowKeys: selected,
-      onChange: setSelected,
+      onChange: select,
+      preserveSelectedRowKeys: true,
       getCheckboxProps: () => ({ disabled: busy }),
     },
-    pagination: {
-      current,
-      pageSize,
-      showSizeChanger: true,
-      onChange(next: number, size: number) {
-        setPage(size === pageSize ? next : 1);
-        setPageSize(size);
-      },
-    },
+    pagination: { ...serverPagination, showSizeChanger: true },
     footer: () => (
       <Flex align="center" gap={SPACING.md} wrap>
         <DatabaseSelectAll
           pageKeys={pageKeys}
           selected={selected}
-          onChange={setSelected}
+          onChange={select}
           disabled={busy}
         />
         <Select

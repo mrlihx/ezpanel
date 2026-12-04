@@ -29,7 +29,7 @@ export default function DockerRegistriesPanel({
         fillColumn="address"
         growColumns={['name']}
         rowKey="id"
-        loading={registryList.isFetching}
+        loading={registryList.isLoading}
         dataSource={registryList.data}
         columns={[
           { title: '仓库名', dataIndex: 'name', width: 180 },

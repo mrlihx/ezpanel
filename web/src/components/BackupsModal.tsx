@@ -20,6 +20,7 @@ import {
   type BackupScope,
 } from '../api/backup';
 import { formatSize, formatTime } from '../utils/format';
+import { removeCachedRows } from '../utils/removeCachedRows';
 import { LAYOUT } from '../styles/tokens';
 
 export default function BackupsModal({
@@ -73,21 +74,19 @@ export default function BackupsModal({
           setSelected((keys) =>
             keys.filter((key) => !result.deletedIds.includes(String(key))),
           );
-          setPage(
-            Math.max(
-              1,
-              Math.min(
-                page,
-                Math.ceil(
-                  ((query.data?.total ?? 0) - result.deletedIds.length) / size,
-                ),
-              ),
-            ),
-          );
+          const deleted = new Set(result.deletedIds);
           await Promise.all([
-            client.invalidateQueries({ queryKey: ['backups'] }),
-            client.invalidateQueries({ queryKey: ['websites'] }),
-            client.invalidateQueries({ queryKey: ['db-databases'] }),
+            removeCachedRows<BackupFile>(client, ['backups', scope], (row) =>
+              deleted.has(row.id),
+            ),
+            client.invalidateQueries({
+              queryKey: ['websites'],
+              refetchType: 'none',
+            }),
+            client.invalidateQueries({
+              queryKey: ['db-databases'],
+              refetchType: 'none',
+            }),
           ]);
           if (result.failed.length) {
             modal.error({

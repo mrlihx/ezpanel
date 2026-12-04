@@ -362,7 +362,7 @@ func (m *Module) handleSetService(c *gin.Context) {
 	if in.Port != nil {
 		next.Port = *in.Port
 	}
-	code, err := m.updateListenerLocked(cfg, next, in.Port != nil)
+	code, err := m.updateListenerLocked(c.Request.Context(), cfg, next, in.Port != nil)
 	m.mu.Unlock()
 	if err != nil {
 		response.Fail(c, code, err.Error())
@@ -592,18 +592,31 @@ func (m *Module) handleGetCredentialSecret(c *gin.Context) {
 }
 
 func (m *Module) handleListLogs(c *gin.Context) {
+	query := m.db.WithContext(c.Request.Context()).Model(&MCPLog{})
+	if id := strings.TrimSpace(c.Query("credentialId")); id != "" {
+		query = query.Where("credential_id = ?", id)
+	}
+	rows := []MCPLog{}
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 500, 20)
+		if !ok {
+			return
+		}
+		var total int64
+		if query.Count(&total).Error != nil || query.Order("id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
+			response.Fail(c, response.Internal, "读取 MCP 日志失败")
+			return
+		}
+		response.OK(c, gin.H{"list": rows, "total": total})
+		return
+	}
 	limit := 100
 	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 500 {
 			limit = v
 		}
 	}
-	query := m.db.WithContext(c.Request.Context()).Order("id DESC").Limit(limit)
-	if id := strings.TrimSpace(c.Query("credentialId")); id != "" {
-		query = query.Where("credential_id = ?", id)
-	}
-	var rows []MCPLog
-	if err := query.Find(&rows).Error; err != nil {
+	if err := query.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
 		response.Fail(c, response.Internal, "读取 MCP 日志失败")
 		return
 	}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import ResourceActions, {
   useResourceActions,
 } from '../../plugins/ResourceActions';
@@ -317,7 +318,7 @@ function SQLiteExplorerModal({
                       </Flex>
                       <Table
                         size="small"
-                        loading={rowsQuery.isFetching}
+                        loading={rowsQuery.isLoading}
                         scroll={{ x: 'max-content', y: 390 }}
                         dataSource={(rowsQuery.data?.rows ?? []).map(
                           (row, index) => ({
@@ -595,6 +596,8 @@ export default function SqlitePage() {
   const client = useQueryClient();
   const siteRoot = useAuth((state) => state.user?.siteRoot) || '/www/wwwroot';
   const [keyword, setKeyword] = useState('');
+  const [listPage, setListPage] = useState(1);
+  const [listSize, setListSize] = useState(20);
   const [addOpen, setAddOpen] = useState(false);
   const [pickingFile, setPickingFile] = useState(false);
   const [explorer, setExplorer] = useState<SQLiteFile | null>(null);
@@ -602,8 +605,8 @@ export default function SqlitePage() {
   const [form] = Form.useForm();
 
   const listQuery = useQuery({
-    queryKey: ['sqlite-files'],
-    queryFn: ({ signal }) => sqliteFiles(signal),
+    queryKey: ['sqlite-files', listPage, listSize, keyword],
+    queryFn: ({ signal }) => sqliteFiles(listPage, listSize, keyword, signal),
   });
 
   const addMutation = useMutation({
@@ -626,15 +629,18 @@ export default function SqlitePage() {
     return siteRoot;
   };
 
-  const filteredFiles = (listQuery.data?.list ?? []).filter((row) => {
-    const q = keyword.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      row.name.toLowerCase().includes(q) || row.path.toLowerCase().includes(q)
-    );
-  });
+  const filteredFiles = listQuery.data?.list ?? [];
   const batch = useDatabaseBatchActions({
     rows: filteredFiles,
+    serverPagination: {
+      current: listPage,
+      pageSize: listSize,
+      total: listQuery.data?.total,
+      onChange(next, size) {
+        setListPage(size === listSize ? next : 1);
+        setListSize(size);
+      },
+    },
     rowKey: (row) => row.id,
     describe: (row) => `${row.name}（${row.path}）`,
     deleteNotice: '从面板列表移除记录，保留服务器上的数据库文件和已有备份。',
@@ -642,7 +648,13 @@ export default function SqlitePage() {
       action === 'backup'
         ? sqliteCreateBackup(row.id, true)
         : sqliteRemoveFile(row.id, true),
-    onChanged: () => {
+    onChanged: (action, completed) => {
+      if (action === 'delete') {
+        void removeCachedRows<SQLiteFile>(client, ['sqlite-files'], (row) =>
+          completed.includes(row.id),
+        );
+        return;
+      }
       void listQuery.refetch();
       void client.invalidateQueries({ queryKey: ['sqlite-backups'] });
     },
@@ -679,7 +691,7 @@ export default function SqlitePage() {
       </Card>
 
       <Card>
-        {listQuery.isError ? (
+        {listQuery.isLoadingError ? (
           <Alert
             type="error"
             showIcon
@@ -694,7 +706,7 @@ export default function SqlitePage() {
           <ContentSizedTable<SQLiteFile>
             rowKey="id"
             fillColumn="path"
-            loading={listQuery.isFetching}
+            loading={listQuery.isLoading}
             dataSource={filteredFiles}
             rowSelection={batch.rowSelection}
             pagination={batch.pagination}
@@ -797,7 +809,11 @@ export default function SqlitePage() {
                             '仅从面板列表中移除记录，不会删除服务器上的数据库文件。',
                           onOk: async () => {
                             await sqliteRemoveFile(row.id);
-                            await listQuery.refetch();
+                            await removeCachedRows<SQLiteFile>(
+                              client,
+                              ['sqlite-files'],
+                              (item) => item.id === row.id,
+                            );
                             void message.success('已从列表移除');
                           },
                         })
@@ -829,13 +845,38 @@ export default function SqlitePage() {
           queryKey={['sqlite-backups', backupTarget.id]}
           allowCreate={backupTarget.exists}
           createDisabledReason="本地数据库文件不存在，无法备份"
-          fetchList={(signal) => sqliteBackups(backupTarget.id, signal)}
+          fetchList={(page, size, signal) =>
+            sqliteBackups(backupTarget.id, page, size, signal)
+          }
           onCreate={() => sqliteCreateBackup(backupTarget.id)}
           onDelete={(fileName) => sqliteDeleteBackup(backupTarget.id, fileName)}
           downloadUrl={(fileName) =>
             sqliteDownloadBackupUrl(backupTarget.id, fileName)
           }
-          onChanged={() => void listQuery.refetch()}
+          onChanged={(deleted) => {
+            if (!deleted) {
+              void listQuery.refetch();
+              return;
+            }
+            client.setQueriesData<typeof listQuery.data>(
+              { queryKey: ['sqlite-files'] },
+              (data) =>
+                data && {
+                  ...data,
+                  list: data.list.map((row) =>
+                    row.id === backupTarget.id
+                      ? {
+                          ...row,
+                          backupCount: Math.max(
+                            0,
+                            (row.backupCount ?? 0) - deleted,
+                          ),
+                        }
+                      : row,
+                  ),
+                },
+            );
+          }}
           onClose={() => setBackupTarget(null)}
         />
       )}

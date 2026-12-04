@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -66,6 +67,7 @@ export default function Overview() {
   const queryClient = useQueryClient();
   const [range, setRange] = useState<'24h' | '7d'>('24h');
   const [bansDrawerOpen, setBansDrawerOpen] = useState(false);
+  const [bansPage, setBansPage] = useState(1);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['waf-overview', range],
@@ -75,8 +77,8 @@ export default function Overview() {
   });
 
   const bansQuery = useQuery({
-    queryKey: ['waf-bans'],
-    queryFn: () => listWAFBans(),
+    queryKey: ['waf-bans', bansPage],
+    queryFn: ({ signal }) => listWAFBans({ page: bansPage, size: 15 }, signal),
     enabled: bansDrawerOpen,
   });
 
@@ -104,10 +106,17 @@ export default function Overview() {
 
   const deleteBanMutation = useMutation({
     mutationFn: deleteWAFBan,
-    onSuccess: () => {
+    onSuccess: async (_, id) => {
+      await removeCachedRows(queryClient, ['waf-bans'], (row) => row.id === id);
       message.success('已解封该 IP');
-      void queryClient.invalidateQueries({ queryKey: ['waf-bans'] });
-      void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-bans-history'],
+        refetchType: 'none',
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['waf-overview'],
+        refetchType: 'none',
+      });
     },
   });
 
@@ -600,7 +609,13 @@ export default function Overview() {
           rowKey="id"
           loading={bansQuery.isLoading}
           dataSource={bansQuery.data?.list ?? []}
-          pagination={{ pageSize: 15, showSizeChanger: false }}
+          pagination={{
+            current: bansPage,
+            pageSize: 15,
+            total: bansQuery.data?.total ?? 0,
+            showSizeChanger: false,
+            onChange: setBansPage,
+          }}
           locale={{ emptyText: '当前无活跃封禁 IP' }}
           columns={[
             {

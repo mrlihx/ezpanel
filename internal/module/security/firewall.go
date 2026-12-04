@@ -384,6 +384,10 @@ func ruleCoversPort(ports string, port int) bool {
 }
 
 func (m *Module) firewall(c *gin.Context) {
+	page, size, valid := response.Page(c, 100, 20)
+	if !valid {
+		return
+	}
 	state, err := m.readFirewall()
 	if err != nil {
 		fail(c, err)
@@ -440,7 +444,42 @@ func (m *Module) firewall(c *gin.Context) {
 	if result, _ := run(c.Request.Context(), "systemctl", "is-active", "firewalld.service"); strings.TrimSpace(result) == "active" {
 		external = append(external, "firewalld")
 	}
-	display, notice := m.firewallRows(c.Request.Context(), state, ports, active)
+	visibleConfig := state
+	visibleConfig.Rules = []Rule{}
+	counts := map[string]int{}
+	for _, r := range state.Rules {
+		if r.Origin != "waf" {
+			visibleConfig.Rules = append(visibleConfig.Rules, r)
+			counts[r.Kind]++
+		}
+	}
+	visibleState := visibleConfig
+	total := len(visibleState.Rules)
+	if response.PageRequested(c) {
+		kind, keyword := c.Query("kind"), strings.ToLower(strings.TrimSpace(c.Query("keyword")))
+		countries, origins := c.QueryArray("country"), c.QueryArray("origin")
+		matching := []Rule{}
+		for _, r := range visibleState.Rules {
+			if kind != "" && r.Kind != kind {
+				continue
+			}
+			text := strings.ToLower(strings.Join([]string{r.Ports, r.Peer, r.Country, r.Remark, r.TargetIP, r.Origin}, " "))
+			origin := r.Origin
+			if strings.HasPrefix(origin, "database:") {
+				origin = "database:"
+			}
+			if strings.Contains(text, keyword) || slices.Contains(origins, origin) ||
+				(r.Kind == "region" && slices.ContainsFunc(strings.Split(r.Country, ","), func(code string) bool { return slices.Contains(countries, strings.ToLower(code)) })) {
+				matching = append(matching, r)
+			}
+		}
+		slices.Reverse(matching)
+		slices.SortStableFunc(matching, func(a, b Rule) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		total = len(matching)
+		visibleState.Rules = response.PageSlice(matching, page, size)
+		visibleConfig.Rules = []Rule{}
+	}
+	display, notice := m.firewallRows(c.Request.Context(), visibleState, ports, active)
 	visibleDisplay := display[:0]
 	for _, r := range display {
 		if r.Origin == "waf" {
@@ -462,14 +501,7 @@ func (m *Module) firewall(c *gin.Context) {
 		}
 		visibleDisplay = append(visibleDisplay, r)
 	}
-	visibleConfig := state
-	visibleConfig.Rules = make([]Rule, 0, len(state.Rules))
-	for _, r := range state.Rules {
-		if r.Origin != "waf" {
-			visibleConfig.Rules = append(visibleConfig.Rules, r)
-		}
-	}
-	response.OK(c, gin.H{"rules": visibleDisplay, "inventoryNotice": notice, "config": visibleConfig, "active": active, "available": available == nil, "panelPort": m.cfg.Current().Port, "sshPorts": ports, "listeners": listeners, "listenersKnown": listenErr == nil, "externalFirewalls": external})
+	response.OK(c, gin.H{"rules": visibleDisplay, "total": total, "counts": counts, "inventoryNotice": notice, "config": visibleConfig, "active": active, "available": available == nil, "panelPort": m.cfg.Current().Port, "sshPorts": ports, "listeners": listeners, "listenersKnown": listenErr == nil, "externalFirewalls": external})
 }
 func validateRule(row *Rule) error {
 	if len(row.Remark) > 500 {
@@ -923,6 +955,60 @@ func (m *Module) seedManagementRules(state *firewallState, ssh []int) {
 	}
 	addIfMissing(m.cfg.Current().Port, "面板管理端口")
 	state.Seeded = true
+}
+
+// SyncMCPPort 只同步 MCP 自己创建的规则。port 为 0 时移除该规则。
+func (m *Module) SyncMCPPort(ctx context.Context, port int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, err := m.readFirewall()
+	if err != nil {
+		return err
+	}
+	const origin = "mcp"
+	now := time.Now().UTC()
+	var managed Rule
+	rules := make([]Rule, 0, len(state.Rules)+1)
+	covered := false
+	for _, row := range state.Rules {
+		if row.Origin == origin {
+			managed = row
+			continue
+		}
+		rules = append(rules, row)
+		if port == 0 || row.Kind != "port" || !row.Enabled || row.Direction == "out" || row.Protocol == "udp" ||
+			(row.ExpiresAt != nil && !row.ExpiresAt.After(now)) || !ruleCoversPort(row.Ports, port) {
+			continue
+		}
+		if state.Enabled && row.Policy == "deny" && row.Peer == "any" {
+			return fmt.Errorf("系统防火墙已拒绝 TCP %d，请先修改对应规则", port)
+		}
+		// 已有放行时沿用其来源范围，避免新增更宽的规则。
+		covered = covered || row.Policy == "allow"
+	}
+	if port != 0 && !covered {
+		if len(rules) >= 1000 {
+			return errors.New("系统防火墙已达到1000条规则，无法自动放行 MCP 端口")
+		}
+		if managed.ID == "" {
+			managed = Rule{ID: store.ID(), Kind: "port", Protocol: "tcp", Peer: "any", Policy: "allow", Direction: "in",
+				Remark: "MCP 服务端口", Origin: origin, CreatedAt: now, Enabled: true}
+		}
+		managed.Ports = strconv.Itoa(port)
+		rules = append(rules, managed)
+	}
+	if slices.Equal(state.Rules, rules) {
+		return nil
+	}
+	state.Rules = rules
+	if state.Enabled {
+		return m.applyFirewall(ctx, state, state.TrustedIP)
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return write(m.firewallPath(), data, 0600)
 }
 
 // SyncDatabasePort 在数据库实例切换“允许远程访问”或变更端口/删除时自动联动防火墙规则。

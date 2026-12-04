@@ -181,42 +181,64 @@ func (m *Module) pgInstances(c *gin.Context) {
 }
 
 func (m *Module) pgDatabases(c *gin.Context) {
-	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
+	rows, _, err := m.postgresDatabaseRows(c.Request.Context(), c.Param("instance"), nil)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		failure(c, err)
 		return
 	}
-	query := `SELECT coalesce(json_agg(t), '[]'::json) FROM (
-		SELECT d.datname AS name,
-		       pg_catalog.pg_get_userbyid(d.datdba) AS owner,
-		       pg_catalog.pg_encoding_to_char(d.encoding) AS encoding,
-		       pg_catalog.pg_database_size(d.datname) AS "sizeBytes"
+	response.OK(c, gin.H{"list": rows})
+}
+
+func (m *Module) postgresDatabaseRows(ctx context.Context, id string, window *catalogWindow) ([]gin.H, int, error) {
+	row, err := m.pgContainer(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	where, pagination := "", ""
+	if window != nil {
+		if window.keyword != "" {
+			where = " AND strpos(lower(d.datname), " + pgQuoteLiteral(window.keyword) + ") > 0"
+		}
+		pagination = fmt.Sprintf(" LIMIT %d OFFSET %d", window.limit, window.offset)
+	}
+	query := `WITH names AS (
+		SELECT d.datname, d.datdba, d.encoding
 		FROM pg_catalog.pg_database d
-		WHERE d.datistemplate = false AND d.datname <> 'postgres'
-		ORDER BY d.datname
-	) t;`
-	out, err := m.pgExec(c.Request.Context(), row.ContainerID, "postgres", query)
+		WHERE d.datistemplate = false AND d.datname <> 'postgres'` + where + `
+	), visible AS (SELECT * FROM names ORDER BY datname` + pagination + `)
+	SELECT json_build_object(
+		'total', (SELECT count(*) FROM names),
+		'list', (SELECT coalesce(json_agg(json_build_object(
+		  'name', datname,
+		  'owner', pg_catalog.pg_get_userbyid(datdba),
+		  'encoding', pg_catalog.pg_encoding_to_char(encoding),
+		  'sizeBytes', pg_catalog.pg_database_size(datname)
+		) ORDER BY datname), '[]'::json) FROM visible));`
+	out, err := m.pgExec(ctx, row.ContainerID, "postgres", query)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
-		return
+		return nil, 0, err
 	}
-	var list []map[string]any
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
-		return
+	var result struct {
+		List  []gin.H `json:"list"`
+		Total int     `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		return nil, 0, errors.New("无法解析 PostgreSQL 查询结果")
+	}
+	if len(result.List) == 0 {
+		return result.List, result.Total, nil
 	}
 	metaMap, _ := m.readPGMeta()
 	var credentials []store.Setting
 	prefix := pgRolePasswordPrefix(row.ID)
-	if err := m.db.WithContext(c.Request.Context()).Where("key LIKE ?", prefix+"%").Find(&credentials).Error; err != nil {
-		response.Fail(c, response.System, "读取角色密码记录失败")
-		return
+	if err := m.db.WithContext(ctx).Where("key LIKE ?", prefix+"%").Find(&credentials).Error; err != nil {
+		return nil, 0, errors.New("读取角色密码记录失败")
 	}
 	roles := make(map[string]bool, len(credentials))
 	for _, entry := range credentials {
 		roles[strings.TrimPrefix(entry.Key, prefix)] = entry.Value != ""
 	}
-	for _, item := range list {
+	for _, item := range result.List {
 		if dbName, ok := item["name"].(string); ok && dbName != "" {
 			if backups, err := m.readPGBackups(row.ID, dbName); err == nil {
 				item["backupCount"] = len(backups)
@@ -230,7 +252,7 @@ func (m *Module) pgDatabases(c *gin.Context) {
 			item["remark"] = meta.Remark
 		}
 	}
-	response.OK(c, gin.H{"list": list})
+	return result.List, result.Total, nil
 }
 
 func (m *Module) pgCreateDatabase(c *gin.Context) {
@@ -797,6 +819,10 @@ func (m *Module) readPGBackups(instance, dbName string) ([]pgBackupItem, error) 
 }
 
 func (m *Module) pgListBackups(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 20)
+	if !ok {
+		return
+	}
 	dbName := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(dbName) {
 		response.Fail(c, response.Invalid, "数据库名格式无效")
@@ -807,7 +833,11 @@ func (m *Module) pgListBackups(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
-	response.OK(c, gin.H{"list": list})
+	total := len(list)
+	if response.PageRequested(c) {
+		list = response.PageSlice(list, page, size)
+	}
+	response.OK(c, gin.H{"list": list, "total": total})
 }
 
 func (m *Module) pgCreateBackup(c *gin.Context) {

@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -148,7 +149,8 @@ export default function TerminalPage() {
   });
   const hostDelete = useMutation({
     mutationFn: deleteTerminalHost,
-    onSuccess: () => client.invalidateQueries({ queryKey: hostKey }),
+    onSuccess: (_, id) =>
+      removeCachedRows(client, hostKey, (row) => row.id === id),
   });
   const settings = useQuery({
     queryKey: ['terminal-settings'],
@@ -342,7 +344,7 @@ export default function TerminalPage() {
           <Flex justify="center" align="center" style={{ padding: 20 }}>
             <Spin size="small" />
           </Flex>
-        ) : hosts.isError ? (
+        ) : hosts.isLoadingError ? (
           <Alert
             type="error"
             message="读取主机失败"
@@ -817,7 +819,7 @@ export default function TerminalPage() {
         </div>
       </div>
       {section === 'hosts' &&
-        (hosts.isError ? (
+        (hosts.isLoadingError ? (
           <Alert
             type="error"
             message={hosts.error.message}
@@ -835,7 +837,7 @@ export default function TerminalPage() {
           />
         ))}
       {section === 'commands' &&
-        (commands.isError ? (
+        (commands.isLoadingError ? (
           <Alert
             type="error"
             message={commands.error.message}

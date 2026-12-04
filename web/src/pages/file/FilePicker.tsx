@@ -136,7 +136,7 @@ export default function FilePicker({
         fillColumn="name"
         rowKey="path"
         size="small"
-        loading={query.isFetching}
+        loading={query.isLoading}
         dataSource={query.data?.list}
         scroll={{ y: 340 }}
         rowSelection={{

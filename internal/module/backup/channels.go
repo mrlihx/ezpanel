@@ -92,7 +92,21 @@ func (s *channelStorage) StorageTargets() []StorageTarget {
 
 func (m *Module) listChannels(c *gin.Context) {
 	rows := []backupChannel{}
-	if err := m.db.WithContext(c.Request.Context()).Order("name").Find(&rows).Error; err != nil {
+	query := m.db.WithContext(c.Request.Context()).Model(&backupChannel{})
+	paged := response.PageRequested(c)
+	var total int64
+	if paged {
+		page, size, ok := response.Page(c, 100, 10)
+		if !ok {
+			return
+		}
+		if query.Count(&total).Error != nil {
+			response.Fail(c, response.Internal, "读取备份渠道失败")
+			return
+		}
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	if err := query.Order("name, id").Find(&rows).Error; err != nil {
 		response.Fail(c, response.Internal, "读取备份渠道失败")
 		return
 	}
@@ -127,7 +141,11 @@ func (m *Module) listChannels(c *gin.Context) {
 		}
 		rows[i] = rows[i].view()
 	}
-	response.OK(c, rows)
+	if paged {
+		response.OK(c, gin.H{"list": rows, "total": total})
+	} else {
+		response.OK(c, rows)
+	}
 }
 
 // 存储使用完整 URL，接口分别呈现 FTP/SFTP 的服务器、端口与备份目录。

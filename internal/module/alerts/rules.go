@@ -80,11 +80,45 @@ func (m *Module) listRules(c *gin.Context) {
 	rows := []rule{}
 	var links []ruleChannel
 	db := m.db.WithContext(c.Request.Context())
-	if err := db.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+	query := db.Model(&rule{})
+	if id := c.Query("id"); id != "" {
+		query = query.Where("id = ?", id)
+	}
+	if target := c.Query("target"); target != "" {
+		query = query.Where("target = ?", target)
+	}
+	if kind := c.Query("kind"); kind != "" {
+		query = query.Where("kind = ?", kind)
+	}
+	var total int64
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 100, 10)
+		if !ok {
+			return
+		}
+		if state := c.Query("state"); state == "disabled" {
+			query = query.Where("enabled = ?", false)
+		} else if state != "" {
+			query = query.Where("enabled = ? AND state = ?", true, state)
+		}
+		if word := strings.ToLower(strings.TrimSpace(c.Query("keyword"))); word != "" {
+			query = query.Where("(instr(lower(title), ?) > 0 OR instr(lower(target_name), ?) > 0)", word, word)
+		}
+		if query.Count(&total).Error != nil {
+			response.Fail(c, response.Internal, "")
+			return
+		}
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	if err := query.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
 		response.Fail(c, response.Internal, "")
 		return
 	}
-	if err := db.Order("channel_id").Find(&links).Error; err != nil {
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	if len(ids) > 0 && db.Where("rule_id IN ?", ids).Order("channel_id").Find(&links).Error != nil {
 		response.Fail(c, response.Internal, "")
 		return
 	}
@@ -95,7 +129,7 @@ func (m *Module) listRules(c *gin.Context) {
 	for i := range rows {
 		rows[i].ChannelIDs = channels[rows[i].ID]
 	}
-	response.OK(c, gin.H{"list": rows})
+	response.OK(c, gin.H{"list": rows, "total": max(total, int64(len(rows)))})
 }
 
 var errRuleChannel = errors.New("某个告警通道已不存在")

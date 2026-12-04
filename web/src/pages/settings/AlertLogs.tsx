@@ -29,8 +29,8 @@ export default function AlertLogs({
     queryFn: () => alertLogs(filter),
   });
   const rules = useQuery({
-    queryKey: ['settings-alerts', 'rules'],
-    queryFn: alertRules,
+    queryKey: ['settings-alerts', 'rules', 'id', ruleId],
+    queryFn: ({ signal }) => alertRules({ id: ruleId }, signal),
     enabled: !!ruleId,
   });
   const ruleName = rules.data?.list.find((row) => row.id === ruleId)?.title;
@@ -80,7 +80,7 @@ export default function AlertLogs({
         fillColumn="error"
         rowKey="id"
         size="middle"
-        loading={logs.isFetching}
+        loading={logs.isLoading}
         dataSource={logs.data?.list}
         locale={{
           emptyText:

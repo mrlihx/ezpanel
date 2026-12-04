@@ -106,12 +106,12 @@ type siteMonitorSpiderRow struct {
 func (siteMonitorSpiderRow) TableName() string { return "site_monitor_spiders" }
 
 type siteMonitorCustomURIRow struct {
-	ID        string `gorm:"primaryKey;size:64"`
-	SiteID    string `gorm:"size:64;not null;default:''"`
-	Name      string `gorm:"size:128;not null"`
-	URI       string `gorm:"size:512;not null"`
-	MatchType string `gorm:"size:32;not null;default:'prefix'"`
-	CreatedAt int64
+	ID        string `gorm:"primaryKey;size:64" json:"id"`
+	SiteID    string `gorm:"size:64;not null;default:''" json:"siteId"`
+	Name      string `gorm:"size:128;not null" json:"name"`
+	URI       string `gorm:"size:512;not null" json:"uri"`
+	MatchType string `gorm:"size:32;not null;default:'prefix'" json:"matchType"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 func (siteMonitorCustomURIRow) TableName() string { return "site_monitor_custom_uris" }
@@ -122,6 +122,7 @@ type AccessLogRow struct {
 	OccurredAt int64  `gorm:"not null;index:idx_mon_time" json:"occurredAt"`
 	SiteID     string `gorm:"not null;index:idx_mon_site_time" json:"siteId"`
 	Host       string `gorm:"not null" json:"host"`
+	Scheme     string `gorm:"not null;default:''" json:"scheme,omitempty"`
 	IP         string `gorm:"not null;index:idx_mon_ip" json:"ip"`
 	PeerIP     string `gorm:"not null;default:''" json:"peerIP,omitempty"`
 	Country    string `gorm:"not null;default:''" json:"country"`

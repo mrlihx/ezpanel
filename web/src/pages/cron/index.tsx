@@ -452,7 +452,7 @@ export default function CronPage() {
           growColumns={['backupPath']}
           rowKey="id"
           size="middle"
-          loading={query.isFetching}
+          loading={query.isLoading}
           dataSource={query.data?.list}
           rowSelection={{ selectedRowKeys: selected, onChange: setSelected }}
           pagination={{

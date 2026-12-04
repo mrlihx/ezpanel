@@ -152,6 +152,11 @@ type sshEntry struct {
 var sshPattern = regexp.MustCompile(`(?:^|\s)(Accepted|Failed) \S+ for (?:invalid user )?(\S+) from (\S+) port (\d+)`)
 
 func (m *Module) sshLog(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 20)
+	if !ok {
+		return
+	}
+	status, keyword := c.Query("status"), strings.TrimSpace(c.Query("keyword"))
 	// 只读取sshd相关记录，最多5000条；不查询外部IP归属服务。
 	result, err := executor.Run(c.Request.Context(), 15*time.Second, "/usr/bin/journalctl", "--identifier=sshd", "--identifier=sshd-session", "--lines=5000", "--reverse", "--no-pager", "--output=json", "--output-fields=MESSAGE,__REALTIME_TIMESTAMP")
 	if err != nil {
@@ -189,13 +194,65 @@ func (m *Module) sshLog(c *gin.Context) {
 		if err != nil {
 			continue
 		}
-		location := geoip.Location(match[3])
-		if location == "" {
-			location = "—"
-		}
-		rows = append(rows, sshEntry{ID: len(rows), IP: match[3], Address: net.JoinHostPort(match[3], match[4]), Location: location, Username: match[2], Success: match[1] == "Accepted", CreatedAt: time.UnixMicro(stamp).UTC()})
+		rows = append(rows, sshEntry{ID: len(rows), IP: match[3], Address: net.JoinHostPort(match[3], match[4]), Username: match[2], Success: match[1] == "Accepted", CreatedAt: time.UnixMicro(stamp).UTC()})
 	}
-	response.OK(c, gin.H{"list": rows, "truncated": result.Truncated, "scope": "最近5000条sshd记录中的登录事件"})
+	out := gin.H{"truncated": result.Truncated, "scope": "最近5000条sshd记录中的登录事件"}
+	if c.Query("summary") == "1" {
+		loc, err := time.LoadLocation(m.cfg.Current().Timezone)
+		if err != nil {
+			loc = time.Local
+		}
+		now := time.Now().In(loc)
+		today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+		type count struct {
+			Success int `json:"success"`
+			Failed  int `json:"failed"`
+		}
+		all, current, previous, week := count{}, count{}, count{}, count{}
+		add := func(total *count, row sshEntry) {
+			if row.Success {
+				total.Success++
+			} else {
+				total.Failed++
+			}
+		}
+		for _, row := range rows {
+			add(&all, row)
+			switch row.CreatedAt.In(loc).Format(time.DateOnly) {
+			case today:
+				add(&current, row)
+			case yesterday:
+				add(&previous, row)
+			}
+			if !row.CreatedAt.Before(now.Add(-7 * 24 * time.Hour)) {
+				add(&week, row)
+			}
+		}
+		out["summary"] = gin.H{"all": all, "today": current, "yesterday": previous, "last7d": week}
+		response.OK(c, out)
+		return
+	}
+	if response.PageRequested(c) {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if (status == "true" && !row.Success) || (status == "false" && row.Success) || !strings.Contains(row.Address+" "+row.Username, keyword) {
+				continue
+			}
+			filtered = append(filtered, row)
+		}
+		out["total"] = len(filtered)
+		rows = response.PageSlice(filtered, page, size)
+	} else {
+		out["total"] = len(rows)
+	}
+	for i := range rows {
+		rows[i].Location = geoip.Location(rows[i].IP)
+		if rows[i].Location == "" {
+			rows[i].Location = "—"
+		}
+	}
+	out["list"] = rows
+	response.OK(c, out)
 }
 
 func (m *Module) cronLog(c *gin.Context) {

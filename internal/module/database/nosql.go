@@ -366,16 +366,19 @@ func (m *Module) deleteNoSQLConnection(c *gin.Context) {
 	response.OK(c, nil)
 }
 func (m *Module) noSQLConnection(c *gin.Context) (noSQLConnection, string, error) {
+	return m.readNoSQLConnection(c.Request.Context(), c.Param("engine"), c.Param("connection"))
+}
+func (m *Module) readNoSQLConnection(ctx context.Context, engine, connection string) (noSQLConnection, string, error) {
 	var row store.Setting
 	var v noSQLConnection
-	if err := m.db.First(&row, "key = ?", "database."+c.Param("engine")+"."+c.Param("connection")).Error; err != nil {
+	if err := m.db.WithContext(ctx).First(&row, "key = ?", "database."+engine+"."+connection).Error; err != nil {
 		return v, "", err
 	}
 	if err := json.Unmarshal([]byte(row.Value), &v); err != nil {
 		return v, "", err
 	}
 	if v.InstanceID != "" {
-		if _, err := m.packages.RunningDatabaseInstance(c.Request.Context(), c.Param("engine"), v.InstanceID, v.Port); err != nil {
+		if _, err := m.packages.RunningDatabaseInstance(ctx, engine, v.InstanceID, v.Port); err != nil {
 			return v, "", err
 		}
 	}
@@ -418,66 +421,103 @@ func (m *Module) noSQLDatabases(c *gin.Context) {
 		return
 	}
 	m.withMongo(c, func(ctx context.Context, client *mongo.Client) error {
-		result, err := client.ListDatabases(ctx, bson.D{})
-		if err != nil {
-			return err
+		rows, _, err := m.mongoDatabaseRows(ctx, client, c.Param("connection"), nil)
+		if err == nil {
+			response.OK(c, rows)
 		}
-		var records []databaseRecord
-		if err := m.db.Where("engine = ? AND server_id = ?", "mongodb", c.Param("connection")).Find(&records).Error; err != nil {
-			return err
-		}
-		var metadata []store.MongoMetadata
-		if err := m.db.Where("connection_id = ?", c.Param("connection")).Find(&metadata).Error; err != nil {
-			return err
-		}
-		notes := map[string]store.MongoMetadata{}
-		for _, row := range metadata {
-			notes[row.Name] = row
-		}
-		var backups []struct {
-			Database string
-			Count    int64
-		}
-		if err := m.db.Model(&store.MongoBackup{}).Select("\"database\",count(*) AS count").Where("connection_id = ?", c.Param("connection")).Group("database").Scan(&backups).Error; err != nil {
-			return err
-		}
-		counts := map[string]int64{}
-		for _, row := range backups {
-			counts[row.Database] = row.Count
-		}
-		stamps := map[string]time.Time{}
-		for _, record := range records {
-			stamps[record.Name] = record.CreatedAt
-		}
-		out := []gin.H{}
-		for _, db := range result.Databases {
-			if db.Name == "admin" || db.Name == "local" || db.Name == "config" {
-				continue
-			}
-			row := gin.H{"name": db.Name, "size": db.SizeOnDisk, "system": false}
-			users, userErr := mongoUsers(ctx, client, db.Name)
-			note := notes[db.Name]
-			username := note.Username
-			recorded := slices.Contains(users, username) && username != "" && note.PasswordEnc != ""
-			if !slices.Contains(users, username) {
-				username = ""
-				if len(users) == 1 {
-					username = users[0]
-				}
-			}
-			row["users"], row["username"], row["hasPassword"], row["remark"], row["backupCount"] = users, username, recorded, note.Remark, counts[db.Name]
-			if userErr != nil {
-				row["userNotice"] = "当前连接无权读取此库用户，请使用具备查看用户权限的账号"
-			}
-			if stamp, ok := stamps[db.Name]; ok {
-				row["createdAt"] = stamp
-			}
-			out = append(out, row)
-		}
-		response.OK(c, out)
-		return nil
+		return err
 	})
 }
+
+func (m *Module) mongoCatalogRows(ctx context.Context, id string, window *catalogWindow) ([]gin.H, int, error) {
+	conn, password, err := m.readNoSQLConnection(ctx, "mongodb", id)
+	if err != nil {
+		return nil, 0, err
+	}
+	client, err := connectMongo(ctx, conn, password)
+	if err != nil {
+		return nil, 0, errors.New(response.Summary(err.Error(), password))
+	}
+	defer client.Disconnect(context.WithoutCancel(ctx))
+	rows, count, err := m.mongoDatabaseRows(ctx, client, id, window)
+	if err != nil {
+		return nil, 0, errors.New(response.Summary(err.Error(), password))
+	}
+	return rows, count, nil
+}
+
+func (m *Module) mongoDatabaseRows(ctx context.Context, client *mongo.Client, id string, window *catalogWindow) ([]gin.H, int, error) {
+	result, err := client.ListDatabases(ctx, bson.D{})
+	if err != nil {
+		return nil, 0, err
+	}
+	databases := slices.DeleteFunc(result.Databases, func(db mongo.DatabaseSpecification) bool {
+		return (db.Name == "admin" || db.Name == "local" || db.Name == "config") || (window != nil && !strings.Contains(strings.ToLower(db.Name), window.keyword))
+	})
+	total := len(databases)
+	if window != nil {
+		start := min(window.offset, total)
+		databases = databases[start : start+min(window.limit, total-start)]
+	}
+	out := []gin.H{}
+	if len(databases) == 0 {
+		return out, total, nil
+	}
+	names := make([]string, 0, len(databases))
+	for _, db := range databases {
+		names = append(names, db.Name)
+	}
+	var records []databaseRecord
+	if err := m.db.WithContext(ctx).Where("engine = ? AND server_id = ? AND name IN ?", "mongodb", id, names).Find(&records).Error; err != nil {
+		return nil, 0, err
+	}
+	var metadata []store.MongoMetadata
+	if err := m.db.WithContext(ctx).Where("connection_id = ? AND name IN ?", id, names).Find(&metadata).Error; err != nil {
+		return nil, 0, err
+	}
+	notes := map[string]store.MongoMetadata{}
+	for _, row := range metadata {
+		notes[row.Name] = row
+	}
+	var backups []struct {
+		Database string
+		Count    int64
+	}
+	if err := m.db.WithContext(ctx).Model(&store.MongoBackup{}).Select("\"database\",count(*) AS count").Where("connection_id = ? AND \"database\" IN ?", id, names).Group("database").Scan(&backups).Error; err != nil {
+		return nil, 0, err
+	}
+	counts := map[string]int64{}
+	for _, row := range backups {
+		counts[row.Database] = row.Count
+	}
+	stamps := map[string]time.Time{}
+	for _, record := range records {
+		stamps[record.Name] = record.CreatedAt
+	}
+	for _, db := range databases {
+		row := gin.H{"name": db.Name, "size": db.SizeOnDisk, "system": false}
+		users, userErr := mongoUsers(ctx, client, db.Name)
+		note := notes[db.Name]
+		username := note.Username
+		recorded := slices.Contains(users, username) && username != "" && note.PasswordEnc != ""
+		if !slices.Contains(users, username) {
+			username = ""
+			if len(users) == 1 {
+				username = users[0]
+			}
+		}
+		row["users"], row["username"], row["hasPassword"], row["remark"], row["backupCount"] = users, username, recorded, note.Remark, counts[db.Name]
+		if userErr != nil {
+			row["userNotice"] = "当前连接无权读取此库用户，请使用具备查看用户权限的账号"
+		}
+		if stamp, ok := stamps[db.Name]; ok {
+			row["createdAt"] = stamp
+		}
+		out = append(out, row)
+	}
+	return out, total, nil
+}
+
 func (m *Module) createNoSQLDatabase(c *gin.Context) {
 	if c.Param("engine") != "mongodb" {
 		response.Fail(c, response.Invalid, "Redis逻辑库由服务配置确定")

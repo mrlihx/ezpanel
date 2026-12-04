@@ -77,11 +77,19 @@ export type RuntimeEnvironment = {
   version: string;
   projects: { id: string; name: string }[];
 };
-export const runtimeEnvironments = (id: string, signal?: AbortSignal) =>
-  request<{ list: RuntimeEnvironment[] }>(`/api/software/${id}/environments`, {
-    signal,
-    silentError: true,
-  });
+export const runtimeEnvironments = (
+  id: string,
+  signal?: AbortSignal,
+  params?: { page: number; page_size: number },
+) =>
+  request<{ list: RuntimeEnvironment[]; total: number }>(
+    `/api/software/${id}/environments`,
+    {
+      signal,
+      params,
+      silentError: true,
+    },
+  );
 export function javaMajorVersion(version: string) {
   return /^(?:1\.)?(\d+)/.exec(version)?.[1] ?? version;
 }
@@ -126,11 +134,19 @@ export type DatabaseInstance = {
   containerPort: number;
   networkReady: boolean;
 };
-export const databaseInstances = (id: string, signal?: AbortSignal) =>
-  request<{ list: DatabaseInstance[] }>(`/api/software/${id}/instances`, {
-    signal,
-    silentError: true,
-  });
+export const databaseInstances = (
+  id: string,
+  signal?: AbortSignal,
+  params?: { page: number; page_size: number; focus?: string },
+) =>
+  request<{ list: DatabaseInstance[]; total: number }>(
+    `/api/software/${id}/instances`,
+    {
+      signal,
+      params,
+      silentError: true,
+    },
+  );
 export const databaseInstance = (
   engine: string,
   instance: string,

@@ -283,6 +283,7 @@ func (m *Module) socket(c *gin.Context) {
 	}
 	readDone := make(chan string, 1)
 	go func() {
+		var lastSessionTouch time.Time
 		for {
 			kind, data, e := conn.ReadMessage()
 			if e != nil {
@@ -311,7 +312,11 @@ func (m *Module) socket(c *gin.Context) {
 					readDone <- "会话或终端权限已失效"
 					return
 				}
-				last.Store(time.Now().UnixNano())
+				now := time.Now()
+				last.Store(now.UnixNano())
+				if !session.IsAPIToken && *frame.Data != "" && now.Sub(lastSessionTouch) >= 15*time.Second && m.auth.Touch(session.Token) {
+					lastSessionTouch = now
+				}
 				if _, e = io.WriteString(terminal.input, *frame.Data); e != nil {
 					readDone <- "终端输入失败"
 					return

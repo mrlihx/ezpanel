@@ -1,3 +1,4 @@
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
   Alert,
@@ -342,7 +343,7 @@ export default function AlertChannels() {
               fillColumn="name"
               rowKey="id"
               size="middle"
-              loading={channels.isFetching}
+              loading={channels.isLoading}
               dataSource={rows}
               pagination={false}
               locale={{ emptyText: `暂无${label}配置` }}
@@ -413,7 +414,18 @@ export default function AlertChannels() {
                             okButtonProps: { danger: true },
                             onOk: async () => {
                               await deleteAlertChannel(row.id);
-                              await refresh();
+                              await Promise.all([
+                                removeCachedRows(
+                                  client,
+                                  ['settings-alerts', 'channels'],
+                                  (item) => item.id === row.id,
+                                ),
+                                removeCachedRows(
+                                  client,
+                                  ['alert-channels'],
+                                  (item) => item.id === row.id,
+                                ),
+                              ]);
                               void message.success('告警渠道已删除');
                             },
                           })

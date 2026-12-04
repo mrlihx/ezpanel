@@ -41,23 +41,31 @@ const appStoreRemark = "Docker 应用商店："
 var storeUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 type dockerAppStoreSource struct {
-	URL       string `json:"url"`
-	PublicKey string `json:"publicKey"`
+	URL        string `json:"url"`
+	PublicKey  string `json:"publicKey"`
+	DefaultURL string `json:"defaultUrl"`
 }
 
 func (m *Module) getDockerAppStoreSource(c *gin.Context) {
 	cfg := m.cfg.Current()
-	response.OK(c, dockerAppStoreSource{URL: cfg.CatalogURL, PublicKey: cfg.CatalogPublicKey})
+	response.OK(c, dockerAppStoreSource{
+		URL: cfg.CatalogURL, PublicKey: cfg.CatalogPublicKey, DefaultURL: m.appCatalog.DefaultURL(),
+	})
 }
 
 func (m *Module) saveDockerAppStoreSource(c *gin.Context) {
-	var in dockerAppStoreSource
+	var in struct {
+		URL       string `json:"url"`
+		PublicKey string `json:"publicKey"`
+	}
 	if !response.Bind(c, &in) {
 		return
 	}
 	in.URL = strings.TrimSpace(in.URL)
 	in.PublicKey = strings.TrimSpace(in.PublicKey)
-	if in.URL == "" {
+	defaultURL := m.appCatalog.DefaultURL()
+	if in.URL == "" || in.URL == defaultURL {
+		in.URL = ""
 		in.PublicKey = ""
 	}
 	source, err := catalog.ParseSource(in.URL, in.PublicKey)
@@ -66,7 +74,7 @@ func (m *Module) saveDockerAppStoreSource(c *gin.Context) {
 		return
 	}
 	c.Set("panel.auditAction", "修改 Docker 应用目录地址")
-	if err := m.appCatalog.Configure(source, func() error {
+	if err := m.appCatalog.Configure(c.Request.Context(), source, func() error {
 		_, err := m.cfg.Apply(func(next *config.Config) error {
 			next.CatalogURL, next.CatalogPublicKey = in.URL, in.PublicKey
 			return nil
@@ -76,7 +84,7 @@ func (m *Module) saveDockerAppStoreSource(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	response.OK(c, in)
+	response.OK(c, dockerAppStoreSource{URL: in.URL, PublicKey: in.PublicKey, DefaultURL: defaultURL})
 }
 
 func (m *Module) refreshDockerAppStore(c *gin.Context) {
@@ -84,10 +92,6 @@ func (m *Module) refreshDockerAppStore(c *gin.Context) {
 	ctx := c.Request.Context()
 	if err := m.appCatalog.Refresh(ctx); err != nil {
 		response.Fail(c, response.System, "同步应用目录失败，继续使用当前目录："+response.Summary(err.Error()))
-		return
-	}
-	if err := m.appCatalog.CacheApps(ctx); err != nil {
-		response.Fail(c, response.System, "应用列表已刷新，缓存部署配置失败："+response.Summary(err.Error()))
 		return
 	}
 	response.OK(c, nil)
@@ -117,7 +121,7 @@ func (m *Module) getStoreAppConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
-	response.OK(c, gin.H{"envFields": app.deployFields(), "databases": app.Databases,
+	response.OK(c, gin.H{"envFields": app.deployFields(), "databases": append([]string{}, app.Databases...),
 		"publicUrlKey": app.PublicURLKey, "requirements": app.Requirements})
 }
 

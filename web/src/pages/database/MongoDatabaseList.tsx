@@ -1,3 +1,4 @@
+import { useDatabaseRowSelection } from './useDatabaseRowSelection';
 import { useState } from 'react';
 import ResourceActions, {
   useResourceActions,
@@ -47,6 +48,11 @@ export default function MongoDatabaseList({
   locationLabel,
   rows,
   loading,
+  page,
+  size,
+  total,
+  onPageChange,
+  onRemoved,
   onData,
   onDelete,
   onChanged,
@@ -56,6 +62,11 @@ export default function MongoDatabaseList({
   locationLabel?: string;
   rows: MongoDatabase[];
   loading: boolean;
+  page: number;
+  size: number;
+  total?: number;
+  onPageChange: (page: number, size: number) => void;
+  onRemoved: (id: string, names: string[]) => Promise<void>;
   onData: (name: string, connectionId?: string) => void;
   onDelete: (name: string, connectionId?: string) => void;
   onChanged: () => void;
@@ -63,9 +74,6 @@ export default function MongoDatabaseList({
   const pluginActions = useResourceActions('databases');
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const { message, modal } = App.useApp();
-  const [page, setPage] = useState(1),
-    [size, setSize] = useState(20);
-  const [selected, setSelected] = useState<React.Key[]>([]);
   const [action, setAction] = useState<Action>('password');
   const [operation, setOperation] = useState<{
     action: Action | 'createAccount';
@@ -82,14 +90,12 @@ export default function MongoDatabaseList({
   const [passwordRevision, setPasswordRevision] = useState(0);
   const [task, setTask] = useState<{ id: string; title: string }>();
   const [form] = Form.useForm();
-  const currentPage = Math.min(
-    page,
-    Math.max(1, Math.ceil(rows.length / size)),
-  );
-  const pageRows = rows.slice((currentPage - 1) * size, currentPage * size);
   const rowKey = (row: MongoDatabase) =>
-    `${row._connectionId || connectionId}:${row.name}`;
-  const selectedRows = rows.filter((row) => selected.includes(rowKey(row)));
+    (row._connectionId || connectionId) + ':' + row.name;
+  const { selected, selectedRows, setSelected } = useDatabaseRowSelection(
+    rows,
+    rowKey,
+  );
   async function submit(
     selectedAction: Action,
     databases: string[],
@@ -184,20 +190,18 @@ export default function MongoDatabaseList({
           preserveSelectedRowKeys: true,
         }}
         pagination={{
-          current: currentPage,
+          current: page,
+          total,
           pageSize: size,
           showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
           showTotal: (total) => `共 ${total} 条`,
-          onChange: (next, nextSize) => {
-            setPage(nextSize === size ? next : 1);
-            setSize(nextSize);
-          },
+          onChange: onPageChange,
         }}
         footer={() => (
           <Flex align="center" gap={16} wrap>
             <DatabaseSelectAll
-              pageKeys={pageRows.map(rowKey)}
+              pageKeys={rows.map(rowKey)}
               selected={selected}
               onChange={setSelected}
               disabled={busy}
@@ -499,7 +503,15 @@ export default function MongoDatabaseList({
         title={task?.title ?? 'MongoDB任务'}
         open={!!task}
         onClose={() => setTask(undefined)}
-        onSettled={() => {
+        onSettled={(finished) => {
+          if (finished.action === 'delete') {
+            const removed =
+              finished.batch?.results
+                .filter((item) => item.code === 0)
+                .map((item) => item.target) ?? [];
+            if (removed.length) void onRemoved(finished.resourceId, removed);
+            return;
+          }
           setPasswordRevision((value) => value + 1);
           onChanged();
         }}

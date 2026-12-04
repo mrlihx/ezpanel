@@ -9,6 +9,7 @@ import (
 	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/geoip"
 	"ezpanel/internal/module/certificate"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
@@ -127,6 +128,9 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 func failed(c *gin.Context, e error) { response.Fail(c, response.Invalid, response.Summary(e.Error())) }
 func (m *Module) read(c *gin.Context) {
 	s := m.cfg.Current()
+	if s.GeoIPSource == "" {
+		s.GeoIPSource = config.GeoIPSourceIP2Region
+	}
 	cert := ""
 	var certificateInfo any
 	if s.TLSCert != "" {
@@ -149,7 +153,7 @@ func (m *Module) read(c *gin.Context) {
 	policy := m.auth.SecurityPolicy()
 	groups := m.readMenuGroups()
 	c.Header("Cache-Control", "no-store")
-	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "hiddenMenus": m.readHiddenMenus(), "menuOrder": m.readMenuOrder(groups), "menuGroups": groups, "username": auth.Current(c).User.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
+	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readHiddenMenus(), "menuOrder": m.readMenuOrder(groups), "menuGroups": groups, "username": auth.Current(c).User.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
 }
 
 func validHideableMenuKey(key string) bool {
@@ -380,10 +384,11 @@ func (m *Module) basic(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Alias       string `json:"alias"`
-		IdleMinutes int    `json:"idleMinutes"`
-		SiteRoot    string `json:"siteRoot"`
-		BackupRoot  string `json:"backupRoot"`
+		Alias       string  `json:"alias"`
+		IdleMinutes int     `json:"idleMinutes"`
+		SiteRoot    string  `json:"siteRoot"`
+		BackupRoot  string  `json:"backupRoot"`
+		GeoIPSource *string `json:"geoIpSource"`
 	}
 	if !response.Bind(c, &in) {
 		return
@@ -393,6 +398,9 @@ func (m *Module) basic(c *gin.Context) {
 		next.IdleMinutes = in.IdleMinutes
 		next.SiteRoot = in.SiteRoot
 		next.BackupRoot = in.BackupRoot
+		if in.GeoIPSource != nil {
+			next.GeoIPSource = *in.GeoIPSource
+		}
 		roots := []*string{&next.SiteRoot, &next.BackupRoot}
 		for _, path := range roots {
 			real, err := m.policy.Check(*path, true)
@@ -419,6 +427,9 @@ func (m *Module) basic(c *gin.Context) {
 	if e != nil {
 		failed(c, e)
 		return
+	}
+	if in.GeoIPSource != nil {
+		geoip.RefreshQQWry()
 	}
 	m.read(c)
 }

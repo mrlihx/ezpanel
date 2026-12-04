@@ -29,9 +29,12 @@ export default function RuntimeEnvironments({
   const client = useQueryClient();
   const [checkingVersion, setCheckingVersion] = useState(false);
   const fixedCatalog = app.id === 'java' || app.id === 'tomcat';
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(10);
   const environments = useQuery({
-    queryKey: ['runtime-environments', app.id],
-    queryFn: ({ signal }) => runtimeEnvironments(app.id, signal),
+    queryKey: ['runtime-environments', app.id, page, size],
+    queryFn: ({ signal }) =>
+      runtimeEnvironments(app.id, signal, { page, page_size: size }),
   });
   async function checkVersion(version: string) {
     if (checkingVersion) return;
@@ -109,7 +112,16 @@ export default function RuntimeEnvironments({
           dataSource={environments.data?.list}
           loading={environments.isPending}
           locale={{ emptyText: '暂无运行环境' }}
-          pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+          pagination={{
+            current: page,
+            pageSize: size,
+            total: environments.data?.total,
+            showSizeChanger: true,
+            onChange(next, nextSize) {
+              setPage(nextSize === size ? next : 1);
+              setSize(nextSize);
+            },
+          }}
           columns={[
             {
               title: '已安装版本',

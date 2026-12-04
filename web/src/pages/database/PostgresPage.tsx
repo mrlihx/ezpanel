@@ -1,3 +1,5 @@
+import { databaseCatalog } from '../../api/database';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import ResourceActions, {
   useResourceActions,
 } from '../../plugins/ResourceActions';
@@ -22,18 +24,12 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import {
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
 import {
   pgBackups,
   pgCreateBackup,
   pgCreateDatabase,
-  pgDatabases,
   pgDeleteBackup,
   pgDownloadBackupUrl,
   pgDropDatabase,
@@ -283,7 +279,7 @@ function PGExplorerModal({
                       </Flex>
                       <Table
                         size="small"
-                        loading={rowsQuery.isFetching}
+                        loading={rowsQuery.isLoading}
                         scroll={{ x: 'max-content', y: 360 }}
                         dataSource={(rowsQuery.data?.rows ?? []).map(
                           (r, i) => ({
@@ -410,6 +406,8 @@ export default function PostgresPage() {
   const client = useQueryClient();
   const [requestedInstance, setInstanceId] = useState<string>();
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
   const [createDBOpen, setCreateDBOpen] = useState(false);
   const [customUser, setCustomUser] = useState(false);
   const [pwdDB, setPwdDB] = useState<PGDatabaseRow | null>(null);
@@ -458,36 +456,32 @@ export default function PostgresPage() {
         ? [activeInstance]
         : [];
 
-  const dbQueries = useQueries({
-    queries: targetInstances.map((inst) => ({
-      queryKey: ['pg-databases', inst.id],
-      queryFn: ({ signal }: { signal?: AbortSignal }) =>
-        pgDatabases(inst.id, signal),
-    })),
+  const instanceIds = targetInstances.map((instance) => instance.id);
+  const databases = useQuery({
+    queryKey: ['pg-databases', 'catalog', instanceIds, page, size, keyword],
+    queryFn: ({ signal }) =>
+      databaseCatalog<PGDatabase>(
+        'postgresql',
+        instanceIds,
+        page,
+        size,
+        keyword,
+        signal,
+      ),
+    enabled: instanceIds.length > 0,
   });
-
-  const allDatabaseRows: PGDatabaseRow[] = targetInstances.flatMap(
-    (inst, idx) => {
-      const label = pgInstanceLabel(inst);
-      return (dbQueries[idx]?.data?.list ?? []).map((db) => ({
-        ...db,
-        _instanceId: inst.id,
-        _instanceLabel: label,
-        _key: `${inst.id}:${db.name}`,
-      }));
-    },
+  const filteredDatabases: PGDatabaseRow[] = (databases.data?.list ?? []).map(
+    (row) => ({
+      ...row,
+      _instanceId: row.instanceId,
+      _instanceLabel: pgInstanceLabel(
+        targetInstances.find((instance) => instance.id === row.instanceId)!,
+      ),
+      _key: row.instanceId + ':' + row.name,
+    }),
   );
-  const databasesFetching = dbQueries.some((q) => q.isFetching);
-  const databaseErrors = targetInstances.flatMap((instance, index) => {
-    const query = dbQueries[index];
-    return query?.error
-      ? [{ instance, error: query.error, retry: query.refetch }]
-      : [];
-  });
-  const databasesUpdatedAt = dbQueries.reduce(
-    (max, q) => Math.max(max, q.dataUpdatedAt),
-    0,
-  );
+  const databaseErrors = databases.data?.failed ?? [];
+  const databasesUpdatedAt = databases.dataUpdatedAt;
 
   const createDB = useMutation({
     mutationFn: (values: {
@@ -509,7 +503,7 @@ export default function PostgresPage() {
       setCreateDBOpen(false);
       dbForm.resetFields();
       void client.invalidateQueries({
-        queryKey: ['pg-databases', values.instanceId || activeInstance?.id],
+        queryKey: ['pg-databases'],
       });
       void client.invalidateQueries({
         queryKey: ['pg-users', values.instanceId || activeInstance?.id],
@@ -527,7 +521,7 @@ export default function PostgresPage() {
       pwdForm.resetFields();
       if (targetInst) {
         void client.invalidateQueries({
-          queryKey: ['pg-databases', targetInst],
+          queryKey: ['pg-databases'],
         });
       }
       void message.success('密码已修改');
@@ -538,11 +532,17 @@ export default function PostgresPage() {
     void instancesQuery.refetch();
     void client.invalidateQueries({ queryKey: ['pg-databases'] });
   };
-  const filteredDatabases = allDatabaseRows.filter((row) =>
-    row.name.toLowerCase().includes(keyword.trim().toLowerCase()),
-  );
   const batch = useDatabaseBatchActions({
     rows: filteredDatabases,
+    serverPagination: {
+      current: page,
+      pageSize: size,
+      total: databases.data?.total,
+      onChange(next, nextSize) {
+        setPage(nextSize === size ? next : 1);
+        setSize(nextSize);
+      },
+    },
     rowKey: (row) => row._key,
     describe: (row) => `${row.name}（${row._instanceLabel}）`,
     deleteNotice: '数据库及其数据将永久删除，请核对库名和所属实例。',
@@ -550,7 +550,15 @@ export default function PostgresPage() {
       action === 'backup'
         ? pgCreateBackup(row._instanceId, row.name, true)
         : pgDropDatabase(row._instanceId, row.name, true),
-    onChanged: () => {
+    onChanged: (action, completed) => {
+      if (action === 'delete') {
+        void removeCachedRows<PGDatabase & { instanceId: string }>(
+          client,
+          ['pg-databases', 'catalog'],
+          (row) => completed.includes(row.instanceId + ':' + row.name),
+        );
+        return;
+      }
       void client.invalidateQueries({ queryKey: ['pg-databases'] });
       void client.invalidateQueries({ queryKey: ['pg-backups'] });
     },
@@ -564,7 +572,7 @@ export default function PostgresPage() {
     );
   }
 
-  if (instancesQuery.isError) {
+  if (instancesQuery.isLoadingError) {
     return (
       <Card>
         <Alert
@@ -686,26 +694,29 @@ export default function PostgresPage() {
       </Card>
 
       <Card>
-        {!!databaseErrors.length && (
+        {(databases.error || !!databaseErrors.length) && (
           <Alert
             type="warning"
             showIcon
             style={{ marginBottom: SPACING.md }}
             message="部分 PostgreSQL 实例的数据库列表读取失败"
-            description={databaseErrors.map(({ instance, error }) => (
-              <div key={instance.id}>
-                {pgInstanceLabel(instance)}：{error.message}
-              </div>
-            ))}
+            description={
+              databases.error?.message ??
+              databaseErrors.map(({ instanceId, message }) => (
+                <div key={instanceId}>
+                  {instances.find((instance) => instance.id === instanceId)
+                    ?.name ?? instanceId}
+                  ：{message}
+                </div>
+              ))
+            }
             action={
               <Button
                 size="small"
-                loading={databasesFetching}
-                onClick={() => {
-                  for (const { retry } of databaseErrors) void retry();
-                }}
+                loading={databases.isFetching}
+                onClick={() => void databases.refetch()}
               >
-                重试失败项
+                重试
               </Button>
             }
           />
@@ -720,7 +731,7 @@ export default function PostgresPage() {
           <ContentSizedTable<PGDatabaseRow>
             rowKey="_key"
             fillColumn="name"
-            loading={databasesFetching}
+            loading={databases.isLoading}
             dataSource={filteredDatabases}
             rowSelection={batch.rowSelection}
             pagination={batch.pagination}
@@ -821,7 +832,7 @@ export default function PostgresPage() {
                         value,
                       );
                       await client.invalidateQueries({
-                        queryKey: ['pg-databases', row._instanceId],
+                        queryKey: ['pg-databases'],
                       });
                     }}
                   />
@@ -882,14 +893,14 @@ export default function PostgresPage() {
                           okButtonProps: { danger: true },
                           onOk: async () => {
                             await pgDropDatabase(row._instanceId, row.name);
-                            client.setQueryData<{ list: PGDatabase[] }>(
-                              ['pg-databases', row._instanceId],
-                              (data) =>
-                                data && {
-                                  list: data.list.filter(
-                                    (item) => item.name !== row.name,
-                                  ),
-                                },
+                            await removeCachedRows<
+                              PGDatabase & { instanceId: string }
+                            >(
+                              client,
+                              ['pg-databases', 'catalog'],
+                              (item) =>
+                                item.instanceId === row._instanceId &&
+                                item.name === row.name,
                             );
                             void message.success('数据库已删除');
                           },
@@ -926,8 +937,8 @@ export default function PostgresPage() {
           title={`[${backupDB.name}] 数据库备份`}
           queryKey={['pg-backups', backupDB.instanceId, backupDB.name]}
           allowCreate
-          fetchList={(signal) =>
-            pgBackups(backupDB.instanceId, backupDB.name, signal)
+          fetchList={(page, size, signal) =>
+            pgBackups(backupDB.instanceId, backupDB.name, page, size, signal)
           }
           onCreate={() => pgCreateBackup(backupDB.instanceId, backupDB.name)}
           onDelete={(fileName) =>
@@ -936,11 +947,32 @@ export default function PostgresPage() {
           downloadUrl={(fileName) =>
             pgDownloadBackupUrl(backupDB.instanceId, backupDB.name, fileName)
           }
-          onChanged={() =>
-            void client.invalidateQueries({
-              queryKey: ['pg-databases', backupDB.instanceId],
-            })
-          }
+          onChanged={(deleted) => {
+            const queryKey = ['pg-databases', 'catalog'];
+            if (!deleted) {
+              void client.invalidateQueries({ queryKey });
+              return;
+            }
+            client.setQueriesData<typeof databases.data>(
+              { queryKey },
+              (data) =>
+                data && {
+                  ...data,
+                  list: data.list.map((row) =>
+                    row.instanceId === backupDB.instanceId &&
+                    row.name === backupDB.name
+                      ? {
+                          ...row,
+                          backupCount: Math.max(
+                            0,
+                            (row.backupCount ?? 0) - deleted,
+                          ),
+                        }
+                      : row,
+                  ),
+                },
+            );
+          }}
           onClose={() => setBackupDB(null)}
         />
       )}

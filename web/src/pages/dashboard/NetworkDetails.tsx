@@ -346,7 +346,7 @@ export default function NetworkDetails({
                 fillColumn="remoteIP"
                 size="small"
                 rowKey={(_, index) => String(index)}
-                loading={detail.isFetching}
+                loading={detail.isLoading}
                 dataSource={data.connections}
                 pagination={{
                   current: detailPagination.page,

@@ -23,7 +23,14 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { Box, ExternalLink, Rocket, RotateCw, Search } from 'lucide-react';
+import {
+  Box,
+  ExternalLink,
+  Rocket,
+  RotateCw,
+  Search,
+  Settings,
+} from 'lucide-react';
 import {
   deployDockerApp,
   dockerAppAddresses,
@@ -38,6 +45,7 @@ import {
 } from '../../api/docker';
 import { useMessageBox } from '../../stores/messageBox';
 import { LAYOUT, SPACING } from '../../styles/tokens';
+import DockerAppStoreSourceModal from './DockerAppStoreSourceModal';
 
 const BASE_CATEGORIES = [
   '全部',
@@ -139,6 +147,7 @@ export default function DockerAppStore() {
   const client = useQueryClient();
   const [category, setCategory] = useState<string>('全部');
   const [keyword, setKeyword] = useState('');
+  const [sourceSettingsOpen, setSourceSettingsOpen] = useState(false);
   const [selectedApp, setSelectedApp] = useState<DockerAppItem>();
   const [submitting, setSubmitting] = useState(false);
   const [retrying, setRetrying] = useState<string>();
@@ -148,7 +157,6 @@ export default function DockerAppStore() {
   const query = useQuery({
     queryKey: ['docker-appstore'],
     queryFn: ({ signal }) => dockerAppStore(signal),
-    staleTime: 30000,
     refetchInterval: 10000,
   });
   const refresh = useMutation({
@@ -319,6 +327,12 @@ export default function DockerAppStore() {
             style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
           />
           <Button
+            icon={<Settings size={16} strokeWidth={1.9} />}
+            onClick={() => setSourceSettingsOpen(true)}
+            aria-label="应用商店设置"
+            title="应用商店设置"
+          />
+          <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
             loading={refresh.isPending || query.isFetching}
             onClick={() => refresh.mutate()}
@@ -327,6 +341,13 @@ export default function DockerAppStore() {
           />
         </Space>
       </Flex>
+
+      {sourceSettingsOpen && (
+        <DockerAppStoreSourceModal
+          onClose={() => setSourceSettingsOpen(false)}
+          onSaved={() => void query.refetch()}
+        />
+      )}
 
       {query.error && (
         <Alert

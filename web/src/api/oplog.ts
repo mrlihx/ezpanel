@@ -65,10 +65,25 @@ export const applicationSources = (id: string, target?: string) =>
   request<LogSource[]>(`/api/logs/apps/${id}`, { params: { target } });
 export const applicationLog = (id: string, source: string, target?: string) =>
   request<TextLog>(`/api/logs/apps/${id}/${source}`, { params: { target } });
-export const sshLogs = () =>
-  request<{ list: SSHEntry[]; truncated: boolean; scope: string }>(
-    '/api/logs/ssh',
-  );
+export const sshLogs = (
+  params: { page: number; page_size: number; status: string; keyword: string },
+  signal?: AbortSignal,
+) =>
+  request<{
+    list: SSHEntry[];
+    total: number;
+    truncated: boolean;
+    scope: string;
+  }>('/api/logs/ssh', { params, signal });
+
+export const sshLogSummary = (signal?: AbortSignal) =>
+  request<{
+    summary: Record<
+      'all' | 'today' | 'yesterday' | 'last7d',
+      { success: number; failed: number }
+    >;
+    scope: string;
+  }>('/api/logs/ssh', { params: { summary: '1' }, signal });
 import { fetchDownload, saveBlob } from '../utils/download';
 
 export async function downloadLogFile(

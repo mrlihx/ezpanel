@@ -58,7 +58,6 @@ type Props = {
   mobileSelect: boolean;
   cutPaths: string[];
   favoritePaths?: Set<string>;
-  sharedPaths?: Set<string>;
   onSelect: (keys: React.Key[]) => void;
   onPage: (page: number, size: number) => void;
   onSort: (field: string, order: string) => void;
@@ -78,8 +77,7 @@ export default function FileList(props: Props) {
   const { token } = theme.useToken();
   const desktop = Grid.useBreakpoint().lg;
   const selecting = desktop === false && props.mobileSelect;
-  const { entries, selection, onSelect, onAction, favoritePaths, sharedPaths } =
-    props;
+  const { entries, selection, onSelect, onAction, favoritePaths } = props;
   const [contextRow, setContextRow] = useState<FileEntry | null>(null);
   const [morePath, setMorePath] = useState<string | null>(null);
   function menu(rows: FileEntry[]): MenuProps {
@@ -316,7 +314,7 @@ export default function FileList(props: Props) {
                 const normalizedPath = normalizeFavoritePath(row.path);
                 const isFav =
                   row.isDir && Boolean(favoritePaths?.has(normalizedPath));
-                const isShared = Boolean(sharedPaths?.has(row.path));
+                const isShared = Boolean(row.shared);
                 return (
                   <div className="file-identity">
                     <FileIcon entry={row} />

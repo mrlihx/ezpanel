@@ -162,7 +162,7 @@ export default function AuditLogs({
         className={login ? undefined : 'audit-operation-table'}
         rowKey="id"
         size="middle"
-        loading={query.isFetching}
+        loading={query.isLoading}
         dataSource={query.data?.list}
         onRow={(row) => ({
           onClick: () => setSelected(row),
@@ -388,7 +388,7 @@ export default function AuditLogs({
           fillColumn="ip"
           rowKey="ip"
           size="small"
-          loading={stats.isFetching}
+          loading={stats.isLoading}
           dataSource={stats.data}
           columns={[
             {

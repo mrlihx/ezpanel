@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import {
   Alert,
   App,
@@ -142,7 +143,7 @@ export default function MongoDataModal({
           fillColumn="name"
           rowKey="name"
           size="middle"
-          loading={collections.isFetching}
+          loading={collections.isLoading}
           dataSource={collections.data?.list}
           pagination={{
             current: page,
@@ -238,7 +239,19 @@ export default function MongoDataModal({
                             params: { database, collection: row.name },
                             data: { confirmName: row.name },
                           });
-                          refresh();
+                          await removeCachedRows<Collection>(
+                            client,
+                            ['mongo-collections', prefix, database],
+                            (item) => item.name === row.name,
+                          );
+                          client.removeQueries({
+                            queryKey: [
+                              'mongo-documents',
+                              prefix,
+                              database,
+                              row.name,
+                            ],
+                          });
                         },
                       })
                     }
@@ -300,7 +313,7 @@ export default function MongoDataModal({
           rowKey={(row) => JSON.stringify(row._id)}
           size="middle"
           dataSource={documents.data?.list}
-          loading={documents.isFetching}
+          loading={documents.isLoading}
           pagination={{
             current: docPage,
             pageSize: docSize,
@@ -376,7 +389,17 @@ export default function MongoDataModal({
                             params: { database, collection },
                             data: { id: row._id },
                           });
-                          refresh();
+                          await removeCachedRows<Document>(
+                            client,
+                            ['mongo-documents', prefix, database, collection],
+                            (item) =>
+                              JSON.stringify(item._id) ===
+                              JSON.stringify(row._id),
+                          );
+                          void client.invalidateQueries({
+                            queryKey: ['mongo-collections', prefix, database],
+                            refetchType: 'none',
+                          });
                         },
                       })
                     }

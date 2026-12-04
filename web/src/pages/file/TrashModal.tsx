@@ -14,6 +14,7 @@ import {
 } from 'antd';
 import { FileOutlined, FolderOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import DatabaseTrash from '../database/DatabaseTrash';
 import TaskDrawer from '../../components/TaskDrawer';
@@ -98,7 +99,24 @@ export default function TrashModal(props: Props) {
         taskId={task ?? null}
         title="回收站任务"
         onClose={() => setTask(undefined)}
-        onSettled={refresh}
+        onSettled={(finished) => {
+          if (finished.action !== 'trash-delete') {
+            refresh();
+            return;
+          }
+          const removed = new Set(
+            finished.batch?.results
+              .filter((row) => row.code === 0)
+              .map((row) => row.target),
+          );
+          void removeCachedRows<TrashEntry>(client, ['trash'], (row) =>
+            removed.has(row.id),
+          );
+          void client.invalidateQueries({
+            queryKey: ['trash-config'],
+            refetchType: 'none',
+          });
+        }}
       />
     </>
   );
@@ -152,7 +170,7 @@ function FileTrashBody({
         setEmptyOpen(true);
       } else purge(ids ?? []);
     });
-    changed();
+    setSelected([]);
   }
   function restore(ids: React.Key[]) {
     let overwrite = false;
@@ -272,7 +290,7 @@ function FileTrashBody({
         fillColumn="originalPath"
         size="small"
         rowKey="id"
-        loading={query.isFetching}
+        loading={query.isLoading}
         dataSource={query.data?.list ?? []}
         scroll={{ y: 400 }}
         rowSelection={{ selectedRowKeys: selected, onChange: setSelected }}

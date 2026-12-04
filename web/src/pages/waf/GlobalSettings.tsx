@@ -22,6 +22,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
@@ -49,6 +50,7 @@ import {
   saveWAFConfig,
   saveWAFSiteCDN,
   saveWAFSiteConfig,
+  saveWAFSiteStatus,
   simulateWAFAttack,
   syncWAFGeoIP,
   testWAFDigest,
@@ -62,11 +64,9 @@ import {
 } from '../../api/waf';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
 import { useIsAdmin } from '../../stores/auth';
-import { CLOUDFLARE_CIDRS } from '../../utils/cdn';
 import TrustedProxiesModal from './TrustedProxiesModal';
 
 type ModalKey =
-  | 'realIP'
   | 'cc'
   | 'autoBan'
   | 'attackAlert'
@@ -88,7 +88,6 @@ type ModalKey =
   | null;
 
 const MODAL_TITLES: Record<Exclude<ModalKey, null>, string> = {
-  realIP: '设置CDN真实IP',
   cc: '设置CC防御',
   autoBan: '设置攻击次数拦截',
   attackAlert: '设置攻击告警',
@@ -241,6 +240,7 @@ export default function GlobalSettings({
         ? saveWAFSiteConfig(siteId!, {
             inheritGlobal: false,
             config: nextCfg,
+            modeChanged: nextCfg.mode !== configQuery.data?.config.mode,
           })
         : saveWAFConfig(nextCfg),
     onSuccess: () => {
@@ -252,6 +252,20 @@ export default function GlobalSettings({
       });
       void queryClient.invalidateQueries({ queryKey: ['waf-sites'] });
       void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
+    },
+  });
+
+  const siteStatusMutation = useMutation({
+    mutationFn: (enabled: boolean) => saveWAFSiteStatus(siteId!, enabled),
+    onSuccess: async () => {
+      message.success('网站防护状态已更新');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['waf-sites'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['waf-site-config', siteId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['waf-overview'] }),
+      ]);
     },
   });
 
@@ -279,18 +293,19 @@ export default function GlobalSettings({
   });
 
   const saveCDNMutation = useMutation({
-    mutationFn: (values: {
-      enabled: boolean;
-      headersText: string;
-      trustedProxiesText: string;
-    }) =>
-      saveWAFSiteCDN(siteId!, {
-        enabled: values.enabled,
-        headers: splitLines(values.headersText),
-        trustedProxies: splitLines(values.trustedProxiesText),
-      }),
-    onSuccess: () => {
-      setActiveModal(null);
+    mutationFn: (enabled: boolean) => saveWAFSiteCDN(siteId!, { enabled }),
+    onSuccess: (_, enabled) => {
+      queryClient.setQueryData<typeof configQuery.data>(
+        ['waf-site-config', siteId],
+        (data) =>
+          data && {
+            ...data,
+            config: {
+              ...data.config,
+              realIP: { ...data.config.realIP, enabled },
+            },
+          },
+      );
       void message.success('站点 CDN 防护设置已保存');
       void queryClient.invalidateQueries({ queryKey: ['waf-sites'] });
       void queryClient.invalidateQueries({
@@ -341,13 +356,6 @@ export default function GlobalSettings({
     if (!key) return;
     modalForm.resetFields();
     switch (key) {
-      case 'realIP':
-        modalForm.setFieldsValue({
-          enabled: cfg.realIP.enabled,
-          headersText: (cfg.realIP.headers ?? []).join('\n'),
-          trustedProxiesText: (cfg.realIP.trustedProxies ?? []).join('\n'),
-        });
-        break;
       case 'cc':
         modalForm.setFieldsValue({
           ccWindowSeconds: cfg.ccWindowSeconds,
@@ -535,10 +543,6 @@ export default function GlobalSettings({
     }
 
     const v = await modalForm.validateFields();
-    if (activeModal === 'realIP') {
-      saveCDNMutation.mutate(v);
-      return;
-    }
     patchAndSave((next) => {
       switch (activeModal) {
         case 'cc':
@@ -654,7 +658,7 @@ export default function GlobalSettings({
 
   type FeatureRow = {
     key: string;
-    modalKey?: Exclude<ModalKey, null | 'realIP'>;
+    modalKey?: Exclude<ModalKey, null>;
     extraButton?: React.ReactNode;
     title: string;
     desc: string;
@@ -829,7 +833,7 @@ export default function GlobalSettings({
     {
       key: 'geoBlockForeign',
       title: '禁止国外访问',
-      desc: '仅允许中国大陆 IPv4 与内网访问，命中直接 444 关闭连接',
+      desc: '按面板 IP 归属地库识别境外 IPv4 和 IPv6，归属地未知时跳过地域判断',
       checked: cfg.geoBlockForeign.enabled,
       extraButton: syncGeoBtn,
       onToggle: (v) =>
@@ -841,7 +845,7 @@ export default function GlobalSettings({
     {
       key: 'geoBlockDomestic',
       title: '禁止国内访问',
-      desc: '拦截中国大陆 IPv4 访问（与禁止国外互斥），命中直接 444 关闭连接',
+      desc: '按面板 IP 归属地库识别中国大陆 IPv4 和 IPv6，归属地未知时跳过地域判断',
       checked: cfg.geoBlockDomestic.enabled,
       extraButton: syncGeoBtn,
       onToggle: (v) =>
@@ -1045,20 +1049,24 @@ export default function GlobalSettings({
               />
               <Typography.Text strong style={{ fontSize: 15 }}>
                 {isSiteMode
-                  ? `${siteName || '站点'} 独立防护开关`
+                  ? `${siteName || '站点'} 防护开关`
                   : 'WAF 防火墙总开关'}
               </Typography.Text>
               {isSiteMode && configQuery.data.inheritGlobal && (
-                <Tag color="blue">当前与全局一致</Tag>
+                <Tag color="blue">配置跟随全局</Tag>
               )}
               <Switch
                 checked={cfg.enabled}
-                loading={saveMutation.isPending}
-                onChange={(v) =>
-                  patchAndSave((d) => {
-                    d.enabled = v;
-                  })
-                }
+                loading={saveMutation.isPending || siteStatusMutation.isPending}
+                onChange={(enabled) => {
+                  if (isSiteMode) {
+                    siteStatusMutation.mutate(enabled);
+                  } else {
+                    patchAndSave((d) => {
+                      d.enabled = enabled;
+                    });
+                  }
+                }}
               />
             </Space>
             <Select
@@ -1078,14 +1086,20 @@ export default function GlobalSettings({
             <Tag color={engine.engineMounted ? 'success' : 'default'}>
               {engine.engineMounted ? '引擎已挂载' : '未挂载'}
             </Tag>
-            {isSiteMode && isAdmin && (
-              <Button
-                size="small"
-                icon={<Globe size={13} />}
-                onClick={() => openSettingModal('realIP')}
-              >
-                CDN 防护：{cfg.realIP.enabled ? '已开启' : '未开启'}
-              </Button>
+            {isSiteMode && (
+              <Tooltip title="开启后使用 WAF 全局的可信代理和访客 IP 请求头">
+                <Space size={8}>
+                  CDN 防护
+                  <Switch
+                    size="small"
+                    aria-label="CDN 防护"
+                    checked={cfg.realIP.enabled}
+                    disabled={!isAdmin}
+                    loading={saveCDNMutation.isPending}
+                    onChange={(enabled) => saveCDNMutation.mutate(enabled)}
+                  />
+                </Space>
+              </Tooltip>
             )}
           </Space>
 
@@ -1207,11 +1221,7 @@ export default function GlobalSettings({
         open={!!activeModal}
         title={activeModal ? MODAL_TITLES[activeModal] : '规则设置'}
         okText="保存设置"
-        confirmLoading={
-          activeModal === 'realIP'
-            ? saveCDNMutation.isPending
-            : saveMutation.isPending
-        }
+        confirmLoading={saveMutation.isPending}
         onOk={() => void handleSaveModal()}
         onCancel={() => setActiveModal(null)}
         width={modalWidth}
@@ -1863,54 +1873,6 @@ export default function GlobalSettings({
             wrapperCol={{ flex: 1 }}
             colon={false}
           >
-            {activeModal === 'realIP' && (
-              <>
-                <Alert
-                  type="info"
-                  showIcon
-                  style={{ marginBottom: 12 }}
-                  message="开启后自动匹配面板的可信代理。站点单独配置可补充其他代理，WAF 按核验后的访客 IP 执行 IP 规则。"
-                />
-                <Form.Item
-                  name="enabled"
-                  label="启用 CDN 防护"
-                  valuePropName="checked"
-                >
-                  <Switch />
-                </Form.Item>
-                <Form.Item name="headersText" label="提取请求头">
-                  <Input.TextArea rows={4} style={{ fontFamily: MONO_FONT }} />
-                </Form.Item>
-                <Form.Item
-                  name="trustedProxiesText"
-                  label="可信代理IP"
-                  extra={
-                    <Button
-                      size="small"
-                      type="link"
-                      style={{ padding: 0 }}
-                      onClick={() => {
-                        const prev = splitLines(
-                          modalForm.getFieldValue('trustedProxiesText') || '',
-                        );
-                        const merged = Array.from(
-                          new Set([...prev, ...CLOUDFLARE_CIDRS]),
-                        );
-                        modalForm.setFieldValue(
-                          'trustedProxiesText',
-                          merged.join('\n'),
-                        );
-                      }}
-                    >
-                      + 追加 Cloudflare 回源网段
-                    </Button>
-                  }
-                >
-                  <Input.TextArea rows={5} style={{ fontFamily: MONO_FONT }} />
-                </Form.Item>
-              </>
-            )}
-
             {activeModal === 'cc' && (
               <>
                 <Form.Item

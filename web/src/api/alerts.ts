@@ -108,8 +108,21 @@ export function testAlertChannel(id: string) {
   );
 }
 
-export function alertRules() {
-  return request<{ list: AlertRule[] }>(`${alerts}/rules`, {
+export function alertRules(
+  params: {
+    page?: number;
+    page_size?: number;
+    kind?: AlertRuleKind;
+    state?: string;
+    keyword?: string;
+    id?: string;
+    target?: string;
+  },
+  signal?: AbortSignal,
+) {
+  return request<{ list: AlertRule[]; total: number }>(`${alerts}/rules`, {
+    params,
+    signal,
     silentError: true,
   });
 }
@@ -190,10 +203,19 @@ export type UptimeCheck = {
   checkedAt: string;
 };
 
-export function uptimeTargets() {
-  return request<{ list: UptimeTarget[] }>('/api/alerts/uptime', {
-    silentError: true,
-  });
+export function uptimeTargets(
+  page: number,
+  size: number,
+  signal?: AbortSignal,
+) {
+  return request<{ list: UptimeTarget[]; total: number }>(
+    '/api/alerts/uptime',
+    {
+      params: { page, page_size: size },
+      signal,
+      silentError: true,
+    },
+  );
 }
 
 export function saveUptimeTarget(
@@ -216,9 +238,17 @@ export function checkUptimeTarget(id: string) {
   });
 }
 
-export function uptimeTargetHistory(id: string, limit = 100) {
-  return request<{ list: UptimeCheck[] }>(`/api/alerts/uptime/${id}/history`, {
-    params: { limit },
-    silentError: true,
-  });
+export function uptimeTargetHistory(
+  id: string,
+  page: number,
+  signal?: AbortSignal,
+) {
+  return request<{ list: UptimeCheck[]; total: number }>(
+    `/api/alerts/uptime/${id}/history`,
+    {
+      params: { page, page_size: 20 },
+      signal,
+      silentError: true,
+    },
+  );
 }

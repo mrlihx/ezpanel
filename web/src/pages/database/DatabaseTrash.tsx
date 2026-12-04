@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Alert, Button, Input, Modal, Space, Typography, Grid } from 'antd';
 import { RotateCw } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { removeCachedRows } from '../../utils/removeCachedRows';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { request } from '../../api/client';
 import { formatTime } from '../../utils/format';
@@ -20,6 +21,7 @@ export default function DatabaseTrash({
   onTask: (id: string) => void;
 }) {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
+  const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [operation, setOperation] = useState<{
     kind: 'restore' | 'purge' | 'empty';
@@ -69,7 +71,7 @@ export default function DatabaseTrash({
         fillColumn="name"
         rowKey="id"
         dataSource={query.data?.list}
-        loading={query.isFetching}
+        loading={query.isLoading}
         pagination={{
           current: page,
           pageSize: 20,
@@ -153,7 +155,7 @@ export default function DatabaseTrash({
                 { method: 'POST', data: { confirmName: confirmation } },
               );
               onTask(result.taskId);
-            } else
+            } else {
               await request(
                 operation?.kind === 'empty'
                   ? '/api/db/trash/empty'
@@ -166,8 +168,30 @@ export default function DatabaseTrash({
                       : { confirmName: confirmation },
                 },
               );
+              if (operation?.kind === 'empty') {
+                const filters = { queryKey: ['database-trash'] };
+                await client.cancelQueries(filters);
+                client.setQueriesData<{ list: Entry[]; total: number }>(
+                  filters,
+                  () => ({
+                    list: [],
+                    total: 0,
+                  }),
+                );
+                void client.invalidateQueries({
+                  ...filters,
+                  refetchType: 'none',
+                });
+              } else if (operation?.row) {
+                const id = operation.row.id;
+                await removeCachedRows<Entry>(
+                  client,
+                  ['database-trash'],
+                  (row) => row.id === id,
+                );
+              }
+            }
             setOperation(undefined);
-            await query.refetch();
           } finally {
             setBusy(false);
           }

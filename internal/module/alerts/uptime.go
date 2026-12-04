@@ -398,7 +398,20 @@ func (m *Module) uptimeRoutes(group *gin.RouterGroup) {
 
 func (m *Module) listUptimeTargets(c *gin.Context) {
 	rows := []UptimeTarget{}
-	if err := m.db.WithContext(c.Request.Context()).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+	query := m.db.WithContext(c.Request.Context()).Model(&UptimeTarget{})
+	var total int64
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, 100, 20)
+		if !ok {
+			return
+		}
+		if query.Count(&total).Error != nil {
+			response.Fail(c, response.Internal, "")
+			return
+		}
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	if err := query.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
 		response.Fail(c, response.Internal, "")
 		return
 	}
@@ -407,7 +420,7 @@ func (m *Module) listUptimeTargets(c *gin.Context) {
 			rows[i].ChannelIDs = []string{}
 		}
 	}
-	response.OK(c, gin.H{"list": rows})
+	response.OK(c, gin.H{"list": rows, "total": max(total, int64(len(rows)))})
 }
 
 func (m *Module) saveUptimeTarget(c *gin.Context) {
@@ -524,15 +537,28 @@ func (m *Module) checkUptimeTargetNow(c *gin.Context) {
 
 func (m *Module) uptimeTargetHistory(c *gin.Context) {
 	id := c.Param("id")
+	query := m.db.WithContext(c.Request.Context()).Model(&UptimeCheck{}).Where("target_id = ?", id)
+	rows := []UptimeCheck{}
+	if response.PageRequested(c) {
+		page, size, ok := response.Page(c, uptimeHistoryLimit, 20)
+		if !ok {
+			return
+		}
+		var total int64
+		if query.Count(&total).Error != nil || query.Order("checked_at DESC, id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
+			response.Fail(c, response.Internal, "")
+			return
+		}
+		response.OK(c, gin.H{"list": rows, "total": total})
+		return
+	}
 	limit := 100
 	if raw := c.Query("limit"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= uptimeHistoryLimit {
 			limit = n
 		}
 	}
-	rows := []UptimeCheck{}
-	if err := m.db.WithContext(c.Request.Context()).
-		Where("target_id = ?", id).
+	if err := query.
 		Order("checked_at DESC, id DESC").
 		Limit(limit).
 		Find(&rows).Error; err != nil {

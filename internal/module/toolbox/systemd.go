@@ -193,6 +193,10 @@ func filterSystemdServices(list []systemdService, q, state, enabled string) []sy
 }
 
 func (m *Module) listSystemdServices(c *gin.Context) {
+	page, size, ok := response.Page(c, 100, 15)
+	if !ok {
+		return
+	}
 	if _, err := executor.LookPath("systemctl"); err != nil {
 		response.OK(c, gin.H{"supported": false, "list": []systemdService{}})
 		return
@@ -221,7 +225,11 @@ func (m *Module) listSystemdServices(c *gin.Context) {
 	}
 	list := mergeSystemdServices(parseSystemdUnitFiles(unitFilesOut), parseSystemdUnits(unitsOut))
 	list = filterSystemdServices(list, c.Query("q"), c.Query("state"), c.Query("enabled"))
-	response.OK(c, gin.H{"supported": true, "list": list})
+	total := len(list)
+	if response.PageRequested(c) {
+		list = response.PageSlice(list, page, size)
+	}
+	response.OK(c, gin.H{"supported": true, "list": list, "total": total})
 }
 
 type systemdActionInput struct {
