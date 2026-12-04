@@ -2,7 +2,7 @@ id: nacos
 name: Nacos
 category: 中间件
 description: 服务发现和配置管理平台。单机模式使用内置 Derby，首次打开控制台时初始化管理员。
-image: nacos/nacos-server:v3.3.0
+image: nacos/nacos-server:latest
 defaultPort: 8849
 envFields:
 - label: 客户端 HTTP 端口

@@ -1,6 +1,6 @@
 services:
   nextcloud:
-    image: nextcloud:34-apache
+    image: nextcloud:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:80"

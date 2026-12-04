@@ -1,6 +1,6 @@
 services:
   axigen:
-    image: axigen/axigen:10.7.4
+    image: axigen/axigen:latest
     hostname: ${MAIL_HOSTNAME}
     restart: unless-stopped
     tty: true

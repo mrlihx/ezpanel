@@ -254,6 +254,32 @@ ensure_system_dependencies() {
   fi
 }
 
+ensure_docker() {
+  local pkg installed=false
+  if ! command -v dockerd >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1; then
+    ui_info '正在安装 Docker Engine...'
+    local -a candidates=(moby-engine docker-ce docker)
+    if [[ $pkg_mgr == apt ]]; then candidates=(docker.io docker-ce); fi
+    for pkg in "${candidates[@]}"; do
+      if install_os_packages "$pkg" && command -v dockerd >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
+        installed=true
+        break
+      fi
+    done
+    [[ $installed == true ]] || fail 'Docker Engine 安装失败，请检查发行版软件源'
+  fi
+  systemctl enable --now docker.service >/dev/null || fail 'Docker 服务启动失败'
+  docker info >/dev/null 2>&1 || fail 'Docker 守护进程未就绪'
+  if ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
+    local -a compose_pkgs=(docker-compose-plugin docker-compose)
+    if [[ $pkg_mgr == apt ]]; then compose_pkgs=(docker-compose-v2 docker-compose-plugin docker-compose); fi
+    for pkg in "${compose_pkgs[@]}"; do
+      if install_os_packages "$pkg"; then break; fi
+    done
+  fi
+  ui_ok 'Docker 已启动'
+}
+
 # ── 服务与快照管理辅助 ─────────────────────────────────────────────────────
 ensure_bin_link() {
   if [[ -L $bin_link || ! -e $bin_link ]]; then
@@ -612,6 +638,7 @@ if [[ ! -d $install/data ]]; then
   fresh_install=true
   ui_step "1/5" "检查系统依赖..."
   ensure_system_dependencies
+  ensure_docker
 else
   ui_step "1/5" "检查基础环境..."
   ensure_bootstrap_deps
@@ -873,7 +900,7 @@ if [[ -n $init_password ]]; then
 fi
 printf '%s%s╠════════════════════════════════════════════════════════════════╣%s\n' "$C_BOLD" "$C_CYAN" "$C_RESET"
 printf '  %s常用管理命令%s :\n' "$C_BOLD" "$C_RESET"
-printf '    %sezpanel menu%s    打开面板命令行管理菜单\n' "$C_CYAN" "$C_RESET"
+printf '    %sezpanel%s         打开面板命令行管理菜单\n' "$C_CYAN" "$C_RESET"
 printf '    %sezpanel info%s    查看当前访问地址与监听信息\n' "$C_CYAN" "$C_RESET"
 printf '    %sjournalctl -u %s -n 100 --no-pager%s\n' "$C_DIM" "$unit_name" "$C_RESET"
 printf '%s%s╚════════════════════════════════════════════════════════════════╝%s\n' "$C_BOLD" "$C_CYAN" "$C_RESET"

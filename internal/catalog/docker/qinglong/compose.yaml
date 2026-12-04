@@ -1,6 +1,6 @@
 services:
   qinglong:
-    image: whyour/qinglong:2.24.0
+    image: whyour/qinglong:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:5700"

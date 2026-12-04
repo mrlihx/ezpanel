@@ -2,7 +2,7 @@ id: verdaccio
 name: Verdaccio
 category: DevOps
 description: 私有 npm 包仓库，支持缓存上游包。
-image: verdaccio/verdaccio:6.11.4
+image: verdaccio/verdaccio:latest
 defaultPort: 4873
 envFields:
 - label: 仓库账号

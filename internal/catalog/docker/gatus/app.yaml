@@ -2,7 +2,7 @@ id: gatus
 name: Gatus
 category: 效率/工具
 description: 服务可用性监控和状态页，使用 SQLite 保存检查历史。
-image: ghcr.io/twin/gatus:v5.38.0
+image: ghcr.io/twin/gatus:latest
 defaultPort: 8083
 envFields:
 - label: 状态页认证账号

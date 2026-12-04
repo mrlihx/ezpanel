@@ -1,6 +1,6 @@
 services:
   hbbs:
-    image: rustdesk/rustdesk-server:1.1.16
+    image: rustdesk/rustdesk-server:latest
     command: ["hbbs", "-r", "${RUSTDESK_RELAY_HOST}:${RUSTDESK_RELAY_PORT}", "-k", "_"]
     restart: unless-stopped
     ports:
@@ -10,7 +10,7 @@ services:
     volumes:
       - rustdesk_data:/root
   hbbr:
-    image: rustdesk/rustdesk-server:1.1.16
+    image: rustdesk/rustdesk-server:latest
     command: ["hbbr", "-k", "_"]
     restart: unless-stopped
     depends_on:

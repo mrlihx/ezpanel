@@ -2,7 +2,7 @@ id: jsonhero
 name: JsonHero
 category: 效率/工具
 description: 用于浏览、搜索和分享 JSON 文档的 Web 工具。
-image: ezpanel-store/jsonhero:1515705
+image: ezpanel-store/jsonhero:latest
 registryUrl: https://github.com/triggerdotdev/jsonhero-web/tree/15157053174ba7a0a79c77b2925fbde7e05a6334
 defaultPort: 8787
 envFields:

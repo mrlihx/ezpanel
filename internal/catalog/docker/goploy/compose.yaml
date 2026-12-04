@@ -1,6 +1,6 @@
 services:
   goploy:
-    image: zhenorzz/goploy:v1.18.1
+    image: zhenorzz/goploy:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:80"

@@ -62,8 +62,12 @@ type siteServer struct {
 // 已保存的绑定格式在API入口校验；此处按端口和证书分组，支持按域名分别启用 HTTPS 与强制跳转。
 func siteServers(row store.Website) []siteServer {
 	ports := map[int][]string{}
+	standardTLS := map[string]bool{}
 	for _, value := range websiteDomains(row) {
 		host, port := splitBinding(value)
+		if port == 80 || port == 443 {
+			standardTLS[strings.ToLower(host)] = true
+		}
 		if !row.SSLEnabled || port != 443 {
 			ports[port] = append(ports[port], host)
 		}
@@ -72,21 +76,20 @@ func siteServers(row store.Website) []siteServer {
 	bindings := effectiveSSLBindingsForRow(row)
 	bindingViews, _ := resolveBindingCoverage(row, bindings)
 	forceHostSet := map[string]bool{}
+	hostBindings := map[string]string{}
 	sslServers := make([]siteServer, 0, len(bindingViews))
 	for _, bv := range bindingViews {
-		if len(bv.CoveredDomains) == 0 {
-			continue
-		}
-		sslServers = append(sslServers, siteServer{
-			Port:      443,
-			SSL:       true,
-			Hosts:     sortStringsCopy(bv.CoveredDomains),
-			BindingID: bv.ID,
-		})
-		if bv.ForceHTTPS {
-			for _, h := range bv.CoveredDomains {
-				forceHostSet[strings.ToLower(h)] = true
+		var standard []string
+		for _, h := range bv.CoveredDomains {
+			host := strings.ToLower(h)
+			hostBindings[host] = bv.ID
+			if standardTLS[host] {
+				standard = append(standard, h)
 			}
+			forceHostSet[host] = bv.ForceHTTPS
+		}
+		if len(standard) > 0 {
+			sslServers = append(sslServers, siteServer{Port: 443, SSL: true, Hosts: sortStringsCopy(standard), BindingID: bv.ID})
 		}
 	}
 
@@ -114,7 +117,28 @@ func siteServers(row store.Website) []siteServer {
 			}
 			continue
 		}
-		servers = append(servers, siteServer{Port: port, Hosts: ports[port]})
+		if port == 80 || port == 443 || len(hostBindings) == 0 {
+			servers = append(servers, siteServer{Port: port, Hosts: ports[port]})
+			continue
+		}
+		// 证书覆盖的是主机名，自定义端口也沿用同一张证书。
+		var plain []string
+		tlsHosts := map[string][]string{}
+		for _, host := range ports[port] {
+			if binding, ok := hostBindings[strings.ToLower(host)]; ok {
+				tlsHosts[binding] = append(tlsHosts[binding], host)
+			} else {
+				plain = append(plain, host)
+			}
+		}
+		if len(plain) > 0 {
+			servers = append(servers, siteServer{Port: port, Hosts: plain})
+		}
+		for _, binding := range bindingViews {
+			if hosts := tlsHosts[binding.ID]; len(hosts) > 0 {
+				servers = append(servers, siteServer{Port: port, SSL: true, Hosts: hosts, BindingID: binding.ID})
+			}
+		}
 	}
 	servers = append(servers, sslServers...)
 	return servers
@@ -307,7 +331,7 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 			}
 		}
 		var previous store.Website
-		if err := m.db.Select("name,log_directory,enabled,domains,ssl_enabled").First(&previous, "id = ?", row.ID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := m.db.Select("name,log_directory,enabled,domains,ssl_enabled,ssl_bindings").First(&previous, "id = ?", row.ID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 		oldLogDir, newLogDir := filepath.Join(siteLogRoot, siteLogDirectory(previous)), filepath.Join(siteLogRoot, siteLogDirectory(row))

@@ -2,7 +2,7 @@ id: roundcube
 name: Roundcube
 category: 邮局
 description: 连接现有 IMAP 和 SMTP 邮件服务器的网页邮箱，使用面板 MySQL 保存用户设置。
-image: roundcube/roundcubemail:1.7.7-apache
+image: roundcube/roundcubemail:latest
 defaultPort: 8880
 envFields:
 - label: IMAP 地址（例如 ssl://mail.example.org）

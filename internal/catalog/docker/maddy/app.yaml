@@ -2,7 +2,7 @@ id: maddy
 name: Maddy Mail Server
 category: 邮局
 description: 支持 SMTP、IMAP 和 DKIM 的轻量邮件服务器，使用内置 SQLite。
-image: foxcpp/maddy:0.9.8
+image: foxcpp/maddy:latest
 defaultPort: 25
 envFields:
 - label: 邮件服务器域名（FQDN）

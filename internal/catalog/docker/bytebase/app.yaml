@@ -2,7 +2,7 @@ id: bytebase
 name: Bytebase
 category: DevOps
 description: 数据库变更审批、迁移和 SQL 审核平台，使用面板管理的 PostgreSQL 保存元数据。
-image: bytebase/bytebase:3.25.0
+image: bytebase/bytebase:latest
 defaultPort: 8093
 databases:
 - postgresql

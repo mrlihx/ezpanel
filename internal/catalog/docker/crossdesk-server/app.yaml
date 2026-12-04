@@ -2,7 +2,7 @@ id: crossdesk-server
 name: CrossDesk Server
 category: 效率/工具
 description: CrossDesk 远程桌面服务端，包含 WSS 信令、管理后台和 Coturn 中继。
-image: crossdesk/crossdesk-server:v1.1.42
+image: crossdesk/crossdesk-server:latest
 defaultPort: 9099
 envFields:
 - label: 公网 IPv4

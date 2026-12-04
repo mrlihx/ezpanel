@@ -2,7 +2,7 @@ id: maxkey
 name: MaxKey
 category: 建站/博客
 description: 单点登录和身份管理平台。登录入口为 /maxkey/，管理入口为 /maxkey-mgt/。
-image: maxkeytop/maxkey:4.2.0
+image: maxkeytop/maxkey:latest
 defaultPort: 9527
 envFields:
 - label: 初始管理员密码

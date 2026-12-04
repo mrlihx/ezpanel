@@ -1,6 +1,6 @@
 services:
   halo:
-    image: halohub/halo:2.20
+    image: halohub/halo:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:8090"

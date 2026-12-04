@@ -1,6 +1,6 @@
 services:
   flarum:
-    image: ghcr.io/nfrastack/container-flarum:2.0.0
+    image: ghcr.io/nfrastack/container-flarum:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:80"

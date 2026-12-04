@@ -1,6 +1,6 @@
 services:
   home-assistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.11.3
+    image: ghcr.io/home-assistant/home-assistant:latest
     restart: unless-stopped
     stop_grace_period: 60s
     ports:

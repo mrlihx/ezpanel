@@ -154,7 +154,7 @@ volumes:
     external: true
 `
 	zoneFile := "/usr/share/zoneinfo/Asia/Shanghai"
-	rendered, builds, err := storeComposeStorage(template, storeDataPath, zoneFile)
+	rendered, builds, err := storeComposeStorage(template, storeDataPath, zoneFile, storeImageSelection{})
 	if err != nil || builds || !strings.Contains(rendered, "device: "+storeDataPath+"data") ||
 		!strings.Contains(rendered, "./config:/app/config") || !strings.Contains(rendered, "external: true") ||
 		strings.Count(rendered, "TZ: ${EZPANEL_STORE_TZ}") != 2 || !strings.Contains(rendered, zoneFile+":"+zoneFile+":ro") ||

@@ -2,7 +2,7 @@ id: flarum
 name: Flarum
 category: 建站/博客
 description: 轻量的论坛系统，使用面板 MySQL，自动创建初始管理员。
-image: ghcr.io/nfrastack/container-flarum:2.0.0
+image: ghcr.io/nfrastack/container-flarum:latest
 defaultPort: 8088
 envFields:
 - label: 论坛名称

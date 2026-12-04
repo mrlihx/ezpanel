@@ -2,7 +2,7 @@ id: nexus
 name: Nexus
 category: DevOps
 description: Sonatype Nexus Repository，统一管理 Maven、npm 等软件制品。
-image: sonatype/nexus3:3.99.0
+image: sonatype/nexus3:latest
 defaultPort: 8086
 envFields:
 - label: 管理员初始密码

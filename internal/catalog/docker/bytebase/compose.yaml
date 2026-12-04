@@ -1,6 +1,6 @@
 services:
   bytebase:
-    image: bytebase/bytebase:3.25.0
+    image: bytebase/bytebase:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:8080"

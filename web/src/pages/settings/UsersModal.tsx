@@ -22,13 +22,15 @@ import {
   createUser,
   deleteUser,
   listUsers,
-  updateUserPassword,
+  me,
+  updateUserCredentials,
   updateUserPermissions,
   updateUserStatus,
   type PanelRole,
   type PanelUser,
 } from '../../api/auth';
 import { validPassword } from '../../utils/format';
+import { useAuth } from '../../stores/auth';
 
 const ROLE_OPTIONS: { value: PanelRole; label: string }[] = [
   { value: 'admin', label: '管理员' },
@@ -86,6 +88,7 @@ export default function UsersModal({
   onClose: () => void;
 }) {
   const { message } = App.useApp();
+  const setUser = useAuth((state) => state.setUser);
   const queryClient = useQueryClient();
   const usersQuery = useQuery({
     queryKey: ['panel-users'],
@@ -137,14 +140,25 @@ export default function UsersModal({
     }
   }
 
-  async function handleResetPassword(values: { password: string }) {
+  async function handleEditUser(values: {
+    username: string;
+    password?: string;
+  }) {
     if (!pwdUser) return;
     setSaving(true);
     try {
-      await updateUserPassword(pwdUser.id, values.password);
-      message.success('密码已更新');
+      const self = pwdUser.username === currentUsername;
+      await updateUserCredentials(pwdUser.id, {
+        username: values.username.trim(),
+        password: values.password,
+      });
+      message.success(
+        self && values.password ? '账号已更新，请重新登录' : '账号已更新',
+      );
       setPwdUser(null);
       pwdForm.resetFields();
+      if (self && !values.password) setUser(await me());
+      await refreshUsers();
     } finally {
       setSaving(false);
     }
@@ -304,10 +318,11 @@ export default function UsersModal({
                       size="small"
                       onClick={() => {
                         pwdForm.resetFields();
+                        pwdForm.setFieldValue('username', record.username);
                         setPwdUser(record);
                       }}
                     >
-                      改密
+                      修改
                     </Button>
                     <Button
                       type="link"
@@ -433,7 +448,7 @@ export default function UsersModal({
 
       <Modal
         open={!!pwdUser}
-        title={`重置密码：${pwdUser?.username ?? ''}`}
+        title="修改面板账号"
         width={480}
         maskClosable={false}
         confirmLoading={saving}
@@ -445,15 +460,27 @@ export default function UsersModal({
         <Form
           {...MODAL_FORM_PROPS}
           form={pwdForm}
-          onFinish={(v) => void handleResetPassword(v)}
+          onFinish={(v) => void handleEditUser(v)}
         >
-          <Form.Item label="新密码" required>
+          <Form.Item
+            label="用户名"
+            name="username"
+            rules={[
+              { required: true, message: '请输入用户名' },
+              {
+                pattern: /^[a-zA-Z0-9_.-]{3,32}$/,
+                message: '请输入3至32位字母、数字或_.-',
+              },
+            ]}
+          >
+            <Input maxLength={32} autoComplete="off" />
+          </Form.Item>
+          <Form.Item label="新密码">
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="password"
                 noStyle
                 rules={[
-                  { required: true, message: '请输入新密码' },
                   {
                     validator: (_, value: string) =>
                       !value || validPassword(value)
@@ -465,7 +492,7 @@ export default function UsersModal({
                 ]}
               >
                 <Input.Password
-                  placeholder="至少8位，含字母和数字"
+                  placeholder="留空保留原密码"
                   autoComplete="new-password"
                 />
               </Form.Item>
@@ -484,10 +511,9 @@ export default function UsersModal({
             name="confirm"
             dependencies={['password']}
             rules={[
-              { required: true, message: '请再次输入新密码' },
               ({ getFieldValue }) => ({
                 validator: (_, value) =>
-                  !value || value === getFieldValue('password')
+                  (value || '') === (getFieldValue('password') || '')
                     ? Promise.resolve()
                     : Promise.reject(new Error('两次输入的密码不一致')),
               }),

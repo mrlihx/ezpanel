@@ -326,13 +326,18 @@ func (m *Module) validateSites(site store.Website) error {
 	if site.SSLEnabled && len(servers) == 0 {
 		return errors.New("请先绑定域名或 IP，再启用 SSL")
 	}
+	portTLS := make(map[int]bool, len(servers))
 	for _, server := range servers {
 		if server.Port == m.cfg.Current().Port {
 			return errors.New("站点不能绑定面板监听端口")
 		}
+		if tls, ok := portTLS[server.Port]; ok && tls != server.SSL {
+			return fmt.Errorf("端口%d不能同时绑定HTTP和HTTPS，请为该端口上的域名配置证书或分别使用不同端口", server.Port)
+		}
+		portTLS[server.Port] = server.SSL
 	}
 	var rows []store.Website
-	if e := m.db.Select("id, name, root, enabled, domains, ssl_enabled").Find(&rows).Error; e != nil {
+	if e := m.db.Select("id, name, root, enabled, domains, ssl_enabled, ssl_bindings").Find(&rows).Error; e != nil {
 		return errStorage
 	}
 	for _, row := range rows {

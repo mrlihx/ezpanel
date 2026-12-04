@@ -2,7 +2,7 @@ id: adguard-home
 name: AdGuard Home
 category: 监控/安全
 description: 为局域网提供 DNS 过滤与查询日志。首次配置时保留容器内管理端口 3000 和 DNS 端口 53。
-image: adguard/adguardhome:v1.0.0
+image: adguard/adguardhome:latest
 defaultPort: 3090
 envFields:
 - label: DNS 端口（TCP 和 UDP）

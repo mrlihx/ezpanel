@@ -2,7 +2,7 @@ id: emqx
 name: EMQX
 category: 中间件
 description: MQTT 消息代理，附带管理控制台，支持 MQTT TCP 和 WebSocket。
-image: emqx/emqx:6.3.3
+image: emqx/emqx:latest
 defaultPort: 18083
 envFields:
 - label: MQTT 端口

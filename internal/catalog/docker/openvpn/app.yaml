@@ -2,7 +2,7 @@ id: openvpn
 name: OpenVPN
 category: 效率/工具
 description: 官方 OpenVPN Access Server，提供管理界面和 VPN 接入。
-image: openvpn/openvpn-as:3.2.4-f3c295a7-Ubuntu26
+image: openvpn/openvpn-as:latest
 defaultPort: 943
 envFields:
 - label: VPN TCP 端口

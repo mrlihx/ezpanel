@@ -327,14 +327,24 @@ func (s *Service) updateUserPassword(c *gin.Context) {
 		return
 	}
 	var p struct {
-		Password string `json:"password"`
+		Username *string `json:"username"`
+		Password string  `json:"password"`
 	}
 	if !response.Bind(c, &p) {
 		return
 	}
-	if err := ValidatePassword(p.Password); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
-		return
+	if p.Username != nil {
+		*p.Username = strings.TrimSpace(*p.Username)
+		if err := ValidateUsername(*p.Username); err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
+	}
+	if p.Password != "" || p.Username == nil {
+		if err := ValidatePassword(p.Password); err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
 	}
 	var target store.User
 	if err := s.db.First(&target, id).Error; err != nil {
@@ -345,25 +355,46 @@ func (s *Service) updateUserPassword(c *gin.Context) {
 		}
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(p.Password), bcrypt.DefaultCost)
-	if err != nil {
-		response.Fail(c, response.Internal, "")
+	updates := map[string]any{}
+	if p.Username != nil && *p.Username != target.Username {
+		updates["username"] = *p.Username
+	}
+	if p.Password != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(p.Password), bcrypt.DefaultCost)
+		if err != nil {
+			response.Fail(c, response.Internal, "")
+			return
+		}
+		updates["password_hash"] = string(hash)
+		updates["auth_version"] = gorm.Expr("auth_version + 1")
+	}
+	if len(updates) == 0 {
+		response.OK(c, nil)
 		return
 	}
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&target).Updates(map[string]any{
-			"password_hash": string(hash),
-			"auth_version":  gorm.Expr("auth_version + 1"),
-		}).Error; err != nil {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&target).Updates(updates).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error
+		if p.Password != "" {
+			return tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error
+		}
+		return nil
 	})
 	if err != nil {
+		if errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(err.Error(), "UNIQUE constraint failed: users.username") {
+			response.Fail(c, response.Conflict, "用户名已存在")
+			return
+		}
 		response.Fail(c, response.Internal, "")
 		return
 	}
-	s.audit(c, "user-password", true, 0)
+	if p.Username != nil {
+		c.Set("panel.auditAction", "修改面板账号")
+		s.audit(c, "修改面板账号", true, 0)
+	} else {
+		s.audit(c, "user-password", true, 0)
+	}
 	response.OK(c, nil)
 }
 

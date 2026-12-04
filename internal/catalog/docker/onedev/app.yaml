@@ -2,7 +2,7 @@ id: onedev
 name: OneDev
 category: DevOps
 description: 集成 Git 托管、问题跟踪、制品仓库和 CI/CD 的协作平台。
-image: 1dev/server:17.2.6
+image: 1dev/server:latest
 defaultPort: 6610
 envFields:
 - label: Git SSH 映射端口

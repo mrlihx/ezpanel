@@ -45,7 +45,6 @@ jobs:
       - name: Publish catalog
         env:
           GH_TOKEN: ${{ github.token }}
-          GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
         run: |
           REVISION=$CATALOG_REVISION
           export GIT_CONFIG_COUNT=1
@@ -71,6 +70,3 @@ jobs:
           git add catalog.json index.json revisions
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Publish catalog $REVISION"
           git push origin HEAD:refs/heads/catalog-data
-          if [[ -n $GITEE_TOKEN ]]; then
-            bash "$GITHUB_WORKSPACE/scripts/sync-gitee.sh" catalog
-          fi

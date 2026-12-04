@@ -2,7 +2,7 @@ id: gitlab
 name: GitLab
 category: DevOps
 description: 社区版 Git 托管、合并请求和 CI/CD 平台，使用官方镜像自带的 PostgreSQL 和 Redis。
-image: gitlab/gitlab-ce:19.6.2-ce.0
+image: gitlab/gitlab-ce:latest
 defaultPort: 8929
 envFields:
 - label: Git SSH 映射端口

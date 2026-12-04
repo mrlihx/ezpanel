@@ -2,7 +2,7 @@ id: cloudreve
 name: Cloudreve
 category: 网盘/文件
 description: 自建文件存储、分享与离线下载服务，使用面板 PostgreSQL 和 Redis。首次注册用户为管理员。
-image: cloudreve/cloudreve:4.19.1
+image: cloudreve/cloudreve:latest
 defaultPort: 5212
 envFields:
 - label: BT 下载端口（TCP 和 UDP）

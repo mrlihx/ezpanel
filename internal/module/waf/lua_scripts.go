@@ -1481,7 +1481,8 @@ function _M.log_phase()
         end
     end
 
-    if _M.monitor_log then
+    local monitor_method = ngx.req.get_method()
+    if _M.monitor_log and (monitor_method == "GET" or monitor_method == "POST") then
         local m_ip = ngx.var.ezpanel_access_ip or _M.access_log_ip(site_id) or ""
         local m_req_ms = math.floor((tonumber(ngx.var.request_time or 0) or 0) * 1000 + 0.5)
         local m_line = cjson.encode({
@@ -1491,7 +1492,7 @@ function _M.log_phase()
             scheme = ngx.var.scheme or "",
             ip = m_ip,
             peerIP = ngx.var.realip_remote_addr or ngx.var.remote_addr or "",
-            method = string.upper(ngx.req.get_method() or "GET"),
+            method = monitor_method,
             uri = trunc(ngx.var.uri or "/", 512),
             status = st_code,
             bytesOut = bytes_out,

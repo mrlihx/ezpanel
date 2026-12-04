@@ -285,6 +285,8 @@ export type DockerAppItem = {
   category: string;
   description: string;
   image: string;
+  imageRepository?: string;
+  latestImage?: string;
   registryUrl: string;
   defaultPort: number;
   envFields: DockerAppEnvField[];
@@ -316,7 +318,12 @@ export const dockerAppConfig = (id: string, revision?: number) =>
   request<
     Pick<
       DockerAppItem,
-      'envFields' | 'databases' | 'publicUrlKey' | 'requirements'
+      | 'envFields'
+      | 'databases'
+      | 'publicUrlKey'
+      | 'requirements'
+      | 'imageRepository'
+      | 'latestImage'
     >
   >(`/api/docker/appstore/apps/${encodeURIComponent(id)}/config`, {
     params: { revision },
@@ -370,6 +377,7 @@ export const dockerAppDatabaseInstances = (
 export const deployDockerApp = (data: {
   appId: string;
   catalogRevision?: number;
+  imageTag?: string;
   projectName: string;
   port: number;
   env: Record<string, string>;

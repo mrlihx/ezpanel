@@ -2,7 +2,7 @@ id: immich
 name: Immich
 category: 网盘/文件
 description: 相册和人脸识别。需要已启用 pgvector 的 PostgreSQL 专用库和面板 Redis，可使用 VectorChord 加速。
-image: ghcr.io/immich-app/immich-server:v3.4.2
+image: ghcr.io/immich-app/immich-server:release
 defaultPort: 2283
 databases:
 - postgresql

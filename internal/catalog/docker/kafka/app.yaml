@@ -2,7 +2,7 @@ id: kafka
 name: Kafka
 category: 中间件
 description: 事件流和消息队列服务，使用单节点 KRaft 模式。
-image: apache/kafka:4.3.0
+image: apache/kafka:latest
 defaultPort: 9092
 envFields:
 - label: 客户端访问的域名或 IPv4 地址

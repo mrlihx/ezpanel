@@ -63,6 +63,7 @@ var panelCommands = []panelCommand{
 	{"clear-domain", "", "移除面板域名绑定并恢复直连访问", true},
 	{"disable-ssl", "", "关闭面板 HTTPS/SSL 访问", true},
 	{"upgrade", "", "下载并运行官方升级脚本升级面板", false},
+	{"uninstall", "", "交互式卸载面板服务和程序，保留面板及业务数据", false},
 	{"ready", "", "检查面板入口和匿名会话拦截是否就绪", true},
 	{"upgrade-check", "", "检查面板是否有阻止升级的活动任务", true},
 	{"hardening-recover", "", "关闭系统加固并解除本功能添加的保护，运行中的面板会短暂停止后恢复", true},
@@ -103,6 +104,25 @@ func printPanelInfo(cfg config.Config) error {
 	var username string
 	if err := db.QueryRow("SELECT username FROM users ORDER BY id LIMIT 1").Scan(&username); err != nil {
 		return fmt.Errorf("无法读取面板管理员：%w", err)
+	}
+	if stdout, err := os.Stdout.Stat(); err == nil && stdout.Mode()&os.ModeCharDevice != 0 && terminal() {
+		bold, accent, reset := "", "", ""
+		if os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == "" {
+			bold, accent, reset = "\x1b[1m", "\x1b[36m", "\x1b[0m"
+		}
+		origin := cfg.PanelOrigin("")
+		tls := "未启用"
+		if cfg.TLSCert != "" {
+			tls = "已启用"
+		}
+		fmt.Printf("\n  %sEzPanel 面板信息%s\n  ────────────────────────────────\n", bold, reset)
+		fmt.Printf("  访问地址  %s%s/%s%s\n", accent, origin, cfg.Entry, reset)
+		if cfg.DirectIPAccess() {
+			fmt.Printf("  外网直连  %s://<服务器公网IP>:%d/%s\n", origin.Scheme, cfg.Port, cfg.Entry)
+		}
+		fmt.Printf("  监听地址  %s\n  TLS       %s\n  管理账号  %s\n  面板版本  %s\n  安装目录  %s\n\n",
+			net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port)), tls, username, version.Version, cfg.InstallDir)
+		return nil
 	}
 	printPanelAddress(cfg)
 	fmt.Printf("管理员: %s\n版本: %s\n安装目录: %s\n", username, version.Version, cfg.InstallDir)
@@ -494,15 +514,22 @@ func disablePanelTOTP(cfg config.Config) error {
 	return tx.Commit()
 }
 
-func upgradePanel(installDir string) error {
+func runPanelInstaller(installDir, action string) error {
+	operation := "升级"
+	if action == "uninstall" {
+		operation = "卸载"
+		if !terminal() {
+			return errors.New("卸载面板需要交互终端确认")
+		}
+	}
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return errors.New("升级面板需要 Linux 本机 root")
+		return fmt.Errorf("%s面板需要 Linux 本机 root", operation)
 	}
 	bashPath, err := executor.LookPath("bash")
 	if err != nil {
 		return fmt.Errorf("找不到 bash：%w", err)
 	}
-	fmt.Println("正在获取官方升级脚本...")
+	fmt.Println("正在获取官方安装脚本...")
 	urls := [2]string{githubInstallURL, giteeInstallURL}
 	source, _ := os.ReadFile(filepath.Join(installDir, "data", "panel-release-source"))
 	if strings.TrimSpace(string(source)) == "gitee" {
@@ -519,13 +546,13 @@ func upgradePanel(installDir string) error {
 			scriptPath = localScript
 			cleanup = func() {}
 		} else {
-			return fmt.Errorf("无法下载官方升级脚本：%w", err)
+			return fmt.Errorf("无法下载官方安装脚本：%w", err)
 		}
 	}
 	defer cleanup()
 
-	fmt.Println("正在执行面板升级...")
-	cmd := exec.Command(bashPath, scriptPath, "upgrade", "--install-dir", installDir)
+	fmt.Printf("正在执行面板%s...\n", operation)
+	cmd := exec.Command(bashPath, scriptPath, action, "--install-dir", installDir)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

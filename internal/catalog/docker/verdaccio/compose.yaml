@@ -16,7 +16,7 @@ services:
     volumes:
       - verdaccio_storage:/storage
   verdaccio:
-    image: verdaccio/verdaccio:6.11.4
+    image: verdaccio/verdaccio:latest
     restart: unless-stopped
     depends_on:
       verdaccio-auth:

@@ -148,8 +148,8 @@ func run(args []string) error {
 	if command == "hardening-recover" {
 		return recoverHardening(*install)
 	}
-	if command == "upgrade" {
-		return upgradePanel(*install)
+	if command == "upgrade" || command == "uninstall" {
+		return runPanelInstaller(*install, command)
 	}
 	cfg, e := config.Load(*install)
 	if e != nil {
@@ -236,7 +236,6 @@ func run(args []string) error {
 	packages.EnsureManagedHosts()
 	go func() { _, _ = packages.PHPCLIStatus(ctx) }()
 	go packages.Cleanup(ctx)
-	go packages.StartDailyUpdateCheck(ctx)
 	security := securitymodule.New(cfg, a)
 	if e = security.ConfigureHardening(ctx); e != nil {
 		return e
@@ -364,8 +363,9 @@ func run(args []string) error {
 	if e = applyListeners(cfg); e != nil {
 		return e
 	}
-	if err := websites.UpgradeAccessLogs(ctx); err != nil {
-		slog.Warn("升级网站访问日志配置失败", "error", err)
+	go packages.StartDailyUpdateCheck(ctx)
+	if err := websites.UpgradeManagedSiteConfigs(ctx); err != nil {
+		slog.Warn("升级网站配置失败", "error", err)
 	}
 	go websites.StartProjectsOnBoot(ctx)
 	go packages.RunDatabaseLogRotation(ctx)
@@ -432,6 +432,16 @@ func initialize(install string, dev bool) error {
 		return errors.New("无法绑定初始化端口")
 	}
 	defer listener.Close()
+	if !dev {
+		packages := pkgmgr.New()
+		packages.Configure(cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		err := packages.EnsureDockerCompose(ctx, func(line string) { fmt.Println(line) })
+		cancel()
+		if err != nil {
+			return fmt.Errorf("准备 Docker Compose 失败：%w", err)
+		}
+	}
 	username, e := randomUsername()
 	if e != nil {
 		return e
@@ -467,6 +477,16 @@ func initialize(install string, dev bool) error {
 	defer sqlDB.Close()
 	if e = db.Create(&store.User{Username: username, PasswordHash: string(h), AuthVersion: 1, Role: "admin", Permissions: "*", IsSystem: true}).Error; e != nil {
 		return e
+	}
+	if !dev {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := securitymodule.New(cfg, nil).EnableInitialFirewall(ctx); err != nil {
+			closeErr := sqlDB.Close()
+			return errors.Join(fmt.Errorf("启用默认系统防火墙失败：%w", err), closeErr,
+				os.Remove(filepath.Join(cfg.DataDir(), "config.yaml")),
+				os.Remove(filepath.Join(cfg.DataDir(), "panel.db")))
+		}
 	}
 	fmt.Println("初始化完成")
 	printPanelAddress(cfg)

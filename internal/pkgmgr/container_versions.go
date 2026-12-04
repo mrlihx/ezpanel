@@ -21,8 +21,13 @@ var containerPatchTag = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)$`)
 var phpFPMTag = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)-fpm$`)
 var openRestyPatchTag = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+-alpine$`)
 var postgresAlpineTag = regexp.MustCompile(`^([0-9]+\.[0-9]+(?:\.[0-9]+)?)-alpine$`)
+var temurinNumericTag = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)+_[0-9]+)-jdk-noble$`)
+var temurin8Tag = regexp.MustCompile(`^(8u[0-9]+-b[0-9]+)-jdk-noble$`)
 
 func containerBranch(id, version string) string {
+	if id == "java" {
+		return strings.SplitN(strings.SplitN(version, "u", 2)[0], ".", 2)[0]
+	}
 	if id == "postgresql" {
 		parts := strings.Split(version, ".")
 		if len(parts) >= 2 && parts[0] != "9" {
@@ -30,6 +35,26 @@ func containerBranch(id, version string) string {
 		}
 	}
 	return series(version)
+}
+
+func runtimeTagVersion(id, tag string, candidate Release) string {
+	if id == "java" {
+		pattern := temurinNumericTag
+		if containerBranch(id, candidate.Version) == "8" {
+			pattern = temurin8Tag
+		}
+		if match := pattern.FindStringSubmatch(tag); match != nil {
+			return strings.Replace(match[1], "_", "+", 1)
+		}
+		return ""
+	}
+	_, currentTag, _ := strings.Cut(candidate.URL, ":")
+	suffix := strings.TrimPrefix(currentTag, candidate.Version)
+	version, ok := strings.CutSuffix(tag, suffix)
+	if ok && containerPatchTag.MatchString(version) {
+		return version
+	}
+	return ""
 }
 
 func containerTagPattern(id string) *regexp.Regexp {
@@ -119,15 +144,22 @@ func (m *Manager) refreshContainerVersions(ctx context.Context, id string, relea
 		}
 		break
 	}
-	if sampleRepo == "" || !m.refreshFromMirrors(ctx, id, sampleImage, sampleNS, sampleRepo, best) {
+	if IsRuntimeEnvironment(id) || sampleRepo == "" || !m.refreshFromMirrors(ctx, id, sampleImage, sampleNS, sampleRepo, best) {
 		pattern := containerTagPattern(id)
 		for branch, candidate := range best {
 			image, _, _ := strings.Cut(candidate.URL, ":")
+			if id == "java" && image != "eclipse-temurin" {
+				continue // 历史归档和其他 JDK 发行方保留已核对的镜像。
+			}
 			namespace, repository, hasNamespace := strings.Cut(image, "/")
 			if !hasNamespace {
 				namespace, repository = "library", image
 			}
-			address := "https://hub.docker.com/v2/namespaces/" + namespace + "/repositories/" + repository + "/tags?page_size=100&name=" + url.QueryEscape(branch+".")
+			prefix := branch + "."
+			if id == "java" && branch == "8" {
+				prefix = "8u"
+			}
+			address := "https://hub.docker.com/v2/namespaces/" + namespace + "/repositories/" + repository + "/tags?page_size=100&name=" + url.QueryEscape(prefix)
 			data, err := m.sourceRequest(ctx, address, 8<<20)
 			if err != nil {
 				return err
@@ -146,14 +178,19 @@ func (m *Manager) refreshContainerVersions(ctx context.Context, id string, relea
 				_, architecture, _ = strings.Cut(candidate.Platform, "/")
 			}
 			for _, tag := range page.Results {
-				match := pattern.FindStringSubmatch(tag.Name)
-				if match == nil || !newerContainerRelease(id, match[1], candidate.Version) {
+				var version string
+				if IsRuntimeEnvironment(id) {
+					version = runtimeTagVersion(id, tag.Name, candidate)
+				} else if match := pattern.FindStringSubmatch(tag.Name); match != nil {
+					version = match[1]
+				}
+				if version == "" || !newerContainerRelease(id, version, candidate.Version) {
 					continue
 				}
 				if slices.ContainsFunc(tag.Images, func(image struct{ OS, Architecture string }) bool {
 					return image.OS == "linux" && image.Architecture == architecture
 				}) {
-					candidate.Version, candidate.URL = match[1], image+":"+tag.Name
+					candidate.Version, candidate.URL = version, image+":"+tag.Name
 				}
 			}
 			best[branch] = candidate
@@ -199,7 +236,7 @@ func (m *Manager) refreshLock(id string) *sync.Mutex {
 // RefreshContainerIfEmpty 在容器应用版本缓存为空时按需静默拉取一次最新补丁版本，
 // 避免全新安装时选到内置静态旧版；失败或超时时静默降级，不阻塞安装流程。
 func (m *Manager) RefreshContainerIfEmpty(ctx context.Context, id string) {
-	if !UsesDocker(id) || IsRuntimeEnvironment(id) {
+	if !UsesDocker(id) {
 		return
 	}
 	if !m.containerVersionInfo(id).SyncedAt.IsZero() {
@@ -218,9 +255,6 @@ func (m *Manager) RefreshContainerIfEmpty(ctx context.Context, id string) {
 
 func (m *Manager) publishedContainerReleases(ctx context.Context, id string, refresh bool) ([]Release, error) {
 	rows := containerReleases(id)
-	if IsRuntimeEnvironment(id) {
-		return rows, nil
-	}
 	if refresh {
 		lock := m.refreshLock(id)
 		lock.Lock()
@@ -232,6 +266,7 @@ func (m *Manager) publishedContainerReleases(ctx context.Context, id string, ref
 	}
 	cache := m.containerVersionInfo(id).List
 	out := make([]Release, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		latest := row
 		for _, release := range cache {
@@ -239,7 +274,14 @@ func (m *Manager) publishedContainerReleases(ctx context.Context, id string, ref
 				latest = release
 			}
 		}
-		out = append(out, latest)
+		if !seen[latest.Version] {
+			out = append(out, latest)
+			seen[latest.Version] = true
+		}
+		if IsRuntimeEnvironment(id) && id != "java" && !seen[row.Version] {
+			out = append(out, row)
+			seen[row.Version] = true
+		}
 	}
 	if id == "postgresql" {
 		// 独立安装选项，避免普通 PostgreSQL 实例被当作同分支自动升级。
@@ -261,19 +303,19 @@ func (m *Manager) containerUpdateVersion(ctx context.Context, id, installed stri
 // StartDailyUpdateCheck 面板启动后快速预热未缓存的容器应用版本，此后每天定时串行检查更新，避免触发镜像源限流。
 func (m *Manager) StartDailyUpdateCheck(ctx context.Context) {
 	runOnce := func(interval time.Duration) {
-		states := m.Catalog(ctx)
-		for _, state := range states {
-			if !state.Updateable {
+		for _, app := range applications {
+			id := app.id
+			if !UsesDocker(id) && m.repository(id).index == "" {
 				continue
 			}
 			if ctx.Err() != nil {
 				return
 			}
-			if info := m.VersionInfo(state.ID); !info.SyncedAt.IsZero() && time.Since(info.SyncedAt) < 20*time.Hour {
+			if info := m.VersionInfo(id); !info.SyncedAt.IsZero() && time.Since(info.SyncedAt) < 20*time.Hour {
 				continue
 			}
 			reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			_, _ = m.Releases(reqCtx, state.ID, true)
+			_, _ = m.Releases(reqCtx, id, true)
 			cancel()
 			select {
 			case <-ctx.Done():
@@ -283,11 +325,6 @@ func (m *Manager) StartDailyUpdateCheck(ctx context.Context) {
 		}
 	}
 
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(10 * time.Second):
-	}
 	runOnce(2 * time.Second)
 
 	ticker := time.NewTicker(24 * time.Hour)

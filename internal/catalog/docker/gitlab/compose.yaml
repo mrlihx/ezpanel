@@ -1,6 +1,6 @@
 services:
   gitlab:
-    image: gitlab/gitlab-ce:19.6.2-ce.0
+    image: gitlab/gitlab-ce:latest
     restart: unless-stopped
     shm_size: 256m
     ports:

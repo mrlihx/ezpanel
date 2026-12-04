@@ -1,6 +1,6 @@
 services:
   immich:
-    image: ghcr.io/immich-app/immich-server:v3.4.2
+    image: ghcr.io/immich-app/immich-server:release
     restart: unless-stopped
     ports:
       - "{{PORT}}:2283"
@@ -17,7 +17,7 @@ services:
     volumes:
       - immich_upload:/data
   immich-machine-learning:
-    image: ghcr.io/immich-app/immich-machine-learning:v3.4.2
+    image: ghcr.io/immich-app/immich-machine-learning:release
     restart: unless-stopped
     volumes:
       - immich_model_cache:/cache

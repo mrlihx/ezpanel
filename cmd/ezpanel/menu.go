@@ -59,7 +59,7 @@ var menuSections = []menuSection{
 	{
 		title: "【安全应急】",
 		items: []menuAction{
-			{id: 13, command: "clear-ua", label: "一键移除 UA 限制"},
+			{id: 13, command: "clear-ua", label: "移除 UA 限制"},
 			{id: 14, command: "disable-totp", label: "移除动态口令认证"},
 			{id: 15, command: "clear-domain", label: "移除面板域名"},
 			{id: 16, command: "disable-ssl", label: "关闭面板 SSL"},
@@ -69,8 +69,8 @@ var menuSections = []menuSection{
 		title: "【维护与升级】",
 		items: []menuAction{
 			{id: 17, command: "upgrade", label: "升级面板"},
-			{id: 18, command: "version", label: "查看当前版本"},
 			{id: 19, command: "help", label: "查看命令帮助"},
+			{id: 99, command: "uninstall", label: "卸载面板"},
 			{id: 0, command: "", label: "退出菜单"},
 		},
 	},
@@ -155,7 +155,7 @@ func renderMenu(status menuStatus, useColor bool) string {
 		innerWidth = colWidth*2 + 1 // 两列 + 中间分隔线
 	)
 
-	cReset, cBold, cDim, cCyan, cGreen, cYellow := "", "", "", "", "", ""
+	cReset, cBold, cDim, cCyan, cGreen, cYellow, cRed := "", "", "", "", "", "", ""
 	if useColor {
 		cReset = "\x1b[0m"
 		cBold = "\x1b[1m"
@@ -163,6 +163,7 @@ func renderMenu(status menuStatus, useColor bool) string {
 		cCyan = "\x1b[36m"
 		cGreen = "\x1b[32m"
 		cYellow = "\x1b[33m"
+		cRed = "\x1b[31m"
 	}
 
 	bdr := func(s string) string { return cDim + s + cReset }
@@ -195,6 +196,9 @@ func renderMenu(status menuStatus, useColor bool) string {
 
 	formatCell := func(item menuAction) string {
 		num := fmt.Sprintf("[%2d]", item.id)
+		if item.command == "uninstall" {
+			return padRight(" "+cRed+num+" "+item.label+cReset, colWidth)
+		}
 		if item.id == 0 {
 			return padRight(" "+cDim+num+cReset+" "+item.label, colWidth)
 		}
@@ -211,7 +215,7 @@ func renderMenu(status menuStatus, useColor bool) string {
 
 		secHeader := " " + cBold + sec.title + cReset
 		b.WriteString(bdr("│") + padRight(secHeader, innerWidth) + bdr("│") + "\n")
-		b.WriteString(bdr("├" + horizCol + "┬" + horizCol + "┤") + "\n")
+		b.WriteString(bdr("├"+horizCol+"┬"+horizCol+"┤") + "\n")
 
 		for i := 0; i < len(sec.items); i += 2 {
 			left := formatCell(sec.items[i])
@@ -246,7 +250,7 @@ func runMenu() error {
 	}
 	showMenu()
 	for {
-		choice, err := readLine("\n请选择操作 [0-21]（? 显示菜单）")
+		choice, err := readLine("\n请输入操作编号（? 显示菜单）")
 		if errors.Is(err, io.EOF) || choice == "0" {
 			return nil
 		}
@@ -259,12 +263,12 @@ func runMenu() error {
 		}
 		index, err := strconv.Atoi(choice)
 		if err != nil {
-			fmt.Println("请输入菜单中的数字（0-21）。")
+			fmt.Println("请输入菜单中的操作编号。")
 			continue
 		}
 		action, ok := findMenuAction(index)
 		if !ok {
-			fmt.Println("请输入菜单中的数字（0-21）。")
+			fmt.Println("请输入菜单中的操作编号。")
 			continue
 		}
 		args := []string{action.command}
@@ -286,6 +290,8 @@ func runMenu() error {
 		switch action.command {
 		case "start", "stop", "restart":
 			fmt.Println(action.label + "成功。")
+		case "uninstall":
+			return nil
 		}
 	}
 }

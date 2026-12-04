@@ -2,7 +2,7 @@ id: myip
 name: MyIP
 category: 效率/工具
 description: 浏览器 IP 工具箱，提供公网 IP、DNS、地理位置和网络连通性检查。
-image: jason5ng32/myip:v8.3.0
+image: jason5ng32/myip:latest
 defaultPort: 18966
 envFields:
 - label: 允许访问的域名或 IP（小写，无端口）

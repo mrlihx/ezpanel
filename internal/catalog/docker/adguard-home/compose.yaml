@@ -1,6 +1,6 @@
 services:
   adguard-home:
-    image: adguard/adguardhome:v1.0.0
+    image: adguard/adguardhome:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:3000"

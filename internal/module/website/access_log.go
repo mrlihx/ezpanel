@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -30,10 +31,10 @@ func siteAccessLog(row store.Website) string {
 `, siteLogPath(siteLogDirectory(row), "access"), row.ID)
 }
 
-// UpgradeAccessLogs 只更新面板现有配置中的访问日志指令，保留站点其余配置。
-func (m *Module) UpgradeAccessLogs(ctx context.Context) error {
+// UpgradeManagedSiteConfigs 更新旧的访问日志格式和自定义端口 HTTPS 监听。
+func (m *Module) UpgradeManagedSiteConfigs(ctx context.Context) error {
 	var sites []store.Website
-	if err := m.db.WithContext(ctx).Select("id", "log_directory").Where("enabled = ?", true).Find(&sites).Error; err != nil {
+	if err := m.db.WithContext(ctx).Where("enabled = ?", true).Find(&sites).Error; err != nil {
 		return err
 	}
 	if len(sites) == 0 {
@@ -59,6 +60,25 @@ func (m *Module) UpgradeAccessLogs(ctx context.Context) error {
 			cfg := old[path]
 			if !bytes.HasPrefix(cfg.content, []byte("# 由 ezpanel 管理，请通过面板修改。\n")) {
 				continue
+			}
+			for _, server := range siteServers(site) {
+				if server.SSL && server.Port != 443 && bytes.Contains(cfg.content, fmt.Appendf(nil, "    listen %d;\n", server.Port)) {
+					if err := m.validateSites(site); err != nil {
+						slog.Warn("跳过站点自定义 HTTPS 端口迁移", "site", site.Name, "error", err)
+						break
+					}
+					if err := m.inspectConfiguration(site, false); err != nil {
+						slog.Warn("跳过站点自定义 HTTPS 端口迁移", "site", site.Name, "error", err)
+						break
+					}
+					extras, err := m.loadWebsiteExtras(site.ID)
+					if err != nil {
+						return err
+					}
+					cfg.content = []byte(m.renderWithOptions(site, site.ID == m.defaultSiteID(), extras))
+					changes[path] = cfg
+					break
+				}
 			}
 			directive := fmt.Appendf(nil, "    access_log %q;\n", siteLogPath(siteLogDirectory(site), "access"))
 			if bytes.Contains(cfg.content, directive) {

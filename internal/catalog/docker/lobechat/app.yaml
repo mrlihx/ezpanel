@@ -2,7 +2,7 @@ id: lobechat
 name: LobeChat
 category: AI/大模型
 description: 现代化开源 AI 对话框架，支持多模型切换与对话，使用客户端本地存储。知识库需另行部署服务端版。
-image: lobehub/lobe-chat:1.143.3
+image: lobehub/lobe-chat:latest
 defaultPort: 3210
 envFields:
 - label: OpenAI 密钥

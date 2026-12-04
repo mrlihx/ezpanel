@@ -2,7 +2,7 @@ id: dify
 name: Dify
 category: AI/大模型
 description: 知识库和工作流平台。需要已启用 pgvector 的 PostgreSQL 专用库、独立插件库和面板 Redis。
-image: langgenius/dify-web:1.20.0
+image: langgenius/dify-web:latest
 defaultPort: 8088
 envFields:
 - label: 初始化页面密码

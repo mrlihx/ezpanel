@@ -1,6 +1,6 @@
 services:
   domain-admin:
-    image: mouday/domain-admin:v1.6.80
+    image: mouday/domain-admin:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:8000"

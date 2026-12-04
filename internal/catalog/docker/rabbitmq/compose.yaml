@@ -1,6 +1,6 @@
 services:
   rabbitmq:
-    image: rabbitmq:4.4.0-management
+    image: rabbitmq:management
     restart: unless-stopped
     hostname: rabbitmq
     ports:

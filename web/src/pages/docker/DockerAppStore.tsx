@@ -74,6 +74,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 type DeployFormValues = {
+  imageTag?: string;
   projectName: string;
   port: number;
   domain?: string;
@@ -249,6 +250,7 @@ export default function DockerAppStore() {
     }
     form.resetFields();
     form.setFieldsValue({
+      imageTag: app.imageRepository ? 'latest' : undefined,
       projectName: app.installed
         ? `ezapp-${app.id}-${Date.now().toString(36)}`
         : `ezapp-${app.id}`,
@@ -267,6 +269,7 @@ export default function DockerAppStore() {
       const result = await deployDockerApp({
         appId: selectedApp.id,
         catalogRevision: selectedApp.catalogRevision,
+        imageTag: values.imageTag,
         projectName: values.projectName.trim(),
         port: Number(values.port),
         domain: values.domain?.trim() || undefined,
@@ -576,8 +579,30 @@ export default function DockerAppStore() {
               />
             )}
             <Form.Item label="镜像">
-              <Typography.Text code>{selectedApp.image}</Typography.Text>
+              <Typography.Text code>
+                {selectedApp.imageRepository || selectedApp.image}
+              </Typography.Text>
             </Form.Item>
+            {selectedApp.imageRepository && (
+              <Form.Item
+                label="镜像版本"
+                name="imageTag"
+                extra={
+                  selectedApp.latestImage && (
+                    <>默认拉取 {selectedApp.latestImage}</>
+                  )
+                }
+                rules={[
+                  { required: true, message: '请输入镜像版本' },
+                  {
+                    pattern: /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,
+                    message: '请输入有效的 Docker 镜像标签',
+                  },
+                ]}
+              >
+                <Input maxLength={128} />
+              </Form.Item>
+            )}
             <Form.Item
               label="项目名称"
               name="projectName"

@@ -2,6 +2,6 @@ id: jenkins
 name: Jenkins
 category: DevOps
 description: 自动化构建、测试与发布平台，使用官方 LTS 镜像。
-image: jenkins/jenkins:2.580.3-lts-jdk21
+image: jenkins/jenkins:latest
 defaultPort: 8082
 requirements: 首次访问时，从容器日志或 /var/jenkins_home/secrets/initialAdminPassword 读取解锁密钥。可以通过 WebSocket 连接构建代理。

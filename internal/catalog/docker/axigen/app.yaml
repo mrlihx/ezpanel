@@ -2,7 +2,7 @@ id: axigen
 name: Axigen
 category: 邮局
 description: 带 WebAdmin 和 WebMail 的邮件及协作服务器，使用自带文件存储。
-image: axigen/axigen:10.7.4
+image: axigen/axigen:latest
 defaultPort: 9443
 envFields:
 - label: 邮件服务器域名（FQDN）

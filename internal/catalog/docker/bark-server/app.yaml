@@ -2,7 +2,7 @@ id: bark-server
 name: Bark 服务端
 category: 效率/工具
 description: 供 Bark iOS 客户端注册和发送推送通知的服务端。
-image: finab/bark-server:v2.4.0
+image: finab/bark-server:latest
 defaultPort: 8082
 envFields:
 - label: 推送认证账号

@@ -2,7 +2,7 @@ id: teslamate
 name: TeslaMate
 category: 效率/工具
 description: Tesla 车辆数据记录器，包含 Grafana 仪表板，使用面板 PostgreSQL。
-image: teslamate/teslamate:4.5.0
+image: teslamate/teslamate:latest
 defaultPort: 4000
 envFields:
 - label: 令牌加密密钥

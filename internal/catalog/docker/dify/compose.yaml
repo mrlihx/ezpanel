@@ -1,5 +1,5 @@
 x-dify: &api
-  image: langgenius/dify-api:1.20.0
+  image: langgenius/dify-api:latest
   restart: unless-stopped
   volumes:
     - dify_storage:/app/api/storage
@@ -68,7 +68,7 @@ services:
       MODE: beat
       MIGRATION_ENABLED: "false"
   web:
-    image: langgenius/dify-web:1.20.0
+    image: langgenius/dify-web:latest
     restart: unless-stopped
     networks: [application]
     environment:

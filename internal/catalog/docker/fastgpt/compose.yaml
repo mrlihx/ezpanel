@@ -1,4 +1,4 @@
-x-app-image: &app-image ghcr.io/labring/fastgpt:v4.17.6
+x-app-image: &app-image ghcr.io/labring/fastgpt:latest
 x-mongo-uri: &mongo-uri "mongodb://fastgpt:${FASTGPT_MONGO_PASSWORD}@fastgpt-mongo:27017/fastgpt?authSource=admin&replicaSet=rs0"
 x-shared-env: &shared-env
   REDIS_URL: redis://default:${FASTGPT_REDIS_PASSWORD}@fastgpt-redis:6379

@@ -2,7 +2,7 @@ id: rustfs
 name: RustFS
 category: 网盘/文件
 description: 兼容 S3 的单节点对象存储。控制台和 S3 API 使用各自的访问端口。
-image: rustfs/rustfs:1.0.7
+image: rustfs/rustfs:latest
 defaultPort: 9001
 envFields:
 - label: S3 API 端口

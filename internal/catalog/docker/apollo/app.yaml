@@ -2,7 +2,7 @@ id: apollo
 name: Apollo
 category: 中间件
 description: 携程开源的配置中心，包含配置服务、管理服务和 Portal，预设 dev 环境。
-image: apolloconfig/apollo-portal:2.5.2
+image: apolloconfig/apollo-portal:latest
 defaultPort: 8070
 envFields:
 - label: Portal 初始管理员密码

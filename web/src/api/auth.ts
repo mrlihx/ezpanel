@@ -93,10 +93,13 @@ export const updateUserStatus = (id: number, enabled: boolean) =>
     method: 'PUT',
     data: { enabled },
   });
-export const updateUserPassword = (id: number, password: string) =>
+export const updateUserCredentials = (
+  id: number,
+  data: { username: string; password?: string },
+) =>
   request<null>(`/api/auth/users/${id}/password`, {
     method: 'PUT',
-    data: { password },
+    data,
   });
 export const updateUserPermissions = (
   id: number,

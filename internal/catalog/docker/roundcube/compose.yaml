@@ -1,6 +1,6 @@
 services:
   roundcube:
-    image: roundcube/roundcubemail:1.7.7-apache
+    image: roundcube/roundcubemail:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:80"

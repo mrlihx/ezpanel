@@ -2,7 +2,7 @@ id: goploy
 name: Goploy
 category: DevOps
 description: 持续部署、版本回滚和服务器管理工具，使用面板管理的 MySQL。
-image: zhenorzz/goploy:v1.18.1
+image: zhenorzz/goploy:latest
 defaultPort: 8089
 databases:
 - mysql

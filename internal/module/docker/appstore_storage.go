@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -17,14 +18,93 @@ const (
 )
 
 var storeVolumeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+var errStoreImageTagUnavailable = errors.New("该应用模板不支持自定义镜像版本")
 
-func storeComposeStorage(source, volumeDir, zoneFile string) (text string, builds bool, err error) {
+type storeImageSelection struct {
+	reference string
+	tag       string
+	explicit  bool
+}
+
+type storeImageTarget struct {
+	service   *yaml.Node
+	reference string
+}
+
+func storeImageRepository(image string) string {
+	image, _, _ = strings.Cut(image, "@")
+	if colon := strings.LastIndexByte(image, ':'); colon > strings.LastIndexByte(image, '/') {
+		return image[:colon]
+	}
+	return image
+}
+
+func storeAppImageTargets(services *yaml.Node, reference string, includeBuild bool) ([]storeImageTarget, error) {
+	if services == nil || services.Kind != yaml.MappingNode || reference == "" {
+		return nil, nil
+	}
+	primary := storeImageRepository(reference)
+	var targets []storeImageTarget
+	matched := false
+	for i := 1; i < len(services.Content); i += 2 {
+		service := services.Content[i]
+		var definition struct {
+			Image string    `yaml:"image"`
+			Build yaml.Node `yaml:"build"`
+		}
+		if err := service.Decode(&definition); err != nil {
+			return nil, err
+		}
+		if !includeBuild && definition.Build.Kind != 0 {
+			continue
+		}
+		repo := storeImageRepository(definition.Image)
+		if repo == primary {
+			matched = true
+		} else if !(primary == "langgenius/dify-web" && repo == "langgenius/dify-api" ||
+			primary == "maxkeytop/maxkey" && slices.Contains([]string{"maxkeytop/maxkey-mgt", "maxkeytop/maxkey-frontend", "maxkeytop/maxkey-mgt-frontend"}, repo) ||
+			primary == "teslamate/teslamate" && repo == "teslamate/grafana" ||
+			primary == "ghcr.io/immich-app/immich-server" && repo == "ghcr.io/immich-app/immich-machine-learning") {
+			continue
+		}
+		targets = append(targets, storeImageTarget{service: service, reference: definition.Image})
+	}
+	if !matched {
+		return nil, nil
+	}
+	return targets, nil
+}
+
+func storeComposeStorage(source, volumeDir, zoneFile string, selection storeImageSelection) (text string, builds bool, err error) {
 	var doc yaml.Node
 	if err = yaml.Unmarshal([]byte(source), &doc); err != nil {
 		return "", false, err
 	}
 	root := doc.Content[0]
 	services := storeYAMLKey(root, "services")
+	if selection.tag != "" {
+		targets, err := storeAppImageTargets(services, selection.reference, !selection.explicit)
+		if err != nil {
+			return "", false, err
+		}
+		if len(targets) == 0 && selection.explicit {
+			return "", false, errStoreImageTagUnavailable
+		}
+		for _, target := range targets {
+			image := storeImageRepository(target.reference) + ":" + selection.tag
+			// 给继承 YAML 锚点的服务单独写入镜像，避免修改共享配置。
+			node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: image}
+			if current := storeYAMLKey(target.service, "image"); current != nil {
+				if current.Kind == yaml.ScalarNode {
+					current.Value = image
+				} else {
+					*current = *node
+				}
+			} else {
+				target.service.Content = append(target.service.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "image"}, node)
+			}
+		}
+	}
 	changed := false
 	if services != nil && services.Kind == yaml.MappingNode {
 		initServices := map[string]bool{}

@@ -2,7 +2,7 @@ id: fastgpt
 name: FastGPT
 category: AI/大模型
 description: 开源知识库与可视化工作流平台，使用独立的 MongoDB 副本集、pgvector、Redis 和 RustFS。
-image: ghcr.io/labring/fastgpt:v4.17.6
+image: ghcr.io/labring/fastgpt:latest
 defaultPort: 3005
 envFields:
 - label: 首次登录密码

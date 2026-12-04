@@ -190,7 +190,7 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 						return err
 					}
 					if in.storeBuild {
-						if err := cli.run(ctx, staged, log, "build"); err != nil {
+						if err := cli.run(ctx, staged, log, "build", "--pull"); err != nil {
 							return err
 						}
 					}

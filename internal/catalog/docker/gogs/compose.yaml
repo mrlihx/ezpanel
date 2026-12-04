@@ -1,6 +1,6 @@
 services:
   gogs:
-    image: gogs/gogs:next-0.14.4
+    image: gogs/gogs:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:3000"

@@ -7,18 +7,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      mirror_tag:
-        description: '重新同步到 Gitee 的发行标签，留空时执行常规构建'
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.mirror_tag }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -67,22 +61,6 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 7
-
-  mirror-source:
-    if: github.repository == 'mrlihx/ezpanel' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Mirror main to Gitee
-        env:
-          GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
-        run: |
-          if [[ -n $GITEE_TOKEN ]]; then
-            bash scripts/sync-gitee.sh source
-          fi
 
   release:
     if: github.repository == 'mrlihx/ezpanel' && github.ref_type == 'tag'
@@ -133,36 +111,3 @@ jobs:
           fi
           gh release upload "$TAG" --clobber dist/*
           gh release edit "$TAG" --draft=false "${flags[@]}"
-
-  mirror-release:
-    if: >-
-      ${{ !cancelled() && github.repository == 'mrlihx/ezpanel' &&
-      ((github.ref_type == 'tag' && needs.release.result == 'success') ||
-      (github.ref == 'refs/heads/main' && inputs.mirror_tag)) }}
-    needs: release
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Mirror the signed GitHub Release to Gitee
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.mirror_tag || github.ref_name }}
-          MIRROR_TAG: ${{ inputs.mirror_tag }}
-          GITEE_TOKEN: ${{ secrets.EPANEL_GITEE_TOKEN }}
-        run: |
-          if [[ -n $MIRROR_TAG ]]; then
-            [[ $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-r[1-9][0-9]*)?$ ]]
-            test -n "$GITEE_TOKEN"
-            git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
-          fi
-          if [[ -n $GITEE_TOKEN ]]; then
-            gh release download "$TAG" --dir "$RUNNER_TEMP/mirror"
-            (cd "$RUNNER_TEMP/mirror" &&
-              openssl dgst -sha256 \
-                -verify <(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' "$GITHUB_WORKSPACE/scripts/install.sh") \
-                -signature SHA256SUMS.sig SHA256SUMS &&
-              sha256sum --check SHA256SUMS)
-            bash scripts/sync-gitee.sh release "$TAG" "$RUNNER_TEMP/mirror"
-          fi

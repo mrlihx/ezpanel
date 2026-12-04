@@ -79,7 +79,7 @@ services:
       - apollo_admin_logs:/opt/logs
     networks: [default, database]
   apollo-portal:
-    image: apolloconfig/apollo-portal:2.5.2
+    image: apolloconfig/apollo-portal:latest
     restart: unless-stopped
     depends_on:
       apollo-configservice:

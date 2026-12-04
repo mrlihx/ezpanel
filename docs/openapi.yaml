@@ -420,6 +420,8 @@ paths:
                           databases: { $ref: "#/components/schemas/AppStoreItem/properties/databases" }
                           publicUrlKey: { type: string }
                           requirements: { type: string }
+                          imageRepository: { type: string, description: 支持手动选择版本的镜像仓库。 }
+                          latestImage: { type: string, description: 官方模板为默认选项指定的实际镜像，仅在使用特定发行标签或摘要时返回。 }
         default: { $ref: "#/components/responses/Error" }
   /api/docker/appstore/addresses:
     get:
@@ -507,6 +509,7 @@ paths:
               properties:
                 appId: { type: string }
                 catalogRevision: { type: integer, minimum: 0 }
+                imageTag: { type: string, pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", description: 指定应用镜像标签。弹窗默认填 latest。 }
                 projectName: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" }
                 port: { type: integer, minimum: 1, maximum: 65535 }
                 env:

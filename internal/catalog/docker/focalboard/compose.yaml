@@ -1,6 +1,6 @@
 services:
   focalboard:
-    image: mattermost/focalboard:7.11.4
+    image: mattermost/focalboard:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:8000"

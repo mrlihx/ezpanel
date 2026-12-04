@@ -226,7 +226,7 @@ func TestRenderMenuAlignmentAndCommands(t *testing.T) {
 		}
 	}
 
-	for id := 1; id <= 19; id++ {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 99} {
 		action, ok := findMenuAction(id)
 		if !ok {
 			t.Fatalf("menu action %d missing", id)

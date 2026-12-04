@@ -2,7 +2,7 @@ id: nextcloud
 name: Nextcloud
 category: 网盘/文件
 description: 开源私有云存储与在线协作办公平台，支持多端文件同步。
-image: nextcloud:34-apache
+image: nextcloud:latest
 defaultPort: 8081
 envFields:
 - label: 管理员账号

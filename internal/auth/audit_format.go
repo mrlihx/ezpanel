@@ -276,6 +276,9 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/status"):
 			return "auth", withBracket("修改用户状态", targetID), false
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/password"):
+			if action == "修改面板账号" {
+				return "auth", withBracket(action, targetID), false
+			}
 			return "auth", withBracket("重置用户密码", targetID), false
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/permissions"):
 			return "auth", withBracket("修改用户模块权限", targetID), false

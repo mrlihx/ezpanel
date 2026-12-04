@@ -2,7 +2,7 @@ id: open-webui
 name: Open WebUI
 category: AI/大模型
 description: 类 ChatGPT 风格的开源 AI 对话界面，无缝对接 Ollama 与 OpenAI 兼容 API。
-image: ghcr.io/open-webui/open-webui:main
+image: ghcr.io/open-webui/open-webui:latest
 defaultPort: 3080
 envFields:
 - label: 初始管理员邮箱

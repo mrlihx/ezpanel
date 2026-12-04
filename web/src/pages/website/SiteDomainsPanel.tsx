@@ -98,14 +98,14 @@ export default function SiteDomainsPanel({
             render: (host: string, { binding, port }) => {
               if (host.startsWith('*.')) return host;
               const isHttps =
-                (coveredSet.size > 0
+                coveredSet.size > 0
                   ? coveredSet.has(host.toLowerCase())
-                  : site?.sslEnabled) &&
-                (port === '80' || port === '443');
+                  : site?.sslEnabled;
               const protocol = isHttps ? 'https' : 'http';
+              const authority = isHttps && port === '80' ? host : binding;
               return (
                 <Typography.Link
-                  href={`${protocol}://${binding}${site.runtimeAccessPath || ''}`}
+                  href={`${protocol}://${authority}${site.runtimeAccessPath || ''}`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

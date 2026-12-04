@@ -39,6 +39,7 @@ import (
 const appStoreRemark = "Docker 应用商店："
 
 var storeUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+var storeImageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
 type dockerAppStoreSource struct {
 	URL        string `json:"url"`
@@ -121,8 +122,29 @@ func (m *Module) getStoreAppConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
-	response.OK(c, gin.H{"envFields": app.deployFields(), "databases": append([]string{}, app.Databases...),
-		"publicUrlKey": app.PublicURLKey, "requirements": app.Requirements})
+	details := gin.H{"envFields": app.deployFields(), "databases": append([]string{}, app.Databases...),
+		"publicUrlKey": app.PublicURLKey, "requirements": app.Requirements}
+	var template yaml.Node
+	source := strings.NewReplacer("{{PORT}}", strconv.Itoa(app.DefaultPort), "{{PROJECT_NAME}}", "ezapp-"+app.ID).Replace(app.ComposeTemplate)
+	if err := yaml.Unmarshal([]byte(source), &template); err != nil {
+		response.Fail(c, response.Invalid, "应用部署模板无效")
+		return
+	}
+	if len(template.Content) != 0 {
+		targets, err := storeAppImageTargets(storeYAMLKey(template.Content[0], "services"), app.Image, false)
+		if err != nil {
+			response.Fail(c, response.Invalid, "应用镜像配置无效")
+			return
+		}
+		if len(targets) != 0 {
+			repository := storeImageRepository(app.Image)
+			details["imageRepository"] = repository
+			if m.cfg.Current().CatalogURL == "" && app.Image != repository && app.Image != repository+":latest" {
+				details["latestImage"] = app.Image
+			}
+		}
+	}
+	response.OK(c, details)
 }
 
 func (m *Module) listDockerAppStore(c *gin.Context) {
@@ -206,7 +228,7 @@ func (m *Module) listDockerAppStore(c *gin.Context) {
 			// 兼容早期仅通过 Docker 标签可识别的默认命名项目。
 			for _, name := range []string{"ezapp-" + app.ID, app.ID} {
 				if project, exists := discovered[name]; exists && slices.ContainsFunc(project.Containers, func(container composeContainer) bool {
-					repository, _, _ := strings.Cut(app.Image, ":")
+					repository := storeImageRepository(app.Image)
 					return repository != "" && (container.Image == repository || strings.HasPrefix(container.Image, repository+":"))
 				}) {
 					item.Installed, item.ProjectName, item.Status = true, name, project.Status
@@ -216,7 +238,7 @@ func (m *Module) listDockerAppStore(c *gin.Context) {
 		}
 		app.EnvFields = app.deployFields()
 		if app.RegistryURL == "" {
-			image, _, _ := strings.Cut(app.Image, ":")
+			image := storeImageRepository(app.Image)
 			if name, ok := strings.CutPrefix(image, "ghcr.io/"); ok {
 				owner, project, _ := strings.Cut(name, "/")
 				app.RegistryURL = "https://github.com/orgs/" + owner + "/packages/container/package/" + project
@@ -249,6 +271,7 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 	var in struct {
 		AppID             string            `json:"appId"`
 		CatalogRevision   *uint64           `json:"catalogRevision"`
+		ImageTag          *string           `json:"imageTag"`
 		ProjectName       string            `json:"projectName"`
 		Port              int               `json:"port"`
 		Env               map[string]string `json:"env"`
@@ -259,6 +282,14 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 	}
 	if !response.Bind(c, &in) {
 		return
+	}
+	var tag string
+	if in.ImageTag != nil {
+		tag = strings.TrimSpace(*in.ImageTag)
+		if !storeImageTag.MatchString(tag) {
+			response.Fail(c, response.Invalid, "请输入有效的 Docker 镜像标签")
+			return
+		}
 	}
 	snapshot := m.appCatalog.Snapshot()
 	if in.CatalogRevision != nil && *in.CatalogRevision != snapshot.Revision {
@@ -407,8 +438,20 @@ func (m *Module) deployDockerApp(c *gin.Context) {
 			zoneFile = path
 		}
 	}
-	yamlText, builds, err := storeComposeStorage(yamlText, storeDataPath, zoneFile)
+	image := storeImageSelection{reference: app.Image, tag: tag, explicit: tag != ""}
+	if m.cfg.Current().CatalogURL == "" && (tag == "" || tag == "latest") {
+		// 官方目录给出默认镜像，保留依赖特定发行标签的应用配置。
+		image.tag, image.explicit = "", false
+		if strings.HasSuffix(app.Image, ":latest") {
+			image.tag = "latest"
+		}
+	}
+	yamlText, builds, err := storeComposeStorage(yamlText, storeDataPath, zoneFile, image)
 	if err != nil {
+		if errors.Is(err, errStoreImageTagUnavailable) {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
 		response.Fail(c, response.Invalid, "应用存储模板无效")
 		return
 	}

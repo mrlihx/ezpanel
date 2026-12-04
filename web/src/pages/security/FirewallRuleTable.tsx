@@ -132,7 +132,13 @@ export default function FirewallRuleTable({
   const columns =
     kind === 'port'
       ? [
-          { title: '协议', dataIndex: 'protocol', width: 64 },
+          {
+            title: '协议',
+            dataIndex: 'protocol',
+            width: 76,
+            render: (protocol: string) =>
+              protocol === 'both' ? 'TCP/UDP' : protocol.toUpperCase(),
+          },
           {
             title: '端口',
             dataIndex: 'ports',

@@ -27,7 +27,7 @@ services:
     volumes:
       - gatus_config:/config
   gatus:
-    image: ghcr.io/twin/gatus:v5.38.0
+    image: ghcr.io/twin/gatus:latest
     restart: unless-stopped
     depends_on:
       gatus-init:

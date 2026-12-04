@@ -2,7 +2,7 @@ id: stirling-pdf
 name: Stirling PDF
 category: 效率/工具
 description: 本地部署的一站式 PDF 工具箱，支持合并、拆分、转换、OCR 与加解密。
-image: stirlingtools/stirling-pdf:3.5.0
+image: stirlingtools/stirling-pdf:latest
 defaultPort: 8082
 envFields:
 - label: 启用登录鉴权

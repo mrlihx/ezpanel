@@ -274,7 +274,7 @@ func (m *Manager) cachePath(id string, r repository) string {
 	return filepath.Join(m.cfg.DataDir(), "source-catalog", id+"-"+r.key+".json")
 }
 func (m *Manager) VersionInfo(id string, selected ...SourceSelection) versionCache {
-	if UsesDocker(id) && !IsRuntimeEnvironment(id) {
+	if UsesDocker(id) {
 		return m.containerVersionInfo(id)
 	}
 	r := m.repository(id, selected...)

@@ -2,7 +2,7 @@ id: rabbitmq
 name: RabbitMQ
 category: 中间件
 description: AMQP 消息代理，附带管理控制台，支持队列、交换机和消息路由。
-image: rabbitmq:4.4.0-management
+image: rabbitmq:management
 defaultPort: 15672
 envFields:
 - label: AMQP 端口

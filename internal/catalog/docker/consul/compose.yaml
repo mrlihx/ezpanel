@@ -1,6 +1,6 @@
 services:
   consul:
-    image: hashicorp/consul:2.1.1
+    image: hashicorp/consul:latest
     restart: unless-stopped
     command: ["agent", "-server", "-bootstrap-expect=1", "-ui", "-client=0.0.0.0"]
     ports:

@@ -2,7 +2,7 @@ id: mailserver
 name: Docker Mailserver
 category: 邮局
 description: 基于 Postfix 和 Dovecot 的 SMTP 和 IMAP 邮件服务器。
-image: ghcr.io/docker-mailserver/docker-mailserver:17.0.0
+image: ghcr.io/docker-mailserver/docker-mailserver:latest
 defaultPort: 25
 envFields:
 - label: 邮件服务器域名（FQDN）

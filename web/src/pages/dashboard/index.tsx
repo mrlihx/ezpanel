@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   Alert,
+  App,
   Badge,
   Button,
   Card,
@@ -22,6 +23,7 @@ import {
   Typography,
   theme,
 } from 'antd';
+import copy from 'copy-to-clipboard';
 import {
   Activity,
   Boxes,
@@ -85,6 +87,7 @@ type TimeRange = { start: number; end: number };
 type TimeSelection = TimeRange & { followLatest: boolean; history?: TimeRange };
 
 export default function Dashboard() {
+  const { message } = App.useApp();
   const { token } = theme.useToken();
   const client = useQueryClient();
   const [processFilter, setProcessFilter] = useState<MonitorProcessFilter>();
@@ -1043,7 +1046,26 @@ export default function Dashboard() {
                               overflowWrap: 'anywhere',
                             }}
                           >
-                            {ip}
+                            <button
+                              type="button"
+                              title="点击复制"
+                              aria-label={`复制 IP 地址 ${ip}`}
+                              onClick={() => {
+                                if (copy(ip))
+                                  void message.success('IP 地址已复制');
+                                else void message.error('复制失败');
+                              }}
+                              style={{
+                                background: 'none',
+                                border: 0,
+                                padding: 0,
+                                font: 'inherit',
+                                color: 'inherit',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {ip}
+                            </button>
                           </Tag>
                         ))}
                       </Flex>

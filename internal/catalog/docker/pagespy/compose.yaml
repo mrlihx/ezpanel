@@ -1,6 +1,6 @@
 services:
   pagespy:
-    image: ghcr.io/huolalatech/page-spy-web:v2.4.10
+    image: ghcr.io/huolalatech/page-spy-web:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:6752"

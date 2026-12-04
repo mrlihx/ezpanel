@@ -156,6 +156,22 @@ func (m *Module) RefreshPanelPort(ctx context.Context) error {
 	return m.applyFirewall(ctx, state, state.TrustedIP)
 }
 
+// EnableInitialFirewall 为新面板安装放行当前面板和 SSH 管理端口。
+func (m *Module) EnableInitialFirewall(ctx context.Context) error {
+	ports, err := sshPorts(ctx)
+	if err != nil {
+		ports = []int{22}
+	}
+	if connection := strings.Fields(os.Getenv("SSH_CONNECTION")); len(connection) == 4 {
+		if port, err := strconv.Atoi(connection[3]); err == nil {
+			ports = append(ports, port)
+		}
+	}
+	state := firewallState{Enabled: true, Rules: []Rule{}}
+	m.seedManagementRules(&state, ports)
+	return m.applyFirewall(ctx, state, "")
+}
+
 func normalizeWAFPeer(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if strings.Contains(s, "/") {

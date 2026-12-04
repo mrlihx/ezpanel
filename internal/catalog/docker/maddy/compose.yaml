@@ -1,6 +1,6 @@
 services:
   maddy:
-    image: foxcpp/maddy:0.9.8
+    image: foxcpp/maddy:latest
     hostname: ${MADDY_HOSTNAME}
     restart: unless-stopped
     ports:

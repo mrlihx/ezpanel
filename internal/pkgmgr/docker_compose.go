@@ -102,3 +102,11 @@ func (m *Manager) ensureDockerCompose(ctx context.Context, docker string, log fu
 	log("Docker Compose 已安装：" + strings.TrimSpace(result.Stdout))
 	return nil
 }
+
+func (m *Manager) EnsureDockerCompose(ctx context.Context, log func(string)) error {
+	docker, err := m.LookPath("docker")
+	if err != nil {
+		return err
+	}
+	return m.ensureDockerCompose(ctx, docker, log)
+}

@@ -1,6 +1,6 @@
 services:
   bark:
-    image: finab/bark-server:v2.4.0
+    image: finab/bark-server:latest
     restart: unless-stopped
     ports:
       - "{{PORT}}:8080"

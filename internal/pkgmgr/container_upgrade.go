@@ -15,6 +15,10 @@ func newerContainerRelease(id, a, b string) bool {
 	if containerBranch(id, a) == "" || containerBranch(id, a) != containerBranch(id, b) {
 		return false
 	}
+	if id == "java" {
+		normalize := strings.NewReplacer("u", ".", "+", ".", "-b", ".")
+		a, b = normalize.Replace(a), normalize.Replace(b)
+	}
 	left, right := strings.Split(a, "."), strings.Split(b, ".")
 	for i := range max(len(left), len(right)) {
 		var x, y int

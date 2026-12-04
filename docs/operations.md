@@ -127,7 +127,7 @@ ezpanel help reset-port
 
 应用表单保存在 `internal/catalog/docker/<应用 ID>/app.yaml`，容器定义保存在同目录的 `compose.yaml`。新增应用时把 ID 加到 `docker/index.yaml`。推荐镜像源由同一个目录中的 `sources/docker-mirrors.yaml` 管理。
 
-目录源码合入 `main` 后，**Publish App Catalog** 会把签名的 `index.json` 和 `revisions/<目录版本>/docker/<应用 ID>/` 下的 YAML 发布到两个仓库的 `catalog-data` 分支。清单包含应用列表和每个配置文件的 SHA-256。工作流同时生成 `catalog.json`，供旧面板和初次安装使用。也可以手动运行工作流，目录版本默认使用 Unix 时间戳。回退模板时以更大的目录版本重新发布。
+目录源码合入 `main` 后，**Publish App Catalog** 会把签名的 `index.json` 和 `revisions/<目录版本>/docker/<应用 ID>/` 下的 YAML 发布到 GitHub 的 `catalog-data` 分支。清单包含应用列表和每个配置文件的 SHA-256。工作流同时生成 `catalog.json`，供旧面板和初次安装使用。也可以手动运行工作流，目录版本默认使用 Unix 时间戳。回退模板时以更大的目录版本重新发布。
 
 正式版二进制不内置应用模板。安装器会校验并保存发行版附带的初始签名目录。面板启动时检查目录，随后每 30 分钟检查一次。发现新清单时先校验并补齐 `data/catalog/files/` 中的文件，再切换列表。手动刷新也会补齐当前版本的缺失文件。同步失败时沿用上一次有效的目录。已装应用继续读取原项目的 Compose、`.env` 和卷。
 
@@ -139,7 +139,7 @@ ezpanel help reset-port
 
 ## 官方双源发布
 
-GitHub Actions 负责构建和签名，Gitee 复用同一个标签和全部发行附件。启用自动同步时，在 GitHub 仓库的 Actions Secrets 添加 `EPANEL_GITEE_TOKEN`，令牌需要能推送 `mrlihx/ezpanel` 并创建发行版和上传附件。签名私钥继续使用已有的 `EPANEL_RELEASE_PRIVATE_KEY`。
+GitHub Actions 负责构建和签名，签名私钥使用 `EPANEL_RELEASE_PRIVATE_KEY`。Gitee 由维护者手动推送源码、标签和应用目录，并上传 GitHub 发布的同一套发行附件。
 
 Gitee 的仓库默认分支建议设为 `main`。发行附件按 Gitee 的可用容量保留，历史源码及标签仍可访问。
 
