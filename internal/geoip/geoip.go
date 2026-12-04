@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -98,6 +99,7 @@ func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
 	databases.qqwryEnabled = qqwryEnabled
 	databases.Unlock()
 	notifyRegionChange()
+	debug.FreeOSMemory()
 	var workers sync.WaitGroup
 	workers.Go(func() { updateDatabases(ctx, downloadDir, updated) })
 	workers.Go(func() { updateQQWry(ctx, downloadDir, qqwryEnabled) })
@@ -106,6 +108,9 @@ func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
 		workers.Wait()
 		databases.Lock()
 		defer databases.Unlock()
+		if databases.qqwry != nil {
+			_ = databases.qqwry.Close()
+		}
 		databases.qqwry, databases.qqwryEnabled = nil, nil
 		for i, reader := range databases.xdb {
 			if reader != nil {

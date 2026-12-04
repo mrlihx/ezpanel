@@ -1,6 +1,8 @@
 package geoip
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -23,7 +25,7 @@ const (
 )
 
 type regionBoundary struct {
-	start  netip.Addr
+	start  [16]byte
 	region Region
 }
 
@@ -69,7 +71,7 @@ func classifyCountry(country, province, iso string) Region {
 	return RegionOverseas
 }
 
-func (index *countryIndex) appendBoundary(start netip.Addr, region Region) {
+func (index *countryIndex) appendBoundary(start [16]byte, region Region) {
 	if len(*index) == 0 || (*index)[len(*index)-1].region != region {
 		*index = append(*index, regionBoundary{start, region})
 	}
@@ -85,16 +87,16 @@ func (b *countryBuilder) add(first, last netip.Addr, region Region) error {
 		return errors.New("归属地库网段顺序无效")
 	}
 	if b.next.IsValid() && first.Compare(b.next) > 0 {
-		b.index.appendBoundary(b.next, RegionUnknown)
+		b.index.appendBoundary(b.next.As16(), RegionUnknown)
 	}
-	b.index.appendBoundary(first, region)
+	b.index.appendBoundary(first.As16(), region)
 	b.next = last.Next()
 	return nil
 }
 
 func (b *countryBuilder) finish() countryIndex {
 	if b.next.IsValid() {
-		b.index.appendBoundary(b.next, RegionUnknown)
+		b.index.appendBoundary(b.next.As16(), RegionUnknown)
 	}
 	return b.index
 }
@@ -103,15 +105,22 @@ func readXDBCountries(file *os.File, size int64, header *xdb.Header, version *xd
 	if size > xdbMaxDownload {
 		return nil, errors.New("IP 归属地库超过大小限制")
 	}
-	data := make([]byte, size)
-	if _, err := io.ReadFull(io.NewSectionReader(file, 0, size), data); err != nil {
-		return nil, err
+	indexLen := int64(header.EndIndexPtr) - int64(header.StartIndexPtr) + int64(version.SegmentIndexSize)
+	if indexLen <= 0 || int64(header.StartIndexPtr)+indexLen > size {
+		return nil, errors.New("XDB 索引范围无效")
 	}
+	reader := bufio.NewReaderSize(io.NewSectionReader(file, int64(header.StartIndexPtr), indexLen), 64<<10)
 	var builder countryBuilder
 	doubleWidth := version.Bytes * 2
 	cache := make(map[uint32]Region)
-	for p := int(header.StartIndexPtr); p <= int(header.EndIndexPtr); p += version.SegmentIndexSize {
-		entry := data[p : p+version.SegmentIndexSize]
+	var entryBuf [64]byte
+	entry := entryBuf[:version.SegmentIndexSize]
+	var textBuf [1024]byte
+
+	for offset := int64(0); offset < indexLen; offset += int64(version.SegmentIndexSize) {
+		if _, err := io.ReadFull(reader, entry); err != nil {
+			return nil, err
+		}
 		length := int(binary.LittleEndian.Uint16(entry[doubleWidth:]))
 		ptr := binary.LittleEndian.Uint32(entry[doubleWidth+2:])
 		if int64(ptr)+int64(length) > size {
@@ -119,7 +128,16 @@ func readXDBCountries(file *os.File, size int64, header *xdb.Header, version *xd
 		}
 		region, found := cache[ptr]
 		if !found && length > 0 {
-			text := string(data[int(ptr) : int(ptr)+length])
+			raw := textBuf[:0]
+			if length <= len(textBuf) {
+				raw = textBuf[:length]
+			} else {
+				raw = make([]byte, length)
+			}
+			if _, err := io.ReadFull(io.NewSectionReader(file, int64(ptr), int64(length)), raw); err != nil {
+				return nil, err
+			}
+			text := string(raw)
 			parts := strings.Split(text, "|")
 			province, iso := "", ""
 			if tail := parts[len(parts)-1]; len(tail) == 2 && tail[0] >= 'A' && tail[0] <= 'Z' && tail[1] >= 'A' && tail[1] <= 'Z' {
@@ -224,8 +242,9 @@ func RegionOf(value string) Region {
 	if ip.Is4() {
 		family = 0
 	}
+	target := ip.As16()
 	for _, index := range countrySources()[family] {
-		i := sort.Search(len(index), func(i int) bool { return index[i].start.Compare(ip) > 0 }) - 1
+		i := sort.Search(len(index), func(i int) bool { return bytes.Compare(index[i].start[:], target[:]) > 0 }) - 1
 		if i >= 0 && index[i].region != RegionUnknown {
 			return index[i].region
 		}
@@ -236,30 +255,30 @@ func RegionOf(value string) Region {
 // RegionIndex 输出 OpenResty 使用的双栈索引，数据库间的优先级只在生成时合并一次。
 func RegionIndex() []byte {
 	sources := countrySources()
-	v4 := mergeCountries(netip.IPv4Unspecified(), sources[0])
-	v6 := mergeCountries(netip.IPv6Unspecified(), sources[1])
+	v4 := mergeCountries(netip.IPv4Unspecified().As16(), sources[0])
+	v6 := mergeCountries(netip.IPv6Unspecified().As16(), sources[1])
 	data := make([]byte, 0, 4+len(v4)*8+len(v6)*20)
 	data = binary.LittleEndian.AppendUint32(data, uint32(len(v4)))
 	for _, item := range v4 {
-		addr := item.start.As4()
-		data = binary.LittleEndian.AppendUint32(data, binary.BigEndian.Uint32(addr[:]))
+		data = binary.LittleEndian.AppendUint32(data, binary.BigEndian.Uint32(item.start[12:16]))
 		data = append(data, byte(item.region), 0, 0, 0)
 	}
 	for _, item := range v6 {
-		addr := item.start.As16()
 		for i := 0; i < 16; i += 4 {
-			data = binary.LittleEndian.AppendUint32(data, binary.BigEndian.Uint32(addr[i:i+4]))
+			data = binary.LittleEndian.AppendUint32(data, binary.BigEndian.Uint32(item.start[i:i+4]))
 		}
 		data = append(data, byte(item.region), 0, 0, 0)
 	}
 	return data
 }
 
-func mergeCountries(start netip.Addr, sources [3]countryIndex) countryIndex {
+func mergeCountries(start [16]byte, sources [3]countryIndex) countryIndex {
 	var out countryIndex
 	var states [3]Region
-	for start.IsValid() {
-		var next netip.Addr
+	valid := true
+	for valid {
+		var next [16]byte
+		hasNext := false
 		region := RegionUnknown
 		for i, index := range sources {
 			if len(index) > 0 && index[0].start == start {
@@ -269,12 +288,14 @@ func mergeCountries(start netip.Addr, sources [3]countryIndex) countryIndex {
 			if region == RegionUnknown {
 				region = states[i]
 			}
-			if len(index) > 0 && (!next.IsValid() || index[0].start.Compare(next) < 0) {
+			if len(index) > 0 && (!hasNext || bytes.Compare(index[0].start[:], next[:]) < 0) {
 				next = index[0].start
+				hasNext = true
 			}
 		}
 		out.appendBoundary(start, region)
 		start = next
+		valid = hasNext
 	}
 	return out
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
@@ -203,5 +204,6 @@ func SyncNow(ctx context.Context, dir string) error {
 			}
 		}
 	}
+	debug.FreeOSMemory()
 	return errors.Join(allErrs...)
 }

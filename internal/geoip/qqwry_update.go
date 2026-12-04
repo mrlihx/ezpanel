@@ -2,6 +2,7 @@ package geoip
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,22 +23,6 @@ const qqwryMaxSize = 64 << 20
 
 var qqwryWake = make(chan struct{}, 1)
 var qqwryUpdateMu sync.Mutex
-
-func openQQWry(path string) (*qqwryDB, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, qqwryMaxSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > qqwryMaxSize {
-		return nil, errors.New("QQWry 数据库超过大小限制")
-	}
-	return parseQQWry(data)
-}
 
 func RefreshQQWry() {
 	notifyRegionChange()
@@ -127,17 +112,6 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 			now := time.Now()
 			return os.Chtimes(path, now, now)
 		}
-		data, err := fetchQQWry(ctx, client, qqwryDownloadBase+release.Tag+"/qqwry.dat", asset.Size)
-		if err != nil {
-			return err
-		}
-		db, err := parseQQWry(data)
-		if err != nil {
-			return err
-		}
-		if int64(len(data)) != asset.Size || hex.EncodeToString(db.digest[:]) != digest {
-			return errors.New("QQWry 下载文件校验失败")
-		}
 		if err := os.MkdirAll(dir, 0750); err != nil {
 			return err
 		}
@@ -145,18 +119,34 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 		if err != nil {
 			return err
 		}
-		defer os.Remove(tmp.Name())
-		_, writeErr := tmp.Write(data)
-		if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		tmpName := tmp.Name()
+		defer os.Remove(tmpName)
+		downloadedSize, actualDigest, err := downloadQQWryToFile(ctx, client, qqwryDownloadBase+release.Tag+"/qqwry.dat", asset.Size, tmp)
+		if err != nil {
+			_ = tmp.Close()
 			return err
 		}
-		if err := os.Rename(tmp.Name(), path); err != nil {
+		if downloadedSize != asset.Size || hex.EncodeToString(actualDigest[:]) != digest {
+			_ = tmp.Close()
+			return errors.New("QQWry 下载文件校验失败")
+		}
+		db, err := openQQWryFile(tmp, downloadedSize, &actualDigest)
+		if err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := os.Rename(tmpName, path); err != nil {
+			_ = db.Close()
 			return err
 		}
 		databases.Lock()
+		previous := databases.qqwry
 		databases.qqwry = db
 		databases.Unlock()
 		notifyRegionChange()
+		if previous != nil {
+			_ = previous.Close()
+		}
 		slog.Info("纯真 QQWry 已更新", "version", release.Tag)
 		return nil
 	}
@@ -181,4 +171,31 @@ func fetchQQWry(ctx context.Context, client *http.Client, url string, limit int6
 		return nil, errors.New("GitHub 响应超过大小限制")
 	}
 	return data, err
+}
+
+func downloadQQWryToFile(ctx context.Context, client *http.Client, url string, limit int64, dst *os.File) (int64, [sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, digest, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, digest, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, digest, fmt.Errorf("GitHub 返回 HTTP %d", resp.StatusCode)
+	}
+	hasher := sha256.New()
+	buf := make([]byte, 32<<10)
+	written, err := io.CopyBuffer(io.MultiWriter(dst, hasher), io.LimitReader(resp.Body, limit+1), buf)
+	if err != nil {
+		return 0, digest, err
+	}
+	if written > limit {
+		return 0, digest, errors.New("GitHub 响应超过大小限制")
+	}
+	copy(digest[:], hasher.Sum(nil))
+	return written, digest, nil
 }

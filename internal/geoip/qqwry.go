@@ -1,11 +1,14 @@
 package geoip
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 
@@ -15,43 +18,118 @@ import (
 const qqwryIndexSize = 7
 
 type qqwryDB struct {
-	records   []byte
-	index     []byte
+	file      *os.File
+	first     int64
+	count     int
 	digest    [sha256.Size]byte
 	countries countryIndex
 }
 
-func parseQQWry(data []byte) (*qqwryDB, error) {
-	if len(data) < 8+qqwryIndexSize {
+func (db *qqwryDB) Close() error {
+	if db == nil || db.file == nil {
+		return nil
+	}
+	err := db.file.Close()
+	db.file = nil
+	return err
+}
+
+func openQQWry(path string) (*qqwryDB, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	db, err := openQQWryFile(file, info.Size(), nil)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func openQQWryFile(file *os.File, size int64, precomputedDigest *[sha256.Size]byte) (*qqwryDB, error) {
+	if size < 8+qqwryIndexSize {
 		return nil, errors.New("QQWry 数据库不完整")
 	}
-	first := int(binary.LittleEndian.Uint32(data[:4]))
-	last := int(binary.LittleEndian.Uint32(data[4:8]))
-	if first < 8 || first > last || last != len(data)-qqwryIndexSize || (last-first)%qqwryIndexSize != 0 {
+	if size > qqwryMaxSize {
+		return nil, errors.New("QQWry 数据库超过大小限制")
+	}
+	var header [8]byte
+	if _, err := io.ReadFull(io.NewSectionReader(file, 0, 8), header[:]); err != nil {
+		return nil, err
+	}
+	first := int64(binary.LittleEndian.Uint32(header[:4]))
+	last := int64(binary.LittleEndian.Uint32(header[4:8]))
+	if first < 8 || first > last || last != size-qqwryIndexSize || (last-first)%qqwryIndexSize != 0 {
 		return nil, errors.New("QQWry 索引无效")
 	}
+
+	var digest [sha256.Size]byte
+	if precomputedDigest != nil {
+		digest = *precomputedDigest
+	} else {
+		hasher := sha256.New()
+		buf := make([]byte, 32<<10)
+		if _, err := io.CopyBuffer(hasher, io.NewSectionReader(file, 0, size), buf); err != nil {
+			return nil, err
+		}
+		copy(digest[:], hasher.Sum(nil))
+	}
+
+	count := int((last-first)/qqwryIndexSize) + 1
+	db := &qqwryDB{
+		file:   file,
+		first:  first,
+		count:  count,
+		digest: digest,
+	}
+
+	indexReader := bufio.NewReaderSize(io.NewSectionReader(file, first, int64(count)*qqwryIndexSize), 64<<10)
+	var builder countryBuilder
+	cache := make(map[int64]Region)
+	var entry [qqwryIndexSize]byte
+	var nextEntry [qqwryIndexSize]byte
+	var recHeader [8]byte
 	var previousStart uint32
-	for pos := first; pos <= last; pos += qqwryIndexSize {
-		entry := data[pos : pos+qqwryIndexSize]
+
+	if _, err := io.ReadFull(indexReader, entry[:]); err != nil {
+		return nil, err
+	}
+	for i := 0; i < count; i++ {
 		start := binary.LittleEndian.Uint32(entry[:4])
-		offset := qqwryOffset(entry[4:])
-		if offset < 8 || offset+4 >= first || start > binary.LittleEndian.Uint32(data[offset:offset+4]) || pos > first && start <= previousStart {
+		offset := int64(qqwryOffset(entry[4:]))
+		if offset < 8 || offset+4 >= first || (i > 0 && start <= previousStart) {
+			return nil, errors.New("QQWry 记录或索引无效")
+		}
+		if _, err := io.ReadFull(io.NewSectionReader(file, offset, 8), recHeader[:]); err != nil {
+			return nil, errors.New("QQWry 记录或索引无效")
+		}
+		end := binary.LittleEndian.Uint32(recHeader[:4])
+		if start > end {
 			return nil, errors.New("QQWry 记录或索引无效")
 		}
 		previousStart = start
-	}
-	db := &qqwryDB{records: data[:first], index: data[first:], digest: sha256.Sum256(data)}
-	var builder countryBuilder
-	cache := make(map[int]Region)
-	for i := 0; i < len(db.index); i += qqwryIndexSize {
-		start := binary.LittleEndian.Uint32(db.index[i:])
-		offset := qqwryOffset(db.index[i+4:])
-		end := binary.LittleEndian.Uint32(db.records[offset:])
-		// QQWry 以最后一个起始地址为准，后面的记录覆盖重叠部分。
-		if i+qqwryIndexSize < len(db.index) {
-			end = min(end, binary.LittleEndian.Uint32(db.index[i+qqwryIndexSize:])-1)
+
+		if i+1 < count {
+			if _, err := io.ReadFull(indexReader, nextEntry[:]); err != nil {
+				return nil, err
+			}
+			// QQWry 以最后一个起始地址为准，后面的记录覆盖重叠部分。
+			nextStart := binary.LittleEndian.Uint32(nextEntry[:4])
+			if nextStart > 0 {
+				end = min(end, nextStart-1)
+			}
 		}
-		location := db.locationOffset(offset + 4)
+
+		location := offset + 4
+		if recHeader[4] == 1 {
+			location = int64(qqwryOffset(recHeader[5:8]))
+		}
 		region, found := cache[location]
 		if !found {
 			text, _ := db.field(location)
@@ -63,6 +141,7 @@ func parseQQWry(data []byte) (*qqwryDB, error) {
 		if err := builder.add(qqwryIPv4(start), qqwryIPv4(end), region); err != nil {
 			return nil, err
 		}
+		entry = nextEntry
 	}
 	db.countries = builder.finish()
 	return db, nil
@@ -76,20 +155,46 @@ func qqwryOffset(b []byte) int {
 	return int(b[0]) | int(b[1])<<8 | int(b[2])<<16
 }
 
+func (db *qqwryDB) readEntry(i int) (uint32, int64, bool) {
+	if i < 0 || i >= db.count {
+		return 0, 0, false
+	}
+	var entry [qqwryIndexSize]byte
+	if n, err := db.file.ReadAt(entry[:], db.first+int64(i)*qqwryIndexSize); n != qqwryIndexSize && err != nil {
+		return 0, 0, false
+	}
+	return binary.LittleEndian.Uint32(entry[:4]), int64(qqwryOffset(entry[4:])), true
+}
+
 func (db *qqwryDB) lookup(ip netip.Addr) Detail {
+	if db == nil || db.file == nil || db.count == 0 {
+		return Detail{}
+	}
 	octets := ip.As4()
 	target := binary.BigEndian.Uint32(octets[:])
-	index := sort.Search(len(db.index)/qqwryIndexSize, func(i int) bool {
-		return binary.LittleEndian.Uint32(db.index[i*qqwryIndexSize:]) > target
+	index := sort.Search(db.count, func(i int) bool {
+		start, _, ok := db.readEntry(i)
+		return !ok || start > target
 	}) - 1
 	if index < 0 {
 		return Detail{}
 	}
-	offset := qqwryOffset(db.index[index*qqwryIndexSize+4:])
-	if binary.LittleEndian.Uint32(db.records[offset:]) < target {
+	_, offset, ok := db.readEntry(index)
+	if !ok || offset < 8 || offset+8 > db.first {
 		return Detail{}
 	}
-	location, next := db.field(db.locationOffset(offset + 4))
+	var recHeader [8]byte
+	if n, err := db.file.ReadAt(recHeader[:], offset); n < 8 && err != nil {
+		return Detail{}
+	}
+	if binary.LittleEndian.Uint32(recHeader[:4]) < target {
+		return Detail{}
+	}
+	locOffset := offset + 4
+	if recHeader[4] == 1 {
+		locOffset = int64(qqwryOffset(recHeader[5:8]))
+	}
+	location, next := db.field(locOffset)
 	if location == "" || location == "CZ88.NET" || location == "未知" {
 		return Detail{}
 	}
@@ -109,40 +214,43 @@ func (db *qqwryDB) lookup(ip netip.Addr) Detail {
 	return detail
 }
 
-func (db *qqwryDB) locationOffset(offset int) int {
-	// 0x01 指向一组地理位置和运营商，0x02 指向单个字段。
-	if db.records[offset] == 1 {
-		if offset+4 > len(db.records) {
-			return 0
-		}
-		return qqwryOffset(db.records[offset+1:])
-	}
-	return offset
-}
-
-func (db *qqwryDB) field(offset int) (string, int) {
-	if offset < 8 || offset >= len(db.records) {
+func (db *qqwryDB) field(offset int64) (string, int64) {
+	if offset < 8 || offset >= db.first {
 		return "", 0
 	}
-	next := 0
-	if db.records[offset] == 1 || db.records[offset] == 2 {
-		if offset+4 > len(db.records) {
+	var buf [1024]byte
+	maxRead := min(int64(len(buf)), db.first-offset)
+	n, err := db.file.ReadAt(buf[:maxRead], offset)
+	if n <= 0 && err != nil {
+		return "", 0
+	}
+	data := buf[:n]
+	var next int64
+	if data[0] == 1 || data[0] == 2 {
+		if n < 4 {
 			return "", 0
 		}
 		next = offset + 4
-		offset = qqwryOffset(db.records[offset+1:])
-		if offset < 8 || offset >= len(db.records) || db.records[offset] == 1 || db.records[offset] == 2 {
+		offset = int64(qqwryOffset(data[1:4]))
+		if offset < 8 || offset >= db.first {
+			return "", next
+		}
+		maxRead = min(int64(len(buf)), db.first-offset)
+		n, err = db.file.ReadAt(buf[:maxRead], offset)
+		if n <= 0 && err != nil {
+			return "", next
+		}
+		data = buf[:n]
+		if data[0] == 1 || data[0] == 2 {
 			return "", next
 		}
 	}
-	// 地理位置和运营商是短字符串，限制扫描范围以拒绝畸形记录。
-	data := db.records[offset:min(offset+1024, len(db.records))]
 	end := bytes.IndexByte(data, 0)
 	if end < 0 {
 		return "", next
 	}
 	if next == 0 {
-		next = offset + end + 1
+		next = offset + int64(end) + 1
 	}
 	decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(data[:end])
 	if err != nil {

@@ -57,6 +57,7 @@ import {
 import TOTPModal from './TOTPModal';
 import UsersModal from './UsersModal';
 import DirectoryPicker from '../file/DirectoryPicker';
+import './settings.css';
 
 const BASIC_FIELDS = [
   'alias',
@@ -296,6 +297,7 @@ export default function SettingsPage() {
                   />
                 </Form.Item>
                 <Form.Item
+                  className="settings-geoip-source"
                   label="IP 归属地库"
                   name="geoIpSource"
                   extra={
@@ -314,6 +316,7 @@ export default function SettingsPage() {
                   }
                 >
                   <Select
+                    style={{ width: '100%' }}
                     disabled={!isAdmin}
                     options={[
                       { value: 'ip2region', label: 'ip2region（默认）' },
