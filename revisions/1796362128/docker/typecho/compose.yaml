@@ -1,0 +1,28 @@
+services:
+  typecho:
+    image: joyqi/typecho:nightly-php8.2-apache@sha256:89c32d6a09bf2649b2d5b5bd47f42b4c801cc5b668966b023729a6fcb3a91111
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    environment:
+      TIMEZONE: ${EZPANEL_STORE_TZ}
+      TYPECHO_INSTALL: "1"
+      TYPECHO_DB_NEXT: keep
+      TYPECHO_DB_ADAPTER: Pdo_Mysql
+      TYPECHO_DB_HOST: ${MYSQL_HOSTNAME}
+      TYPECHO_DB_PORT: ${MYSQL_PORT}
+      TYPECHO_DB_DATABASE: ${MYSQL_DATABASE}
+      TYPECHO_DB_USER: ${MYSQL_USER}
+      TYPECHO_DB_PASSWORD: ${MYSQL_PASSWORD}
+      TYPECHO_SITE_URL: ${TYPECHO_SITE_URL}
+      TYPECHO_USER_NAME: ${TYPECHO_USER_NAME}
+      TYPECHO_USER_MAIL: ${TYPECHO_USER_MAIL}
+      TYPECHO_USER_PASSWORD: ${TYPECHO_USER_PASSWORD}
+    volumes:
+      - typecho_data:/app/usr
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  typecho_data:

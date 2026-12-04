@@ -1,0 +1,8 @@
+id: bind-webadmin
+name: Bind WebAdmin
+category: 效率/工具
+description: 基于 BIND 的 DNS 管理与动态域名解析平台。
+image: registry.cn-hangzhou.aliyuncs.com/darry/bind_front:v1
+registryUrl: https://github.com/guofusheng007/bindwebadmin#deploy-by-docker
+defaultPort: 9091
+unavailable: 官方安装包的下载证书已过期，暂时无法通过 HTTPS 下载部署需要的配置。

@@ -1,0 +1,16 @@
+id: consul
+name: Consul
+category: 中间件
+description: 服务发现、健康检查和 KV 配置存储。启动单节点服务和启用 ACL 的管理界面。
+image: hashicorp/consul:latest
+defaultPort: 8500
+envFields:
+- label: DNS 端口（TCP 和 UDP）
+  key: CONSUL_DNS_PORT
+  defaultValue: '8600'
+- label: 初始管理令牌（UUID）
+  key: CONSUL_MANAGEMENT_TOKEN
+  secret: true
+  autoGenerate: true
+  secretFormat: uuid
+  required: true

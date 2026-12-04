@@ -1,0 +1,21 @@
+id: freshrss
+name: FreshRSS
+category: 效率/工具
+description: RSS 订阅阅读器，支持定时刷新，使用 SQLite 保存订阅。
+image: freshrss/freshrss:latest
+defaultPort: 8085
+envFields:
+- label: 初始管理员账号
+  key: FRESHRSS_ADMIN_USER
+  defaultValue: admin
+  required: true
+- label: 初始管理员密码
+  key: FRESHRSS_ADMIN_PASSWORD
+  secret: true
+  required: true
+  minLength: 7
+- label: 每小时刷新分钟
+  key: CRON_MIN
+  defaultValue: 13,43
+requirements: 初始管理员账号使用英文字母和数字。
+publicUrlKey: FRESHRSS_PUBLIC_URL

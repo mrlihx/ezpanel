@@ -1,0 +1,37 @@
+id: axigen
+name: Axigen
+category: 邮局
+description: 带 WebAdmin 和 WebMail 的邮件及协作服务器，使用自带文件存储。
+image: axigen/axigen:latest
+defaultPort: 9443
+envFields:
+- label: 邮件服务器域名（FQDN）
+  key: MAIL_HOSTNAME
+  required: true
+- label: 管理员密码
+  key: ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: WebMail HTTPS 映射端口
+  key: WEBMAIL_PORT
+  defaultValue: '8443'
+  required: true
+- label: SMTP 映射端口
+  key: SMTP_PORT
+  defaultValue: '25'
+  required: true
+- label: SMTPS 映射端口
+  key: SMTPS_PORT
+  defaultValue: '465'
+  required: true
+- label: IMAPS 映射端口
+  key: IMAPS_PORT
+  defaultValue: '993'
+  required: true
+- label: POP3S 映射端口
+  key: POP3S_PORT
+  defaultValue: '995'
+  required: true
+requirements: 用 HTTPS 和 admin 账号访问主映射端口，按首次配置向导添加邮件域和许可证。使用 WebMail 时打开相应的 HTTPS 映射端口。在 WebAdmin 更换默认自签名证书。修改管理员密码时同步更新项目环境变量，避免重启恢复旧值。
+architectures:
+- amd64

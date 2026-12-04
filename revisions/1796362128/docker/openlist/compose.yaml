@@ -1,0 +1,13 @@
+services:
+  openlist:
+    image: openlistteam/openlist:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:5244"
+    environment:
+      OPENLIST_ADMIN_PASSWORD: ${OPENLIST_ADMIN_PASSWORD}
+      UMASK: "022"
+    volumes:
+      - openlist_data:/opt/openlist/data
+volumes:
+  openlist_data:

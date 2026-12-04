@@ -1,0 +1,13 @@
+services:
+  bark:
+    image: finab/bark-server:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8080"
+    environment:
+      BARK_SERVER_BASIC_AUTH_USER: ${BARK_SERVER_BASIC_AUTH_USER}
+      BARK_SERVER_BASIC_AUTH_PASSWORD: ${BARK_SERVER_BASIC_AUTH_PASSWORD}
+    volumes:
+      - bark_data:/data
+volumes:
+  bark_data:

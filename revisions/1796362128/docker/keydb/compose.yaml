@@ -1,0 +1,13 @@
+services:
+  keydb:
+    image: eqalpha/keydb:latest@sha256:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:6379"
+    environment:
+      KEYDB_PASSWORD: ${KEYDB_PASSWORD}
+    command: ["keydb-server", "/etc/keydb/keydb.conf", "--dir", "/data", "--appendonly", "yes", "--requirepass", "${KEYDB_PASSWORD}"]
+    volumes:
+      - keydb_data:/data
+volumes:
+  keydb_data:
