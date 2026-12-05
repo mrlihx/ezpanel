@@ -128,6 +128,9 @@ install_text() {
     docker_install_failed)
       en='Could not install Docker Engine. Check the distribution package repositories.'
       zh='Docker Engine 安装失败，请检查发行版软件源' ;;
+    docker_commands_missing)
+      en='Docker packages were installed, but docker or dockerd is missing from PATH.'
+      zh='Docker 软件包已安装，但 PATH 中找不到 docker 或 dockerd' ;;
     docker_start_failed)
       en='Could not start the Docker service.'
       zh='Docker 服务启动失败' ;;
@@ -806,6 +809,13 @@ install_docker_apt() {
   candidate=$(LC_ALL=C apt-cache policy docker.io | awk '$1 == "Candidate:" {print $2}') || fail docker_install_failed
   if [[ -n $candidate && $candidate != '(none)' ]]; then
     install_os_packages --keep docker.io || fail docker_install_failed
+    # Debian 13 将 Docker 客户端拆为推荐包，禁用推荐包时需要显式安装。
+    if ! command -v docker >/dev/null 2>&1; then
+      candidate=$(LC_ALL=C apt-cache policy docker-cli | awk '$1 == "Candidate:" {print $2}') || fail docker_install_failed
+      if [[ -n $candidate && $candidate != '(none)' ]]; then
+        install_os_packages --keep docker-cli || fail docker_install_failed
+      fi
+    fi
     return
   fi
 
@@ -856,6 +866,7 @@ ensure_docker() {
       done
     fi
     if ! command -v dockerd >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1; then
+      if [[ $pkg_mgr == apt ]]; then fail docker_commands_missing; fi
       fail docker_install_failed
     fi
   fi
