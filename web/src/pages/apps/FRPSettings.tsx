@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Alert,
@@ -68,7 +69,7 @@ export default function FRPSettings({
   const discard = (next: () => void) => {
     if (dirty)
       modal.confirm({
-        title: '放弃尚未保存的配置？',
+        title: translate('ui.discard_unsaved_settings'),
         onOk: () => {
           setDirty(false);
           next();
@@ -92,10 +93,10 @@ export default function FRPSettings({
         client.setQueryData(['frp-services'], result);
         await client.invalidateQueries({ queryKey: ['software-catalog'] });
         const labels: Record<string, string> = {
-          start: '已启动',
-          stop: '已停止',
-          restart: '已重启',
-          reload: '已重载配置',
+          start: translate('ui.started'),
+          stop: translate('ui.stopped'),
+          restart: translate('ui.restarted'),
+          reload: translate('ui.remounted_configuration'),
         };
         message.success(`${role} ${labels[operation]}`);
       }
@@ -114,7 +115,7 @@ export default function FRPSettings({
       <Modal
         open
         centered
-        title="Frp服务 设置"
+        title={translate('ui.frp_service_settings')}
         width={1040}
         styles={appSettingsModalStyles}
         footer={null}
@@ -131,13 +132,14 @@ export default function FRPSettings({
           items={[
             {
               key: 'service',
-              label: '服务',
+              label: translate('ui.services_2'),
               children: (
                 <div className="frp-service-content">
                   <div className="app-settings-toolbar">
                     <Typography.Text type="secondary">
-                      默认安装 frps，frpc
-                      可单独安装。两端独立启停，卸载时保留配置和日志。
+                      {translate(
+                        'ui.the_default_installed_frps_frpc_can_be_installed',
+                      )}
                     </Typography.Text>
                     <Button
                       onClick={() => {
@@ -148,7 +150,7 @@ export default function FRPSettings({
                       }}
                       loading={services.isFetching}
                     >
-                      刷新
+                      {translate('ui.refresh_2')}
                     </Button>
                   </div>
                   {services.error && (
@@ -175,10 +177,18 @@ export default function FRPSettings({
                               modal.confirm({
                                 title:
                                   operation === 'uninstall'
-                                    ? `卸载 ${row.role} 服务？`
-                                    : `重新安装 ${row.role} ${row.version}？`,
-                                content:
-                                  '保留配置文件和日志。重新安装会保留原运行状态。',
+                                    ? translate(
+                                        'ui.uninstall_service',
+                                        row.role,
+                                      )
+                                    : translate(
+                                        'ui.reinstall_2',
+                                        row.role,
+                                        row.version,
+                                      ),
+                                content: translate(
+                                  'ui.keeps_the_profile_file_and_log_re_installation',
+                                ),
                                 okButtonProps: {
                                   danger: operation === 'uninstall',
                                 },
@@ -189,8 +199,16 @@ export default function FRPSettings({
                               operation === 'stop'
                             )
                               modal.confirm({
-                                title: `${operation === 'restart' ? '重启' : '停止'} ${row.role}？`,
-                                content: '现有穿透连接将会中断。',
+                                title: translate(
+                                  'ui.confirm_action_on_target',
+                                  operation === 'restart'
+                                    ? translate('ui.restart')
+                                    : translate('ui.stop'),
+                                  row.role,
+                                ),
+                                content: translate(
+                                  'ui.the_existing_penetrator_connection_will_be_broken',
+                                ),
                                 onOk: () => action(row.role, operation),
                               });
                             else void action(row.role, operation);
@@ -204,7 +222,10 @@ export default function FRPSettings({
             },
             ...(['frps', 'frpc'] as const).map((role) => ({
               key: role,
-              label: role === 'frps' ? 'Frp服务端' : 'Frp客户端',
+              label:
+                role === 'frps'
+                  ? translate('ui.frp_server')
+                  : translate('ui.frp_client'),
               children: services.isPending ? (
                 <Skeleton active />
               ) : services.isError ? (
@@ -214,7 +235,7 @@ export default function FRPSettings({
                   message={services.error.message}
                   action={
                     <Button onClick={() => void services.refetch()}>
-                      重新检测
+                      {translate('ui.retest')}
                     </Button>
                   }
                 />
@@ -231,14 +252,16 @@ export default function FRPSettings({
                     install={() => showInstall(role)}
                     onDetect={() => void services.refetch()}
                     installDisabled={unavailable}
-                    description="选择官方版本安装，保留已有配置。"
+                    description={translate(
+                      'ui.select_the_official_version_to_install_and_keep',
+                    )}
                   />
                 </div>
               ),
             })),
             {
               key: 'logs',
-              label: '日志',
+              label: translate('ui.logs'),
               children: (
                 <div className="frp-logs">
                   <Tabs
@@ -264,7 +287,7 @@ export default function FRPSettings({
       </Modal>
       <Modal
         open={!!installing}
-        title={`安装 ${installing ?? ''}`}
+        title={translate('ui.install_2', installing ?? '')}
         confirmLoading={submitting}
         okButtonProps={{
           disabled:
@@ -282,14 +305,15 @@ export default function FRPSettings({
         }
       >
         <Typography.Paragraph>
-          从 Frp
-          官方源安装所选服务，已有配置会保留。新装服务在完成配置后手动启动。
+          {translate(
+            'ui.installs_the_selected_service_from_an_official_source',
+          )}
         </Typography.Paragraph>
         {versions.error && (
           <Alert type="error" message={versions.error.message} />
         )}
         <Select
-          aria-label="安装版本"
+          aria-label={translate('ui.install_version')}
           style={{ width: '100%' }}
           loading={versions.isFetching}
           value={version ?? versions.data?.list[0]?.version}
@@ -314,13 +338,23 @@ function ServiceCard({
 }) {
   return (
     <Card
-      title={row.role === 'frps' ? 'frps 服务端' : 'frpc 客户端'}
+      title={
+        row.role === 'frps'
+          ? translate('ui.frps_server')
+          : translate('ui.frpc_client')
+      }
       extra={
         <Badge
           status={
             !row.installed ? 'default' : row.running ? 'success' : 'error'
           }
-          text={!row.installed ? '未安装' : row.running ? '运行中' : '已停止'}
+          text={
+            !row.installed
+              ? translate('ui.not_installed')
+              : row.running
+                ? translate('ui.running_2')
+                : translate('ui.stopped')
+          }
         />
       }
     >
@@ -328,10 +362,14 @@ function ServiceCard({
         size="small"
         column={1}
         items={[
-          { key: 'version', label: '版本', children: row.version || '—' },
+          {
+            key: 'version',
+            label: translate('ui.version'),
+            children: row.version || '—',
+          },
           {
             key: 'config',
-            label: '配置文件',
+            label: translate('ui.profile'),
             children: (
               <Typography.Text className="frp-path" copyable>
                 {row.configPath}
@@ -340,7 +378,7 @@ function ServiceCard({
           },
           {
             key: 'log',
-            label: '日志文件',
+            label: translate('ui.log_file'),
             children: (
               <Typography.Text className="frp-path" copyable>
                 {row.logPath}
@@ -356,7 +394,7 @@ function ServiceCard({
             disabled={busy}
             onClick={() => onAction('install')}
           >
-            安装
+            {translate('ui.install')}
           </Button>
         ) : (
           <>
@@ -365,31 +403,31 @@ function ServiceCard({
               disabled={busy}
               onClick={() => onAction(row.running ? 'stop' : 'start')}
             >
-              {row.running ? '停止' : '启动'}
+              {row.running ? translate('ui.stop') : translate('ui.start')}
             </Button>
             <Button
               disabled={busy || !row.running}
               onClick={() => onAction('restart')}
             >
-              重启
+              {translate('ui.restart')}
             </Button>
             {row.role === 'frpc' && (
               <Button
                 disabled={busy || !row.running}
                 onClick={() => onAction('reload')}
               >
-                重载配置
+                {translate('ui.reload_configuration')}
               </Button>
             )}
             <Button disabled={busy} onClick={() => onAction('reinstall')}>
-              重新安装
+              {translate('ui.reinstall')}
             </Button>
             <Button
               danger
               disabled={busy}
               onClick={() => onAction('uninstall')}
             >
-              卸载
+              {translate('ui.uninstall')}
             </Button>
           </>
         )}

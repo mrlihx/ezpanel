@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -44,7 +45,7 @@ func (in *input) validateRuntime(old store.Website) error {
 		}
 		if !validName || !filepath.IsLocal(in.RuntimeFile) ||
 			filepath.Clean(in.RuntimeFile) != in.RuntimeFile || in.RuntimeFile == "." {
-			return errors.New("项目执行文件必须是项目目录内的相对路径")
+			return localize.Error("error.the_project_execution_document_must_be_the")
 		}
 		if in.ProjectType == "go" {
 			switch in.RuntimeCommand {
@@ -75,7 +76,7 @@ func (in *input) validateRuntime(old store.Website) error {
 				return nil
 			}
 			if !strings.EqualFold(filepath.Ext(in.RuntimeFile), ".jar") {
-				return errors.New("请选择项目目录内的 JAR 文件")
+				return localize.Error("error.please_select_the_jar_file_in_the")
 			}
 			in.RuntimeCommand = javaJarCommand
 		case "tomcat":
@@ -84,7 +85,7 @@ func (in *input) validateRuntime(old store.Website) error {
 			}
 			if len(in.RuntimeEntry) > 128 || in.RuntimeEntry == "/ROOT" ||
 				(in.RuntimeEntry != "/" && !tomcatContextPath.MatchString(in.RuntimeEntry)) {
-				return errors.New("Tomcat 访问路径须为 / 或以字母、数字、下划线和短横线组成的路径，如 /app")
+				return localize.Error("error.tomcat_access_path_should_be_or_a")
 			}
 			in.RuntimePort = 8080
 			if in.RuntimeFile == "" && old.RuntimeCommand == "" {
@@ -92,13 +93,13 @@ func (in *input) validateRuntime(old store.Website) error {
 				return nil
 			}
 			if !strings.EqualFold(filepath.Ext(in.RuntimeFile), ".war") {
-				return errors.New("请选择项目目录内的 WAR 文件")
+				return localize.Error("error.please_select_the_war_file_in_the")
 			}
 			in.RuntimeCommand = tomcatCommand
 		case "", "command":
 			in.RuntimeLaunch = "command"
 		default:
-			return errors.New("Java 启动方式无效")
+			return localize.Error("error.java_startup_method_invalid")
 		}
 	} else if in.ProjectType != "python" {
 		in.RuntimeLaunch, in.RuntimeEntry = "", ""
@@ -116,24 +117,24 @@ func (in *input) validateRuntime(old store.Website) error {
 			// 旧项目在保存运行设置前继续使用已配置的端口。
 		case "uwsgi", "gunicorn":
 			if len(in.RuntimeEntry) > 255 || !wsgiEntry.MatchString(in.RuntimeEntry) {
-				return errors.New("请选择有效的 Python 入口文件并填写应用对象，例如 app 或 application")
+				return localize.Error("error.select_a_valid_python_entry_file_and")
 			}
 			if in.RuntimeWorkers < 0 || in.RuntimeWorkers > 128 || in.RuntimeThreads < 0 || in.RuntimeThreads > 128 || in.RuntimeTimeout < 0 || in.RuntimeTimeout > 3600 {
-				return errors.New("进程数、线程数或超时设置超出范围")
+				return localize.Error("error.processes_lines_or_timeout_settings_beyond_range")
 			}
 			in.RuntimeCommand = wsgiCommand(in.RuntimeLaunch, in.RuntimeEntry, in.RuntimePort, in.RuntimeWorkers, in.RuntimeThreads, in.RuntimeTimeout, old.RuntimeRequirements)
 		default:
-			return errors.New("Python 启动方式无效")
+			return localize.Error("error.python_startup_is_invalid")
 		}
 	}
 	if in.RuntimeLaunch != "uwsgi" && in.RuntimeLaunch != "gunicorn" && in.RuntimeLaunch != "tomcat" {
 		in.RuntimeEntry = ""
 	}
 	if !(in.ProjectType == "python" && in.RuntimeLaunch == "command") && (in.RuntimePort < 1 || in.RuntimePort > 65535) {
-		return errors.New("项目端口需为 1 至 65535")
+		return localize.Error("error.project_port_needs_to_be_1_to")
 	}
 	if in.RuntimeCommand == "" || len(in.RuntimeCommand) > 8192 || strings.ContainsRune(in.RuntimeCommand, 0) {
-		return errors.New("请填写有效的启动命令")
+		return localize.Error("error.please_fill_in_a_valid_start_up")
 	}
 	return nil
 }
@@ -193,7 +194,7 @@ func (m *Module) runtimeLogs(c *gin.Context) {
 		return
 	}
 	if row.RuntimeVersion == "" {
-		response.Fail(c, response.Invalid, "该站点没有运行环境")
+		response.FailEvent(c, response.Invalid, "api.the_site_has_no_runtime")
 		return
 	}
 	text, running, failed, err := m.packages.ProjectLogs(c.Request.Context(), row.ID)
@@ -284,7 +285,7 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 
 	env := m.runtimeEnv(*row)
 	if row.RuntimeEnv != "" && env == "" {
-		return errors.New("无法读取项目环境变量")
+		return localize.Error("error.unable_to_read_project_environment_variable")
 	}
 	existing := old.ProxyTarget != ""
 	if row.ProjectType == "python" && row.Enabled && !remove {
@@ -318,11 +319,11 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 	if !remove && row.RuntimeLaunch == "uwsgi" {
 		parts := strings.SplitN(row.RuntimeVersion, ".", 3)
 		if len(parts) < 2 || parts[0] != "3" {
-			return errors.New("uWSGI 支持 Python 3.8 至 3.14")
+			return localize.Error("error.uwsgi_for_python_3_8_to_3")
 		}
 		minor, _ := strconv.Atoi(parts[1])
 		if minor < 8 || minor > 14 {
-			return errors.New("uWSGI 支持 Python 3.8 至 3.14")
+			return localize.Error("error.uwsgi_for_python_3_8_to_3")
 		}
 	}
 	replacing := existing && changed && row.Enabled && !remove
@@ -409,7 +410,7 @@ func (m *Module) restartProject(c *gin.Context) {
 	if !ok {
 		return
 	}
-	auditSite(c, "", "项目类型 "+row.ProjectType, "运行环境 "+row.RuntimeVersion)
+	auditSite(c, "", localize.New("audit.website.project_type", row.ProjectType), localize.New("audit.website.runtime", row.RuntimeVersion))
 	if row.RuntimeLaunch == "tomcat" && row.Enabled && row.ProxyTarget != "" {
 		m.submitTomcatAction(c, row, task.TomcatRestart)
 		return
@@ -434,7 +435,7 @@ func (m *Module) RestartProject(ctx context.Context, id string, log func(string)
 		return err
 	}
 	if row.RuntimeVersion == "" || !row.Enabled || row.ProxyTarget == "" {
-		return errors.New("请先启用项目")
+		return localize.Error("error.enable_items_first")
 	}
 	if err := m.prepareProjectImage(ctx, &row, log); err != nil {
 		return err
@@ -471,7 +472,7 @@ func (m *Module) submitTomcatAction(c *gin.Context, row store.Website, action st
 		Module: "website", Action: action, Target: row.Name, ResourceID: row.ID,
 		LockKey: "website:" + row.ID, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c),
 	}, func(ctx context.Context, log *task.Log) (any, error) {
-		log.Line("正在部署 " + row.RuntimeVersion + " 项目")
+		log.Event(localize.New("task.deploying_project", row.RuntimeVersion))
 		var err error
 		if action == task.TomcatRestart {
 			err = m.RestartProject(ctx, row.ID, log.Line)
@@ -479,9 +480,9 @@ func (m *Module) submitTomcatAction(c *gin.Context, row store.Website, action st
 			_, err = m.SetSiteEnabled(ctx, row.ID, true, log.Line)
 		}
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 		} else {
-			log.Line("Tomcat 项目已启动")
+			log.Event(localize.New("task.tomcat_project_started"))
 		}
 		return nil, err
 	})

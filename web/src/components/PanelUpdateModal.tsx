@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { t as translate } from '../i18n';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -20,6 +21,7 @@ import {
   savePanelReleaseSource,
   type PanelStatus,
 } from '../api/sysinfo';
+import { language, t } from '../i18n';
 
 export default function PanelUpdateModal({
   open,
@@ -35,7 +37,12 @@ export default function PanelUpdateModal({
   const [restarting, setRestarting] = useState(false);
   const [updateError, setUpdateError] = useState('');
   const pollRef = useRef<number | null>(null);
-  const pollInFlightRef = useRef(false);
+  const pollRequest = useRef<AbortController | null>(null);
+  const reloadTimer = useRef<number | null>(null);
+  const openRef = useRef(open);
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   const statusQuery = useQuery({
     queryKey: ['panel-status'],
@@ -47,22 +54,19 @@ export default function PanelUpdateModal({
     mutationFn: savePanelReleaseSource,
     onSuccess: (next) => {
       client.setQueryData<PanelStatus>(['panel-status'], next);
-      void message.success('更新源已保存');
+      void message.success(translate('ui.update_source_saved'));
     },
   });
 
   useEffect(() => {
-    if (!open && pollRef.current !== null) {
-      window.clearInterval(pollRef.current);
-      pollRef.current = null;
-      pollInFlightRef.current = false;
-    }
     return () => {
-      if (pollRef.current !== null) {
-        window.clearInterval(pollRef.current);
-        pollRef.current = null;
-        pollInFlightRef.current = false;
-      }
+      if (pollRef.current !== null) window.clearInterval(pollRef.current);
+      if (reloadTimer.current !== null)
+        window.clearTimeout(reloadTimer.current);
+      pollRef.current = null;
+      reloadTimer.current = null;
+      pollRequest.current?.abort();
+      pollRequest.current = null;
     };
   }, [open]);
 
@@ -76,9 +80,13 @@ export default function PanelUpdateModal({
       const next = await checkPanelUpdate();
       client.setQueryData<PanelStatus>(['panel-status'], next);
       if (next.hasUpdate) {
-        void message.info(`发现新版本 v${next.latestVersion}`);
+        void message.info(
+          translate('ui.new_version_found_v', next.latestVersion),
+        );
       } else {
-        void message.success(`当前已是最新版本 v${next.panelVersion}`);
+        void message.success(
+          translate('ui.current_is_the_latest_version_v', next.panelVersion),
+        );
       }
     } finally {
       setChecking(false);
@@ -90,25 +98,31 @@ export default function PanelUpdateModal({
       window.clearInterval(pollRef.current);
       pollRef.current = null;
     }
-    pollInFlightRef.current = false;
+    pollRequest.current?.abort();
+    pollRequest.current = null;
+    if (!openRef.current) return;
     setRestarting(true);
     let attempts = 0;
     pollRef.current = window.setInterval(async () => {
-      if (pollInFlightRef.current) return;
+      if (pollRequest.current) return;
       attempts++;
       if (attempts > 35) {
         if (pollRef.current !== null) window.clearInterval(pollRef.current);
         pollRef.current = null;
         setRestarting(false);
         setUpdating(false);
-        setUpdateError('等待面板确认新版本超时，请刷新页面查看当前版本');
+        setUpdateError(
+          translate('ui.please_refresh_the_page_to_see_the_current'),
+        );
         return;
       }
-      pollInFlightRef.current = true;
+      const controller = new AbortController();
+      pollRequest.current = controller;
       try {
         const res = await fetch('/api/sysinfo/panel-status', {
           credentials: 'same-origin',
           cache: 'no-store',
+          signal: controller.signal,
           headers: { 'X-Panel-Request': '1' },
         });
         if (!res.ok) return;
@@ -116,7 +130,8 @@ export default function PanelUpdateModal({
           code?: number;
           data?: PanelStatus;
         };
-        if (payload.code !== 0 || !payload.data) return;
+        if (controller.signal.aborted || payload.code !== 0 || !payload.data)
+          return;
         const latest = payload.data;
         if (latest.lastUpdateError) {
           if (pollRef.current !== null) {
@@ -142,14 +157,20 @@ export default function PanelUpdateModal({
           setRestarting(false);
           setUpdating(false);
           void message.success(
-            `面板已更新至 ${latest.currentTag || `v${latest.panelVersion}`}，即将刷新页面`,
+            translate(
+              'ui.panel_updated_to_to_be_refreshed',
+              latest.currentTag || `v${latest.panelVersion}`,
+            ),
           );
-          window.setTimeout(() => window.location.reload(), 800);
+          reloadTimer.current = window.setTimeout(
+            () => window.location.reload(),
+            800,
+          );
         }
       } catch {
         // 重启期间请求可能暂时失败，下一轮继续检查。
       } finally {
-        pollInFlightRef.current = false;
+        if (pollRequest.current === controller) pollRequest.current = null;
       }
     }, 2500);
   }
@@ -157,11 +178,14 @@ export default function PanelUpdateModal({
   function confirmApply() {
     if (!data?.latestTag) return;
     modal.confirm({
-      title: `确认更新面板至 ${data.latestVersion} (${data.latestTag})？`,
-      content:
-        '面板会校验官方签名和 SHA-256，并备份旧程序及面板私有数据。新版未通过启动检查时，会恢复这份快照。',
-      okText: '立即更新',
-      cancelText: '取消',
+      title: translate(
+        'ui.update_the_panel_to',
+        data.latestVersion,
+        data.latestTag,
+      ),
+      content: translate('ui.the_panel_will_verify_the_official_signature_and'),
+      okText: translate('ui.update_immediately'),
+      cancelText: translate('ui.cancel_2'),
       onOk: async () => {
         setUpdating(true);
         setUpdateError('');
@@ -173,7 +197,11 @@ export default function PanelUpdateModal({
         } catch (err) {
           setUpdating(false);
           setUpdateError(
-            err instanceof Error ? err.message : '面板更新失败，原版本未受影响',
+            err instanceof Error
+              ? err.message
+              : translate(
+                  'ui.panel_update_failed_original_version_not_affected',
+                ),
           );
         }
       },
@@ -185,7 +213,7 @@ export default function PanelUpdateModal({
   return (
     <Modal
       open={open}
-      title="检查面板更新"
+      title={translate('ui.check_panel_updates')}
       width={560}
       maskClosable={!updating && !restarting}
       closable={!updating && !restarting}
@@ -198,7 +226,7 @@ export default function PanelUpdateModal({
             loading={checking}
             onClick={() => void handleCheck()}
           >
-            重新检查
+            {translate('ui.check_again')}
           </Button>
           {data?.hasUpdate && (
             <Button
@@ -206,11 +234,11 @@ export default function PanelUpdateModal({
               loading={updating || restarting}
               onClick={confirmApply}
             >
-              立即在线更新
+              {translate('ui.update_online_immediately')}
             </Button>
           )}
           <Button disabled={updating || restarting} onClick={onClose}>
-            关闭
+            {translate('ui.close_2')}
           </Button>
         </Space>
       }
@@ -229,7 +257,9 @@ export default function PanelUpdateModal({
                 old ? { ...old, lastUpdateError: '' } : old,
               );
             }}
-            message="上次更新未成功（已自动回退保护）"
+            message={translate(
+              'ui.last_update_failed_auto_retrieval_protection',
+            )}
             description={rollbackError}
           />
         )}
@@ -237,10 +267,12 @@ export default function PanelUpdateModal({
           <div style={{ textAlign: 'center', padding: '28px 0' }}>
             <Spin size="large" />
             <Typography.Paragraph style={{ marginTop: 16, marginBottom: 4 }}>
-              正在替换程序并重启面板服务，请勿关闭页面…
+              {translate(
+                'ui.replacing_program_and_restarting_panel_service_do_not',
+              )}
             </Typography.Paragraph>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              若新版本启动健康检查未通过，系统将自动回退至原版本并展示原因。
+              {translate('ui.if_a_new_version_of_the_health_check')}
             </Typography.Text>
           </div>
         ) : (
@@ -252,13 +284,13 @@ export default function PanelUpdateModal({
               items={[
                 {
                   key: 'source',
-                  label: '首选更新源',
+                  label: translate('ui.preferred_update_source'),
                   children: (
                     <Select
                       style={{ minWidth: 144 }}
                       value={data?.releaseSource ?? 'auto'}
                       options={[
-                        { value: 'auto', label: '自动' },
+                        { value: 'auto', label: translate('ui.auto') },
                         { value: 'github', label: 'GitHub' },
                         { value: 'gitee', label: 'Gitee' },
                       ]}
@@ -270,7 +302,7 @@ export default function PanelUpdateModal({
                 },
                 {
                   key: 'current',
-                  label: '当前版本',
+                  label: translate('ui.current_version'),
                   children: (
                     <Typography.Text code>
                       {data?.currentTag || `v${data?.panelVersion || '--'}`}
@@ -279,7 +311,7 @@ export default function PanelUpdateModal({
                 },
                 {
                   key: 'latest',
-                  label: '最新版本',
+                  label: translate('ui.latest_version'),
                   children: data?.latestVersion ? (
                     <Space size={8} wrap>
                       <Typography.Text code>
@@ -292,14 +324,18 @@ export default function PanelUpdateModal({
                         ({data.latestTag})
                       </Typography.Text>
                       {data.hasUpdate ? (
-                        <Tag color="red">可更新</Tag>
+                        <Tag color="red">{translate('ui.updateable')}</Tag>
                       ) : (
-                        <Tag color="success">已是最新</Tag>
+                        <Tag color="success">
+                          {translate('ui.it_s_the_latest')}
+                        </Tag>
                       )}
                     </Space>
                   ) : (
                     <Typography.Text type="secondary">
-                      尚未获取到版本信息，请点击「重新检查」
+                      {translate(
+                        'ui.version_information_is_unavailable_select_check_again',
+                      )}
                     </Typography.Text>
                   ),
                 },
@@ -307,14 +343,14 @@ export default function PanelUpdateModal({
                   ? [
                       {
                         key: 'release',
-                        label: '发布说明',
+                        label: translate('ui.release_notes'),
                         children: (
                           <a
                             href={data.releaseUrl}
                             target="_blank"
                             rel="noreferrer"
                           >
-                            查看发行版详情
+                            {translate('ui.view_release_details')}
                           </a>
                         ),
                       },
@@ -322,24 +358,36 @@ export default function PanelUpdateModal({
                   : []),
               ]}
             />
-            {data?.releaseNotes && (
-              <div
-                style={{
-                  maxHeight: 160,
-                  overflow: 'auto',
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(128, 128, 136, 0.06)',
-                  fontSize: 12,
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
-                {data.releaseNotes}
-              </div>
-            )}
+            {data?.releaseNotes && <ReleaseNotes notes={data.releaseNotes} />}
           </>
         )}
       </Space>
     </Modal>
+  );
+}
+
+function ReleaseNotes({ notes }: { notes: string }) {
+  const content = (
+    <div
+      style={{
+        maxHeight: 160,
+        overflow: 'auto',
+        padding: '10px 12px',
+        borderRadius: 8,
+        background: 'rgba(128, 128, 136, 0.06)',
+        fontSize: 12,
+        whiteSpace: 'pre-wrap',
+      }}
+    >
+      {notes}
+    </div>
+  );
+  return language === 'en' && /\p{Script=Han}/u.test(notes) ? (
+    <details>
+      <summary>{t('ui.view_original_release_notes')}</summary>
+      {content}
+    </details>
+  ) : (
+    content
   );
 }

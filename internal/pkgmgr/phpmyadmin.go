@@ -3,8 +3,6 @@ package pkgmgr
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,9 +10,13 @@ import (
 	"sort"
 	"strconv"
 	"syscall"
+
+	"ezpanel/internal/localize"
 )
 
-func (m *Manager) PHPMyAdminRoot() string { return filepath.Join(m.layout().PHPMyAdminDir(), "current") }
+func (m *Manager) PHPMyAdminRoot() string {
+	return filepath.Join(m.layout().PHPMyAdminDir(), "current")
+}
 
 const phpMyAdminGroup = 65534 // PHP 容器中的 nogroup
 
@@ -36,7 +38,7 @@ func setPHPMyAdminConfigPermissions(dir string) error {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return errors.New("phpMyAdmin 配置必须是普通文件")
+			return localize.Error("error.phpmyadmin_configuration_must_be_normal")
 		}
 		if stat := info.Sys().(*syscall.Stat_t); stat.Uid != 0 || stat.Gid != phpMyAdminGroup {
 			if err := os.Chown(path, 0, phpMyAdminGroup); err != nil {
@@ -55,11 +57,11 @@ func setPHPMyAdminConfigPermissions(dir string) error {
 func (m *Manager) PreparePHPMyAdmin(localMySQL bool) error {
 	return m.ApplicationChange("phpmyadmin", func() error {
 		if err := setPHPMyAdminConfigPermissions(m.PHPMyAdminRoot()); err != nil {
-			return fmt.Errorf("phpMyAdmin 配置文件权限修复失败：%w", err)
+			return localize.Wrap("error.phpmyadmin_profile_permission_fixe_failed", 0, err)
 		}
 		if localMySQL {
 			if err := m.allowPHPMyAdminMySQLSocket(); err != nil {
-				return fmt.Errorf("MySQL 套接字目录权限修复失败：%w", err)
+				return localize.Wrap("error.the_repair_of_mysql_socket_directory_permissions", 0, err)
 			}
 		}
 		return nil
@@ -93,10 +95,10 @@ func phpMyAdminReleases(data []byte) ([]Release, error) {
 			continue
 		}
 		seen[version] = true
-		rows = append(rows, Release{Version: version, Source: "phpMyAdmin官方源", Method: "files", URL: "https://files.phpmyadmin.net/phpMyAdmin/" + version + "/phpMyAdmin-" + version + "-all-languages.tar.gz"})
+		rows = append(rows, Release{Version: version, Source: localize.Encode(localize.New("release.source.phpmyadmin_official_repository")), Method: "files", URL: "https://files.phpmyadmin.net/phpMyAdmin/" + version + "/phpMyAdmin-" + version + "-all-languages.tar.gz"})
 	}
 	if len(rows) == 0 {
-		return nil, errors.New("phpMyAdmin官方目录没有5.2及以上的5.x正式版本")
+		return nil, localize.Error("error.phpmyadmin_official_directory_does_not_have_an")
 	}
 	sort.Slice(rows, func(i, j int) bool { return newer(rows[i].Version, rows[j].Version) })
 	return rows, nil
@@ -107,14 +109,14 @@ func (m *Manager) PHPMyAdminRuntime(ctx context.Context) (string, error) {
 		if socket, ok := m.phpMyAdminSocket(ctx, selected); ok {
 			return socket, nil
 		}
-		return "", errors.New("所选 PHP " + selected + " 未运行")
+		return "", localize.Error("error.php_version_not_running", selected)
 	}
 	for _, branch := range phpMyAdminPHPBranches {
 		if socket, ok := m.phpMyAdminSocket(ctx, branch); ok {
 			return socket, nil
 		}
 	}
-	return "", errors.New("请先在应用商店安装并运行兼容的 PHP")
+	return "", localize.Error("error.please_install_and_run_compatible_phps_at")
 }
 
 var phpMyAdminPHPBranches = []string{"8.5", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4"}
@@ -187,7 +189,7 @@ func (m *Manager) publishPHPMyAdmin(ctx context.Context, release Release, src, p
 		return State{}, err
 	}
 	if info, err := os.Stat(filepath.Join(prefix, "index.php")); err != nil || !info.Mode().IsRegular() {
-		return State{}, errors.New("phpMyAdmin官方归档缺少index.php")
+		return State{}, localize.Error("error.phpmyadmin_s_official_archive_is_missingindex_php")
 	}
 	if err := m.selectRelease(id, prefix); err != nil {
 		return State{}, err
@@ -202,11 +204,11 @@ func (m *Manager) publishPHPMyAdmin(ctx context.Context, release Release, src, p
 		}
 		if rollbackErr != nil {
 			published = true // 保留current仍在引用的文件，供管理员修复来源记录。
-			return State{}, errors.New("phpMyAdmin来源记录保存失败且版本入口回退失败，请检查安装目录")
+			return State{}, localize.Error("error.the_phpmyadmin_source_log_failed_to_be")
 		}
-		return State{}, errors.New("phpMyAdmin来源记录保存失败，版本入口已回退")
+		return State{}, localize.Error("error.phpmyadmin_source_record_keeping_failed_version_portal")
 	}
 	published = true
-	log("phpMyAdmin官方文件已发布，仅供面板私有网关访问；未创建网站、监听端口或服务")
+	localize.Emit(ctx, log, localize.New("task.phpmyadmin_official_document_published_for_private_panel"))
 	return m.Status(ctx, id)
 }

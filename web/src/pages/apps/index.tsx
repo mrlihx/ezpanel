@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -55,9 +57,9 @@ import DatabaseInstances from './DatabaseInstances';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import './apps.css';
 const categories: Record<string, string> = {
-  web: '运行环境',
-  database: '数据库',
-  tools: '工具',
+  web: translate('ui.runtimes'),
+  database: translate('ui.databases_2'),
+  tools: translate('ui.tools'),
 };
 type AppRow = Application & { plugin?: Plugin };
 const runtimeApps = ['python', 'nodejs', 'go', 'java', 'tomcat'];
@@ -381,12 +383,15 @@ export default function AppStorePage() {
       app.usedBySites.length > 0
     ) {
       modal.warning({
-        title: `无法卸载 ${app.name}`,
+        title: translate('ui.unable_to_uninstall', app.name),
         content: (
           <Space direction="vertical" size={8} style={{ width: '100%' }}>
             <div>
-              当前有 {app.usedBySites.length} 个网站正在使用 {app.name}
-              ，无法直接卸载：
+              {translate('ui.currently_there_is')}
+              {app.usedBySites.length}
+              {translate('ui.a_website_is_in_use')}
+              {app.name}
+              {translate('ui.could_not_directly_uninstall')}
             </div>
             <Space size={[4, 4]} wrap>
               {app.usedBySites.map((siteName) => (
@@ -396,13 +401,12 @@ export default function AppStorePage() {
               ))}
             </Space>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              请先在「网站」中将这些网站的 PHP
-              版本切换为其他版本或改为纯静态后再卸载。
+              {translate('ui.please_switch_the_php_versions_of_these_websites')}
             </Typography.Text>
           </Space>
         ),
-        okText: '前往网站管理',
-        cancelText: '关闭',
+        okText: translate('ui.go_to_website_management'),
+        cancelText: translate('ui.close_2'),
         okCancel: true,
         onOk: () => {
           setServiceList(undefined);
@@ -448,7 +452,9 @@ export default function AppStorePage() {
               )
             : await uninstallApplication(
                 app.id,
-                values.confirmName,
+                values.confirmName === app.name
+                  ? (app.confirmationName ?? app.name)
+                  : values.confirmName,
                 operation.environmentId,
               );
       if (action === 'install' || action === 'update') {
@@ -474,18 +480,18 @@ export default function AppStorePage() {
     action: 'start' | 'stop' | 'restart' | 'reload',
   ) {
     const text = {
-      start: '启动',
-      stop: '停止',
-      restart: '重启',
-      reload: '重载配置',
+      start: translate('ui.start'),
+      stop: translate('ui.stop'),
+      restart: translate('ui.restart'),
+      reload: translate('ui.reload_configuration'),
     }[action];
     modal.confirm({
-      title: `${text} ${app.name}？`,
+      title: translate('ui.confirm_action_on_target', text, app.name),
       content:
         action === 'reload' && app.id === 'supervisor'
-          ? '配置有变化的受管进程可能会重新启动。'
+          ? translate('ui.the_managed_process_with_a_change_in_configuration')
           : action === 'stop' || action === 'restart'
-            ? '操作期间依赖此应用的服务可能暂时不可用。'
+            ? translate('ui.services_that_rely_on_this_application_during_the')
             : undefined,
       onOk: async () => {
         setWorking(true);
@@ -497,8 +503,8 @@ export default function AppStorePage() {
             });
           message.success(
             action === 'reload' && app.id.startsWith('php-')
-              ? '已发起 PHP-FPM 重载'
-              : `${text}操作已完成`,
+              ? translate('ui.launched_php_fpm_reloading')
+              : translate('ui.operation_completed', text),
           );
           refresh();
         } finally {
@@ -517,7 +523,7 @@ export default function AppStorePage() {
             disabled={appBusy(app)}
             onClick={() => openOperation(app, 'update')}
           >
-            更新
+            {translate('ui.update')}
           </Button>
         )}
         {app.composeMissing && (
@@ -527,7 +533,7 @@ export default function AppStorePage() {
             disabled={appBusy(app)}
             onClick={() =>
               modal.confirm({
-                title: '补装 Docker Compose？',
+                title: translate('ui.docker_compose'),
                 onOk: async () => {
                   const result = await installApplication(app.id);
                   useMessageBox.getState().show(result.taskId);
@@ -539,7 +545,7 @@ export default function AppStorePage() {
               })
             }
           >
-            补装 Compose
+            {translate('ui.compose')}
           </Button>
         )}
         <Button
@@ -547,7 +553,7 @@ export default function AppStorePage() {
           style={{ padding: 0 }}
           onClick={() => setSelected(app)}
         >
-          设置
+          {translate('ui.settings_2')}
         </Button>
         <Button
           type="link"
@@ -556,7 +562,7 @@ export default function AppStorePage() {
           disabled={!app.uninstallable || appBusy(app)}
           onClick={() => openOperation(app, 'uninstall')}
         >
-          卸载
+          {translate('ui.uninstall')}
         </Button>
       </Space>
     ) : (
@@ -566,7 +572,9 @@ export default function AppStorePage() {
           disabled={!app.installable || appBusy(app)}
           onClick={() => openOperation(app, 'install')}
         >
-          {runtimeApps.includes(app.id) ? '安装版本' : '安装'}
+          {runtimeApps.includes(app.id)
+            ? translate('ui.install_version')
+            : translate('ui.install')}
         </Button>
       </Tooltip>
     );
@@ -575,14 +583,16 @@ export default function AppStorePage() {
     if (app.id === 'php') {
       return (
         <Button type="link" onClick={() => setServiceList('php')}>
-          {app.installed ? '版本管理' : '安装版本'}
+          {app.installed
+            ? translate('ui.version_management')
+            : translate('ui.install_version')}
         </Button>
       );
     }
     if (app.category === 'database') {
       return app.instanceCount > 0 ? (
         <Button type="link" onClick={() => setServiceList(app.id)}>
-          实例管理
+          {translate('ui.case_management_2')}
         </Button>
       ) : (
         <Tooltip title={app.reason}>
@@ -591,7 +601,7 @@ export default function AppStorePage() {
             disabled={!app.installable || appBusy(app)}
             onClick={() => openOperation(app, 'install')}
           >
-            新建实例
+            {translate('ui.new_instance')}
           </Button>
         </Tooltip>
       );
@@ -599,7 +609,7 @@ export default function AppStorePage() {
     if (app.installed && runtimeApps.includes(app.id)) {
       return (
         <Button type="link" onClick={() => setRuntimeList(app.id)}>
-          环境管理
+          {translate('ui.environmental_management_2')}
         </Button>
       );
     }
@@ -619,28 +629,35 @@ export default function AppStorePage() {
               const errors = r.list.filter((item) => item.notice);
               if (errors.length)
                 modal.info({
-                  title: '部分软件未能更新版本目录',
+                  title: translate(
+                    'ui.part_of_the_software_could_not_update_the',
+                  ),
                   content: errors.map((item) => (
                     <div key={item.id}>
                       {item.id}：{item.notice}
                     </div>
                   )),
                 });
-              else message.success('已检查当前下载源的可用更新');
+              else
+                message.success(
+                  translate(
+                    'ui.checked_the_current_download_source_for_updates',
+                  ),
+                );
             } finally {
               setWorking(false);
             }
           }}
         >
-          检查更新
+          {translate('ui.check_for_updates')}
         </Button>
       )}
       <Button
         icon={<RotateCw size={16} strokeWidth={1.9} />}
         loading={query.isFetching}
         onClick={refresh}
-        aria-label="刷新应用"
-        title="刷新应用"
+        aria-label={translate('ui.refresh_application')}
+        title={translate('ui.refresh_application')}
       />
     </Space>
   );
@@ -652,7 +669,7 @@ export default function AppStorePage() {
     statusColumn,
   ]: TableColumnsType<AppRow> = [
     {
-      title: '软件名称',
+      title: translate('ui.software_name'),
       key: 'name',
       className: 'app-catalog-name',
       render: (_, app) => {
@@ -695,7 +712,7 @@ export default function AppStorePage() {
       },
     },
     {
-      title: '版本',
+      title: translate('ui.version'),
       key: 'version',
       className: 'app-catalog-version',
       render: (_, app) => {
@@ -727,14 +744,15 @@ export default function AppStorePage() {
                     ? app.updateVersion
                     : undefined,
               }));
-        if (!versions.length) return '未识别';
+        if (!versions.length) return translate('ui.not_recognized');
         return (
           <Space wrap size={[4, 4]}>
             {versions.map(({ key, version, updateVersion }) => (
               <Tooltip
                 key={key}
                 title={
-                  updateVersion && `可升级至 ${displayVersion(updateVersion)}`
+                  updateVersion &&
+                  translate('ui.upgrade_to', displayVersion(updateVersion))
                 }
               >
                 <Tag
@@ -751,18 +769,23 @@ export default function AppStorePage() {
       },
     },
     {
-      title: '说明',
+      title: translate('ui.description_2'),
       dataIndex: 'description',
       className: 'app-catalog-description',
     },
     {
-      title: '安装来源',
+      title: translate('ui.install_source'),
       key: 'source',
       className: 'app-catalog-source',
-      render: (_, app) => (app.installed ? app.pkgManager || '未识别' : ''),
+      render: (_, app) =>
+        app.installed
+          ? app.pkgManagerLabel ||
+            app.pkgManager ||
+            translate('ui.not_recognized')
+          : '',
     },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       key: 'status',
       className: 'app-catalog-status',
       render: (_, app) => {
@@ -778,12 +801,12 @@ export default function AppStorePage() {
                 text={
                   (
                     {
-                      install: '安装中',
-                      update: '更新中',
-                      uninstall: '卸载中',
-                      switch: '切换中',
+                      install: translate('ui.installing'),
+                      update: translate('ui.updating'),
+                      uninstall: translate('ui.uninstalling'),
+                      switch: translate('ui.switching'),
                     } as Record<string, string>
-                  )[task.action] ?? '处理中'
+                  )[task.action] ?? translate('ui.processing')
                 }
               />
             </Button>
@@ -810,7 +833,7 @@ export default function AppStorePage() {
           return (
             <Badge
               status={running ? 'success' : 'default'}
-              text={`${running} 个运行中`}
+              text={translate('ui.running', running)}
             />
           );
         }
@@ -819,7 +842,7 @@ export default function AppStorePage() {
           return (
             <Badge
               status={running ? 'success' : 'default'}
-              text={`${running} 个运行中`}
+              text={translate('ui.running', running)}
             />
           );
         }
@@ -840,14 +863,17 @@ export default function AppStorePage() {
               }
               text={
                 app.id === 'php' && phpInstalled.length
-                  ? `${phpInstalled.filter((php) => php.running === true).length} 个运行中`
+                  ? translate(
+                      'ui.running',
+                      phpInstalled.filter((php) => php.running === true).length,
+                    )
                   : !app.installed
-                    ? '未安装'
+                    ? translate('ui.not_installed')
                     : app.running === true
-                      ? '运行中'
+                      ? translate('ui.running_2')
                       : app.running === false
-                        ? '已停止'
-                        : '已安装'
+                        ? translate('ui.stopped')
+                        : translate('ui.installed')
               }
             />
           </Tooltip>
@@ -857,10 +883,10 @@ export default function AppStorePage() {
   ];
   const columnsByCategory: Record<string, TableColumnsType<AppRow>> = {
     web: [
-      { ...nameColumn, title: '运行环境' },
-      { ...versionColumn, title: '已安装版本' },
+      { ...nameColumn, title: translate('ui.runtimes') },
+      { ...versionColumn, title: translate('ui.installed_version') },
       {
-        title: '环境数',
+        title: translate('ui.number_of_environments'),
         key: 'instances',
         render: (_, app) =>
           app.id === 'php'
@@ -870,7 +896,7 @@ export default function AppStorePage() {
               : Number(app.installed),
       },
       {
-        title: '项目实例',
+        title: translate('ui.instances_of_projects'),
         key: 'projects',
         render: (_, app) =>
           runtimeApps.includes(app.id)
@@ -881,18 +907,18 @@ export default function AppStorePage() {
       statusColumn,
     ],
     database: [
-      { ...nameColumn, title: '数据库服务' },
-      { ...versionColumn, title: '已部署版本' },
+      { ...nameColumn, title: translate('ui.database_services') },
+      { ...versionColumn, title: translate('ui.deployed_version') },
       {
-        title: '实例数',
+        title: translate('ui.number_of_instances'),
         key: 'instances',
         render: (_, app) => app.instanceCount,
       },
-      { ...statusColumn, title: '运行状态' },
+      { ...statusColumn, title: translate('ui.status_4') },
       sourceColumn,
     ],
     tools: [
-      { ...nameColumn, title: '工具' },
+      { ...nameColumn, title: translate('ui.tools') },
       versionColumn,
       descriptionColumn,
       statusColumn,
@@ -905,9 +931,13 @@ export default function AppStorePage() {
       {query.error && (
         <Alert
           type="error"
-          message="应用目录读取失败"
+          message={translate('ui.failed_to_apply_directory_reading')}
           description={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void query.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <SectionTabs
@@ -934,8 +964,9 @@ export default function AppStorePage() {
               ...phpApps[0],
               id: 'php',
               name: 'PHP',
-              description:
-                '通过 PHP-FPM 运行 WordPress 等 PHP 站点，可按站点选择 PHP 版本',
+              description: translate(
+                'ui.runs_php_sites_like_wordpress_through_php_fpm',
+              ),
               installed: phpInstalled.length > 0,
               installedVersions: phpInstalled.map(
                 (app) => app.version ?? app.id.slice(4),
@@ -962,8 +993,8 @@ export default function AppStorePage() {
                 manageable: true,
                 installable: false,
                 uninstallable: true,
-                reason: p.enabled ? '' : '未启用',
-                pkgManager: '导入应用',
+                reason: p.enabled ? '' : t('ui.not_enabled'),
+                pkgManager: t('ui.imported_app'),
                 plugin: p,
               })),
             );
@@ -983,24 +1014,31 @@ export default function AppStorePage() {
                   onChange={(next) => setView(next as typeof view)}
                   tabBarStyle={{ marginBottom: 0 }}
                   items={[
-                    { key: 'all', label: '所有状态' },
-                    { key: 'installed', label: '已安装' },
-                    { key: 'uninstalled', label: '未安装' },
-                    { key: 'upgradable', label: '可升级' },
+                    { key: 'all', label: translate('ui.all_statuss') },
+                    { key: 'installed', label: translate('ui.installed') },
+                    {
+                      key: 'uninstalled',
+                      label: translate('ui.not_installed'),
+                    },
+                    { key: 'upgradable', label: translate('ui.upgradeable') },
                   ]}
                 />
                 <Space wrap>
                   <Input
                     allowClear
                     prefix={<Search size={15} strokeWidth={1.9} />}
-                    aria-label="搜索应用"
-                    placeholder="搜索应用名称或描述"
+                    aria-label={translate('ui.search_applications')}
+                    placeholder={translate(
+                      'ui.search_for_application_name_or_description',
+                    )}
                     value={keyword}
                     onChange={(e) => setKeyword(e.target.value)}
                     style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
                   />
                   {activeCategory === 'tools' && (
-                    <Button onClick={importApp}>导入应用</Button>
+                    <Button onClick={importApp}>
+                      {translate('ui.imported_app')}
+                    </Button>
                   )}
                   {toolbar(activeCategory === 'tools')}
                 </Space>
@@ -1039,12 +1077,18 @@ export default function AppStorePage() {
                 )}
                 pagination={{ defaultPageSize: 20, showSizeChanger: true }}
                 locale={{
-                  emptyText: <Empty description="暂无符合条件的应用" />,
+                  emptyText: (
+                    <Empty
+                      description={translate(
+                        'ui.applications_not_eligible_at_this_time',
+                      )}
+                    />
+                  ),
                 }}
                 columns={[
                   ...columnsByCategory[activeCategory],
                   {
-                    title: '操作',
+                    title: translate('ui.actions_2'),
                     fixed: fixedActions,
                     render: (_, app) =>
                       app.plugin ? pluginActions(app.plugin) : listActions(app),
@@ -1059,7 +1103,7 @@ export default function AppStorePage() {
         <Modal
           open
           centered
-          title="PHP 版本管理"
+          title={translate('ui.php_version_management')}
           width={LAYOUT.databaseModalWidth}
           onCancel={() => setServiceList(undefined)}
           footer={null}
@@ -1071,12 +1115,12 @@ export default function AppStorePage() {
             dataSource={phpApps}
             columns={[
               {
-                title: 'PHP 分支',
+                title: translate('ui.php_branch'),
                 key: 'name',
                 render: (_, app) => app.id.slice(4),
               },
               {
-                title: '已安装版本',
+                title: translate('ui.installed_version'),
                 key: 'version',
                 render: (_, app) =>
                   app.installed && app.version ? (
@@ -1084,13 +1128,15 @@ export default function AppStorePage() {
                       type="link"
                       size="small"
                       style={{ padding: 0 }}
-                      title="点击检查更新"
+                      title={translate('ui.click_to_check_for_updates')}
                       onClick={async () => {
                         await applicationVersions(app.id, true);
                         await client.invalidateQueries({
                           queryKey: ['software'],
                         });
-                        void message.success(`已检查 ${app.name} 可用更新`);
+                        void message.success(
+                          translate('ui.checked_available_updates', app.name),
+                        );
                       }}
                     >
                       {app.version}
@@ -1103,7 +1149,10 @@ export default function AppStorePage() {
                   ),
               },
               statusColumn,
-              { title: '操作', render: (_, app) => systemActions(app) },
+              {
+                title: translate('ui.actions_2'),
+                render: (_, app) => systemActions(app),
+              },
             ]}
           />
         </Modal>
@@ -1174,7 +1223,7 @@ export default function AppStorePage() {
       <Modal
         title={
           operation
-            ? `${operation.action === 'install' ? '安装' : operation.action === 'update' ? '更新' : '卸载'} ${operation.app.name}${operation.version ? ` ${operation.version}` : ''}`
+            ? `${operation.action === 'install' ? translate('ui.install') : operation.action === 'update' ? translate('ui.update') : translate('ui.uninstall')} ${operation.app.name}${operation.version ? ` ${operation.version}` : ''}`
             : ''
         }
         open={!!operation}
@@ -1185,10 +1234,10 @@ export default function AppStorePage() {
         confirmLoading={working}
         okText={
           operation?.action === 'uninstall'
-            ? '确认卸载'
+            ? translate('ui.confirm_uninstall')
             : operation?.action === 'update'
-              ? '构建并切换'
-              : '立即安装'
+              ? translate('ui.build_and_switch')
+              : translate('ui.install_now')
         }
         okButtonProps={{
           danger: operation?.action === 'uninstall',
@@ -1212,14 +1261,27 @@ export default function AppStorePage() {
             {operation.action !== 'uninstall' ? (
               <>
                 {operation.newInstance && (
-                  <Form.Item label="实例名称" name="instanceName">
-                    <Input maxLength={100} placeholder="留空则自动命名" />
+                  <Form.Item
+                    label={translate('ui.instance_name')}
+                    name="instanceName"
+                  >
+                    <Input
+                      maxLength={100}
+                      placeholder={translate('ui.autoname_if_empty')}
+                    />
                   </Form.Item>
                 )}
                 <Form.Item
-                  label="软件版本"
+                  label={translate('ui.software_version')}
                   name="version"
-                  rules={[{ required: true, message: '请选择要安装的版本' }]}
+                  rules={[
+                    {
+                      required: true,
+                      message: translate(
+                        'ui.please_select_the_version_to_install',
+                      ),
+                    },
+                  ]}
                 >
                   <Select
                     showSearch
@@ -1229,7 +1291,7 @@ export default function AppStorePage() {
                     }}
                     disabled={operation.action === 'update'}
                     loading={versions.isFetching}
-                    placeholder="请选择版本"
+                    placeholder={translate('ui.please_select_a_version')}
                     options={installVersionOptions.map((r) => ({
                       value: r.version,
                       disabled: !!r.unavailableReason,
@@ -1238,18 +1300,20 @@ export default function AppStorePage() {
                             runtimeVersionLabel(operation.app.id, r.version),
                             r.unavailableReason ||
                               r.platform ||
-                              (r.source === '已有镜像' ? r.source : undefined),
+                              (r.source === '已有镜像'
+                                ? t('ui.existing_image')
+                                : undefined),
                           ]
                             .filter(Boolean)
                             .join(' · ')
-                        : `${r.version} · ${r.version === operation.app.version ? '当前已安装' : r.source}`,
+                        : `${r.version} · ${r.version === operation.app.version ? translate('ui.currently_installed') : r.source}`,
                     }))}
                   />
                 </Form.Item>
                 {operation.action === 'update' && (
                   <Form.Item
                     name="targetVersion"
-                    label="更新目标"
+                    label={translate('ui.update_target')}
                     rules={[{ required: true }]}
                   >
                     <Select
@@ -1266,12 +1330,14 @@ export default function AppStorePage() {
                             ]
                           : []
                       }
-                      placeholder="当前源未发现同系列较新版本"
+                      placeholder={translate(
+                        'ui.no_new_version_of_the_same_series_was',
+                      )}
                     />
                   </Form.Item>
                 )}
                 <Form.Item
-                  label="下载源"
+                  label={translate('ui.download_source')}
                   name="source"
                   rules={[{ required: true }]}
                 >
@@ -1293,21 +1359,31 @@ export default function AppStorePage() {
                 </Form.Item>
                 {source === 'custom' && (
                   <Form.Item
-                    label={containerInstall ? '加速地址' : '下载目录'}
+                    label={
+                      containerInstall
+                        ? translate('ui.accelerate_address')
+                        : translate('ui.download_directory')
+                    }
                     name="mirror"
                     rules={[
                       { required: true },
                       {
                         pattern: /^https:\/\//,
-                        message: '请输入 HTTPS 地址',
+                        message: translate('ui.please_enter_https_address'),
                       },
                     ]}
                     extra={
                       containerInstall
-                        ? '可选择 Docker 设置中保存的加速地址，也可填写其他 Docker Hub 镜像加速地址。'
+                        ? translate(
+                            'ui.you_can_select_the_acceleration_address_saved_in',
+                          )
                         : operation.app.id === 'mariadb'
-                          ? '目录须包含 mariadb-版本/source/ 子目录。'
-                          : '目录须可列出对应软件源码包或二进制包。'
+                          ? translate(
+                              'ui.the_directory_must_contain_a_motorb_version_source',
+                            )
+                          : translate(
+                              'ui.the_directory_shall_include_the_corresponding_software_source',
+                            )
                     }
                   >
                     {containerInstall ? (
@@ -1331,10 +1407,12 @@ export default function AppStorePage() {
                 )}
                 {source === 'registry' && (
                   <Form.Item
-                    label="仓库地址"
+                    label={translate('ui.warehouse_address')}
                     name="registry"
                     rules={[{ required: true, whitespace: true }]}
-                    extra="可带端口和路径前缀，仓库中需有对应版本的镜像。"
+                    extra={translate(
+                      'ui.ports_and_path_prefixes_are_available_and_the',
+                    )}
                   >
                     <AutoComplete
                       style={{ width: '100%' }}
@@ -1356,7 +1434,7 @@ export default function AppStorePage() {
                           )
                       }
                     >
-                      获取版本
+                      {translate('ui.get_version')}
                     </Button>
                   </Form.Item>
                 )}
@@ -1366,7 +1444,7 @@ export default function AppStorePage() {
                     message={sources.error.message}
                     action={
                       <Button onClick={() => void sources.refetch()}>
-                        重试
+                        {translate('ui.retry')}
                       </Button>
                     }
                   />
@@ -1375,7 +1453,7 @@ export default function AppStorePage() {
                   <Alert type="warning" message={versions.data.notice} />
                 )}
                 {!containerInstall && (
-                  <Form.Item label="版本目录">
+                  <Form.Item label={translate('ui.version_directory_2')}>
                     <Button
                       size="small"
                       loading={versions.isFetching}
@@ -1391,12 +1469,14 @@ export default function AppStorePage() {
                             message.error(
                               e instanceof Error
                                 ? e.message
-                                : '刷新版本目录失败',
+                                : translate(
+                                    'ui.could_not_refresh_the_version_catalog',
+                                  ),
                             ),
                           )
                       }
                     >
-                      刷新版本目录
+                      {translate('ui.refresh_version_directory')}
                     </Button>
                   </Form.Item>
                 )}
@@ -1408,11 +1488,17 @@ export default function AppStorePage() {
                     type="info"
                     message={
                       operation.app.id.startsWith('php-')
-                        ? '先验证新版 PHP-FPM 与扩展，再切换流量。验证失败时旧版继续提供服务。'
+                        ? translate(
+                            'ui.validate_new_versions_of_php_fpm_and_extensions',
+                          )
                         : operation.app.category === 'database' &&
                             operation.app.id !== 'memcached'
-                          ? '升级需要维护窗口。旧实例停机后会验证隔离的数据副本，并保留原数据备份。'
-                          : '后台准备新版本，切换时服务可能短暂停止。'
+                          ? translate(
+                              'ui.the_upgrade_requires_the_maintenance_window_an_old',
+                            )
+                          : translate(
+                              'ui.a_new_version_is_being_prepared_in_the',
+                            )
                     }
                   />
                 )}
@@ -1423,24 +1509,39 @@ export default function AppStorePage() {
                   type="warning"
                   message={
                     operation.environmentId
-                      ? '将移除该运行环境，保留 Docker 镜像和其他环境。'
+                      ? translate(
+                          'ui.this_removes_the_runtime_docker_images_and_other',
+                        )
                       : operation.app.id === 'rsync'
-                        ? '卸载会停止接收服务并保留任务和配置。若系统依赖 Rsync，则停用接收服务并保留系统软件包。'
-                        : '卸载会停止服务，配置、网站和数据库数据保留。'
+                        ? translate(
+                            'ui.uninstalling_will_stop_receiving_services_and_keep_tasks',
+                          )
+                        : translate(
+                            'ui.uninstalling_will_stop_the_service_configure_maintain_the',
+                          )
                   }
                   style={{ marginBottom: SPACING.lg }}
                 />
                 <Form.Item
                   name="confirmName"
-                  label="软件名称"
-                  extra={`输入「${operation.app.name}」确认卸载`}
+                  label={translate('ui.software_name')}
+                  extra={translate(
+                    'ui.enter_confirm_uninstall',
+                    operation.app.name,
+                  )}
                   rules={[
                     { required: true },
                     {
                       validator: (_, value) =>
                         value === operation.app.name
                           ? Promise.resolve()
-                          : Promise.reject(new Error('软件名称必须精确匹配')),
+                          : Promise.reject(
+                              new Error(
+                                translate(
+                                  'ui.the_software_name_must_match_exactly',
+                                ),
+                              ),
+                            ),
                     },
                   ]}
                 >

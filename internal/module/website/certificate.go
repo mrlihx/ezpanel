@@ -2,14 +2,16 @@ package website
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	certificates "ezpanel/internal/module/certificate"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -56,7 +58,7 @@ func (m *Module) checkSSL(c *gin.Context) {
 	}
 	leaf, err := certificate(cert, key, nil)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"uncoveredDomains": uncoveredDomains(leaf, websiteDomains(row))})
@@ -72,8 +74,21 @@ func (m *Module) ApplyRenewedCertificate(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	block, _ := pem.Decode([]byte(cert))
+	if block == nil {
+		return localize.Error("error.certificate_chain_or_private_key_is_invalid")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return err
+	}
 	var failures []error
 	for _, site := range sites {
+		if site.CertificateID != id && !slices.ContainsFunc(site.SSLBindings, func(binding store.SSLBinding) bool {
+			return binding.CertificateID == id
+		}) {
+			continue
+		}
 		err := func() error {
 			release, err := m.tasks.Acquire("website:" + site.ID)
 			if err != nil {
@@ -88,48 +103,37 @@ func (m *Module) ApplyRenewedCertificate(ctx context.Context, id string) error {
 			if !site.SSLEnabled {
 				return nil
 			}
-			matchedLegacy := site.CertificateID == id
-			matchedBindings := []int{}
-			for i, b := range site.SSLBindings {
-				if b.CertificateID == id {
-					matchedBindings = append(matchedBindings, i)
+			var bindings []string
+			if len(site.SSLBindings) == 0 && site.CertificateID == id {
+				bindings = append(bindings, "")
+			}
+			for i := range site.SSLBindings {
+				if site.SSLBindings[i].CertificateID == id {
+					bindings = append(bindings, site.SSLBindings[i].ID)
+					site.SSLBindings[i].ExpireAt = leaf.NotAfter.UTC()
 				}
 			}
-			if !matchedLegacy && len(matchedBindings) == 0 {
+			if len(bindings) == 0 {
 				return nil
 			}
-			for _, idx := range matchedBindings {
-				certPath, keyPath := m.bindingCertPaths(site.ID, site.SSLBindings[idx].ID)
-				if err := os.MkdirAll(filepath.Dir(certPath), 0700); err != nil {
-					return err
-				}
-				if err := os.WriteFile(certPath, []byte(cert), 0600); err != nil {
-					return err
-				}
-				if err := os.WriteFile(keyPath, []byte(key), 0600); err != nil {
-					return err
-				}
-			}
-			var certPtr, keyPtr *string
-			if matchedLegacy && len(site.SSLBindings) == 0 {
-				certPtr, keyPtr = &cert, &key
-			}
-			err = m.change(ctx, site, false, certPtr, keyPtr, func() error { return nil })
+			err = m.changeWithCertificates(ctx, site, false, bindings, &cert, &key, func() error {
+				return m.db.Select("ssl_bindings").Save(&site).Error
+			})
 			entry := store.OpLog{
-				Module: "website", Action: "部署续签证书", ResourceID: site.ID, Phase: "completed",
-				Target:  "「" + site.Name + "」\n绑定域名 " + strings.Join(websiteDomains(site), "、") + "\n证书 ID " + id,
+				Module: "website", Action: "audit.website.deployed_renewed_certificate", ResourceID: site.ID, Phase: "completed",
+				Target:  localize.AppendDetails(localize.EncodeAudit("audit.website.deployed_renewed_certificate", site.Name), []localize.Event{localize.New("audit.website.domains", strings.Join(websiteDomains(site), ", ")), localize.New("audit.website.certificate", id)}),
 				Success: err == nil, CreatedAt: time.Now().UTC(),
 			}
 			if err != nil {
 				entry.ErrorCode = response.System
 			}
 			if auditErr := m.db.Create(&entry).Error; auditErr != nil {
-				slog.Warn("续签证书操作日志写入失败", "site", site.ID, "error", auditErr)
+				slog.Warn("runtime.failed_to_renew_visa_book_operation_log", "site", site.ID, "error", auditErr)
 			}
 			return err
 		}()
 		if err != nil {
-			failures = append(failures, fmt.Errorf("站点%s：%w", site.Name, err))
+			failures = append(failures, localize.Wrap("error.site", 1, fmt.Sprintf("%s", site.Name), err))
 		}
 	}
 	return errors.Join(failures...)

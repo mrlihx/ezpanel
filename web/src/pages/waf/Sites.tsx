@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,12 +16,12 @@ import { SiteWAFConfigModal } from './GlobalSettings';
 
 const PROJECT_TYPE_LABELS: Record<string, string> = {
   php: 'PHP',
-  proxy: '反向代理',
+  proxy: translate('ui.reverse_proxy'),
   go: 'Go',
   python: 'Python',
   nodejs: 'Node.js',
   java: 'Java',
-  static: '静态',
+  static: translate('ui.static'),
 };
 
 const PROJECT_TYPE_COLORS: Record<string, string> = {
@@ -60,7 +61,9 @@ export default function Sites() {
       }
     },
     onSuccess: async (_, { siteId }) => {
-      message.success('网站防护状态已更新');
+      message.success(
+        translate('ui.the_site_protection_status_has_been_updated'),
+      );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['waf-sites'] }),
         queryClient.invalidateQueries({
@@ -95,7 +98,7 @@ export default function Sites() {
   }
 
   return (
-    <Card title="网站防护">
+    <Card title={translate('ui.website_protection')}>
       <Table
         rowKey="siteId"
         scroll={{ x: 'max-content' }}
@@ -112,10 +115,10 @@ export default function Sites() {
             setSize(nextSize);
           },
         }}
-        locale={{ emptyText: '暂无托管网站' }}
+        locale={{ emptyText: translate('ui.website_not_hosted') }}
         columns={[
           {
-            title: '站点',
+            title: translate('ui.site'),
             render: (_, row) => (
               <Space direction="vertical" size={2}>
                 <Space size={6}>
@@ -133,7 +136,7 @@ export default function Sites() {
             ),
           },
           {
-            title: '总拦截次数',
+            title: translate('ui.total_number_of_interceptions'),
             dataIndex: 'totalBlocked',
             width: 100,
             render: (v: number) => (
@@ -141,7 +144,7 @@ export default function Sites() {
             ),
           },
           {
-            title: '禁国外',
+            title: translate('ui.prohibited_from_abroad'),
             width: 86,
             render: (_, row) => (
               <Switch
@@ -158,7 +161,7 @@ export default function Sites() {
             ),
           },
           {
-            title: '禁国内',
+            title: translate('ui.prohibited_domestic'),
             width: 86,
             render: (_, row) => (
               <Switch
@@ -175,11 +178,11 @@ export default function Sites() {
             ),
           },
           {
-            title: 'CDN 防护',
+            title: translate('ui.cdn_protection'),
             width: 100,
             render: (_, row) => (
               <Switch
-                aria-label={`${row.name} CDN 防护`}
+                aria-label={translate('ui.cdn_protection_2', row.name)}
                 size="small"
                 checked={row.policy.cdnEnabled}
                 disabled={!isAdmin}
@@ -194,7 +197,7 @@ export default function Sites() {
             ),
           },
           {
-            title: '爬虫防护',
+            title: translate('ui.reptile_protection'),
             width: 90,
             render: (_, row) => (
               <Switch
@@ -210,7 +213,7 @@ export default function Sites() {
             ),
           },
           {
-            title: 'CC防御',
+            title: translate('ui.cc_defense'),
             width: 86,
             render: (_, row) => (
               <Switch
@@ -226,13 +229,13 @@ export default function Sites() {
             ),
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             width: 192,
             render: (_, row) => (
               <Space size={6}>
                 <Switch
                   size="small"
-                  aria-label={`${row.name} 防护`}
+                  aria-label={translate('ui.protection', row.name)}
                   checked={row.effectiveMode !== 'off'}
                   loading={quickToggle.isPending}
                   onChange={(enabled) =>
@@ -240,18 +243,20 @@ export default function Sites() {
                   }
                 />
                 <Tag color={row.policy.inheritGlobal ? 'blue' : 'default'}>
-                  {row.policy.inheritGlobal ? '跟随全局' : '独立配置'}
+                  {row.policy.inheritGlobal
+                    ? translate('ui.use_global_settings_2')
+                    : translate('ui.custom_settings')}
                 </Tag>
                 {row.effectiveMode === 'block' ? (
-                  <Tag color="green">拦截</Tag>
+                  <Tag color="green">{translate('ui.blocked_2')}</Tag>
                 ) : row.effectiveMode === 'observe' ? (
-                  <Tag color="gold">观察</Tag>
+                  <Tag color="gold">{translate('ui.monitor')}</Tag>
                 ) : null}
               </Space>
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 150,
             render: (_, row) => (
               <Space size={4}>
@@ -264,14 +269,14 @@ export default function Sites() {
                     )
                   }
                 >
-                  拦截记录
+                  {translate('ui.blocked_requests')}
                 </Button>
                 <Button
                   type="link"
                   size="small"
                   onClick={() => setEditing(row)}
                 >
-                  设置
+                  {translate('ui.settings_2')}
                 </Button>
               </Space>
             ),

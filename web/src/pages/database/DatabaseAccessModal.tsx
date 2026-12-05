@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Form, Input, Modal, Select } from 'antd';
 import type { Database } from '../../api/database';
@@ -22,12 +23,12 @@ export default function DatabaseAccessModal({
   return (
     <Modal
       open
-      title={`设置数据库[${database.name}]权限`}
+      title={translate('ui.set_up_database_s_competences', database.name)}
       width={LAYOUT.databaseModalWidth}
       maskClosable={false}
       confirmLoading={busy}
-      cancelText="取消"
-      okText="确认"
+      cancelText={translate('ui.cancel_2')}
+      okText={translate('ui.confirm_2')}
       onCancel={onClose}
       onOk={async () => {
         const values = await form.validateFields();
@@ -47,7 +48,7 @@ export default function DatabaseAccessModal({
               },
             },
           );
-          message.success('访问权限已修改');
+          message.success(translate('ui.access_permissions_updated'));
           onSaved();
           onClose();
         } finally {
@@ -78,27 +79,29 @@ export default function DatabaseAccessModal({
       >
         <Form.Item
           name="access"
-          label="访问权限"
-          extra="本地服务器与指定IP均默认允许宿主机及同机容器连接。"
+          label={translate('ui.access_rights')}
+          extra={translate('ui.local_servers_and_specified_ips_allow_host_and')}
         >
           <Select
             options={[
-              { value: 'local', label: '本地服务器' },
-              { value: 'all', label: '所有人' },
-              { value: 'ip', label: '指定IP' },
+              { value: 'local', label: translate('ui.local_servers') },
+              { value: 'all', label: translate('ui.all_of_them') },
+              { value: 'ip', label: translate('ui.assign_ip') },
             ]}
           />
         </Form.Item>
         {access === 'ip' && (
           <Form.Item
             name="ip"
-            label="指定IP"
-            extra="每行一个，支持 IPv4、IPv6 和 IPv4 网段。"
+            label={translate('ui.assign_ip')}
+            extra={translate('ui.one_in_each_row_supports_ipv4_ipv6_and')}
             rules={[
               {
                 required: true,
                 whitespace: true,
-                message: '请输入允许访问的IP地址或网段',
+                message: translate(
+                  'ui.please_enter_an_ip_address_or_web_section',
+                ),
               },
             ]}
           >

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { monitorLabel } from '../../i18n/monitor';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -96,7 +98,9 @@ export default function URISource() {
       saveMonitorCustomURI(editing?.id, values),
     onSuccess: (_, values) => {
       void message.success(
-        editing ? '已更新自定义 URI 规则' : '已添加自定义 URI 规则',
+        editing
+          ? translate('ui.updated_custom_uri_rules')
+          : translate('ui.added_custom_uri_rules'),
       );
       setEditing(undefined);
       form.resetFields();
@@ -114,7 +118,7 @@ export default function URISource() {
         ['monitor-custom-uris'],
         (row) => row.id === id,
       );
-      void message.success('已删除');
+      void message.success(translate('ui.deleted'));
     },
   });
 
@@ -177,18 +181,21 @@ export default function URISource() {
                 icon={<Plus size={14} />}
                 onClick={() => setEditing(null)}
               >
-                添加自定义统计 URI
+                {translate('ui.add_custom_statistics_uri')}
               </Button>
             ) : null
           }
           items={[
             {
               key: 'global',
-              label: '全局统计',
+              label: translate('ui.global_statistics'),
               children: (
                 <Row gutter={[SPACING.md, SPACING.md]}>
                   <Col xs={24} lg={12}>
-                    <Card size="small" title="URI统计（TOP 100）">
+                    <Card
+                      size="small"
+                      title={translate('ui.uri_statistics_top_100')}
+                    >
                       <Table
                         size="small"
                         rowKey="uri"
@@ -215,11 +222,21 @@ export default function URISource() {
                           setURIPage(1);
                         }}
                         locale={{
-                          emptyText: <Empty description="暂无URI统计数据" />,
+                          emptyText: (
+                            <Empty
+                              description={translate(
+                                'ui.no_statistics_available_for_uri',
+                              )}
+                            />
+                          ),
                         }}
                         columns={[
                           { title: 'URI', dataIndex: 'uri', ellipsis: true },
-                          { title: '请求数', dataIndex: 'requests', width: 80 },
+                          {
+                            title: translate('ui.number_requested'),
+                            dataIndex: 'requests',
+                            width: 80,
+                          },
                           {
                             title: 'PV',
                             dataIndex: 'pv',
@@ -233,7 +250,7 @@ export default function URISource() {
                             sorter: true,
                           },
                           {
-                            title: '流量',
+                            title: translate('ui.traffic'),
                             dataIndex: 'traffic',
                             width: 96,
                             sorter: true,
@@ -244,7 +261,10 @@ export default function URISource() {
                     </Card>
                   </Col>
                   <Col xs={24} lg={12}>
-                    <Card size="small" title="来源统计（TOP 100）">
+                    <Card
+                      size="small"
+                      title={translate('ui.source_statistics_top_100')}
+                    >
                       <Table
                         size="small"
                         rowKey="source"
@@ -259,16 +279,23 @@ export default function URISource() {
                           onChange: setSourcePage,
                         }}
                         locale={{
-                          emptyText: <Empty description="暂无来源统计数据" />,
+                          emptyText: (
+                            <Empty
+                              description={translate(
+                                'ui.source_statistics_not_available_for_the_time_being',
+                              )}
+                            />
+                          ),
                         }}
                         columns={[
                           {
-                            title: '来源',
+                            title: translate('ui.source'),
                             dataIndex: 'source',
+                            render: monitorLabel,
                             ellipsis: true,
                           },
                           {
-                            title: '请求数',
+                            title: translate('ui.number_requested'),
                             dataIndex: 'requests',
                             width: 90,
                             align: 'right',
@@ -282,7 +309,7 @@ export default function URISource() {
             },
             {
               key: 'custom',
-              label: '自定义URI统计',
+              label: translate('ui.customise_url_statistics'),
               children: (
                 <Table
                   size="small"
@@ -297,45 +324,51 @@ export default function URISource() {
                   }}
                   dataSource={customListQuery.data?.list ?? []}
                   locale={{
-                    emptyText: <Empty description="暂无自定义统计 URI" />,
+                    emptyText: (
+                      <Empty
+                        description={translate(
+                          'ui.no_custom_statistics_available_uri',
+                        )}
+                      />
+                    ),
                   }}
                   columns={[
                     {
-                      title: '名称',
+                      title: translate('ui.name'),
                       dataIndex: 'name',
                       width: 180,
                       render: (name, row) => name || row.uri,
                     },
                     { title: 'URI', dataIndex: 'uri' },
                     {
-                      title: '匹配方式',
+                      title: translate('ui.match_type'),
                       dataIndex: 'matchType',
                       width: 120,
                       render: (v: string) => (
                         <Tag>
                           {v === 'exact'
-                            ? '精确匹配'
+                            ? translate('ui.exact_match')
                             : v === 'contains'
-                              ? '包含匹配'
-                              : '前缀匹配'}
+                              ? translate('ui.include_matches')
+                              : translate('ui.prefix_match')}
                         </Tag>
                       ),
                     },
                     {
-                      title: '请求数',
+                      title: translate('ui.number_requested'),
                       dataIndex: ['stats', 'requests'],
                       width: 85,
                     },
                     { title: 'PV', dataIndex: ['stats', 'pv'], width: 72 },
                     { title: 'UV', dataIndex: ['stats', 'uv'], width: 72 },
                     {
-                      title: '流量',
+                      title: translate('ui.traffic'),
                       dataIndex: ['stats', 'traffic'],
                       width: 95,
                       render: formatBytes,
                     },
                     {
-                      title: '操作',
+                      title: translate('ui.actions_2'),
                       width: 125,
                       render: (_, row) => (
                         <Space size={4}>
@@ -344,14 +377,16 @@ export default function URISource() {
                             size="small"
                             onClick={() => setEditing(row)}
                           >
-                            编辑
+                            {translate('ui.edit_3')}
                           </Button>
                           <Popconfirm
-                            title="确认删除此规则？"
+                            title={translate(
+                              'ui.confirmed_deletion_of_this_rule',
+                            )}
                             onConfirm={() => deleteMut.mutateAsync(row.id)}
                           >
                             <Button type="link" size="small" danger>
-                              删除
+                              {translate('ui.delete_3')}
                             </Button>
                           </Popconfirm>
                         </Space>
@@ -367,7 +402,11 @@ export default function URISource() {
 
       <Modal
         open={editing !== undefined}
-        title={editing ? '编辑自定义统计 URI' : '添加自定义统计 URI'}
+        title={
+          editing
+            ? translate('ui.edit_custom_statistics_uri')
+            : translate('ui.add_custom_statistics_uri')
+        }
         onCancel={() => setEditing(undefined)}
         onOk={() => form.submit()}
         confirmLoading={saveMut.isPending}
@@ -382,25 +421,27 @@ export default function URISource() {
           preserve={false}
           onFinish={(vals) => saveMut.mutate(vals)}
         >
-          <Form.Item label="站点" name="siteId">
+          <Form.Item label={translate('ui.site')} name="siteId">
             <SiteSelect showLabel={false} />
           </Form.Item>
-          <Form.Item label="名称" name="name">
-            <Input placeholder="可选，如 登录接口" />
+          <Form.Item label={translate('ui.name')} name="name">
+            <Input placeholder={translate('ui.optional_e_g_login_interface')} />
           </Form.Item>
           <Form.Item
             label="URI"
             name="uri"
-            rules={[{ required: true, message: '请输入 URI' }]}
+            rules={[
+              { required: true, message: translate('ui.please_enter_uri') },
+            ]}
           >
             <Input placeholder="/api/login" />
           </Form.Item>
-          <Form.Item label="匹配方式" name="matchType">
+          <Form.Item label={translate('ui.match_type')} name="matchType">
             <Select
               options={[
-                { value: 'prefix', label: '前缀匹配' },
-                { value: 'exact', label: '精确匹配' },
-                { value: 'contains', label: '包含匹配' },
+                { value: 'prefix', label: translate('ui.prefix_match') },
+                { value: 'exact', label: translate('ui.exact_match') },
+                { value: 'contains', label: translate('ui.include_matches') },
               ]}
             />
           </Form.Item>

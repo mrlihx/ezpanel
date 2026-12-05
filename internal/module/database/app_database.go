@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"unicode"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
 
@@ -19,13 +19,13 @@ import (
 
 func ValidateMySQLAppCredentials(name, user, password string) error {
 	if !identifier.MatchString(name) || protectedDB(name) {
-		return errors.New("数据库名称须为 1 至 64 个字母、数字或下划线，且不能使用系统库")
+		return localize.Error("error.database_names_must_be_1_to_64")
 	}
 	if !username.MatchString(user) || protectedUser(user) {
-		return errors.New("请输入专用数据库账号，用户名须为 1 至 32 个字母、数字或下划线")
+		return localize.Error("error.please_enter_a_special_database_account_number")
 	}
 	if password == "" || len(password) > 1024 || strings.IndexFunc(password, unicode.IsControl) >= 0 {
-		return errors.New("请输入有效的数据库密码（最多 1024 字节，不能包含控制字符）")
+		return localize.Error("error.enter_a_valid_database_password_up_to")
 	}
 	return nil
 }
@@ -35,7 +35,7 @@ func (m *Module) CreateMySQLAppDatabase(ctx context.Context, instanceID, name, u
 	defer cancel()
 	instance, err := m.packages.DatabaseInstance(ctx, "mysql", instanceID)
 	if err != nil || !instance.Running || !instance.NetworkReady {
-		return errors.New("MySQL 实例未运行或未连接面板容器网络")
+		return localize.Error("error.mysql_instance_is_not_running_or_connected")
 	}
 	servers, _, err := m.mysqlServers(ctx)
 	if err != nil {
@@ -50,7 +50,7 @@ func (m *Module) CreateMySQLAppDatabase(ctx context.Context, instanceID, name, u
 		}
 	}
 	if selected.ID == "" {
-		return errors.New("未找到面板中的 MySQL 连接")
+		return localize.Error("error.mysql_connection_not_found_in_panel")
 	}
 	release, err := m.tasks.Acquire(LockKey(selected.ID))
 	if err != nil {
@@ -76,19 +76,19 @@ func CheckMySQLAppConnection(ctx context.Context, instance pkgmgr.DatabaseInstan
 	cfg.User, cfg.Passwd, cfg.DBName = user, password, name
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
-		return errors.New("数据库连接配置无效")
+		return localize.Error("error.database_connection_configuration_invalid")
 	}
 	db := sql.OpenDB(connector)
 	defer db.Close()
 	if err := db.PingContext(ctx); err != nil {
-		return errors.New("无法使用专用账号连接目标库，请检查密码与该账号的容器内网授权")
+		return localize.Error("error.could_not_access_the_target_library_with")
 	}
 	return nil
 }
 
 func CheckPostgresAppDatabase(ctx context.Context, row pkgmgr.DatabaseInstance, name, user, password string, extensions []string) error {
 	if !pgIdent.MatchString(name) || name == "postgres" || name == "template0" || name == "template1" || !pgIdent.MatchString(user) || user == "postgres" {
-		return errors.New("请选择专用 PostgreSQL 数据库和非 postgres 账号")
+		return localize.Error("error.select_a_special_postgresql_database_and_non")
 	}
 	docker, err := executor.LookPath("docker")
 	if err != nil {
@@ -99,12 +99,12 @@ func CheckPostgresAppDatabase(ctx context.Context, row pkgmgr.DatabaseInstance, 
 	result, err := executor.Pipe(ctx, 8*time.Second, nil, strings.NewReader(password+"\n"), nil,
 		docker, "exec", "-i", row.ContainerID, "sh", "-c", connect, "sh", row.ContainerHost, strconv.Itoa(row.ContainerPort), name, user)
 	if err != nil {
-		return errors.New("无法使用专用 PostgreSQL 账号连接目标库，请检查库名、账号和密码")
+		return localize.Error("error.could_not_use_a_unique_postgresql_account")
 	}
 	installed := "\n" + strings.TrimSpace(result.Stdout) + "\n"
 	for _, extension := range extensions {
 		if !strings.Contains(installed, "\n"+extension+"\n") {
-			return errors.New("请先在目标 PostgreSQL 库启用扩展 " + extension)
+			return localize.Error("error.postgres_extension_required", extension)
 		}
 	}
 	return nil
@@ -117,10 +117,10 @@ func CheckRedisAppConnection(ctx context.Context, row pkgmgr.DatabaseInstance, p
 		keys, _ = value.(int64)
 		return err
 	}); err != nil {
-		return errors.New("无法连接所选 Redis 实例或逻辑库，请检查实例状态和逻辑库编号")
+		return localize.Error("error.could_not_connect_the_selected_redis_instance")
 	}
 	if keys > 0 {
-		return errors.New("Redis 逻辑库 " + index + " 已有数据，请为新应用选择空闲逻辑库")
+		return localize.Error("error.redis_database_not_empty", index)
 	}
 	return nil
 }

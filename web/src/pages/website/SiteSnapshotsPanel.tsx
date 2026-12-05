@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -46,11 +47,15 @@ export default function SiteSnapshotsPanel({
     try {
       await createSiteSnapshot(id, note);
       setNote('');
-      void message.success('配置快照已保存');
+      void message.success(translate('ui.configure_snapshot_saved'));
       if (page === 1) void query.refetch();
       else setPage(1);
     } catch (e) {
-      void message.error(e instanceof Error ? e.message : '保存快照失败');
+      void message.error(
+        e instanceof Error
+          ? e.message
+          : translate('ui.failed_to_save_snapshot'),
+      );
     } finally {
       setCreating(false);
     }
@@ -60,11 +65,15 @@ export default function SiteSnapshotsPanel({
     setRestoringId(snapId);
     try {
       await restoreSiteSnapshot(id, snapId);
-      void message.success('已还原配置并重载 OpenResty');
+      void message.success(
+        translate('ui.restored_configuration_and_reloading_openretty'),
+      );
       onRestored();
       void query.refetch();
     } catch (e) {
-      void message.error(e instanceof Error ? e.message : '还原失败');
+      void message.error(
+        e instanceof Error ? e.message : translate('ui.failed_to_restore'),
+      );
     } finally {
       setRestoringId(undefined);
     }
@@ -74,7 +83,7 @@ export default function SiteSnapshotsPanel({
     <Space direction="vertical" size={SPACING.md} style={{ width: '100%' }}>
       <Space wrap>
         <Input
-          placeholder="快照备注（可选）"
+          placeholder={translate('ui.suspended_remarks_optional')}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           style={{ width: 260 }}
@@ -86,7 +95,7 @@ export default function SiteSnapshotsPanel({
           disabled={!manageable}
           onClick={() => void handleCreate()}
         >
-          创建当前配置快照
+          {translate('ui.create_current_configuration_snapshot')}
         </Button>
       </Space>
       {query.isError && (
@@ -96,7 +105,7 @@ export default function SiteSnapshotsPanel({
           message={
             query.error instanceof Error
               ? query.error.message
-              : '快照列表加载失败'
+              : translate('ui.failed_to_load_snapshot_list')
           }
         />
       )}
@@ -115,35 +124,37 @@ export default function SiteSnapshotsPanel({
         }}
         columns={[
           {
-            title: '快照版本',
+            title: translate('ui.quick_copy'),
             dataIndex: 'id',
             render: (v: string) => <Typography.Text code>{v}</Typography.Text>,
           },
           {
-            title: '备注',
+            title: translate('ui.notes'),
             dataIndex: 'note',
             render: (v: string) =>
               v || <Typography.Text type="secondary">-</Typography.Text>,
           },
           {
-            title: '大小',
+            title: translate('ui.size'),
             dataIndex: 'size',
             width: 90,
             render: (v: number) => formatSize(v),
           },
           {
-            title: '创建时间',
+            title: translate('ui.created'),
             dataIndex: 'createdAt',
             width: 170,
             render: (v: string) => formatTime(v),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 90,
             render: (_, row) => (
               <Popconfirm
-                title="确认还原此配置快照？"
-                description="还原前会自动备份当前配置，并执行 nginx -t 校验与重载。"
+                title={translate('ui.confirm_this_configuration_snapshot')}
+                description={translate(
+                  'ui.the_panel_backs_up_the_current_configuration_checks',
+                )}
                 onConfirm={() => void handleRestore(row.id)}
                 disabled={!manageable}
               >
@@ -154,7 +165,7 @@ export default function SiteSnapshotsPanel({
                   loading={restoringId === row.id}
                   disabled={!manageable}
                 >
-                  还原
+                  {translate('ui.restore_3')}
                 </Button>
               </Popconfirm>
             ),

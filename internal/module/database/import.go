@@ -15,6 +15,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -38,7 +39,7 @@ func (m *Module) importRoutes(r *gin.RouterGroup) {
 func (m *Module) importTarget(c *gin.Context) (store.DBServer, string, bool) {
 	name := c.Param("name")
 	if len(name) > 255 || !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) || strings.IndexFunc(name, unicode.IsControl) >= 0 || protectedDB(name) {
-		response.Fail(c, response.Invalid, "请选择业务数据库")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_business_database")
 		return store.DBServer{}, "", false
 	}
 	s, ok := m.row(c)
@@ -65,7 +66,7 @@ func (m *Module) importDirectory(sid, database string, create bool) (string, *os
 	dir := filepath.Join(base, "database-import", sid, database)
 	resolved, err := policy.Check(dir, true)
 	if err != nil || resolved != dir {
-		return "", nil, errors.New("导入暂存目录不可用")
+		return "", nil, localize.Error("error.import_temporary_directory_not_available")
 	}
 	if create {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -101,14 +102,14 @@ func (m *Module) listImportFiles(c *gin.Context) {
 	files := []file{}
 	dir, root, err := m.importDirectory(s.ID, name, false)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		failure(c, errors.New("导入暂存目录不可读"))
+		failure(c, localize.Error("error.import_temporary_directory_not_readable"))
 		return
 	}
 	if root != nil {
 		defer root.Close()
 		entries, err := fs.ReadDir(root.FS(), ".")
 		if err != nil {
-			failure(c, errors.New("导入文件列表读取失败"))
+			failure(c, localize.Error("error.failed_to_import_file_list_for_reading"))
 			return
 		}
 		for _, entry := range entries {
@@ -124,7 +125,7 @@ func (m *Module) listImportFiles(c *gin.Context) {
 	}
 	var backups []store.DBBackup
 	if err := m.localImportBackups(c.Request.Context(), s.ID, name).Select("id", "file_path").Order("id").Find(&backups).Error; err != nil {
-		failure(c, errors.New("本机备份列表读取失败"))
+		failure(c, localize.Error("error.failed_to_read_backup_list_on_this"))
 		return
 	}
 	for _, backup := range backups {
@@ -175,11 +176,11 @@ func respondImportFile(c *gin.Context, err error) {
 	case err == nil:
 		response.OK(c, nil)
 	case errors.Is(err, os.ErrExist):
-		response.Fail(c, response.Conflict, "暂存目录已有同名文件，请重命名后重试")
+		response.FailEvent(c, response.Conflict, "api.a_file_with_the_same_name_already")
 	case errors.Is(err, errImportTooLarge), errors.As(err, &maxBytes):
-		response.Fail(c, response.TooLarge, "导入文件不能超过 2 GiB")
+		response.FailEvent(c, response.TooLarge, "api.import_file_cannot_exceed_2_gib")
 	default:
-		response.Fail(c, response.System, "保存导入文件失败，请检查文件、备份目录及磁盘空间")
+		response.FailEvent(c, response.System, "api.failed_to_save_imported_file_check_file")
 	}
 }
 
@@ -191,17 +192,17 @@ func (m *Module) uploadImportFile(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, importUploadLimit+(1<<20))
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
-		response.Fail(c, response.Invalid, "上传格式无效")
+		response.FailEvent(c, response.Invalid, "api.upload_format_invalid")
 		return
 	}
 	part, err := reader.NextPart()
 	if err != nil {
-		response.Fail(c, response.Invalid, "请选择一个备份文件")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_backup_file")
 		return
 	}
 	filename := part.FileName()
 	if part.FormName() != "file" || !validImportFile(filename) {
-		response.Fail(c, response.Invalid, "备份文件格式或文件名无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_backup_file_format_or_filename")
 		return
 	}
 	respondImportFile(c, m.stageImportFile(c.Request.Context(), s.ID, name, filename, part))
@@ -220,7 +221,7 @@ func (m *Module) copyLocalImportFile(c *gin.Context) {
 	}
 	filename := filepath.Base(input.Path)
 	if !validImportFile(filename) {
-		response.Fail(c, response.Invalid, "备份文件格式或文件名无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_backup_file_format_or_filename")
 		return
 	}
 	policy, err := pathsafe.New(m.cfg.InstallDir)
@@ -230,18 +231,18 @@ func (m *Module) copyLocalImportFile(c *gin.Context) {
 	}
 	path, err := policy.Check(input.Path, false)
 	if err != nil {
-		response.Fail(c, response.Invalid, "请选择可用的服务器绝对路径")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_absolute_path_of_the")
 		return
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		response.Fail(c, response.NotFound, "服务器备份文件不存在或无法读取")
+		response.FailEvent(c, response.NotFound, "api.server_backup_file_does_not_exist_or")
 		return
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		response.Fail(c, response.Invalid, "请选择普通备份文件")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_normal_backup_file")
 		return
 	}
 	respondImportFile(c, m.stageImportFile(c.Request.Context(), s.ID, database, filename, f))
@@ -259,7 +260,7 @@ func (m *Module) deleteImportFile(c *gin.Context) {
 		return
 	}
 	if !validImportFile(in.Name) {
-		response.Fail(c, response.Invalid, "文件名无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_filename")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey(s.ID))
@@ -280,11 +281,11 @@ func (m *Module) deleteImportFile(c *gin.Context) {
 		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		response.Fail(c, response.NotFound, "暂存文件不存在")
+		response.FailEvent(c, response.NotFound, "api.suspended_file_does_not_exist")
 		return
 	}
 	if err != nil {
-		failure(c, errors.New("暂存文件删除失败"))
+		failure(c, localize.Error("error.failed_to_remove_the_staging_file"))
 		return
 	}
 	response.OK(c, nil)
@@ -304,11 +305,11 @@ func (m *Module) startImport(c *gin.Context) {
 		return
 	}
 	if in.ConfirmDatabase != database || (in.BackupID == "" && !validImportFile(in.Name)) || (in.BackupID != "" && in.Name != "") {
-		response.Fail(c, response.Invalid, "请选择备份文件并输入完整的目标数据库名称")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_backup_file_and_enter")
 		return
 	}
 	if _, err := clientExecutable(s, false); err != nil {
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 		return
 	}
 	id, err := m.tasks.Submit(task.Meta{
@@ -322,7 +323,7 @@ func (m *Module) startImport(c *gin.Context) {
 		}
 		err = m.importSQL(ctx, s, database, in.Name, in.BackupID, log)
 		if err != nil {
-			log.Line(err.Error())
+			log.Error(err)
 		}
 		return nil, err
 	})
@@ -339,25 +340,25 @@ func (m *Module) openImportSource(ctx context.Context, sid, database, filename, 
 	if backupID == "" {
 		_, root, err := m.importDirectory(sid, database, false)
 		if err != nil {
-			return nil, "", errors.New("导入暂存目录不可读")
+			return nil, "", localize.Error("error.import_temporary_directory_not_readable")
 		}
 		defer root.Close()
 		file, err := root.OpenFile(filename, flags, 0)
 		if err != nil {
-			return nil, "", errors.New("备份文件不存在或无法读取")
+			return nil, "", localize.Error("error.backup_file_does_not_exist_or_cannot")
 		}
 		return file, filename, nil
 	}
 	var backup store.DBBackup
 	if err := m.localImportBackups(ctx, sid, database).Select("file_path").First(&backup, "id = ?", backupID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, "", errors.New("本机备份不存在或不属于目标数据库")
+			return nil, "", localize.Error("error.the_in_house_backup_does_not_exist")
 		}
-		return nil, "", errors.New("本机备份记录读取失败")
+		return nil, "", localize.Error("error.failed_to_read_backup_record_on_this")
 	}
 	filename = filepath.Base(backup.FilePath)
 	if !validImportFile(filename) {
-		return nil, "", errors.New("本机备份文件格式无效")
+		return nil, "", localize.Error("error.the_backup_file_format_is_invalid")
 	}
 	policy, err := pathsafe.New(m.cfg.InstallDir)
 	if err != nil {
@@ -365,11 +366,11 @@ func (m *Module) openImportSource(ctx context.Context, sid, database, filename, 
 	}
 	source, err := policy.CheckLink(backup.FilePath, false)
 	if err != nil {
-		return nil, "", errors.New("本机备份文件路径不可用")
+		return nil, "", localize.Error("error.the_path_to_this_backup_file_is")
 	}
 	f, err := os.OpenFile(source, flags, 0)
 	if err != nil {
-		return nil, "", errors.New("备份文件不存在或无法读取")
+		return nil, "", localize.Error("error.backup_file_does_not_exist_or_cannot")
 	}
 	return f, filename, nil
 }
@@ -384,25 +385,25 @@ func (m *Module) importSQL(ctx context.Context, s store.DBServer, database, file
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("请选择普通备份文件")
+		return localize.Error("error.please_select_a_normal_backup_file")
 	}
-	log.Line("正在校验导入文件 " + filename)
+	log.Event(localize.New("task.verifying_import_files", filename))
 	// 完整校验后再将 SQL 交给 MySQL，压缩包损坏时不会先执行部分语句。
 	if err := os.MkdirAll(m.cfg.Layout().TempDir(), 0700); err != nil {
-		return errors.New("无法创建临时目录")
+		return localize.Error("error.could_not_create_a_temporary_directory")
 	}
 	sql, err := os.CreateTemp(m.cfg.Layout().TempDir(), ".mysql-import-*.part")
 	if err != nil {
-		return errors.New("无法创建 SQL 临时文件")
+		return localize.Error("error.could_not_create_sql_temporary_file")
 	}
 	defer os.Remove(sql.Name())
 	defer sql.Close()
 	cfg := m.cfg.Current()
 	if err := readImportSQL(ctx, sql, f, info.Size(), filename, cfg.ExtractMaxBytes, cfg.ExtractMaxEntries); err != nil {
-		return errors.New("备份读取失败，未执行 SQL：" + err.Error())
+		return localize.Error("error.backup_read_before_sql_failed", err.Error())
 	}
 	if _, err := sql.Seek(0, io.SeekStart); err != nil {
-		return errors.New("无法读取已校验的 SQL 临时文件")
+		return localize.Error("error.could_not_read_verified_sql_temporary_files")
 	}
 	db, err := m.connect(ctx, s, false)
 	if err != nil {
@@ -419,16 +420,16 @@ func (m *Module) importSQL(ctx context.Context, s store.DBServer, database, file
 	}
 	log.EnvSecrets(env)
 	args = append(args, "--batch", "--binary-mode", "--local-infile=0", "--skip-reconnect", "--", database)
-	log.Line("开始向 " + s.Name + "/" + database + " 导入 SQL")
+	log.Event(localize.New("task.importing_sql_into", s.Name, database))
 	result, err := executor.Pipe(ctx, time.Hour, env, sql, nil, path, args...)
 	log.ExitCode(result.ExitCode)
 	if result.Stderr != "" {
 		log.Line(result.Stderr)
 	}
 	if err != nil {
-		return errors.New("SQL 导入失败，已执行的语句可能已生效，请查看日志")
+		return localize.Error("error.sql_import_failed_the_executed_statement_may")
 	}
-	log.Line("数据库导入完成")
+	log.Event(localize.New("task.database_import_completed"))
 	return nil
 }
 
@@ -456,7 +457,7 @@ func (m *Module) importLogs(c *gin.Context) {
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, task.Summary(row))
+		items = append(items, task.Summary(row, localize.FromRequest(c.Request)))
 	}
 	response.OK(c, gin.H{"list": items, "total": total})
 }

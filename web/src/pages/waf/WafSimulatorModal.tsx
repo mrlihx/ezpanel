@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -50,7 +51,7 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
       });
       setResult(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '测试失败');
+      setError(e instanceof Error ? e.message : translate('ui.test_failed'));
     } finally {
       setTesting(false);
     }
@@ -58,14 +59,14 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
 
   return (
     <Modal
-      title="WAF 规则模拟器"
+      title={translate('ui.waf_rules_simulator')}
       open={open}
       centered
       width={640}
       onCancel={onClose}
       footer={[
         <Button key="close" onClick={onClose}>
-          关闭
+          {translate('ui.close_2')}
         </Button>,
         <Button
           key="test"
@@ -73,7 +74,7 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
           loading={testing}
           onClick={() => form.submit()}
         >
-          立即模拟测试
+          {translate('ui.run_simulation')}
         </Button>,
       ]}
     >
@@ -93,12 +94,12 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
         }}
         onFinish={handleTest}
       >
-        <Form.Item label="目标站点" name="siteId">
+        <Form.Item label={translate('ui.target_site')} name="siteId">
           <Select
             allowClear
-            placeholder="全局规则（不限定站点）"
+            placeholder={translate('ui.global_rules_unlimited_sites')}
             options={[
-              { label: '全局规则（默认）', value: '' },
+              { label: translate('ui.global_rule_default'), value: '' },
               ...(sitesQuery.data?.list ?? []).map((s) => ({
                 label: s.name,
                 value: s.siteId,
@@ -106,7 +107,7 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
             ]}
           />
         </Form.Item>
-        <Form.Item label="请求方法" name="method">
+        <Form.Item label={translate('ui.method_of_request_2')} name="method">
           <Select
             options={[
               'GET',
@@ -120,23 +121,28 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
           />
         </Form.Item>
         <Form.Item
-          label="请求 URI"
+          label={translate('ui.request_uri')}
           name="uri"
-          rules={[{ required: true, message: '请输入 URI' }]}
+          rules={[
+            { required: true, message: translate('ui.please_enter_uri') },
+          ]}
         >
           <Input placeholder="/api/login" />
         </Form.Item>
-        <Form.Item label="Query 参数" name="query">
+        <Form.Item label={translate('ui.query_arguments')} name="query">
           <Input placeholder="id=1&name=test" />
         </Form.Item>
-        <Form.Item label="来源 IP" name="ip">
-          <Input placeholder="例如 1.2.3.4" />
+        <Form.Item label={translate('ui.source_ip')} name="ip">
+          <Input placeholder={translate('ui.example_1_2_3_4')} />
         </Form.Item>
         <Form.Item label="User-Agent" name="userAgent">
           <Input placeholder="Mozilla/5.0 ..." />
         </Form.Item>
-        <Form.Item label="请求体 (Body)" name="body">
-          <Input.TextArea rows={2} placeholder="可选 POST Body 内容" />
+        <Form.Item label={translate('ui.requester_body')} name="body">
+          <Input.TextArea
+            rows={2}
+            placeholder={translate('ui.optional_post_body_content')}
+          />
         </Form.Item>
       </Form>
 
@@ -152,7 +158,7 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
       {result && (
         <div style={{ marginTop: SPACING.md }}>
           <Descriptions bordered size="small" column={2}>
-            <Descriptions.Item label="命中结果">
+            <Descriptions.Item label={translate('ui.hit_results')}>
               <Tag
                 color={
                   !result.matched || result.action === 'allow'
@@ -162,10 +168,12 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
                       : 'error'
                 }
               >
-                {result.matched ? '已命中' : '未命中'}
+                {result.matched
+                  ? translate('ui.hit')
+                  : translate('ui.i_didn_t_hit_him')}
               </Tag>
             </Descriptions.Item>
-            <Descriptions.Item label="执行动作">
+            <Descriptions.Item label={translate('ui.execute_action')}>
               <Tag
                 color={
                   result.action === 'allow'
@@ -176,19 +184,22 @@ export default function WafSimulatorModal({ open, onClose }: Props) {
                 }
               >
                 {result.action === 'allow'
-                  ? '放行 (allow)'
+                  ? translate('ui.release_allow')
                   : result.action === 'observe'
-                    ? '仅观察 (observe)'
-                    : '拦截 (block)'}
+                    ? translate('ui.observe_only_observe')
+                    : translate('ui.interception_block')}
               </Tag>
             </Descriptions.Item>
-            <Descriptions.Item label="规则分组">
+            <Descriptions.Item label={translate('ui.rule_group')}>
               {result.ruleGroup || '-'}
             </Descriptions.Item>
-            <Descriptions.Item label="规则名称">
+            <Descriptions.Item label={translate('ui.rule_name')}>
               {result.ruleName || result.ruleId || '-'}
             </Descriptions.Item>
-            <Descriptions.Item label="详细说明" span={2}>
+            <Descriptions.Item
+              label={translate('ui.detailed_description')}
+              span={2}
+            >
               {result.detail}
             </Descriptions.Item>
           </Descriptions>

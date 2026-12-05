@@ -3,7 +3,6 @@ package catalog
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +13,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"ezpanel/internal/localize"
 )
 
 // 已有应用的宿主机权限只对面板审核过的原始模板放行。
@@ -30,7 +31,7 @@ var serviceKeys = strings.Fields("image restart ports expose environment volumes
 
 func validateCompose(id, text string, portEnv map[string]string) error {
 	if len(text) > 256<<10 {
-		return errors.New("Compose 模板超过 256 KiB")
+		return localize.Error("error.compose_templates_more_than_256_kib")
 	}
 	digest := sha256.Sum256([]byte(text))
 	if trustedCompose[id] == hex.EncodeToString(digest[:]) {
@@ -41,27 +42,27 @@ func validateCompose(id, text string, portEnv map[string]string) error {
 	d := yaml.NewDecoder(strings.NewReader(source))
 	var compose map[string]any
 	if err := d.Decode(&compose); err != nil {
-		return fmt.Errorf("Compose YAML 无效：%w", err)
+		return localize.Wrap("error.common_yaml_invalid", 0, err)
 	}
 	if err := d.Decode(new(any)); err != io.EOF || len(mapping(compose["services"])) == 0 {
-		return errors.New("Compose 必须包含服务且只有一份 YAML 文档")
+		return localize.Error("error.compose_must_contain_services_and_have_only")
 	}
 	for key, section := range compose {
 		entries := mapping(section)
 		if entries == nil && !strings.HasPrefix(key, "x-") {
-			return fmt.Errorf("Compose 配置 %s 必须是映射", key)
+			return localize.Error("error.compose_configuration_must_be_a_map", fmt.Sprintf("%s", key))
 		}
 		switch key {
 		case "services":
 			for name, value := range entries {
 				if err := validateService(value, mapping(compose["volumes"]), portEnv); err != nil {
-					return fmt.Errorf("服务 %s：%w", name, err)
+					return localize.Wrap("error.services", 1, fmt.Sprintf("%s", name), err)
 				}
 			}
 		case "volumes":
 			for name, value := range entries {
 				if !composeVolumeName.MatchString(name) || value != nil && !emptyMap(value) {
-					return errors.New("远程模板仅允许使用面板管理的数据卷")
+					return localize.Error("error.remote_template_allows_only_the_data_volume")
 				}
 			}
 		case "networks":
@@ -72,7 +73,7 @@ func validateCompose(id, text string, portEnv map[string]string) error {
 				network, _ := value.(map[string]any)
 				if !(len(network) == 1 && network["internal"] == true ||
 					len(network) == 2 && network["external"] == true && network["name"] == "ezpanel-network") {
-					return errors.New("远程模板仅允许项目网络或面板管理的网络")
+					return localize.Error("error.remote_template_allows_only_the_project_network")
 				}
 			}
 		case "configs", "secrets":
@@ -84,12 +85,12 @@ func validateCompose(id, text string, portEnv map[string]string) error {
 				entry, _ := value.(map[string]any)
 				content, ok := entry[contentKey].(string)
 				if len(entry) != 1 || !ok || key == "secrets" && !validEnvKey(content) {
-					return errors.New("远程模板的配置和密钥仅允许内联内容或表单环境变量")
+					return localize.Error("error.the_configuration_and_key_of_a_remote")
 				}
 			}
 		default:
 			if !strings.HasPrefix(key, "x-") {
-				return fmt.Errorf("远程模板不支持 Compose 配置 %s", key)
+				return localize.Error("error.remote_templates_do_not_support_compose_configuration", fmt.Sprintf("%s", key))
 			}
 		}
 	}
@@ -109,17 +110,17 @@ func emptyMap(value any) bool {
 func validateService(value any, declaredVolumes map[string]any, portEnv map[string]string) error {
 	service, ok := value.(map[string]any)
 	if !ok || service["image"] == nil {
-		return errors.New("远程模板服务必须指定镜像")
+		return localize.Error("error.remote_template_service_must_specify_images")
 	}
 	for key := range service {
 		if !slices.Contains(serviceKeys, key) {
-			return fmt.Errorf("远程模板不支持服务配置 %s", key)
+			return localize.Error("error.remote_template_does_not_support_service_configuration", fmt.Sprintf("%s", key))
 		}
 	}
 	if config, exists := service["ports"]; exists {
 		ports, ok := config.([]any)
 		if !ok {
-			return errors.New("ports 必须为端口映射列表")
+			return localize.Error("error.ports_must_map_the_list_of_ports")
 		}
 		for _, port := range ports {
 			if _, err := ParsePublishedPort(port, portEnv); err != nil {
@@ -130,7 +131,7 @@ func validateService(value any, declaredVolumes map[string]any, portEnv map[stri
 	if config, exists := service["volumes"]; exists {
 		mounts, ok := config.([]any)
 		if !ok {
-			return errors.New("服务挂载列表无效")
+			return localize.Error("error.the_list_of_services_is_invalid")
 		}
 		for _, mount := range mounts {
 			text, ok := mount.(string)
@@ -138,14 +139,14 @@ func validateService(value any, declaredVolumes map[string]any, portEnv map[stri
 			_, named := declaredVolumes[source]
 			relative := strings.HasPrefix(source, "./") && filepath.IsLocal(strings.TrimPrefix(source, "./")) && !strings.ContainsAny(source, "$~\\")
 			if !ok || !hasSource || (!named && !relative) {
-				return errors.New("远程模板仅允许挂载声明的数据卷和项目内的相对路径")
+				return localize.Error("error.remote_template_allows_only_the_mount_of")
 			}
 		}
 	}
 	if config, exists := service["security_opt"]; exists {
 		options, ok := config.([]any)
 		if !ok || len(options) != 1 || options[0] != "no-new-privileges:true" {
-			return errors.New("远程模板仅允许 no-new-privileges 安全选项")
+			return localize.Error("error.remote_templates_only_allow_no_new_privileges")
 		}
 	}
 	return nil
@@ -159,7 +160,7 @@ type PublishedPort struct {
 
 func ParsePublishedPort(value any, env map[string]string) (PublishedPort, error) {
 	text, ok := value.(string)
-	invalid := errors.New(`ports 仅支持 "宿主端口:容器端口" 或 "宿主 IPv4:宿主端口:容器端口"，可附加 /tcp 或 /udp`)
+	invalid := localize.Error("error.ports_only_support_host_port_container_port")
 	if !ok {
 		return PublishedPort{}, invalid
 	}
@@ -185,7 +186,7 @@ func ParsePublishedPort(value any, env map[string]string) (PublishedPort, error)
 		}
 		port, err := strconv.ParseUint(number, 10, 16)
 		if err != nil || port == 0 {
-			return PublishedPort{}, fmt.Errorf("端口 %q 须为 1 至 65535 的整数", field)
+			return PublishedPort{}, localize.Error("error.port_integer_numbers_to_be_1_to", fmt.Sprintf("%q", field))
 		}
 		if i == 0 {
 			binding.Port = int(port)

@@ -1,3 +1,5 @@
+import { t as translate } from '../i18n';
+import { language } from '../i18n';
 import {
   Component,
   lazy,
@@ -20,7 +22,7 @@ import {
 import { APIError } from '../api/client';
 import { pluginDetail, usePluginList } from '../api/plugin';
 import { useTheme } from '../stores/theme';
-import { sharedReady } from './shared';
+import { loadPluginShared } from './shared';
 import PluginFrame from './PluginFrame';
 
 import type {
@@ -58,9 +60,13 @@ class PluginBoundary extends Component<
     return this.state.failed ? (
       <Result
         status="error"
-        title="插件渲染失败"
-        subTitle="请检查插件兼容性与开发者日志"
-        extra={<Button onClick={this.props.retry}>重新加载</Button>}
+        title={translate('ui.plugin_render_failed')}
+        subTitle={translate(
+          'ui.check_plugin_compatibility_and_the_developer_logs',
+        )}
+        extra={
+          <Button onClick={this.props.retry}>{translate('ui.reload')}</Button>
+        }
       />
     ) : (
       this.props.children
@@ -76,7 +82,10 @@ function relativePath(input: string) {
     decoded.split(/[/?#]/).some((part) => part === '..' || part === '.') ||
     decoded.includes('\0')
   )
-    throw new APIError(1001, '只允许插件内部相对路径');
+    throw new APIError(
+      1001,
+      translate('ui.allow_internal_relative_paths_only_for_plugins'),
+    );
   return input.startsWith('/') ? input : `/${input}`;
 }
 export default function PluginPage() {
@@ -87,9 +96,13 @@ export default function PluginPage() {
     return (
       <Result
         status="error"
-        title="插件状态读取失败"
+        title={translate('ui.plugin_status_reading_failed')}
         subTitle={query.error.message}
-        extra={<Button onClick={() => void query.refetch()}>重试</Button>}
+        extra={
+          <Button onClick={() => void query.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     );
   if (!query.data) return <Spin />;
@@ -98,9 +111,13 @@ export default function PluginPage() {
     return (
       <Result
         status="warning"
-        title="插件未运行"
+        title={translate('ui.plugin_not_running')}
         subTitle={plugin?.runtimeError}
-        extra={<Button onClick={() => navigate('/apps')}>前往应用商店</Button>}
+        extra={
+          <Button onClick={() => navigate('/apps')}>
+            {translate('ui.go_to_the_app_store')}
+          </Button>
+        }
       />
     );
   return (
@@ -163,6 +180,7 @@ export function PluginRuntime({
   const sdk = useMemo<PanelSDK>(
     () => ({
       sdkVersion: 1,
+      language,
       pluginId: id,
       route: embeddedSiteId ? '/' : `/${subpath}`,
       context:
@@ -185,6 +203,7 @@ export function PluginRuntime({
         try {
           const headers = new Headers(init?.headers);
           headers.set('X-Panel-Request', '1');
+          headers.set('Accept-Language', language);
           const response = await fetch(
             `/plugin/${encodeURIComponent(id)}/api${relativePath(path)}`,
             { ...init, credentials: 'same-origin', headers },
@@ -199,7 +218,10 @@ export function PluginRuntime({
           return body.data;
         } catch (error) {
           if (error instanceof APIError || init?.signal?.aborted) throw error;
-          throw new APIError(5000, '插件响应无效或连接失败');
+          throw new APIError(
+            5000,
+            translate('ui.plugin_response_invalid_or_connection_failed'),
+          );
         }
       },
     }),
@@ -265,7 +287,7 @@ export function PluginRuntime({
           <TaskDrawer
             open
             taskId={task}
-            title="插件任务"
+            title={translate('ui.plugin_task')}
             onClose={() => setTask(null)}
           />
         )}
@@ -313,16 +335,16 @@ function NativePluginView({
     let assets = mountedAssets.get(base);
     if (!assets) {
       const load = async () => {
-        await sharedReady;
+        await loadPluginShared();
         const detail = await pluginDetail(id);
         if (mountedAssets.get(base) !== current)
-          throw new Error('插件页面已关闭');
+          throw new Error(translate('ui.plugin_page_closed'));
         if (
           detail.runtimeStatus !== 'running' ||
           detail.manifest.uiMode !== 'legacy' ||
           detail.manifest.version !== version
         )
-          throw new Error('插件状态已变化，请重新加载');
+          throw new Error(translate('ui.plugin_status_changed_reload'));
         const urls = new Set(stylesheetURLs.get(base));
         urls.add(location.origin + base + 'entry.css');
         await Promise.all(
@@ -339,14 +361,14 @@ function NativePluginView({
           ),
         );
         if (mountedAssets.get(base) !== current)
-          throw new Error('插件页面已关闭');
+          throw new Error(translate('ui.plugin_page_closed'));
         const url = base + detail.manifest.ui.slice('web/'.length);
         const module = (await import(/* @vite-ignore */ url)) as PluginModule;
         if (
           typeof module.default !== 'function' &&
           (typeof module.default !== 'object' || module.default === null)
         )
-          throw new Error('插件未导出 React 组件');
+          throw new Error(translate('ui.plugin_not_exported_react_component'));
         return module;
       };
       assets = { users: 0, load: load() };
@@ -359,7 +381,12 @@ function NativePluginView({
         if (live) setLoaded({ id, version, module });
       },
       (e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : '插件加载失败');
+        if (live)
+          setError(
+            e instanceof Error
+              ? e.message
+              : translate('ui.loading_plugin_failed'),
+          );
       },
     );
     return () => {
@@ -373,7 +400,7 @@ function NativePluginView({
           try {
             module.dispose?.();
           } catch {
-            console.error('插件 dispose 执行失败');
+            console.error(translate('ui.plugin_execution_failed'));
           }
           cleanCSS();
         },
@@ -385,9 +412,9 @@ function NativePluginView({
     return (
       <Result
         status="error"
-        title="插件加载失败"
+        title={translate('ui.loading_plugin_failed')}
         subTitle={error}
-        extra={<Button onClick={retry}>重新加载</Button>}
+        extra={<Button onClick={retry}>{translate('ui.reload')}</Button>}
       />
     );
   if (!loaded || loaded.id !== id || loaded.version !== version)

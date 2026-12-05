@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState, type CSSProperties } from 'react';
 import {
   Alert,
@@ -43,7 +45,7 @@ export default function BatchPermissionsModal({
   return (
     <Modal
       open
-      title={`批量权限设置 · ${entries.length}项`}
+      title={translate('ui.batch_permission_settings_item', entries.length)}
       width={LAYOUT.shellWidth}
       onCancel={onClose}
       footer={null}
@@ -70,10 +72,17 @@ export default function BatchPermissionsModal({
           {entries.map((entry) => entry.name).join('、')}
         </Typography.Paragraph>
         {entries.length > 100 && (
-          <Alert type="warning" message="单次最多设置100项，请减少选择。" />
+          <Alert
+            type="warning"
+            message={translate('ui.sets_a_single_maximum_of_100_items_and')}
+          />
         )}
         <div className="file-permissions-grid">
-          {['所有者', '用户组', '公共'].map((label, index) => (
+          {[
+            translate('ui.owner'),
+            translate('ui.user_group'),
+            translate('ui.public'),
+          ].map((label, index) => (
             <fieldset key={label}>
               <legend>{label}</legend>
               <Space direction="vertical">
@@ -91,7 +100,13 @@ export default function BatchPermissionsModal({
                       );
                     }}
                   >
-                    {['读取', '写入', '执行'][i]}
+                    {
+                      [
+                        translate('ui.read'),
+                        translate('ui.write'),
+                        translate('ui.implementation'),
+                      ][i]
+                    }
                   </Checkbox>
                 ))}
               </Space>
@@ -100,7 +115,7 @@ export default function BatchPermissionsModal({
         </div>
         <div className="file-permissions-apply">
           <Input
-            aria-label="批量数字权限"
+            aria-label={translate('ui.batch_number_permissions')}
             className="file-permissions-mode"
             value={mode}
             maxLength={3}
@@ -112,14 +127,14 @@ export default function BatchPermissionsModal({
             disabled={busy}
             onChange={(event) => setChangeOwner(event.target.checked)}
           >
-            同时修改所有者
+            {translate('ui.modify_owner_simultaneously')}
           </Checkbox>
           {changeOwner && (
             <Select
-              aria-label="批量所有者"
+              aria-label={translate('ui.batch_owner')}
               className="file-permissions-owner"
               value={owner}
-              placeholder="请选择所有者"
+              placeholder={translate('ui.please_select_the_owner')}
               showSearch
               disabled={busy}
               loading={accounts.isFetching}
@@ -136,7 +151,7 @@ export default function BatchPermissionsModal({
               disabled={busy}
               onChange={(event) => setRecursive(event.target.checked)}
             >
-              应用到子目录
+              {translate('ui.apply_to_subdirectories')}
             </Checkbox>
           )}
           <Button
@@ -178,16 +193,25 @@ export default function BatchPermissionsModal({
                       ...result.results.map((row) => ({
                         ...row,
                         key: action + row.target,
-                        action: action === 'chmod' ? '权限' : '所有者',
+                        action:
+                          action === 'chmod'
+                            ? t('ui.permissions_2')
+                            : t('ui.owner'),
                       })),
                     );
                   } catch (error) {
                     output.push({
                       key: action,
-                      target: '所选文件',
-                      action: action === 'chmod' ? '权限' : '所有者',
+                      target: t('ui.selected_files'),
+                      action:
+                        action === 'chmod'
+                          ? t('ui.permissions_2')
+                          : t('ui.owner'),
                       code: 1,
-                      msg: error instanceof Error ? error.message : '设置失败',
+                      msg:
+                        error instanceof Error
+                          ? error.message
+                          : t('ui.could_not_apply_settings'),
                     });
                   }
                 }
@@ -198,7 +222,7 @@ export default function BatchPermissionsModal({
               }
             }}
           >
-            应用
+            {translate('ui.apply_2')}
           </Button>
         </div>
         {accounts.error && (
@@ -214,10 +238,18 @@ export default function BatchPermissionsModal({
             pagination={false}
             dataSource={results}
             columns={[
-              { title: '文件', dataIndex: 'target', ellipsis: true },
-              { title: '操作', dataIndex: 'action', width: 90 },
               {
-                title: '结果',
+                title: translate('ui.files'),
+                dataIndex: 'target',
+                ellipsis: true,
+              },
+              {
+                title: translate('ui.actions_2'),
+                dataIndex: 'action',
+                width: 90,
+              },
+              {
+                title: translate('ui.result'),
                 render: (_, row) => (
                   <Typography.Text type={row.code ? 'danger' : 'success'}>
                     {row.msg}

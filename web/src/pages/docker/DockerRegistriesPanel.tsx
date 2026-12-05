@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Space } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { type Registry } from '../../api/docker';
@@ -23,7 +24,7 @@ export default function DockerRegistriesPanel({
         style={{ marginBottom: 16 }}
         onClick={() => open({ kind: 'registry' })}
       >
-        添加仓库
+        {translate('ui.add_repository')}
       </Button>
       <ContentSizedTable
         fillColumn="address"
@@ -32,22 +33,26 @@ export default function DockerRegistriesPanel({
         loading={registryList.isLoading}
         dataSource={registryList.data}
         columns={[
-          { title: '仓库名', dataIndex: 'name', width: 180 },
           {
-            title: '地址',
+            title: translate('ui.repository_name'),
+            dataIndex: 'name',
+            width: 180,
+          },
+          {
+            title: translate('ui.address'),
             dataIndex: 'address',
             width: 320,
             ellipsis: true,
           },
           {
-            title: '用户名',
+            title: translate('ui.username'),
             dataIndex: 'username',
             width: 160,
             ellipsis: true,
           },
-          { title: '备注', dataIndex: 'remark', width: 300 },
+          { title: translate('ui.notes'), dataIndex: 'remark', width: 300 },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             fixed: fixedActions,
             width: 260,
             render: (_, r: Registry) => (
@@ -59,11 +64,13 @@ export default function DockerRegistriesPanel({
                       await request(`/api/docker/registries/${r.id}/test`, {
                         method: 'POST',
                       });
-                      message.success('仓库认证成功');
+                      message.success(
+                        translate('ui.registry_authentication_succeeded'),
+                      );
                     })
                   }
                 >
-                  测试连接
+                  {translate('ui.test_connection')}
                 </Button>
                 <Button
                   type="link"
@@ -76,7 +83,7 @@ export default function DockerRegistriesPanel({
                     })
                   }
                 >
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button
                   type="link"
@@ -84,7 +91,7 @@ export default function DockerRegistriesPanel({
                   disabled={r.builtin}
                   onClick={() => destroy('registries', r.id, r.name)}
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

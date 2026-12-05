@@ -3,8 +3,6 @@ package website
 import (
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"slices"
@@ -13,6 +11,7 @@ import (
 	"unicode"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	certificates "ezpanel/internal/module/certificate"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -77,7 +76,7 @@ func hasAnyLocation(rule string) bool {
 // 仅禁止闭合外层 server 块、声明顶层块或 include 外部文件，最终由 openresty -t 校验语法。
 func validateRewrite(rule string) error {
 	if len(rule) > 64<<10 || strings.ContainsRune(rule, 0) {
-		return errors.New("伪静态规则不能超过64KiB或包含空字符")
+		return localize.Error("error.the_pseudostatic_rule_cannot_exceed_64_kib")
 	}
 	tokens := rewriteTokens(rule)
 	depth := 0
@@ -86,9 +85,9 @@ func validateRewrite(rule string) error {
 		if directive && token != "}" {
 			switch strings.ToLower(token) {
 			case "server", "http", "events", "stream", "upstream", "mail":
-				return errors.New("伪静态中不能包含外层配置块：" + token)
+				return localize.Error("error.rewrite_outer_block", token)
 			case "include", "load_module":
-				return errors.New("伪静态中不允许使用指令：" + token)
+				return localize.Error("error.rewrite_directive", token)
 			}
 			directive = false
 		}
@@ -99,7 +98,7 @@ func validateRewrite(rule string) error {
 		case "}":
 			depth--
 			if depth < 0 {
-				return errors.New("伪静态大括号不匹配")
+				return localize.Error("error.hypocratic_static_parenthesis_does_not_match")
 			}
 			directive = true
 		case ";":
@@ -107,7 +106,7 @@ func validateRewrite(rule string) error {
 		}
 	}
 	if depth != 0 || (!directive && len(tokens) > 0) {
-		return errors.New("伪静态规则缺少分号或大括号不匹配")
+		return localize.Error("error.the_pseudostatic_rule_lacks_semicolons_or_matches")
 	}
 	return nil
 }
@@ -120,7 +119,7 @@ func (m *Module) saveRewrite(c *gin.Context) {
 	}
 	in.Rule = strings.TrimSpace(in.Rule)
 	if err := validateRewrite(in.Rule); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	release, err := m.tasks.Acquire("website:" + c.Param("id"))
@@ -136,43 +135,43 @@ func (m *Module) saveRewrite(c *gin.Context) {
 		return
 	}
 	if row.Type != "static" && (!pkgmgr.IsProjectRuntime(row.ProjectType) || row.ProjectType == "python" || row.RuntimeEnvironment == "") {
-		response.Fail(c, response.Invalid, "反向代理站点不使用本地伪静态")
+		response.FailEvent(c, response.Invalid, "api.inverse_proxy_does_not_use_local_pseudostat")
 		return
 	}
 	if row.Type != "static" && hasAnyLocation(in.Rule) {
-		response.Fail(c, response.Invalid, "代理站点伪静态请直接填写 location / 内的重写规则")
+		response.FailEvent(c, response.Invalid, "api.please_fill_in_the_rewrite_rules_for")
 		return
 	}
 	if in.Rule == "" {
-		auditSite(c, "清空伪静态")
+		auditSite(c, "audit.website.clear_rewrites")
 	} else {
-		auditSite(c, "", fmt.Sprintf("保存伪静态规则，共 %d 行", strings.Count(in.Rule, "\n")+1))
+		auditSite(c, "", localize.New("audit.website.saved_rewrites", strings.Count(in.Rule, "\n")+1))
 	}
 	row.RewriteRule = in.Rule
 	if err := m.change(c.Request.Context(), row, false, nil, nil, func() error { return m.db.Save(&row).Error }); err != nil {
 		failure(c, err)
 		return
 	}
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 func validateRedirect(row store.Website) error {
 	if !row.RedirectEnabled {
 		return nil
 	}
 	if row.RedirectCode != 301 && row.RedirectCode != 302 {
-		return errors.New("重定向类型仅支持301或302")
+		return localize.Error("error.redirecting_type_only_supports_301_or_302")
 	}
 	if strings.IndexFunc(row.RedirectTarget, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`"'\{};$`, r)
 	}) >= 0 {
-		return errors.New("重定向地址含不支持的字符，请使用URL编码")
+		return localize.Error("error.redirecting_addresses_contain_unsupported_characters_use_url")
 	}
 	target, err := url.Parse(row.RedirectTarget)
 	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil || target.Fragment != "" {
-		return errors.New("重定向目标需要完整HTTP或HTTPS地址")
+		return localize.Error("error.redirection_requires_a_full_http_or_https")
 	}
 	if row.RedirectKeepURI && target.RawQuery != "" {
-		return errors.New("保留请求路径时，目标地址不能自带查询参数")
+		return localize.Error("error.when_retaining_the_requested_path_the_target")
 	}
 	port := 80
 	if target.Scheme == "https" {
@@ -181,7 +180,7 @@ func validateRedirect(row store.Website) error {
 	if target.Port() != "" {
 		port, err = strconv.Atoi(target.Port())
 		if err != nil || port < 1 || port > 65535 {
-			return errors.New("目标端口需要1至65535")
+			return localize.Error("error.target_port_requires_1_to_65535")
 		}
 	}
 	host := strings.ToLower(target.Hostname())
@@ -192,7 +191,7 @@ func validateRedirect(row store.Website) error {
 		for _, name := range server.Hosts {
 			name = strings.Trim(name, "[]")
 			if name == host || (strings.HasPrefix(name, "*.") && strings.HasSuffix(host, name[1:])) {
-				return errors.New("重定向目标仍由本站处理，会形成循环，请使用其他域名或端口")
+				return localize.Error("error.redirection_targets_remain_at_the_station_and")
 			}
 		}
 	}
@@ -223,27 +222,39 @@ func (m *Module) saveRedirect(c *gin.Context) {
 	old := row
 	row.RedirectEnabled, row.RedirectTarget, row.RedirectCode, row.RedirectKeepURI = in.Enabled, strings.TrimSpace(in.Target), in.Code, in.KeepURI
 	if err := validateRedirect(row); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
-	auditSite(c, "", "重定向 "+auditSwitch(old.RedirectEnabled)+" → "+auditSwitch(row.RedirectEnabled),
-		fmt.Sprintf("目标 %s → %s", auditURL(old.RedirectTarget), auditURL(row.RedirectTarget)),
-		fmt.Sprintf("状态码 %d → %d", old.RedirectCode, row.RedirectCode),
-		"保留原 URI "+auditSwitch(old.RedirectKeepURI)+" → "+auditSwitch(row.RedirectKeepURI))
+	auditSite(c, "", localize.New("audit.website.redirect_changed", auditSwitch(old.RedirectEnabled), auditSwitch(row.RedirectEnabled)),
+		localize.New("audit.website.redirect_target", auditURL(old.RedirectTarget), auditURL(row.RedirectTarget)),
+		localize.New("audit.website.redirect_status", old.RedirectCode, row.RedirectCode),
+		localize.New("audit.website.redirect_keep_uri", auditSwitch(old.RedirectKeepURI), auditSwitch(row.RedirectKeepURI)))
 	if err := m.change(c.Request.Context(), row, false, nil, nil, func() error { return m.db.Save(&row).Error }); err != nil {
 		failure(c, err)
 		return
 	}
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 func (m *Module) sslCertificate(c *gin.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	row, ok := m.row(c)
 	if !ok {
 		return
 	}
 	certificate, privateKey := "", ""
 	if row.SSLEnabled {
-		certPath, keyPath := m.certPaths(row.ID)
+		bindingID := ""
+		if len(row.SSLBindings) > 0 {
+			bindingID = row.SSLBindings[0].ID
+			for _, binding := range row.SSLBindings {
+				if row.CertificateID != "" && binding.CertificateID == row.CertificateID {
+					bindingID = binding.ID
+					break
+				}
+			}
+		}
+		certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
 		data, err := os.ReadFile(certPath)
 		if err != nil {
 			failure(c, err)
@@ -271,7 +282,7 @@ func (m *Module) sslBindingCertificate(c *gin.Context) {
 	if !slices.ContainsFunc(m.effectiveSSLBindings(row), func(binding store.SSLBinding) bool {
 		return binding.ID == bindingID
 	}) {
-		response.Fail(c, response.NotFound, "证书绑定记录不存在")
+		response.FailEvent(c, response.NotFound, "api.certificate_binding_record_does_not_exist")
 		return
 	}
 	certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
@@ -290,12 +301,12 @@ func (m *Module) sslBindingCertificate(c *gin.Context) {
 	}
 	block, _ := pem.Decode(cert)
 	if block == nil {
-		failure(c, errors.New("无法读取已绑定证书"))
+		failure(c, localize.Error("error.could_not_read_the_assigned_certificate"))
 		return
 	}
 	leaf, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		failure(c, errors.New("无法解析已绑定证书"))
+		failure(c, localize.Error("error.could_not_parse_the_assigned_certificate"))
 		return
 	}
 	issuer := strings.Join(leaf.Issuer.Organization, "、")

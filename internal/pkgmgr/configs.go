@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,7 +34,7 @@ func (m *Manager) preserveConfigs(ctx context.Context, sys System, packages []st
 			r, e = m.Run(ctx, 30*time.Second, nil, "/usr/bin/rpm", "-qc", pkg)
 		}
 		if e != nil || r.Truncated {
-			return nil, fmt.Errorf("无法完整读取 %s 的配置清单，已拒绝卸载", pkg)
+			return nil, localize.Error("error.unable_to_read_full_uninstalled", fmt.Sprintf("%s", pkg))
 		}
 		for _, line := range strings.Split(r.Stdout, "\n") {
 			path := strings.TrimSpace(line)
@@ -50,7 +51,7 @@ func (m *Manager) preserveConfigs(ctx context.Context, sys System, packages []st
 				continue
 			}
 			if !strings.HasPrefix(path, "/etc/") || filepath.Clean(path) != path {
-				return nil, errors.New("配置文件不在受控 /etc 范围，已拒绝卸载")
+				return nil, localize.Error("error.profile_is_not_in_controlled_etc_range")
 			}
 			seen[path] = true
 			info, e := os.Lstat(path)
@@ -72,7 +73,7 @@ func (m *Manager) preserveConfigs(ctx context.Context, sys System, packages []st
 			} else if info.Mode().IsRegular() {
 				config.data, e = os.ReadFile(path)
 			} else {
-				return nil, fmt.Errorf("不支持保留配置文件 %s 的类型，已拒绝卸载", path)
+				return nil, localize.Error("error.do_not_support_keeping_profile_type_uninstalled", fmt.Sprintf("%s", path))
 			}
 			if e != nil {
 				return nil, e
@@ -96,7 +97,7 @@ func restoreConfigs(configs []savedConfig) error {
 			if errors.Is(err, os.ErrNotExist) {
 				e = os.Symlink(config.link, config.path)
 			} else if err != nil || current != config.link {
-				e = fmt.Errorf("配置链接 %s 已变化，无法恢复", config.path)
+				e = localize.Error("error.configure_link_changed_unrecoverable", fmt.Sprintf("%s", config.path))
 			}
 		} else {
 			e = os.WriteFile(config.path, config.data, config.mode.Perm())
@@ -108,7 +109,7 @@ func restoreConfigs(configs []savedConfig) error {
 			e = os.Lchown(config.path, config.uid, config.gid)
 		}
 		if e != nil {
-			failures = append(failures, fmt.Errorf("保留配置 %s 失败: %w", config.path, e))
+			failures = append(failures, localize.Wrap("error.keep_configuration_failed", 1, fmt.Sprintf("%s", config.path), e))
 		}
 	}
 	return errors.Join(failures...)

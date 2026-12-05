@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Alert,
@@ -54,7 +55,11 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
       setRaw(undefined);
       setTab(value);
     };
-    if (dirty) modal.confirm({ title: '放弃尚未保存的配置？', onOk: change });
+    if (dirty)
+      modal.confirm({
+        title: translate('ui.discard_unsaved_settings'),
+        onOk: change,
+      });
     else change();
   };
   async function save(mode: 'visual' | 'raw') {
@@ -84,10 +89,10 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
       });
       message.success(
         result.mode === 'reload'
-          ? '已保存并重载代理配置'
+          ? translate('ui.saved_and_remounted_proxy_configuration')
           : result.mode === 'restart'
-            ? '已保存并重启服务'
-            : '已保存，启动时生效',
+            ? translate('ui.saved_and_restarted_service')
+            : translate('ui.saved_effective_on_startup'),
       );
       markDirty(false);
       setRaw(undefined);
@@ -99,7 +104,12 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
   if (query.isPending) return <Skeleton active />;
   if (!query.data)
     return (
-      <Alert type="error" message={query.error?.message ?? '配置读取失败'} />
+      <Alert
+        type="error"
+        message={
+          query.error?.message ?? translate('ui.configure_reading_failed')
+        }
+      />
     );
   return (
     <div className="frp-configuration">
@@ -107,8 +117,8 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
         activeKey={tab}
         onChange={changeTab}
         items={[
-          { key: 'visual', label: '服务配置' },
-          { key: 'raw', label: '配置文件' },
+          { key: 'visual', label: translate('ui.service_configuration') },
+          { key: 'raw', label: translate('ui.profile') },
         ]}
       />
       <Typography.Text code copyable>
@@ -117,8 +127,9 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
       {tab === 'raw' ? (
         <>
           <Typography.Text type="secondary">
-            保存前校验配置。frps
-            及客户端公共参数变化会重启服务，客户端代理规则变化自动重载。
+            {translate(
+              'ui.saves_the_pre_validation_configuration_frps_and_changes',
+            )}
           </Typography.Text>
           <div className="frp-editor">
             <Suspense fallback={<Skeleton active />}>
@@ -139,7 +150,7 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
               disabled={busy || !dirty}
               onClick={() => void save('raw')}
             >
-              保存配置文件
+              {translate('ui.save_profile')}
             </Button>
           </div>
         </>
@@ -160,7 +171,7 @@ export default function FRPConfiguration({ role, busy, onDirty }: Props) {
               disabled={busy || !dirty}
               onClick={() => void save('visual')}
             >
-              保存服务配置
+              {translate('ui.save_service_configuration')}
             </Button>
           </div>
         </>
@@ -216,7 +227,7 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
       name={name}
       label={label}
       rules={[{ required: true }]}
-      extra={optional ? '0 表示关闭' : undefined}
+      extra={optional ? translate('ui.0_means_close') : undefined}
     >
       <InputNumber min={optional ? 0 : 1} max={65535} precision={0} />
     </Form.Item>
@@ -233,20 +244,22 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
         <>
           <Form.Item
             name="bindAddr"
-            label="监听地址"
+            label={translate('ui.listening_address')}
             rules={[{ required: true }]}
           >
             <Input />
           </Form.Item>
-          {port('bindPort', '监听端口')}
-          {port('vhostHTTPPort', 'HTTP 代理端口', true)}
-          {port('vhostHTTPSPort', 'HTTPS 代理端口', true)}
-          {port('kcpBindPort', 'KCP 端口', true)}
-          {port('quicBindPort', 'QUIC 端口', true)}
+          {port('bindPort', translate('ui.listen_port'))}
+          {port('vhostHTTPPort', translate('ui.http_proxy_port'), true)}
+          {port('vhostHTTPSPort', translate('ui.https_proxy_port'), true)}
+          {port('kcpBindPort', translate('ui.kcp_port'), true)}
+          {port('quicBindPort', translate('ui.quic_port'), true)}
           <Form.Item
             name="allowPorts"
-            label="允许转发端口"
-            extra="留空表示不限，支持 6000, 7000-8000"
+            label={translate('ui.allow_forwarding_port')}
+            extra={translate(
+              'ui.leave_empty_for_unlimited_support_6000_7000_8000',
+            )}
             rules={[
               {
                 validator: (_, value: string) => {
@@ -262,7 +275,11 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
                       });
                   return valid
                     ? Promise.resolve()
-                    : Promise.reject(new Error('请输入有效端口或端口范围'));
+                    : Promise.reject(
+                        new Error(
+                          translate('ui.enter_a_valid_port_or_port_range'),
+                        ),
+                      );
                 },
               },
             ]}
@@ -274,16 +291,19 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
         <>
           <Form.Item
             name="serverAddr"
-            label="服务端地址"
+            label={translate('ui.service_address')}
             rules={[{ required: true }]}
           >
-            <Input placeholder="IP 或域名" />
+            <Input placeholder={translate('ui.ip_or_domain_name')} />
           </Form.Item>
-          {port('serverPort', '服务端端口')}
-          <Form.Item name="user" label="用户标识">
+          {port('serverPort', translate('ui.service_port_2'))}
+          <Form.Item name="user" label={translate('ui.user_id')}>
             <Input />
           </Form.Item>
-          <Form.Item name="transport.protocol" label="传输协议">
+          <Form.Item
+            name="transport.protocol"
+            label={translate('ui.transfer_protocol')}
+          >
             <Select
               options={['tcp', 'kcp', 'quic', 'websocket', 'wss'].map(
                 (value) => ({ value, label: value.toUpperCase() }),
@@ -292,7 +312,7 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
           </Form.Item>
           <Form.Item
             name="transport.tls.enable"
-            label="TLS 加密"
+            label={translate('ui.synchronising_folder')}
             valuePropName="checked"
           >
             <Switch />
@@ -302,7 +322,7 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
       {tokenAuth ? (
         <Form.Item
           name="auth.token"
-          label="认证令牌"
+          label={translate('ui.authenticate_tokens')}
           rules={[{ required: true, whitespace: true }]}
         >
           <Input.Password autoComplete="new-password" />
@@ -310,24 +330,35 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
       ) : (
         <Alert
           type="info"
-          message="当前使用高级鉴权，请在配置文件中修改鉴权参数"
+          message={translate(
+            'ui.current_use_of_advanced_assurance_change_the_parameters',
+          )}
         />
       )}
       {role === 'frps' && (
         <>
-          <Form.Item name="webServer.addr" label="管理界面地址">
+          <Form.Item
+            name="webServer.addr"
+            label={translate('ui.manage_interface_addresses')}
+          >
             <Input />
           </Form.Item>
-          {port('webServer.port', '管理界面端口', true)}
-          <Form.Item name="webServer.user" label="管理账号">
+          {port('webServer.port', translate('ui.manage_interface_port'), true)}
+          <Form.Item
+            name="webServer.user"
+            label={translate('ui.manage_account')}
+          >
             <Input />
           </Form.Item>
-          <Form.Item name="webServer.password" label="管理密码">
+          <Form.Item
+            name="webServer.password"
+            label={translate('ui.manage_password')}
+          >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
         </>
       )}
-      <Form.Item name="log.level" label="日志级别">
+      <Form.Item name="log.level" label={translate('ui.log_level')}>
         <Select
           options={['trace', 'debug', 'info', 'warn', 'error'].map((value) => ({
             value,
@@ -337,19 +368,20 @@ function FRPVisual({ role, config, form, disabled, onChange }: VisualProps) {
       </Form.Item>
       <Form.Item
         name="log.maxDays"
-        label="日志保留天数"
+        label={translate('ui.days_to_keep_logs')}
         rules={[{ required: true }]}
       >
         <InputNumber min={1} max={365} precision={0} />
       </Form.Item>
       {role === 'frpc' && (
-        <Form.Item name="proxies" label="代理规则">
+        <Form.Item name="proxies" label={translate('ui.proxy_rules')}>
           <ProxyRules disabled={disabled} />
         </Form.Item>
       )}
       <Typography.Text type="secondary">
-        可视化保存保留高级配置字段，并重新整理 TOML
-        格式。客户端代理规则修改自动重载，其他变更重启服务后生效。
+        {translate(
+          'ui.visualizes_to_save_advanced_configuration_fields_and_to',
+        )}
       </Typography.Text>
     </ApplicationSettingsForm>
   );
@@ -389,7 +421,7 @@ function ProxyRules({
           })
         }
       >
-        添加代理
+        {translate('ui.add_proxy')}
       </Button>
       <Table
         size="small"
@@ -398,18 +430,18 @@ function ProxyRules({
         dataSource={value}
         scroll={{ x: 520 }}
         columns={[
-          { title: '名称', dataIndex: 'name', ellipsis: true },
-          { title: '类型', dataIndex: 'type', width: 70 },
+          { title: translate('ui.name'), dataIndex: 'name', ellipsis: true },
+          { title: translate('ui.type'), dataIndex: 'type', width: 70 },
           {
-            title: '本地服务',
+            title: translate('ui.local_services'),
             render: (_, row) => `${row.localIP}:${row.localPort}`,
           },
           {
-            title: '远程端口 / 域名',
+            title: translate('ui.remote_port_domain_name'),
             render: (_, row) => row.remotePort ?? row.customDomains?.join(', '),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 100,
             render: (_, row, index) => (
               <Space>
@@ -419,7 +451,7 @@ function ProxyRules({
                   disabled={disabled}
                   onClick={() => show(index, row)}
                 >
-                  修改
+                  {translate('ui.edit_2')}
                 </Button>
                 <Button
                   type="link"
@@ -428,13 +460,13 @@ function ProxyRules({
                   disabled={disabled}
                   onClick={() =>
                     modal.confirm({
-                      title: `删除代理 ${row.name}？`,
+                      title: translate('ui.delete_proxy', row.name),
                       onOk: () =>
                         onChange?.(value.filter((_, i) => i !== index)),
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -443,7 +475,11 @@ function ProxyRules({
       />
       <Modal
         open={!!editing}
-        title={editing?.index === -1 ? '添加代理' : '修改代理'}
+        title={
+          editing?.index === -1
+            ? translate('ui.add_proxy')
+            : translate('ui.modify_proxy')
+        }
         onCancel={() => setEditing(undefined)}
         onOk={async () => {
           const fields = await form.validateFields();
@@ -467,7 +503,7 @@ function ProxyRules({
         <ApplicationSettingsForm form={form} preserve={false}>
           <Form.Item
             name="name"
-            label="名称"
+            label={translate('ui.name')}
             rules={[
               { required: true },
               {
@@ -475,14 +511,16 @@ function ProxyRules({
                   value.some(
                     (row, i) => row.name === name && i !== editing?.index,
                   )
-                    ? Promise.reject(new Error('名称已存在'))
+                    ? Promise.reject(
+                        new Error(translate('ui.this_name_is_already_in_use')),
+                      )
                     : Promise.resolve(),
               },
             ]}
           >
             <Input />
           </Form.Item>
-          <Form.Item name="type" label="类型">
+          <Form.Item name="type" label={translate('ui.type')}>
             <Select
               options={proxyTypes.map((item) => ({
                 value: item,
@@ -492,14 +530,14 @@ function ProxyRules({
           </Form.Item>
           <Form.Item
             name="localIP"
-            label="本地地址"
+            label={translate('ui.local_address')}
             rules={[{ required: true }]}
           >
             <Input />
           </Form.Item>
           <Form.Item
             name="localPort"
-            label="本地端口"
+            label={translate('ui.local_port')}
             rules={[{ required: true }]}
           >
             <InputNumber min={1} max={65535} precision={0} />
@@ -507,7 +545,7 @@ function ProxyRules({
           {['tcp', 'udp'].includes(kind) ? (
             <Form.Item
               name="remotePort"
-              label="远程端口"
+              label={translate('ui.remote_port')}
               rules={[{ required: true }]}
             >
               <InputNumber min={1} max={65535} precision={0} />
@@ -515,10 +553,14 @@ function ProxyRules({
           ) : (
             <Form.Item
               name="domains"
-              label="域名"
+              label={translate('ui.domain_name')}
               rules={[{ required: true, whitespace: true }]}
             >
-              <Input placeholder="多个域名用逗号分隔" />
+              <Input
+                placeholder={translate(
+                  'ui.multiple_domain_names_separated_by_commas',
+                )}
+              />
             </Form.Item>
           )}
         </ApplicationSettingsForm>

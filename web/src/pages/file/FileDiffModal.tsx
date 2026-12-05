@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -51,7 +52,9 @@ export default function FileDiffModal({
       setResult(data);
     } catch (e) {
       setResult(null);
-      setError(e instanceof Error ? e.message : '文件对比失败');
+      setError(
+        e instanceof Error ? e.message : translate('ui.file_contrast_failed'),
+      );
     } finally {
       setLoading(false);
     }
@@ -107,12 +110,12 @@ export default function FileDiffModal({
     <>
       <Modal
         open={open}
-        title="文本文件对比"
+        title={translate('ui.text_file_contrast')}
         width={780}
         onCancel={onClose}
         footer={[
           <Button key="close" type="primary" onClick={onClose}>
-            关闭
+            {translate('ui.close_2')}
           </Button>,
         ]}
       >
@@ -127,37 +130,63 @@ export default function FileDiffModal({
           }
           style={{ marginBottom: 12 }}
         >
-          <Form.Item label="左侧文件 (A)" required style={{ marginBottom: 8 }}>
+          <Form.Item
+            label={translate('ui.left_file')}
+            required
+            style={{ marginBottom: 8 }}
+          >
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="pathA"
                 noStyle
-                rules={[{ required: true, message: '请选择左侧文件' }]}
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.please_select_a_left_file'),
+                  },
+                ]}
               >
-                <Input placeholder="请选择或输入左侧文件绝对路径" />
+                <Input
+                  placeholder={translate(
+                    'ui.please_select_or_enter_an_absolute_path_for',
+                  )}
+                />
               </Form.Item>
               <Button
                 icon={<FolderOpen size={14} />}
                 onClick={() => setPicking('pathA')}
               >
-                选择文件
+                {translate('ui.select_file')}
               </Button>
             </Space.Compact>
           </Form.Item>
-          <Form.Item label="右侧文件 (B)" required style={{ marginBottom: 8 }}>
+          <Form.Item
+            label={translate('ui.right_file')}
+            required
+            style={{ marginBottom: 8 }}
+          >
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="pathB"
                 noStyle
-                rules={[{ required: true, message: '请选择右侧文件' }]}
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.select_the_right_file'),
+                  },
+                ]}
               >
-                <Input placeholder="请选择或输入右侧文件绝对路径" />
+                <Input
+                  placeholder={translate(
+                    'ui.please_select_or_enter_an_absolute_path_to',
+                  )}
+                />
               </Form.Item>
               <Button
                 icon={<FolderOpen size={14} />}
                 onClick={() => setPicking('pathB')}
               >
-                选择文件
+                {translate('ui.select_file')}
               </Button>
             </Space.Compact>
           </Form.Item>
@@ -167,21 +196,27 @@ export default function FileDiffModal({
           >
             <Space wrap>
               <Button type="primary" htmlType="submit" loading={loading}>
-                开始对比
+                {translate('ui.start_comparison')}
               </Button>
               <Segmented
                 size="small"
                 value={viewMode}
                 onChange={(v) => setViewMode(v as 'unified' | 'split')}
                 options={[
-                  { label: '统一视图', value: 'unified' },
-                  { label: '并排对比', value: 'split' },
+                  { label: translate('ui.unified_view'), value: 'unified' },
+                  { label: translate('ui.side_by_side'), value: 'split' },
                 ]}
               />
               {result && (
                 <Space size={6}>
-                  <Tag color="green">+{result.added} 新增</Tag>
-                  <Tag color="red">-{result.removed} 删除</Tag>
+                  <Tag color="green">
+                    +{result.added}
+                    {translate('ui.add')}
+                  </Tag>
+                  <Tag color="red">
+                    -{result.removed}
+                    {translate('ui.delete')}
+                  </Tag>
                 </Space>
               )}
             </Space>
@@ -212,7 +247,7 @@ export default function FileDiffModal({
             {result.lines.length === 0 ? (
               <div style={{ padding: 16 }}>
                 <Typography.Text type="secondary">
-                  两个文件内容均为空
+                  {translate('ui.both_documents_are_empty')}
                 </Typography.Text>
               </div>
             ) : viewMode === 'unified' ? (
@@ -382,7 +417,11 @@ export default function FileDiffModal({
       </Modal>
       {picking && (
         <FilePicker
-          title={picking === 'pathA' ? '选择左侧文件 (A)' : '选择右侧文件 (B)'}
+          title={
+            picking === 'pathA'
+              ? translate('ui.select_left_file')
+              : translate('ui.select_right_file')
+          }
           initialPath={parentDir(form.getFieldValue(picking), currentDir)}
           onSelect={(selectedPath) => {
             form.setFieldValue(picking, selectedPath);

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Select, Space, Spin, Typography } from 'antd';
 import { lazy, Suspense } from 'react';
 import { saveRewrite } from '../../api/website';
@@ -34,13 +35,15 @@ export default function SiteRewritePanel({
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Typography.Text type="secondary">
         {runtime
-          ? '填写代理 location / 内的规则，支持 rewrite、if、return 等指令。'
-          : '支持完整 Nginx 伪静态规则（含多个 location 块、rewrite、try_files、if、deny/allow、return 等，保存时自动校验语法）。'}
+          ? translate('ui.fills_out_the_rules_in_the_proxy_to')
+          : translate(
+              'ui.supports_complete_nginx_pseudo_static_rules_which_contain',
+            )}
       </Typography.Text>
       {site.type === 'static' && (
         <Select
-          aria-label="伪静态模板"
-          placeholder="选择常用规则"
+          aria-label={translate('ui.false_static_template')}
+          placeholder={translate('ui.select_common_rules')}
           value={null}
           style={{ width: 240 }}
           disabled={site.type !== 'static'}
@@ -55,8 +58,10 @@ export default function SiteRewritePanel({
               clear: '',
             };
             modal.confirm({
-              title: '替换当前伪静态规则？',
-              content: '选择的模板会替换编辑框内容，点击保存后才生效。',
+              title: translate('ui.replace_the_current_pseudostatic_rule'),
+              content: translate(
+                'ui.the_selected_template_replaces_the_contents_of_the',
+              ),
               onOk: () => setRewrite(presets[value]),
             });
           }}
@@ -64,8 +69,11 @@ export default function SiteRewritePanel({
             { value: 'wordpress', label: 'WordPress' },
             { value: 'laravel', label: 'Laravel' },
             { value: 'thinkphp', label: 'ThinkPHP' },
-            { value: 'spa', label: '单页应用（SPA）' },
-            { value: 'clear', label: '清空规则' },
+            {
+              value: 'spa',
+              label: translate('ui.single_page_application_spa'),
+            },
+            { value: 'clear', label: translate('ui.clear_rules') },
           ]}
         />
       )}
@@ -87,7 +95,7 @@ export default function SiteRewritePanel({
           void apply(() => saveRewrite(id, rewrite ?? site!.rewriteRule))
         }
       >
-        保存
+        {translate('ui.save_2')}
       </Button>
     </Space>
   );

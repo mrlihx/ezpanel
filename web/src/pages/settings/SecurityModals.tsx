@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -13,21 +14,21 @@ import {
 import { MONO_FONT, SPACING } from '../../styles/tokens';
 
 export const UNAUTH_STATUS_OPTIONS = [
-  { value: 404, label: '404 Not Found（默认）' },
-  { value: 403, label: '403 Forbidden' },
-  { value: 401, label: '401 Unauthorized' },
-  { value: 444, label: '444 关闭连接（无响应）' },
-  { value: 500, label: '500 Internal Server Error' },
-  { value: 502, label: '502 Bad Gateway' },
-  { value: 503, label: '503 Service Unavailable' },
-  { value: 200, label: '200 OK' },
+  { value: 404, label: translate('ui.404_not_found_default') },
+  { value: 403, label: translate('http_status.forbidden') },
+  { value: 401, label: translate('http_status.unauthorized') },
+  { value: 444, label: translate('ui.444_closed_connection_no_response') },
+  { value: 500, label: translate('http_status.internal_error') },
+  { value: 502, label: translate('http_status.bad_gateway') },
+  { value: 503, label: translate('http_status.service_unavailable') },
+  { value: 200, label: translate('http_status.success') },
 ];
 
 export function formatUnauthSummary(status: number, html: string) {
   const option = UNAUTH_STATUS_OPTIONS.find((item) => item.value === status);
   const label = option ? option.label : String(status || 404);
   if (status !== 444 && html.trim()) {
-    return `${label}（已配置自定义 HTML）`;
+    return translate('ui.calculated_html', label);
   }
   return label;
 }
@@ -62,9 +63,9 @@ export function UnauthResponseModal({
   return (
     <Modal
       open={open}
-      title="未认证响应状态"
+      title={translate('ui.uncertified_response_status')}
       width={600}
-      okText="保存"
+      okText={translate('ui.save_2')}
       confirmLoading={saving}
       destroyOnHidden
       onCancel={onClose}
@@ -86,18 +87,22 @@ export function UnauthResponseModal({
         }
       >
         <Form.Item
-          label="响应状态"
+          label={translate('ui.response_status')}
           name="unauthStatus"
-          extra="未通过安全入口或 User-Agent 校验时返回的 HTTP 状态码。"
+          extra={translate(
+            'ui.the_http_status_code_returned_when_the_security',
+          )}
           style={status === 444 ? { marginBottom: 0 } : undefined}
         >
           <Select style={{ width: '100%' }} options={UNAUTH_STATUS_OPTIONS} />
         </Form.Item>
         {status !== 444 && (
           <Form.Item
-            label="自定义 HTML"
+            label={translate('ui.custom_html')}
             name="unauthHtml"
-            extra="可选。填写后未认证请求将返回该 HTML 页面，留空则返回空响应体。"
+            extra={translate(
+              'ui.optional_uncertified_requests_return_the_html_page_after',
+            )}
             style={{ marginBottom: 0 }}
           >
             <Input.TextArea
@@ -144,9 +149,9 @@ export function UserAgentModal({
   return (
     <Modal
       open={open}
-      title="User-Agent 限制"
+      title={translate('ui.user_agent_limit')}
       width={560}
-      okText="保存"
+      okText={translate('ui.save_2')}
       confirmLoading={saving}
       destroyOnHidden
       onCancel={onClose}
@@ -161,12 +166,12 @@ export function UserAgentModal({
         <Alert
           type="info"
           showIcon
-          message="启用后，仅 User-Agent 包含下方任一关键字的客户端可访问面板；保存时会自动校验当前浏览器是否在允许列表中。"
+          message={translate('ui.when_enabled_only_the_user_agent_client_with')}
         />
         <Flex gap={SPACING.xs}>
           <Input
             value={draft}
-            placeholder="输入允许的 User-Agent 关键字"
+            placeholder={translate('ui.enter_permitted_user_agent_keywords')}
             onChange={(e) => setDraft(e.target.value)}
             onPressEnter={() => {
               addToken(draft);
@@ -179,13 +184,13 @@ export function UserAgentModal({
               setDraft('');
             }}
           >
-            添加
+            {translate('ui.add_2')}
           </Button>
           <Button
             onClick={() => addToken(navigator.userAgent)}
             title={navigator.userAgent}
           >
-            填入当前浏览器
+            {translate('ui.fill_in_the_current_browser')}
           </Button>
         </Flex>
         <div
@@ -205,7 +210,9 @@ export function UserAgentModal({
             }}
           >
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              允许列表（共 {items.length} 项）
+              {translate('ui.allow_lists_total')}
+              {items.length}
+              {translate('ui.item_2')}
             </Typography.Text>
             {items.length > 0 && (
               <Button
@@ -215,7 +222,7 @@ export function UserAgentModal({
                 style={{ padding: 0, height: 'auto' }}
                 onClick={() => setItems([])}
               >
-                清空
+                {translate('ui.clear_3')}
               </Button>
             )}
           </Flex>
@@ -223,7 +230,9 @@ export function UserAgentModal({
             {items.length === 0 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂无 User-Agent 规则，请先添加"
+                description={translate(
+                  'ui.no_user_agent_rule_please_add_first',
+                )}
                 style={{ marginBlock: SPACING.md }}
               />
             ) : (
@@ -261,7 +270,7 @@ export function UserAgentModal({
                       setItems((prev) => prev.filter((x) => x !== item))
                     }
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Flex>
               ))

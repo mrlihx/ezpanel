@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -46,7 +47,7 @@ export default function SupervisorPrograms({
       void client.invalidateQueries({
         queryKey: ['application-log-sources', 'supervisor'],
       });
-      message.success('进程操作已完成');
+      message.success(translate('ui.process_operation_completed'));
     },
     onSettled: () => query.refetch(),
   });
@@ -54,16 +55,18 @@ export default function SupervisorPrograms({
   const remove = (program: SupervisorProgram) => {
     let removeLogs = false;
     modal.confirm({
-      title: `删除进程 ${program.name}？`,
+      title: translate('ui.remove_process', program.name),
       content: (
         <Space direction="vertical">
-          <Typography.Text>将停止此进程组并移除对应配置。</Typography.Text>
+          <Typography.Text>
+            {translate('ui.this_process_group_will_be_stopped_and_the')}
+          </Typography.Text>
           <Checkbox
             onChange={(event) => {
               removeLogs = event.target.checked;
             }}
           >
-            同时删除面板管理的该进程日志
+            {translate('ui.remove_the_process_log_managed_by_the_panel')}
           </Checkbox>
         </Space>
       ),
@@ -86,14 +89,14 @@ export default function SupervisorPrograms({
           disabled={disabled}
           onClick={() => setEditing({ raw: false })}
         >
-          添加守护进程
+          {translate('ui.add_daemon')}
         </Button>
         <Button
           icon={<RotateCw size={15} />}
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
       </div>
       {query.error && <Alert type="error" message={query.error.message} />}
@@ -109,14 +112,14 @@ export default function SupervisorPrograms({
         scroll={{ x: 1150 }}
         pagination={{ pageSize: 10, hideOnSinglePage: true }}
         columns={[
-          { title: '名称', dataIndex: 'name', width: 120 },
+          { title: translate('ui.name'), dataIndex: 'name', width: 120 },
           {
-            title: '启动命令',
+            title: translate('ui.start_command'),
             dataIndex: 'command',
             ellipsis: true,
             width: 150,
           },
-          { title: '启动用户', dataIndex: 'user', width: 100 },
+          { title: translate('ui.start_user'), dataIndex: 'user', width: 100 },
           {
             title: 'PID',
             key: 'pid',
@@ -139,10 +142,14 @@ export default function SupervisorPrograms({
               </Tooltip>
             ),
           },
-          { title: '进程数量', dataIndex: 'numprocs', width: 90 },
-          { title: '优先级', dataIndex: 'priority', width: 80 },
           {
-            title: '状态',
+            title: translate('ui.number_of_processes'),
+            dataIndex: 'numprocs',
+            width: 90,
+          },
+          { title: translate('ui.priority'), dataIndex: 'priority', width: 80 },
+          {
+            title: translate('ui.status_3'),
             key: 'state',
             width: 120,
             render: (_, row) => {
@@ -162,14 +169,21 @@ export default function SupervisorPrograms({
                         : 'default'
                   }
                 >
-                  {running ? '运行中' : (row.processes[0]?.state ?? 'UNKNOWN')}
+                  {running
+                    ? translate('ui.running_2')
+                    : (row.processes[0]?.state ?? 'UNKNOWN')}
                 </Tag>
               );
             },
           },
-          { title: '备注', dataIndex: 'remark', width: 140, ellipsis: true },
           {
-            title: '位置',
+            title: translate('ui.notes'),
+            dataIndex: 'remark',
+            width: 140,
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.location'),
             key: 'directory',
             width: 65,
             render: (_, row) =>
@@ -177,7 +191,7 @@ export default function SupervisorPrograms({
                 <Tooltip title={row.directory}>
                   <Button
                     type="text"
-                    aria-label="打开运行目录"
+                    aria-label={translate('ui.open_run_directory')}
                     icon={<FolderOpen size={16} />}
                     href={`/files?path=${encodeURIComponent(row.directory)}`}
                     target="_blank"
@@ -186,7 +200,7 @@ export default function SupervisorPrograms({
               ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             fixed: 'right',
             width: 300,
@@ -197,7 +211,7 @@ export default function SupervisorPrograms({
               return (
                 <Space size={8} className="supervisor-actions">
                   <Button type="link" onClick={() => setLogging(row)}>
-                    日志
+                    {translate('ui.logs')}
                   </Button>
                   <Button
                     type="link"
@@ -209,7 +223,7 @@ export default function SupervisorPrograms({
                       })
                     }
                   >
-                    {running ? '停止' : '启动'}
+                    {running ? translate('ui.stop') : translate('ui.start')}
                   </Button>
                   {running && (
                     <Button
@@ -219,7 +233,7 @@ export default function SupervisorPrograms({
                         action.mutate({ name: row.name, action: 'restart' })
                       }
                     >
-                      重启
+                      {translate('ui.restart')}
                     </Button>
                   )}
                   <Button
@@ -227,14 +241,14 @@ export default function SupervisorPrograms({
                     disabled={disabled || !row.editable}
                     onClick={() => setEditing({ program: row, raw: false })}
                   >
-                    修改
+                    {translate('ui.edit_2')}
                   </Button>
                   <Button
                     type="link"
                     disabled={disabled || !row.editable}
                     onClick={() => setEditing({ program: row, raw: true })}
                   >
-                    配置文件
+                    {translate('ui.profile')}
                   </Button>
                   <Button
                     type="link"
@@ -242,7 +256,7 @@ export default function SupervisorPrograms({
                     disabled={disabled || !row.editable}
                     onClick={() => remove(row)}
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Space>
               );
@@ -252,7 +266,7 @@ export default function SupervisorPrograms({
       />
       {query.data?.list.some((row) => !row.editable) && (
         <Typography.Text type="secondary">
-          自定义进程组的配置请在「配置文件」中编辑。
+          {translate('ui.the_configuration_of_the_custom_process_group_should')}
         </Typography.Text>
       )}
       {editing && (

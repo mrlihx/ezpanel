@@ -17,7 +17,7 @@ func (m *Module) databaseInstances(c *gin.Context) {
 	}
 	id := c.Param("id")
 	if !pkgmgr.IsDatabaseContainer(id) {
-		response.Fail(c, response.Invalid, "数据库服务无效")
+		response.FailEvent(c, response.Invalid, "api.database_service_is_invalid")
 		return
 	}
 	items, err := m.packages.DatabaseInstances(c.Request.Context(), id)
@@ -48,7 +48,7 @@ func (m *Module) databaseInstance(c *gin.Context) {
 		return
 	}
 	if item.ContainerID == "" {
-		response.Fail(c, response.NotFound, "数据库实例不存在")
+		response.FailEvent(c, response.NotFound, "api.database_instance_does_not_exist")
 		return
 	}
 	response.OK(c, item)
@@ -64,11 +64,11 @@ func (m *Module) databaseInstanceAction(c *gin.Context) {
 	}
 	if !pkgmgr.IsDatabaseContainer(id) ||
 		(in.Action != "start" && in.Action != "stop" && in.Action != "restart" && in.Action != "remove") {
-		response.Fail(c, response.Invalid, "数据库实例操作无效")
+		response.FailEvent(c, response.Invalid, "api.database_instance_operation_is_invalid")
 		return
 	}
 	if err := m.packages.DatabaseInstanceAction(c.Request.Context(), id, instance, in.Action); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if (id == "mysql" && instance != "default" || id == "mongodb" || id == "redis") && (in.Action == "start" || in.Action == "restart") {
@@ -100,7 +100,7 @@ func (m *Module) saveDatabaseInstancePort(c *gin.Context) {
 		return
 	}
 	if err := m.packages.SaveDatabaseInstancePort(c.Request.Context(), c.Param("id"), c.Param("instance"), in.Port); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, nil)
@@ -116,7 +116,7 @@ func (m *Module) saveDatabaseInstanceRemoteAccess(c *gin.Context) {
 	}
 	row, err := m.packages.SaveDatabaseInstanceRemoteAccess(c.Request.Context(), id, instance, in.Enabled)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, row)
@@ -125,12 +125,12 @@ func (m *Module) saveDatabaseInstanceRemoteAccess(c *gin.Context) {
 func (m *Module) databaseInstancePassword(c *gin.Context) {
 	id, instance := c.Param("id"), c.Param("instance")
 	if !pkgmgr.IsDatabaseContainer(id) {
-		response.Fail(c, response.Invalid, "数据库服务无效")
+		response.FailEvent(c, response.Invalid, "api.database_service_is_invalid")
 		return
 	}
 	password, err := m.packages.DatabaseInstancePassword(id, instance)
 	if err != nil {
-		response.Fail(c, response.NotFound, "实例初始密码不可用")
+		response.FailEvent(c, response.NotFound, "api.initial_password_not_available_for_instance")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -148,13 +148,13 @@ func (m *Module) databaseInstanceSettings(c *gin.Context) {
 			return
 		}
 		if err := m.packages.SaveDatabaseInstanceSettings(ctx, id, instance, in.Content, in.Revision); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
 	out, err := m.packages.DatabaseInstanceSettings(ctx, id, instance)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, out)
@@ -171,13 +171,13 @@ func (m *Module) databaseInstanceOptions(c *gin.Context) {
 			return
 		}
 		if err := m.packages.SaveDatabaseInstanceOptions(ctx, id, instance, in.Revision, in.Values); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
 	config, values, err := m.packages.DatabaseInstanceOptions(ctx, id, instance)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"revision": config.Revision, "values": values})
@@ -186,7 +186,7 @@ func (m *Module) databaseInstanceOptions(c *gin.Context) {
 func (m *Module) databaseInstanceLog(c *gin.Context) {
 	ctx, id, instance := c.Request.Context(), c.Param("id"), c.Param("instance")
 	if id != "mysql" && id != "mongodb" && id != "postgresql" {
-		response.Fail(c, response.Invalid, "日志类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_log_type")
 		return
 	}
 	row, err := m.packages.DatabaseInstance(ctx, id, instance)
@@ -195,7 +195,7 @@ func (m *Module) databaseInstanceLog(c *gin.Context) {
 		return
 	}
 	if row.ContainerID == "" {
-		response.Fail(c, response.NotFound, "数据库实例不存在")
+		response.FailEvent(c, response.NotFound, "api.database_instance_does_not_exist")
 		return
 	}
 	if id == "mysql" {
@@ -208,7 +208,7 @@ func (m *Module) databaseInstanceLog(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == "DELETE" {
-		response.Fail(c, response.Invalid, "此日志不支持清空")
+		response.FailEvent(c, response.Invalid, "api.this_log_does_not_support_emptying")
 		return
 	}
 	sources, err := m.packages.DatabaseLogSources(ctx, id, row)

@@ -1,12 +1,12 @@
 package security
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 )
 
 // Docker通常将FORWARD策略设为DROP；只为面板DNAT连接增加独立放行链。
@@ -63,7 +63,7 @@ cleanup() {
 			continue
 		}
 		if _, err := executor.LookPath(command); err != nil {
-			return "", nil, errors.New("端口转发需要发行版提供的iptables兼容工具")
+			return "", nil, localize.Error("error.port_forwards_the_ptables_compatibility_tool_that")
 		}
 		content := "*filter\n:EZPANEL-FWD - [0:0]\n-F EZPANEL-FWD\n" + strings.Join(rules, "\n") + "\nCOMMIT\n"
 		path := base + "." + suffix

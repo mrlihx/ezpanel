@@ -8,6 +8,8 @@ import (
 	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
+	"ezpanel/internal/module/docker"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -26,15 +28,26 @@ import (
 )
 
 type Module struct {
-	installDir string
-	db         *gorm.DB
-	tasks      *task.Manager
-	auth       *auth.Service
-	mu         sync.Mutex
-	swapMu     sync.Mutex
-	ipMu       sync.Mutex
-	ipTry      *ipTrial
-	wafCleanup func(ctx context.Context, retentionDays int) (int64, int64, error)
+	installDir     string
+	startedAt      time.Time
+	db             *gorm.DB
+	tasks          *task.Manager
+	auth           *auth.Service
+	mu             sync.Mutex
+	swapMu         sync.Mutex
+	ipMu           sync.Mutex
+	ipTry          *ipTrial
+	dockerUsage    func(context.Context) (docker.CleanupUsage, error)
+	monitorCompact func(context.Context) (int64, error)
+	wafCleanup     func(ctx context.Context, retentionDays int) (int64, int64, error)
+}
+
+func (m *Module) SetDockerUsage(fn func(context.Context) (docker.CleanupUsage, error)) {
+	m.dockerUsage = fn
+}
+
+func (m *Module) SetMonitorCompact(fn func(context.Context) (int64, error)) {
+	m.monitorCompact = fn
 }
 
 func (m *Module) SetWAFCleanup(fn func(ctx context.Context, retentionDays int) (int64, int64, error)) {
@@ -42,7 +55,7 @@ func (m *Module) SetWAFCleanup(fn func(ctx context.Context, retentionDays int) (
 }
 
 func New(db *gorm.DB, tasks *task.Manager, a *auth.Service, installDir string) *Module {
-	return &Module{db: db, tasks: tasks, auth: a, installDir: installDir}
+	return &Module{db: db, tasks: tasks, auth: a, installDir: installDir, startedAt: time.Now()}
 }
 func (m *Module) Name() string { return "toolbox" }
 func (m *Module) Routes(g *gin.RouterGroup) {
@@ -67,11 +80,11 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/systemd/services/:name/action", m.systemdServiceAction)
 	r.GET("/systemd/services/:name/logs", m.systemdServiceLogs)
 }
-func fail(c *gin.Context, e error) { response.Fail(c, response.System, response.Summary(e.Error())) }
+func fail(c *gin.Context, e error) { response.FailError(c, response.System, e) }
 func command(ctx context.Context, name string, args ...string) (string, error) {
 	bin, e := executor.LookPath(name)
 	if e != nil {
-		return "", fmt.Errorf("系统未提供 %s，请先安装对应工具", name)
+		return "", localize.Error("error.not_provided_by_system_please_install_the", fmt.Sprintf("%s", name))
 	}
 	timeout := 30 * time.Second
 	if name == "dd" || name == "swapoff" {
@@ -79,7 +92,7 @@ func command(ctx context.Context, name string, args ...string) (string, error) {
 	}
 	r, e := executor.Run(ctx, timeout, bin, args...)
 	if e != nil {
-		return r.Stdout, fmt.Errorf("%s 操作失败：%s", name, strings.TrimSpace(r.Stderr))
+		return r.Stdout, localize.Error("error.operation_failed_2", fmt.Sprintf("%s", name), fmt.Sprintf("%s", strings.TrimSpace(r.Stderr)))
 	}
 	return r.Stdout, nil
 }
@@ -231,11 +244,20 @@ func (m *Module) read(c *gin.Context) {
 		if !ok {
 			return
 		}
-		rows, total := store.QueryOpLogs(m.db, store.OpLogFilter{
+		rows, total, err := store.QueryOpLogs(m.db, store.OpLogFilter{
 			Modules: []string{"terminal", "toolbox"},
 			Page:    page,
 			Size:    size,
 		})
+		if err != nil {
+			response.FailEvent(c, response.System, "api.audit_log_unavailable")
+			return
+		}
+		locale := localize.FromRequest(c.Request)
+		for i := range rows {
+			rows[i].Target = locale.AuditTarget(rows[i].Target)
+			rows[i].ErrorMsg = locale.Record(rows[i].ErrorMsg)
+		}
 		installed := false
 		if _, err := executor.LookPath("auditctl"); err == nil {
 			installed = true
@@ -247,7 +269,7 @@ func (m *Module) read(c *gin.Context) {
 		}
 		data = gin.H{"list": rows, "total": total, "installed": installed, "enabled": strings.Contains(rules, "ezpanel-command"), "rules": rules, "content": content}
 	default:
-		response.Fail(c, response.NotFound, "工具不存在")
+		response.FailEvent(c, response.NotFound, "api.tools_do_not_exist")
 		return
 	}
 	if e != nil {
@@ -291,19 +313,19 @@ func (m *Module) save(c *gin.Context) {
 	switch section {
 	case "dns":
 		if len(in.Servers) < 1 || len(in.Servers) > 2 {
-			response.Fail(c, response.Invalid, "请输入主 DNS 和可选备用 DNS")
+			response.FailEvent(c, response.Invalid, "api.please_enter_the_master_dns_and_optional")
 			return
 		}
 		for _, v := range in.Servers {
 			if net.ParseIP(v) == nil {
-				response.Fail(c, response.Invalid, "DNS 必须是有效 IP 地址")
+				response.FailEvent(c, response.Invalid, "api.dns_must_be_a_valid_ip_address")
 				return
 			}
 		}
 		e = m.saveDNS(ctx, in.Servers)
 	case "swap":
 		if in.SizeMB < 0 || in.SizeMB > 16384 {
-			response.Fail(c, response.Invalid, "Swap 大小须为0至16384 MB")
+			response.FailEvent(c, response.Invalid, "api.swap_size_must_be_0_to_16384")
 			return
 		}
 		e = m.saveSwap(ctx, in.SizeMB)
@@ -321,19 +343,19 @@ func (m *Module) save(c *gin.Context) {
 			}
 		}
 		if !valid {
-			response.Fail(c, response.Invalid, "请选择有效的系统时区")
+			response.FailEvent(c, response.Invalid, "api.select_a_valid_system_time_zone")
 			return
 		}
 		_, e = command(ctx, "timedatectl", "set-timezone", in.Zone)
 	case "ramdisk":
 		if in.SizeMB < 0 || int64(in.SizeMB) > (memory()["MemTotal"]/2)>>20 {
-			response.Fail(c, response.Invalid, "内存盘容量不能超过物理内存的一半")
+			response.FailEvent(c, response.Invalid, "api.the_memory_disk_capacity_cannot_exceed_half")
 			return
 		}
 		e = m.saveRAM(ctx, in.SizeMB)
 	case "hosts":
 		if len(in.Content) > 1<<20 || strings.ContainsRune(in.Content, 0) {
-			response.Fail(c, response.Invalid, "hosts 内容过长或含空字符")
+			response.FailEvent(c, response.Invalid, "api.posts_content_is_too_long_or_empty")
 			return
 		}
 		for _, line := range strings.Split(in.Content, "\n") {
@@ -343,7 +365,7 @@ func (m *Module) save(c *gin.Context) {
 				continue
 			}
 			if len(f) < 2 || net.ParseIP(f[0]) == nil {
-				response.Fail(c, response.Invalid, "hosts 每行须为IP和主机名")
+				response.FailEvent(c, response.Invalid, "api.postes_must_be_ip_and_hostnames_for")
 				return
 			}
 		}
@@ -353,7 +375,7 @@ func (m *Module) save(c *gin.Context) {
 			break
 		}
 		if revision(b) != in.Revision {
-			response.Fail(c, response.Conflict, "hosts 已修改，请重新加载")
+			response.FailEvent(c, response.Conflict, "api.mosts_modified_reload")
 			return
 		}
 		e = writeConfig("/etc/hosts", []byte(in.Content), 0644)
@@ -361,12 +383,12 @@ func (m *Module) save(c *gin.Context) {
 		e = m.saveMirror(ctx, in.Kind, in.Provider)
 	case "commands":
 		if len(in.List) > 100 {
-			response.Fail(c, response.Invalid, "最多保存100条命令")
+			response.FailEvent(c, response.Invalid, "api.save_up_to_100_commands")
 			return
 		}
 		for _, row := range in.List {
 			if strings.TrimSpace(row.Name) == "" || len(row.Name) > 64 || strings.TrimSpace(row.Command) == "" || len(row.Command) > 4096 || strings.ContainsRune(row.Command, 0) {
-				response.Fail(c, response.Invalid, "命令名称或内容无效")
+				response.FailEvent(c, response.Invalid, "api.invalid_command_name_or_content")
 				return
 			}
 		}
@@ -378,7 +400,7 @@ func (m *Module) save(c *gin.Context) {
 	case "audit":
 		e = m.saveAudit(ctx, in.Enabled)
 	default:
-		response.Fail(c, response.NotFound, "工具不存在")
+		response.FailEvent(c, response.NotFound, "api.tools_do_not_exist")
 		return
 	}
 	if e != nil {

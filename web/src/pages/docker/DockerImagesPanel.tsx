@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Dropdown, Flex, Input, Space, Tabs, Tag } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { type Image } from '../../api/docker';
@@ -47,7 +48,7 @@ export default function DockerImagesPanel({
       items={[
         {
           key: 'local',
-          label: '本地镜像',
+          label: translate('ui.local_image'),
           children: (
             <>
               <Flex
@@ -62,28 +63,28 @@ export default function DockerImagesPanel({
                     disabled={!online}
                     onClick={() => open({ kind: 'pull' })}
                   >
-                    拉取镜像
+                    {translate('ui.pull_the_image')}
                   </Button>
                   <Button
                     disabled={!online}
                     onClick={() => setImageTask('load')}
                   >
-                    导入镜像
+                    {translate('ui.import_image')}
                   </Button>
                   <Button
                     disabled={!online}
                     onClick={() => setImageTask('build')}
                   >
-                    构建镜像
+                    {translate('ui.build_images')}
                   </Button>
                   <Button disabled={!online} onClick={() => prune('images')}>
-                    清理镜像
+                    {translate('ui.clear_image')}
                   </Button>
                 </Space>
                 {filter}
               </Flex>
               <ContentSizedTable<Image>
-                fillColumn="镜像名称 / 标签"
+                fillColumn={translate('ui.image_name_tab')}
                 rowKey="Id"
                 dataSource={imageList.data?.filter((r) =>
                   match(`${(r.RepoTags ?? []).join(' ')} ${r.Id}`),
@@ -91,15 +92,16 @@ export default function DockerImagesPanel({
                 loading={imageList.isLoading}
                 columns={[
                   {
-                    title: '镜像ID',
+                    title: translate('ui.image_id'),
                     render: (_, r) => r.Id.slice(7, 19),
                   },
                   {
-                    title: '镜像名称 / 标签',
-                    render: (_, r) => r.RepoTags?.join(', ') || '未标记镜像',
+                    title: translate('ui.image_name_tab'),
+                    render: (_, r) =>
+                      r.RepoTags?.join(', ') || translate('ui.untagged_image'),
                   },
                   {
-                    title: '使用镜像的容器',
+                    title: translate('ui.containers_using_images'),
                     key: 'containers',
                     width: 245,
                     render: (_, r) => {
@@ -118,26 +120,26 @@ export default function DockerImagesPanel({
                           ))}
                         </Space>
                       ) : containerList.isError ? (
-                        '读取失败'
+                        translate('ui.could_not_read')
                       ) : containerList.isPending ? (
-                        '读取中…'
+                        translate('ui.reading_4')
                       ) : (
                         '—'
                       );
                     },
                   },
                   {
-                    title: '大小',
+                    title: translate('ui.size'),
                     dataIndex: 'Size',
                     render: formatSize,
                   },
                   {
-                    title: '创建时间',
+                    title: translate('ui.created'),
                     render: (_, r) =>
                       formatTime(new Date(r.Created * 1000).toISOString()),
                   },
                   {
-                    title: '操作',
+                    title: translate('ui.actions_2'),
                     render: (_, r) => (
                       <Space>
                         <Button
@@ -151,17 +153,23 @@ export default function DockerImagesPanel({
                             })
                           }
                         >
-                          创建容器
+                          {translate('ui.create_container')}
                         </Button>
                         <Dropdown
                           trigger={['click']}
                           menu={{
                             items: [
-                              { key: 'tag', label: '管理标签' },
-                              { key: 'push', label: '推送镜像' },
+                              {
+                                key: 'tag',
+                                label: translate('ui.manage_tabs'),
+                              },
+                              {
+                                key: 'push',
+                                label: translate('ui.send_images'),
+                              },
                               {
                                 key: 'delete',
-                                label: '删除镜像',
+                                label: translate('ui.delete_image'),
                                 danger: true,
                               },
                             ],
@@ -184,7 +192,7 @@ export default function DockerImagesPanel({
                             },
                           }}
                         >
-                          <Button type="link">更多</Button>
+                          <Button type="link">{translate('ui.more')}</Button>
                         </Dropdown>
                       </Space>
                     ),
@@ -196,13 +204,15 @@ export default function DockerImagesPanel({
         },
         {
           key: 'search',
-          label: '搜索镜像',
+          label: translate('ui.search_images'),
           children: (
             <>
               <Space wrap style={{ marginBottom: 16 }}>
                 <Input.Search
                   style={{ width: 360, maxWidth: '100%' }}
-                  placeholder="搜索 Docker Hub 镜像，如 nginx"
+                  placeholder={translate(
+                    'ui.search_for_docker_hub_images_e_g_nginx',
+                  )}
                   onSearch={setTerm}
                 />
                 <Button
@@ -210,7 +220,7 @@ export default function DockerImagesPanel({
                   disabled={!online}
                   onClick={() => open({ kind: 'pull' })}
                 >
-                  指定地址拉取
+                  {translate('ui.assign_address_ripping')}
                 </Button>
               </Space>
               <ContentSizedTable
@@ -219,18 +229,24 @@ export default function DockerImagesPanel({
                 loading={search.isLoading}
                 dataSource={search.data}
                 locale={{
-                  emptyText: '输入关键词搜索，或使用完整仓库地址拉取',
+                  emptyText: translate(
+                    'ui.enter_a_keyword_search_or_use_the_full',
+                  ),
                 }}
                 columns={[
-                  { title: '镜像名称', dataIndex: 'name' },
-                  { title: '说明', dataIndex: 'description' },
-                  { title: '星标', dataIndex: 'star_count' },
+                  { title: translate('ui.image_name'), dataIndex: 'name' },
                   {
-                    title: '官方',
-                    render: (_, r) => (r.is_official ? '是' : '—'),
+                    title: translate('ui.description_2'),
+                    dataIndex: 'description',
+                  },
+                  { title: translate('ui.catalog'), dataIndex: 'star_count' },
+                  {
+                    title: translate('ui.official'),
+                    render: (_, r) =>
+                      r.is_official ? translate('ui.yes') : '—',
                   },
                   {
-                    title: '操作',
+                    title: translate('ui.actions_2'),
                     render: (_, r) => (
                       <Space>
                         <Button
@@ -244,7 +260,7 @@ export default function DockerImagesPanel({
                             })
                           }
                         >
-                          选择版本 / 拉取
+                          {translate('ui.select_version_pull')}
                         </Button>
                         <Button
                           type="link"
@@ -257,7 +273,7 @@ export default function DockerImagesPanel({
                             })
                           }
                         >
-                          创建容器
+                          {translate('ui.create_container')}
                         </Button>
                       </Space>
                     ),

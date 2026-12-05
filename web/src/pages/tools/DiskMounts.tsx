@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   App,
@@ -40,14 +41,18 @@ export default function DiskMounts({
     onSuccess: async (_, data) => {
       setSelection(undefined);
       void message.success(
-        data.action === 'mount' ? '磁盘已挂载' : '磁盘已卸载',
+        data.action === 'mount'
+          ? translate('ui.disk_mounted')
+          : translate('ui.disk_unmounted'),
       );
       await onChanged();
     },
   });
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Button onClick={() => void onChanged()}>刷新</Button>
+      <Button onClick={() => void onChanged()}>
+        {translate('ui.refresh_2')}
+      </Button>
       <ContentSizedTable<DiskDevice>
         fillColumn={['model', 'target']}
         rowKey="path"
@@ -55,21 +60,25 @@ export default function DiskMounts({
         size="small"
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
         columns={[
-          { title: '设备', dataIndex: 'path' },
+          { title: translate('ui.equipment'), dataIndex: 'path' },
           {
-            title: '型号',
+            title: translate('ui.model'),
             dataIndex: 'model',
             render: (value) => value || '—',
           },
-          { title: '类型', dataIndex: 'type' },
-          { title: '容量', dataIndex: 'size', render: formatSize },
+          { title: translate('ui.type'), dataIndex: 'type' },
           {
-            title: '文件系统',
+            title: translate('ui.capacity'),
+            dataIndex: 'size',
+            render: formatSize,
+          },
+          {
+            title: translate('ui.file_system'),
             dataIndex: 'fstype',
             render: (value) => value || '—',
           },
           {
-            title: '挂载目录',
+            title: translate('ui.mount_directory'),
             key: 'target',
             render: (_, row) =>
               row.mountpoints?.length
@@ -81,20 +90,22 @@ export default function DiskMounts({
                 : '—',
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             render: (_, row) => (
               <Space>
                 {row.mountpoints?.length ? (
-                  <Tag color="success">已挂载</Tag>
+                  <Tag color="success">{translate('ui.mounted')}</Tag>
                 ) : (
-                  <Tag>未挂载</Tag>
+                  <Tag>{translate('ui.unmounted_2')}</Tag>
                 )}
-                {row.system && <Tag color="blue">系统盘</Tag>}
+                {row.system && (
+                  <Tag color="blue">{translate('ui.system_disk')}</Tag>
+                )}
               </Space>
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             render: (_, row) => {
               const mounted = !!row.mountpoints?.length;
@@ -103,9 +114,9 @@ export default function DiskMounts({
                 <Tooltip
                   title={
                     row.system
-                      ? '系统盘受保护'
+                      ? translate('ui.system_disk_protected')
                       : !mounted && !row.mountable
-                        ? '没有可挂载的文件系统'
+                        ? translate('ui.no_mounted_file_system')
                         : undefined
                   }
                 >
@@ -123,7 +134,9 @@ export default function DiskMounts({
                         });
                       }}
                     >
-                      {mounted ? '卸载' : '挂载'}
+                      {mounted
+                        ? translate('ui.uninstall')
+                        : translate('ui.mount')}
                     </Button>
                   </span>
                 </Tooltip>
@@ -134,14 +147,18 @@ export default function DiskMounts({
       />
       {selection && (
         <Modal
-          title={`${selection.action === 'mount' ? '挂载' : '卸载'} ${selection.disk.path}`}
+          title={`${selection.action === 'mount' ? translate('ui.mount') : translate('ui.uninstall')} ${selection.disk.path}`}
           open
           confirmLoading={change.isPending}
           onCancel={() => {
             if (!change.isPending) setSelection(undefined);
           }}
           onOk={() => form.submit()}
-          okText={selection.action === 'mount' ? '挂载' : '确认卸载'}
+          okText={
+            selection.action === 'mount'
+              ? translate('ui.mount')
+              : translate('ui.confirm_uninstall')
+          }
           okButtonProps={{ danger: selection.action === 'unmount' }}
         >
           <Form
@@ -158,9 +175,11 @@ export default function DiskMounts({
           >
             {selection.action === 'mount' ? (
               <Form.Item
-                label="挂载目录"
+                label={translate('ui.mount_directory')}
                 required
-                extra="使用空目录。此次挂载在重启后失效。"
+                extra={translate(
+                  'ui.use_an_empty_directory_this_mount_will_expire',
+                )}
               >
                 <Space.Compact style={{ width: '100%' }}>
                   <Form.Item
@@ -168,20 +187,20 @@ export default function DiskMounts({
                     noStyle
                     rules={[{ required: true, whitespace: true }]}
                   >
-                    <Input placeholder="输入绝对路径" />
+                    <Input placeholder={translate('ui.enter_absolute_path')} />
                   </Form.Item>
                   <Button
                     icon={<FolderOpen size={15} strokeWidth={1.9} />}
                     onClick={() => setDirectoryPicker(true)}
                   >
-                    选择目录
+                    {translate('ui.select_directory')}
                   </Button>
                 </Space.Compact>
               </Form.Item>
             ) : (
               <Form.Item
                 name="target"
-                label="卸载目录"
+                label={translate('ui.uninstall_directory')}
                 rules={[{ required: true }]}
               >
                 <Select

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"ezpanel/internal/localize"
 	"fmt"
 	"html"
 	"net/http"
@@ -40,7 +41,7 @@ func (m *Module) frameSession(c *gin.Context) {
 	}
 	var manifest Manifest
 	if !p.Enabled || p.Operation != nil || m.status(p) != "running" || json.Unmarshal([]byte(p.Manifest), &manifest) != nil || manifest.UIMode == "legacy" {
-		response.Fail(c, response.Conflict, "插件隔离页面暂不可用")
+		response.FailEvent(c, response.Conflict, "api.plugin_isolation_page_is_not_available_for")
 		return
 	}
 	expires := strconv.FormatInt(time.Now().Add(12*time.Hour).Unix(), 10)
@@ -79,9 +80,10 @@ func (m *Module) frame(c *gin.Context) {
 	}
 	hash := sha256.Sum256([]byte(frameImportMap))
 	c.Header("Content-Security-Policy", fmt.Sprintf("sandbox allow-scripts; default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; script-src 'self' 'sha256-%s'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:", base64.StdEncoding.EncodeToString(hash[:])))
-	page := `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>插件</title>` +
+	locale := localize.FromRequest(c.Request)
+	page := `<!doctype html><html lang="` + string(locale) + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + html.EscapeString(locale.Render(localize.New("panel.plugin"))) + `</title>` +
 		`<script type="importmap">` + frameImportMap + `</script></head><body style="margin:0">` +
-		`<div id="root" data-plugin="` + html.EscapeString(id) + `" data-entry="` + html.EscapeString(strings.TrimPrefix(manifest.UI, "web/")) + `"></div>` +
+		`<div id="root" data-language="` + string(locale) + `" data-plugin="` + html.EscapeString(id) + `" data-entry="` + html.EscapeString(strings.TrimPrefix(manifest.UI, "web/")) + `"></div>` +
 		`<script type="module" src="/assets/plugin-frame.js" crossorigin="anonymous"></script></body></html>`
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
 }
@@ -89,7 +91,7 @@ func (m *Module) frame(c *gin.Context) {
 func (m *Module) setUIIsolation(c *gin.Context) {
 	release, err := m.tasks.Acquire("plugin:" + c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.Conflict, "插件忙")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy")
 		return
 	}
 	defer release()
@@ -98,7 +100,7 @@ func (m *Module) setUIIsolation(c *gin.Context) {
 		return
 	}
 	if p.Operation != nil {
-		response.Fail(c, response.Conflict, "插件存在未恢复的操作记录")
+		response.FailEvent(c, response.Conflict, "api.plugin_has_unrecovered_operation_records")
 		return
 	}
 	var in struct {
@@ -109,7 +111,7 @@ func (m *Module) setUIIsolation(c *gin.Context) {
 	}
 	var manifest Manifest
 	if json.Unmarshal([]byte(p.Manifest), &manifest) != nil {
-		response.Fail(c, response.System, "插件清单无效")
+		response.FailEvent(c, response.System, "api.the_plugin_list_is_invalid")
 		return
 	}
 	if in.Isolated {
@@ -119,7 +121,7 @@ func (m *Module) setUIIsolation(c *gin.Context) {
 	}
 	data, _ := json.Marshal(manifest)
 	if err := m.db.Model(&p).Update("manifest", string(data)).Error; err != nil {
-		response.Fail(c, response.System, "保存隔离设置失败")
+		response.FailEvent(c, response.System, "api.saving_quarantine_settings_failed")
 		return
 	}
 	response.OK(c, gin.H{"uiMode": manifest.UIMode})
@@ -128,7 +130,7 @@ func (m *Module) setUIIsolation(c *gin.Context) {
 func (m *Module) frameTask(c *gin.Context) {
 	var row store.Task
 	if err := m.db.Select("id").Take(&row, "id = ? AND module = ?", c.Param("task"), "plugin:"+c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "插件任务不存在")
+		response.FailEvent(c, response.NotFound, "api.plugin_task_does_not_exist")
 		return
 	}
 	response.OK(c, nil)

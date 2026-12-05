@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Alert, Button, Select, Form } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 
@@ -26,14 +27,18 @@ export default function SitePhpPanel({
         <Alert
           type="error"
           message={php.error.message}
-          action={<Button onClick={() => void php.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void php.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
-      <Form.Item name="phpVersion" label="PHP版本">
+      <Form.Item name="phpVersion" label={translate('ui.php_version_2')}>
         <Select
           loading={php.isFetching}
           options={[
-            { value: '', label: '纯静态' },
+            { value: '', label: translate('ui.pure_static') },
             ...(site.phpVersion &&
             !php.data?.list.some(
               (item) => item.version === site!.phpVersion && item.installed,
@@ -41,7 +46,10 @@ export default function SitePhpPanel({
               ? [
                   {
                     value: site.phpVersion,
-                    label: `PHP-${site.phpVersion}（当前配置）`,
+                    label: translate(
+                      'ui.php_current_configuration',
+                      site.phpVersion,
+                    ),
                   },
                 ]
               : []),
@@ -49,7 +57,7 @@ export default function SitePhpPanel({
               .filter((item) => item.installed)
               .map((item) => ({
                 value: item.version,
-                label: `PHP-${item.version}${item.running ? '' : '（已停止）'}`,
+                label: `PHP-${item.version}${item.running ? '' : translate('ui.stopped_2')}`,
                 disabled: !item.running && item.version !== site!.phpVersion,
               })) ?? []),
           ]}
@@ -62,7 +70,7 @@ export default function SitePhpPanel({
           loading={pending}
           disabled={!manageable}
         >
-          保存
+          {translate('ui.save_2')}
         </Button>
       </Form.Item>
     </Form>

@@ -2,12 +2,13 @@ package executor
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 type ProcessOptions struct {
@@ -30,7 +31,7 @@ type Process struct {
 // StartProcess 是插件长进程的唯一启动入口；调用方提供已经校验的路径和固定环境。
 func StartProcess(o ProcessOptions) (*Process, error) {
 	if o.Path == "" || o.Dir == "" || len(o.Env) == 0 {
-		return nil, errors.New("进程启动配置不完整")
+		return nil, localize.Error("error.process_startup_configuration_incomplete")
 	}
 	cmd := exec.Command(o.Path, o.Args...)
 	cmd.Dir = o.Dir

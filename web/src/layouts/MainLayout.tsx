@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import {
   Suspense,
   useEffect,
@@ -28,7 +29,6 @@ import {
 } from 'antd';
 import {
   Bell,
-  Cloud,
   Container,
   ExternalLink,
   Globe,
@@ -61,6 +61,7 @@ import {
   lockedMenuKeys,
   logoutMenuItem,
   menuGroupKey,
+  menuGroupTitle,
   pages,
   renderMenuGroupIcon,
   type SidebarPageItem,
@@ -71,12 +72,12 @@ import './MainLayout.css';
 const mobileDockItems = [
   {
     key: '/',
-    label: '概览',
+    label: translate('ui.overview_2'),
     icon: <LayoutDashboard size={20} strokeWidth={2} />,
   },
   {
     key: '/websites',
-    label: '网站',
+    label: translate('ui.websites'),
     icon: <Globe size={20} strokeWidth={2} />,
   },
   {
@@ -86,12 +87,12 @@ const mobileDockItems = [
   },
   {
     key: '/terminal',
-    label: '终端',
+    label: translate('ui.terminal'),
     icon: <TerminalSquare size={20} strokeWidth={2} />,
   },
   {
     key: '/apps',
-    label: '应用商店',
+    label: translate('ui.app_store'),
     icon: <LayoutGrid size={20} strokeWidth={2} />,
   },
 ];
@@ -113,6 +114,7 @@ export default function MainLayout() {
   const messageBox = useMessageBox();
   const user = useAuth((s) => s.user);
   const isAdmin = user?.role === 'admin';
+  const canUseFiles = isAdmin || user?.permissions?.split(',').includes('file');
   const canViewWebsiteTasks =
     isAdmin ||
     user?.permissions === '*' ||
@@ -167,8 +169,12 @@ export default function MainLayout() {
     : mobileTopHeaderHeight + mobileBottomDockSpace;
   const location = useLocation();
   const settingsQuery = useQuery({
-    queryKey: ['panel-settings'],
+    queryKey: ['panel-settings', user?.id],
     queryFn: panelSettings,
+    enabled:
+      isAdmin ||
+      user?.permissions === '*' ||
+      Boolean(user?.permissions?.split(',').includes('settings')),
     staleTime: 5 * 60 * 1000,
   });
   const hiddenMenuSet = useMemo(
@@ -177,9 +183,10 @@ export default function MainLayout() {
         ...(settingsQuery.data?.hiddenMenus ?? []).filter(
           (key) => !lockedMenuKeys.has(key),
         ),
-        ...(!isAdmin ? ['/files', '/docker'] : []),
+        ...(!isAdmin ? ['/docker'] : []),
+        ...(!canUseFiles ? ['/files'] : []),
       ]),
-    [settingsQuery.data?.hiddenMenus, isAdmin],
+    [settingsQuery.data?.hiddenMenus, isAdmin, canUseFiles],
   );
   const menuOrder = useMemo(
     () => settingsQuery.data?.menuOrder ?? [],
@@ -706,8 +713,14 @@ export default function MainLayout() {
     };
   };
 
-  const toggleLabel = lg ? (collapsed ? '展开菜单' : '收起菜单') : '关闭菜单';
-  const themeLabel = dark ? '切换浅色模式' : '切换深色模式';
+  const toggleLabel = lg
+    ? collapsed
+      ? translate('ui.expand_menu')
+      : translate('ui.close_menu_2')
+    : translate('ui.close_menu');
+  const themeLabel = dark
+    ? translate('ui.toggle_light_color_mode')
+    : translate('ui.toggle_dark_mode');
   const themeButton = (
     <Tooltip title={themeLabel} placement="right">
       <Button
@@ -746,9 +759,7 @@ export default function MainLayout() {
         }}
       >
         {!navCollapsed && (
-          <div className="panel-brand-logo">
-            <Cloud size={18} strokeWidth={2.2} />
-          </div>
+          <img className="panel-brand-logo" src="/ezpanel-icon.png" alt="" />
         )}
         {!navCollapsed && (
           <Typography.Text
@@ -765,11 +776,11 @@ export default function MainLayout() {
             {user?.alias || 'ezpanel'}
           </Typography.Text>
         )}
-        <Tooltip title="消息盒子">
+        <Tooltip title={translate('ui.message_center')}>
           <Button
             type="text"
             className="panel-sidebar-action"
-            aria-label="消息盒子"
+            aria-label={translate('ui.message_center')}
             style={{ flexShrink: 0 }}
             onClick={() => {
               setDrawer(false);
@@ -814,7 +825,7 @@ export default function MainLayout() {
               ? {
                   key: menuGroupKey(node.group.id),
                   icon: renderMenuGroupIcon(node.group.icon),
-                  label: node.group.title,
+                  label: menuGroupTitle(node.group),
                   children: node.items.map(renderLeafMenuItem),
                 }
               : renderLeafMenuItem(node.item),
@@ -830,9 +841,9 @@ export default function MainLayout() {
           if (key === 'logout') {
             setDrawer(false);
             modal.confirm({
-              title: '确认退出登录？',
-              okText: '退出',
-              cancelText: '取消',
+              title: translate('ui.confirm_exit_login'),
+              okText: translate('ui.sign_out'),
+              cancelText: translate('ui.cancel_2'),
               okButtonProps: { danger: true },
               autoFocusButton: 'cancel',
               onOk: exit,
@@ -955,7 +966,7 @@ export default function MainLayout() {
             <Button
               type="text"
               className="panel-sidebar-action"
-              aria-label="展开菜单"
+              aria-label={translate('ui.expand_menu')}
               aria-expanded={drawer}
               icon={<MenuIcon size={20} strokeWidth={2} />}
               onClick={() => setDrawer(true)}
@@ -967,7 +978,7 @@ export default function MainLayout() {
               <Button
                 type="text"
                 className="panel-sidebar-action"
-                aria-label="消息盒子"
+                aria-label={translate('ui.message_center')}
                 onClick={() => messageBox.show()}
               >
                 <Badge
@@ -1023,7 +1034,7 @@ export default function MainLayout() {
         >
           <div className="panel-footer__inner">
             {panelStatusQuery.data?.publicIp && (
-              <Tooltip title="点击复制外网 IP">
+              <Tooltip title={translate('ui.click_to_copy_extranet_ip')}>
                 <button
                   type="button"
                   className="panel-footer__ip"
@@ -1032,8 +1043,10 @@ export default function MainLayout() {
                     if (!ip) return;
                     void navigator.clipboard
                       ?.writeText(ip)
-                      .then(() => message.success(`已复制外网 IP：${ip}`))
-                      .catch(() => message.info(`外网 IP：${ip}`));
+                      .then(() =>
+                        message.success(translate('ui.public_ip_copied', ip)),
+                      )
+                      .catch(() => message.info(translate('ui.public_ip', ip)));
                   }}
                 >
                   <span className="panel-footer__ip-label">IP</span>
@@ -1089,8 +1102,11 @@ export default function MainLayout() {
                     onClick={() => setUpdateModalOpen(true)}
                   >
                     {panelStatusQuery.data?.hasUpdate
-                      ? `发现新版 v${panelStatusQuery.data.latestVersion}`
-                      : '检查更新'}
+                      ? translate(
+                          'ui.new_edition_found_v',
+                          panelStatusQuery.data.latestVersion,
+                        )
+                      : translate('ui.check_for_updates')}
                   </button>
                 </Badge>
               </>
@@ -1099,7 +1115,10 @@ export default function MainLayout() {
         </footer>
       </Layout>
       {!lg && (
-        <nav className="panel-ios-dock" aria-label="底部快捷导航">
+        <nav
+          className="panel-ios-dock"
+          aria-label={translate('ui.bottom_shortcut_navigation')}
+        >
           <div
             ref={dockBarRef}
             className={`panel-ios-dock__bar ${dockDrag ? 'is-dragging' : ''}`}

@@ -1,7 +1,7 @@
 package sitemonitor
 
 import (
-	"fmt"
+	"context"
 	"os"
 	"path/filepath"
 	"time"
@@ -9,6 +9,9 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"ezpanel/internal/localize"
+	"ezpanel/internal/store"
 )
 
 const monitorDBSchema = `
@@ -97,23 +100,28 @@ func openMonitorDB(path string) (*gorm.DB, error) {
 	}
 	if err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1000; PRAGMA temp_store=FILE;").Error; err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("初始化 sitemonitor.db PRAGMA 失败: %w", err)
+		return nil, localize.Wrap("error.failed_to_initialize_site_db_pragma", 0, err)
 	}
 	if err = db.Exec(monitorDBSchema).Error; err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("初始化 sitemonitor.db 表结构失败: %w", err)
+		return nil, localize.Wrap("error.initialization_of_table_structure_failed", 0, err)
 	}
 	if !db.Migrator().HasColumn(&AccessLogRow{}, "peer_ip") {
 		if err = db.Exec("ALTER TABLE monitor_access_logs ADD COLUMN peer_ip TEXT NOT NULL DEFAULT ''").Error; err != nil {
 			_ = sqlDB.Close()
-			return nil, fmt.Errorf("迁移网站监控连接 IP 字段失败: %w", err)
+			return nil, localize.Wrap("error.failed_to_migrate_website_monitor_connection_ip", 0, err)
 		}
 	}
 	if !db.Migrator().HasColumn(&AccessLogRow{}, "scheme") {
 		if err = db.Exec("ALTER TABLE monitor_access_logs ADD COLUMN scheme TEXT NOT NULL DEFAULT ''").Error; err != nil {
 			_ = sqlDB.Close()
-			return nil, fmt.Errorf("迁移网站监控请求协议字段失败: %w", err)
+			return nil, localize.Wrap("error.failed_to_migrate_protocol_fields_in_website", 0, err)
 		}
 	}
 	return db, nil
+}
+
+// CompactLogs 回收历史记录清理后留在 SQLite 中的空页。
+func (m *Module) CompactLogs(ctx context.Context) (int64, error) {
+	return store.CompactSQLite(ctx, m.monDB, filepath.Join(m.cfg.DataDir(), "sitemonitor.db"))
 }

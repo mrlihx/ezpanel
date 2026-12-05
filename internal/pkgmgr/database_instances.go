@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 )
 
 var databasePorts = map[string]string{"mysql": "3306", "postgresql": "5432", "mongodb": "27017", "redis": "6379", "memcached": "11211"}
@@ -108,7 +109,7 @@ func (m *Manager) DatabaseInstanceSummaries(ctx context.Context, id string) ([]D
 func (m *Manager) DatabaseInstance(ctx context.Context, id, instance string) (DatabaseInstance, error) {
 	var row DatabaseInstance
 	if !IsDatabaseContainer(id) || (instance != "default" && !databaseInstanceID.MatchString(instance)) {
-		return row, errors.New("数据库实例无效")
+		return row, localize.Error("error.database_instance_invalid")
 	}
 	name := "ezpanel-" + id
 	if instance != "default" {
@@ -119,7 +120,7 @@ func (m *Manager) DatabaseInstance(ctx context.Context, id, instance string) (Da
 		return row, err
 	}
 	if instance != "default" && info.Config.Labels["ezpanel.database"] != id {
-		return row, errors.New("数据库实例归属无效")
+		return row, localize.Error("error.invalid_attribution_of_database_instance")
 	}
 	row = DatabaseInstance{ID: instance, Name: Name(id), Version: info.Config.Labels["ezpanel.version"], Running: info.State.Running && info.State.Status != "restarting", Status: info.State.Status,
 		ContainerHost: name, ContainerID: info.ID, PID: info.State.Pid, ContainerIP: info.managedAddress(), StartedAt: info.State.StartedAt, MemoryLimit: info.HostConfig.Memory}
@@ -156,7 +157,7 @@ func (m *Manager) RunningDatabaseInstance(ctx context.Context, engine, instance 
 		return row, err
 	}
 	if row.ContainerID == "" || !row.Running || row.Port != port || port == 0 {
-		return row, errors.New("所选数据库实例未运行或连接端口已变更，请刷新实例列表")
+		return row, localize.Error("error.the_selected_database_instance_has_not_been")
 	}
 	return row, nil
 }
@@ -279,7 +280,7 @@ func (m *Manager) InstallDatabaseInstance(ctx context.Context, id, name, version
 			}
 		}
 		installed = true
-		log(fmt.Sprintf("已创建 %s，监听 127.0.0.1:%d", name, port))
+		localize.Emit(ctx, log, localize.New("task.created_127_0_0_1", fmt.Sprintf("%s", name), fmt.Sprintf("%d", port)))
 		return nil
 	})
 }
@@ -288,7 +289,7 @@ var databaseInstanceID = regexp.MustCompile(`^(?:[a-z2-7]{6}|[a-z2-7]{26})$`)
 
 func (m *Manager) DatabaseInstanceAction(ctx context.Context, id, instanceID, action string) error {
 	if !IsDatabaseContainer(id) || (instanceID != "default" && !databaseInstanceID.MatchString(instanceID)) {
-		return errors.New("数据库实例不存在")
+		return localize.Error("error.database_instance_does_not_exist")
 	}
 	if instanceID == "default" && action == "remove" {
 		_, err := m.uninstallDocker(ctx, id)
@@ -304,7 +305,7 @@ func (m *Manager) DatabaseInstanceAction(ctx context.Context, id, instanceID, ac
 			return err
 		}
 		if !exists || (instanceID != "default" && info.Config.Labels["ezpanel.database"] != id) {
-			return errors.New("数据库实例不存在")
+			return localize.Error("error.database_instance_does_not_exist")
 		}
 		launch := action == "restart" || action == "start" && (!info.State.Running || info.State.Status == "restarting")
 		if launch {
@@ -352,9 +353,9 @@ func (m *Manager) checkDatabaseInstanceEmpty(ctx context.Context, engine, instan
 		return nil
 	}
 	if !info.State.Running || info.State.Status == "restarting" || info.State.Status == "paused" {
-		return errors.New("请先启动实例，确认其中没有数据库后再卸载")
+		return localize.Error("error.please_start_the_instance_and_confirm_that")
 	}
-	failed := errors.New("无法检查实例中的数据库，请确认实例运行正常且管理凭据有效后重试")
+	failed := localize.Error("error.could_not_check_database_in_the_instance")
 	args := []string{"exec"}
 	var probe []string
 	var env []string
@@ -401,13 +402,13 @@ exec redis-cli --raw -e INFO keyspace`}
 				return nil
 			}
 			if strings.HasPrefix(result, "# Keyspace\r\n") || strings.HasPrefix(result, "# Keyspace\n") {
-				return errors.New("该实例仍有 Redis 数据，请先清空所有逻辑库中的键再卸载")
+				return localize.Error("error.this_instance_still_contains_redis_data_please")
 			}
 		} else if count, err := strconv.Atoi(result); err == nil && count >= 0 {
 			if count == 0 {
 				return nil
 			}
-			return fmt.Errorf("该实例仍有 %d 个用户数据库，请先删除全部数据库再卸载实例", count)
+			return localize.Error("error.that_instance_still_exists_user_database_delete", fmt.Sprintf("%d", count))
 		}
 	}
 	return failed
@@ -418,7 +419,7 @@ func (m *Manager) DatabaseInstancePassword(id, instanceID string) (string, error
 		instanceID = "default"
 	}
 	if !IsDatabaseContainer(id) || (instanceID != "default" && !databaseInstanceID.MatchString(instanceID)) || id == "memcached" {
-		return "", errors.New("此实例没有可读取的初始密码")
+		return "", localize.Error("error.no_initial_password_to_read_for_this")
 	}
 	path := filepath.Join(m.databaseInstanceRoot(id, instanceID), ".state", "root-password")
 	data, err := os.ReadFile(path)
@@ -432,7 +433,7 @@ func (m *Manager) SetDatabaseInstancePassword(id, instanceID, password string) e
 		instanceID = "default"
 	}
 	if !IsDatabaseContainer(id) || (instanceID != "default" && !databaseInstanceID.MatchString(instanceID)) || id == "memcached" {
-		return errors.New("此实例不支持修改密码文件")
+		return localize.Error("error.this_instance_does_not_support_changing_password")
 	}
 	dir := filepath.Join(m.databaseInstanceRoot(id, instanceID), ".state")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -443,7 +444,7 @@ func (m *Manager) SetDatabaseInstancePassword(id, instanceID, password string) e
 
 func (m *Manager) UpdateDatabaseInstance(ctx context.Context, id, instance, version string, log func(string), selected SourceSelection) error {
 	if !IsDatabaseContainer(id) || (instance != "default" && !databaseInstanceID.MatchString(instance)) {
-		return errors.New("数据库实例不存在")
+		return localize.Error("error.database_instance_does_not_exist")
 	}
 	release, err := m.dockerRelease(ctx, id, version, selected)
 	if err != nil {
@@ -455,14 +456,14 @@ func (m *Manager) UpdateDatabaseInstance(ctx context.Context, id, instance, vers
 			return err
 		}
 		if row.ContainerID == "" {
-			return errors.New("数据库实例不存在")
+			return localize.Error("error.database_instance_does_not_exist")
 		}
 		info, exists, err := m.inspectContainer(ctx, row.ContainerID)
 		if err != nil {
 			return err
 		}
 		if !exists {
-			return errors.New("数据库实例不存在")
+			return localize.Error("error.database_instance_does_not_exist")
 		}
 		return m.upgradeContainerInstance(ctx, id, instance, release, info, log)
 	})

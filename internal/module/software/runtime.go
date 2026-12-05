@@ -28,7 +28,7 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 	}
 	id := c.Param("id")
 	if !pkgmgr.IsRuntimeEnvironment(id) {
-		response.Fail(c, response.Invalid, "运行环境无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_runtime")
 		return
 	}
 	items, err := m.packages.RuntimeEnvironments(id)

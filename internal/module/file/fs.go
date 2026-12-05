@@ -3,6 +3,7 @@ package file
 import (
 	"context"
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"fmt"
 	"golang.org/x/sys/unix"
@@ -66,8 +67,8 @@ func lookupGroupName(gid uint32) string {
 
 const textLimit = 2 << 20
 
-var errConflict = errors.New("目标已存在或类型冲突")
-var errLimit = errors.New("超过容量或数量上限")
+var errConflict = localize.Error("error.existence_or_type_of_conflict_of_target")
+var errLimit = localize.Error("error.excess_of_capacity_or_quantity_cap")
 
 type Entry struct {
 	RemarkReadonly bool      `json:"remarkReadonly"`
@@ -119,7 +120,7 @@ func nameValid(s string) bool {
 }
 func (m *Module) sources(paths []string, write bool) ([]string, error) {
 	if len(paths) < 1 || len(paths) > 100 {
-		return nil, errors.New("每批需要1至100项")
+		return nil, localize.Error("error.1_to_100_items_per_batch")
 	}
 	out := make([]string, len(paths))
 	for i, p := range paths {
@@ -132,7 +133,7 @@ func (m *Module) sources(paths []string, write bool) ([]string, error) {
 		}
 		for _, old := range out[:i] {
 			if pathsafe.Contains(old, v) || pathsafe.Contains(v, old) {
-				return nil, errors.New("不能同时选择父项与子项")
+				return nil, localize.Error("error.you_can_t_select_a_parent_and")
 			}
 		}
 		out[i] = v
@@ -281,7 +282,7 @@ func copyTree(ctx context.Context, src, dst string) error {
 			return ce
 		}
 	default:
-		return errors.New("不支持特殊文件")
+		return localize.Error("error.unsupported_special_files")
 	}
 	return metadata(dst, info)
 }

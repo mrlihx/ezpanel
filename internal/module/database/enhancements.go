@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -168,7 +169,7 @@ func (m *Module) listSessions(c *gin.Context) {
 	}
 	var sessions []DBSession
 	if err := json.Unmarshal([]byte(out), &sessions); err != nil {
-		failure(c, errors.New("无法解析 PostgreSQL 会话列表"))
+		failure(c, localize.Error("error.could_not_parse_postgresql_session_list"))
 		return
 	}
 	response.OK(c, gin.H{"engine": "postgresql", "list": sessions})
@@ -180,7 +181,7 @@ func (m *Module) killSession(c *gin.Context) {
 	sid := c.Param("sid")
 	pid, err := strconv.ParseInt(strings.TrimSpace(c.Param("pid")), 10, 64)
 	if err != nil || pid <= 0 {
-		response.Fail(c, response.Invalid, "无效的会话 PID")
+		response.FailEvent(c, response.Invalid, "api.invalid_session_pid")
 		return
 	}
 	srv, pgID, err := m.resolveServerOrPG(ctx, sid)
@@ -222,7 +223,7 @@ func (m *Module) listDatabaseTables(c *gin.Context) {
 	sid := c.Param("sid")
 	dbName := strings.TrimSpace(c.Param("name"))
 	if dbName == "" {
-		response.Fail(c, response.Invalid, "数据库名称不能为空")
+		response.FailEvent(c, response.Invalid, "api.database_name_cannot_be_empty")
 		return
 	}
 	srv, pgID, err := m.resolveServerOrPG(ctx, sid)
@@ -233,7 +234,7 @@ func (m *Module) listDatabaseTables(c *gin.Context) {
 
 	if srv != nil {
 		if !identifier.MatchString(dbName) {
-			response.Fail(c, response.Invalid, "数据库名称格式无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_database_name_format")
 			return
 		}
 		db, err := m.connect(ctx, *srv, false)
@@ -266,7 +267,7 @@ func (m *Module) listDatabaseTables(c *gin.Context) {
 
 	// PostgreSQL
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "PostgreSQL 数据库名称格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_postgresql_database_name_format")
 		return
 	}
 	inst, err := m.pgContainer(ctx, pgID)
@@ -291,7 +292,7 @@ func (m *Module) listDatabaseTables(c *gin.Context) {
 	}
 	var tables []DBTableInfo
 	if err := json.Unmarshal([]byte(out), &tables); err != nil {
-		failure(c, errors.New("无法解析 PostgreSQL 数据表列表"))
+		failure(c, localize.Error("error.could_not_parse_list_of_postgresql_data"))
 		return
 	}
 	response.OK(c, gin.H{"list": tables})
@@ -309,14 +310,14 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 		return
 	}
 	if len(req.Tables) == 0 {
-		response.Fail(c, response.Invalid, "请至少选择一张数据表")
+		response.FailEvent(c, response.Invalid, "api.please_select_at_least_one_data_sheet")
 		return
 	}
 	cleanTables := make([]string, 0, len(req.Tables))
 	for _, t := range req.Tables {
 		t = strings.TrimSpace(t)
 		if t == "" || !tableNamePattern.MatchString(t) || strings.ContainsAny(t, ";`'\"\\/") {
-			response.Fail(c, response.Invalid, "数据表名称无效："+t)
+			response.FailEvent(c, response.Invalid, "api.data_sheet_name_is_invalid", t)
 			return
 		}
 		cleanTables = append(cleanTables, t)
@@ -337,7 +338,7 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 
 	if srv != nil {
 		if !identifier.MatchString(dbName) {
-			response.Fail(c, response.Invalid, "数据库名称格式无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_database_name_format")
 			return
 		}
 		dumpCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
@@ -362,11 +363,11 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 			return
 		}
 		if _, err := policy.Check(dir, true); err != nil {
-			failure(c, errors.New("数据库备份目录不可用或指向受保护目录"))
+			failure(c, localize.Error("error.database_backup_directory_is_not_available_or"))
 			return
 		}
 		if err := os.MkdirAll(dir, 0700); err != nil {
-			failure(c, errors.New("备份目录不可写"))
+			failure(c, localize.Error("error.backup_directory_is_not_written"))
 			return
 		}
 		filename := fmt.Sprintf("%s_tables_%s_%d.sql.gz", safeDB, time.Now().In(location).Format("20060102_150405"), rand.IntN(900000)+100000)
@@ -374,7 +375,7 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 		partPath := finalPath + ".part"
 		f, err := os.OpenFile(partPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
-			failure(c, errors.New("无法创建备份文件"))
+			failure(c, localize.Error("error.cannot_create_backup_file"))
 			return
 		}
 		gz := gzip.NewWriter(f)
@@ -390,12 +391,12 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 			if msg == "" && runErr != nil {
 				msg = runErr.Error()
 			}
-			failure(c, errors.New("表级备份失败："+response.Summary(msg)))
+			failure(c, localize.Error("error.table_backup_failed", response.Summary(msg)))
 			return
 		}
 		if err := os.Rename(partPath, finalPath); err != nil {
 			_ = os.Remove(partPath)
-			failure(c, errors.New("保存备份文件失败"))
+			failure(c, localize.Error("error.failed_to_save_backup_file"))
 			return
 		}
 		info, _ := os.Stat(finalPath)
@@ -424,7 +425,7 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 
 	// PostgreSQL table-level backup
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "PostgreSQL 数据库名称格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_postgresql_database_name_format")
 		return
 	}
 	inst, err := m.pgContainer(ctx, pgID)
@@ -434,7 +435,7 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 	}
 	docker, err := executor.LookPath("docker")
 	if err != nil {
-		failure(c, errors.New("找不到 Docker 命令"))
+		failure(c, localize.Error("error.docker_command_not_found"))
 		return
 	}
 	args := []string{"exec", "-i", inst.ContainerID, "pg_dump", "-U", "postgres", "-d", dbName}
@@ -443,7 +444,7 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 	}
 	dir := filepath.Join(backupRoot, "database", "postgresql", inst.ID, safeDB)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		failure(c, errors.New("备份目录不可写"))
+		failure(c, localize.Error("error.backup_directory_is_not_written"))
 		return
 	}
 	filename := fmt.Sprintf("%s_tables_%s_%d.sql.gz", safeDB, time.Now().In(location).Format("20060102_150405"), rand.IntN(900000)+100000)
@@ -451,7 +452,7 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 	partPath := finalPath + ".part"
 	f, err := os.OpenFile(partPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		failure(c, errors.New("无法创建备份文件"))
+		failure(c, localize.Error("error.cannot_create_backup_file"))
 		return
 	}
 	gz := gzip.NewWriter(f)
@@ -469,12 +470,12 @@ func (m *Module) backupDatabaseTables(c *gin.Context) {
 		if msg == "" && runErr != nil {
 			msg = runErr.Error()
 		}
-		failure(c, errors.New("PostgreSQL 表级备份失败："+response.Summary(msg)))
+		failure(c, localize.Error("error.postgres_table_backup_failed", response.Summary(msg)))
 		return
 	}
 	if err := os.Rename(partPath, finalPath); err != nil {
 		_ = os.Remove(partPath)
-		failure(c, errors.New("保存备份文件失败"))
+		failure(c, localize.Error("error.failed_to_save_backup_file"))
 		return
 	}
 	info, _ := os.Stat(finalPath)

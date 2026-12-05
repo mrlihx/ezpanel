@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -68,12 +69,12 @@ export default function WebsiteLogs({
   return (
     <>
       <div className="logs-controls">
-        <Typography.Text>网站：</Typography.Text>
+        <Typography.Text>{translate('ui.website')}</Typography.Text>
         <Select
-          aria-label="选择网站"
+          aria-label={translate('ui.select_website')}
           showSearch
           optionFilterProp="label"
-          placeholder="请选择网站"
+          placeholder={translate('ui.select_the_website')}
           value={id}
           style={{ width: 280, maxWidth: '100%' }}
           options={sites.data?.map((site) => ({
@@ -94,8 +95,8 @@ export default function WebsiteLogs({
         <Empty
           description={
             selected !== null
-              ? '链接指定的网站不存在，请重新选择。'
-              : '暂无网站'
+              ? translate('ui.the_link_specifies_that_the_website_does_not')
+              : translate('ui.no_website_available_at_this_time')
           }
         />
       ) : (
@@ -141,8 +142,10 @@ function SiteLogs({
   });
   function clear(all = false) {
     modal.confirm({
-      title: all ? '清空此网站的访问和错误日志？' : '清空当前网站日志？',
-      content: '仅清空当前站点的日志，删除后无法恢复。',
+      title: all
+        ? translate('ui.clear_access_to_and_error_logs_on_this')
+        : translate('ui.empty_the_current_website_log'),
+      content: translate('ui.only_emptys_the_log_of_the_current_site'),
       okButtonProps: { danger: true },
       onOk: async () => {
         if (all) {
@@ -189,9 +192,9 @@ function SiteLogs({
         activeKey={section}
         onChange={onChange}
         items={[
-          { key: 'logs', label: '网站日志' },
-          { key: 'operations', label: '操作日志' },
-          { key: 'analysis', label: 'web日志分析' },
+          { key: 'logs', label: translate('ui.website_logs') },
+          { key: 'operations', label: translate('ui.audit_logs_2') },
+          { key: 'analysis', label: translate('ui.web_log_analysis') },
         ]}
       />
       {section === 'operations' ? (
@@ -200,7 +203,9 @@ function SiteLogs({
         <>
           <div className="logs-toolbar">
             <div className="logs-controls">
-              <Button onClick={() => clear()}>清空当前日志</Button>
+              <Button onClick={() => clear()}>
+                {translate('ui.clear_current_logs')}
+              </Button>
               <Button
                 onClick={() =>
                   void downloadLogFile(`${url}/download`, `${id}-${kind}.log`, {
@@ -209,7 +214,7 @@ function SiteLogs({
                   }).catch((error) => message.error(error.message))
                 }
               >
-                导出日志
+                {translate('ui.export_log')}
               </Button>
             </div>
             <div className="logs-controls">
@@ -217,8 +222,8 @@ function SiteLogs({
                 <Segmented
                   value={kind}
                   options={[
-                    { value: 'access', label: '运行日志' },
-                    { value: 'error', label: '异常日志' },
+                    { value: 'access', label: translate('ui.runtime_logs') },
+                    { value: 'error', label: translate('ui.abnormal_log') },
                   ]}
                   onChange={(value) => setKind(value as 'access' | 'error')}
                 />
@@ -236,7 +241,7 @@ function SiteLogs({
               />
               <Input.Search
                 className="logs-search"
-                placeholder="请输入搜索关键字"
+                placeholder={translate('ui.please_enter_a_search_keyword')}
                 allowClear
                 onSearch={(keyword) =>
                   setFilters((previous) => ({ ...previous, keyword }))
@@ -244,7 +249,7 @@ function SiteLogs({
               />
               <Button
                 icon={<RotateCw size={16} strokeWidth={1.9} />}
-                aria-label="刷新网站日志"
+                aria-label={translate('ui.refresh_website_log')}
                 loading={query.isFetching}
                 onClick={() => void query.refetch()}
               />
@@ -257,7 +262,8 @@ function SiteLogs({
               )}
               {query.data && (
                 <Typography.Text type="secondary">
-                  日志大小 {formatSize(query.data.size)}
+                  {translate('ui.log_size')}
+                  {formatSize(query.data.size)}
                 </Typography.Text>
               )}
               <WebsiteLogContent
@@ -271,7 +277,7 @@ function SiteLogs({
                 {!query.isPending && !query.isError && (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="暂无日志记录"
+                    description={translate('ui.no_logbook_at_this_time')}
                   />
                 )}
               </WebsiteLogContent>
@@ -282,18 +288,24 @@ function SiteLogs({
                 <Alert type="error" message={query.error.message} />
               )}
               <Typography.Paragraph type="secondary">
-                统计当前筛选下最近读取的最多1000行访问日志，不代表全站历史总量。
+                {translate('ui.statistics_the_most_recent_1_000_line_access')}
               </Typography.Paragraph>
               <Row gutter={[24, 16]} style={{ marginBlock: 24 }}>
                 <Col xs={12} md={6}>
-                  <Statistic title="请求数量" value={records.length} />
-                </Col>
-                <Col xs={12} md={6}>
-                  <Statistic title="独立IP" value={addresses.size} />
+                  <Statistic
+                    title={translate('ui.number_of_requests')}
+                    value={records.length}
+                  />
                 </Col>
                 <Col xs={12} md={6}>
                   <Statistic
-                    title="异常请求（4xx/5xx）"
+                    title={translate('ui.independent_ip')}
+                    value={addresses.size}
+                  />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic
+                    title={translate('ui.unusual_requests_4x5_xx')}
                     value={
                       records.filter((row) => Number(row.status) >= 400).length
                     }
@@ -301,7 +313,7 @@ function SiteLogs({
                 </Col>
                 <Col xs={12} md={6}>
                   <Statistic
-                    title="响应流量"
+                    title={translate('ui.response_flow')}
                     value={formatSize(
                       records.reduce((sum, row) => sum + row.bytes, 0),
                     )}
@@ -310,9 +322,9 @@ function SiteLogs({
               </Row>
               <Row gutter={[24, 16]}>
                 {[
-                  { title: '状态码', data: rank(statuses) },
-                  { title: '访问IP', data: rank(addresses) },
-                  { title: '请求路径', data: rank(urls) },
+                  { title: translate('ui.status_code'), data: rank(statuses) },
+                  { title: translate('ui.access_ip'), data: rank(addresses) },
+                  { title: translate('ui.request_path'), data: rank(urls) },
                 ].map((item) => (
                   <Col xs={24} lg={8} key={item.title}>
                     <ContentSizedTable
@@ -327,7 +339,11 @@ function SiteLogs({
                           dataIndex: 'name',
                           ellipsis: true,
                         },
-                        { title: '请求次数', dataIndex: 'count', width: 90 },
+                        {
+                          title: translate('ui.requests'),
+                          dataIndex: 'count',
+                          width: 90,
+                        },
                       ]}
                       pagination={{ pageSize: 10, hideOnSinglePage: true }}
                     />

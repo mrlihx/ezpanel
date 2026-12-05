@@ -1,3 +1,10 @@
+import { t as translate } from '../../i18n';
+import {
+  clientTypes as clientNames,
+  monitorLabel,
+  spiderTypes as builtInSpiders,
+} from '../../i18n/monitor';
+import { t } from '../../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -45,6 +52,7 @@ import {
   formatBytes,
   formatTrafficRate,
   loadAndRegisterMap,
+  regionLabel,
   toMapCountry,
   toMapProvince,
 } from './shared';
@@ -193,7 +201,7 @@ export default function Overview() {
       <Flex justify="space-between" align="center" wrap="wrap" gap={SPACING.md}>
         {viewMode === 'summary' ? (
           <Typography.Text strong style={{ fontSize: 15 }}>
-            全站实时监控总览
+            {translate('ui.all_stop_real_time_surveillance_overview')}
           </Typography.Text>
         ) : (
           <Space size={12} wrap>
@@ -205,10 +213,10 @@ export default function Overview() {
                 setRange(String(v));
               }}
               options={[
-                { label: '今日', value: 'today' },
-                { label: '昨日', value: 'yesterday' },
-                { label: '近7天', value: '7d' },
-                { label: '近30天', value: '30d' },
+                { label: translate('ui.today'), value: 'today' },
+                { label: translate('ui.yesterday'), value: 'yesterday' },
+                { label: translate('ui.almost_seven_days'), value: '7d' },
+                { label: translate('ui.almost_30_days'), value: '30d' },
               ]}
             />
             <DatePicker.RangePicker
@@ -229,9 +237,9 @@ export default function Overview() {
             value={viewMode}
             onChange={(v) => handleModeChange(v as ViewMode)}
             options={[
-              { label: '总览', value: 'summary' },
-              { label: '图表', value: 'chart' },
-              { label: '列表', value: 'list' },
+              { label: translate('ui.overview'), value: 'summary' },
+              { label: translate('ui.charts'), value: 'chart' },
+              { label: translate('ui.list'), value: 'list' },
             ]}
           />
           <Button
@@ -298,39 +306,9 @@ export default function Overview() {
     )
       .slice(0, 10)
       .map((item) => ({
-        name: item.name,
+        name: regionLabel(item.name),
         value: mapMetric === 'ips' ? item.ips : item.requests,
       }));
-
-    const spiderNames = [
-      '谷歌',
-      '百度',
-      '360',
-      '搜狗',
-      '神马',
-      '必应',
-      '头条',
-      'Yandex',
-      '假蜘蛛',
-    ];
-    const clientNames = [
-      'Safari',
-      'Chrome',
-      'Firefox',
-      'Opera',
-      'IE',
-      'Edge',
-      '蜘蛛',
-      '机器',
-      '扫描器',
-      'QQ',
-      '微信',
-      '遨游',
-      '搜狗',
-      '360',
-      '猎豹',
-      'UC',
-    ];
 
     return (
       <Flex vertical gap={SPACING.md}>
@@ -359,19 +337,19 @@ export default function Overview() {
                 w: s.last7d.ips,
               },
               {
-                label: '请求数',
+                label: translate('ui.number_requested'),
                 v: s.today.requests,
                 y: s.yesterday.requests,
                 w: s.last7d.requests,
               },
               {
-                label: '流量',
+                label: translate('ui.traffic'),
                 v: formatBytes(s.today.traffic),
                 y: formatBytes(s.yesterday.traffic),
                 w: formatBytes(s.last7d.traffic),
               },
               {
-                label: '蜘蛛数',
+                label: translate('ui.spiders'),
                 v: s.today.spiders,
                 y: s.yesterday.spiders,
                 w: s.last7d.spiders,
@@ -388,10 +366,12 @@ export default function Overview() {
                   type="secondary"
                   style={{ fontSize: 12, display: 'block' }}
                 >
-                  昨日 {it.y}
+                  {translate('ui.yesterday_2')}
+                  {it.y}
                 </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  近7天 {it.w}
+                  {translate('ui.almost_seven_days_2')}
+                  {it.w}
                 </Typography.Text>
               </Col>
             ))}
@@ -403,10 +383,12 @@ export default function Overview() {
           <Col xs={24} lg={8}>
             <Card
               size="small"
-              title="实时QPS"
+              title={translate('ui.real_timeqps')}
               extra={
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  QPS:{s.curQPS}次 · 平均耗时:{s.curAvgMs}ms
+                  QPS:{s.curQPS}
+                  {translate('ui.average_time_taken')}
+                  {s.curAvgMs}ms
                 </Typography.Text>
               }
             >
@@ -427,7 +409,7 @@ export default function Overview() {
                       data: s.realtime.map((p) => p.qps),
                     },
                     {
-                      name: '平均耗时(ms)',
+                      name: t('ui.average_time_ms'),
                       type: 'line',
                       smooth: true,
                       showSymbol: false,
@@ -442,7 +424,7 @@ export default function Overview() {
           </Col>
 
           <Col xs={24} lg={8}>
-            <Card size="small" title="网站流量趋势">
+            <Card size="small" title={translate('ui.trend_in_website_traffic')}>
               <ReactECharts
                 echarts={echarts}
                 option={{
@@ -453,7 +435,7 @@ export default function Overview() {
                   yAxis: { type: 'value', minInterval: 1 },
                   series: [
                     {
-                      name: '上行(B/s)',
+                      name: t('ui.upload_b_s'),
                       type: 'line',
                       smooth: true,
                       showSymbol: false,
@@ -461,7 +443,7 @@ export default function Overview() {
                       data: s.realtime.map((p) => p.inBytesPerSec ?? 0),
                     },
                     {
-                      name: '下行(B/s)',
+                      name: t('ui.download_b_s'),
                       type: 'line',
                       smooth: true,
                       showSymbol: false,
@@ -478,7 +460,7 @@ export default function Overview() {
           <Col xs={24} lg={8}>
             <Card
               size="small"
-              title="站点排行Top5"
+              title={translate('ui.site_line_top5')}
               extra={
                 <Space size={4} wrap>
                   <Segmented
@@ -486,8 +468,8 @@ export default function Overview() {
                     value={rankOrder}
                     onChange={(v) => setRankOrder(v as 'desc' | 'asc')}
                     options={[
-                      { label: '降序', value: 'desc' },
-                      { label: '升序', value: 'asc' },
+                      { label: translate('ui.descending'), value: 'desc' },
+                      { label: translate('ui.raised'), value: 'asc' },
                     ]}
                   />
                   <Select
@@ -499,9 +481,12 @@ export default function Overview() {
                       { value: 'pv', label: 'PV' },
                       { value: 'uv', label: 'UV' },
                       { value: 'ips', label: 'IP' },
-                      { value: 'requests', label: '请求量' },
-                      { value: 'traffic', label: '流量' },
-                      { value: 'spiders', label: '蜘蛛' },
+                      {
+                        value: 'requests',
+                        label: translate('ui.request_volume'),
+                      },
+                      { value: 'traffic', label: translate('ui.traffic') },
+                      { value: 'spiders', label: translate('ui.spider') },
                     ]}
                   />
                 </Space>
@@ -536,7 +521,7 @@ export default function Overview() {
           <Col xs={24} lg={12}>
             <Card
               size="small"
-              title="来访地图"
+              title={translate('ui.visiting_maps')}
               extra={
                 <Space size={8}>
                   <Segmented
@@ -544,8 +529,8 @@ export default function Overview() {
                     value={mapScope}
                     onChange={(v) => setMapScope(v as 'china' | 'world')}
                     options={[
-                      { label: '世界', value: 'world' },
-                      { label: '中国', value: 'china' },
+                      { label: translate('ui.world'), value: 'world' },
+                      { label: translate('ui.china'), value: 'china' },
                     ]}
                   />
                   <Segmented
@@ -553,8 +538,8 @@ export default function Overview() {
                     value={mapMetric}
                     onChange={(v) => setMapMetric(v as 'requests' | 'ips')}
                     options={[
-                      { label: '请求次数', value: 'requests' },
-                      { label: '请求IP数', value: 'ips' },
+                      { label: translate('ui.requests'), value: 'requests' },
+                      { label: translate('ui.unique_ips_2'), value: 'ips' },
                     ]}
                   />
                 </Space>
@@ -565,7 +550,18 @@ export default function Overview() {
                   echarts={echarts}
                   notMerge
                   option={{
-                    tooltip: { trigger: 'item' },
+                    tooltip: {
+                      trigger: 'item',
+                      renderMode: 'richText',
+                      formatter: ({
+                        name,
+                        value,
+                      }: {
+                        name: string;
+                        value?: number;
+                      }) =>
+                        `${regionLabel(name)}: ${Number.isFinite(value) ? value : 0}`,
+                    },
                     visualMap: {
                       min: 0,
                       max: Math.max(
@@ -594,7 +590,10 @@ export default function Overview() {
           </Col>
 
           <Col xs={24} lg={12}>
-            <Card size="small" title="来访地区占比Top10">
+            <Card
+              size="small"
+              title={translate('ui.top10_ratio_of_areas_visited')}
+            >
               <ReactECharts
                 echarts={echarts}
                 option={{
@@ -607,7 +606,7 @@ export default function Overview() {
                       center: ['60%', '50%'],
                       data: regionTop10.length
                         ? regionTop10
-                        : [{ name: '暂无数据', value: 0 }],
+                        : [{ name: t('ui.no_data_2'), value: 0 }],
                     },
                   ],
                 }}
@@ -620,7 +619,10 @@ export default function Overview() {
         {/* 第四行：来访蜘蛛类型统计 + 来访客户端统计 */}
         <Row gutter={[SPACING.md, SPACING.md]}>
           <Col xs={24} lg={12}>
-            <Card size="small" title="来访蜘蛛类型统计">
+            <Card
+              size="small"
+              title={translate('ui.visiting_spider_type_statistics')}
+            >
               <ReactECharts
                 echarts={echarts}
                 option={{
@@ -629,12 +631,12 @@ export default function Overview() {
                   xAxis: { type: 'value', minInterval: 1 },
                   yAxis: {
                     type: 'category',
-                    data: [...spiderNames].reverse(),
+                    data: [...builtInSpiders].reverse().map(monitorLabel),
                   },
                   series: [
                     {
                       type: 'bar',
-                      data: [...spiderNames]
+                      data: [...builtInSpiders]
                         .reverse()
                         .map((n) => s.spiderCounts?.[n] ?? 0),
                       itemStyle: { color: '#3b82f6' },
@@ -647,7 +649,10 @@ export default function Overview() {
           </Col>
 
           <Col xs={24} lg={12}>
-            <Card size="small" title="来访客户端统计">
+            <Card
+              size="small"
+              title={translate('ui.visiting_client_statistics')}
+            >
               <ReactECharts
                 echarts={echarts}
                 option={{
@@ -655,7 +660,7 @@ export default function Overview() {
                   grid: { left: 40, right: 16, top: 16, bottom: 32 },
                   xAxis: {
                     type: 'category',
-                    data: clientNames,
+                    data: clientNames.map(monitorLabel),
                     axisLabel: { interval: 0, fontSize: 10 },
                   },
                   yAxis: { type: 'value', minInterval: 1 },
@@ -674,13 +679,15 @@ export default function Overview() {
         </Row>
 
         {/* 第五~十行：IP Top5 / URI Top5 / 蜘蛛+URI Top5 / 50x&40x / 6类错误 / 最新10条访客 / 慢请求 Top5 */}
-        <Card size="small" title="来访IP Top5">
+        <Card size="small" title={translate('ui.visit_ip_top5')}>
           <Table
             size="small"
             rowKey="ip"
             pagination={false}
             dataSource={s.topIps}
-            locale={{ emptyText: <Empty description="数据为空" /> }}
+            locale={{
+              emptyText: <Empty description={translate('ui.data_is_empty')} />,
+            }}
             columns={[
               {
                 title: 'IP',
@@ -691,11 +698,15 @@ export default function Overview() {
                   </Typography.Text>
                 ),
               },
-              { title: '归属地', dataIndex: 'region' },
-              { title: '请求次数', dataIndex: 'requests' },
+              {
+                title: translate('ui.place_of_origin'),
+                dataIndex: 'region',
+                render: regionLabel,
+              },
+              { title: translate('ui.requests'), dataIndex: 'requests' },
               { title: 'UV', dataIndex: 'uv' },
               {
-                title: '流量',
+                title: translate('ui.traffic'),
                 dataIndex: 'traffic',
                 render: (v: number) => formatBytes(v),
               },
@@ -703,21 +714,34 @@ export default function Overview() {
           />
         </Card>
 
-        <Card size="small" title="访问最多的 URI 请求 Top5">
+        <Card
+          size="small"
+          title={translate('ui.most_visited_uri_request_top5')}
+        >
           <Table
             size="small"
             rowKey={(r) => `${r.siteName}-${r.uri}`}
             pagination={false}
             dataSource={s.topUris}
-            locale={{ emptyText: <Empty description="数据为空" /> }}
+            locale={{
+              emptyText: <Empty description={translate('ui.data_is_empty')} />,
+            }}
             columns={[
               { title: 'URI', dataIndex: 'uri', ellipsis: true },
-              { title: '站点', dataIndex: 'siteName', width: 160 },
-              { title: '请求次数', dataIndex: 'requests', width: 90 },
+              {
+                title: translate('ui.site'),
+                dataIndex: 'siteName',
+                width: 160,
+              },
+              {
+                title: translate('ui.requests'),
+                dataIndex: 'requests',
+                width: 90,
+              },
               { title: 'PV', dataIndex: 'pv', width: 70 },
               { title: 'UV', dataIndex: 'uv', width: 70 },
               {
-                title: '流量',
+                title: translate('ui.traffic'),
                 dataIndex: 'traffic',
                 width: 96,
                 render: (v: number) => formatBytes(v),
@@ -726,49 +750,89 @@ export default function Overview() {
           />
         </Card>
 
-        <Card size="small" title="来访蜘蛛访问最多的站点+URI Top5">
+        <Card
+          size="small"
+          title={translate('ui.most_visited_sites_by_spiders_uri_top5')}
+        >
           <Table
             size="small"
             rowKey={(r) => `${r.spider}-${r.siteName}-${r.uri}`}
             pagination={false}
             dataSource={s.topSpiderUris}
-            locale={{ emptyText: <Empty description="数据为空" /> }}
+            locale={{
+              emptyText: <Empty description={translate('ui.data_is_empty')} />,
+            }}
             columns={[
-              { title: '蜘蛛', dataIndex: 'spider', width: 100 },
-              { title: '站点', dataIndex: 'siteName', width: 160 },
+              {
+                title: translate('ui.spider'),
+                dataIndex: 'spider',
+                render: monitorLabel,
+                width: 100,
+              },
+              {
+                title: translate('ui.site'),
+                dataIndex: 'siteName',
+                width: 160,
+              },
               { title: 'URI', dataIndex: 'uri', ellipsis: true },
-              { title: '访问数', dataIndex: 'count', width: 90 },
+              {
+                title: translate('ui.number_of_visits'),
+                dataIndex: 'count',
+                width: 90,
+              },
             ]}
           />
         </Card>
 
         <Row gutter={[SPACING.md, SPACING.md]}>
           <Col xs={24} lg={12}>
-            <Card size="small" title="50x 状态码最多的 Top5 站点">
+            <Card
+              size="small"
+              title={translate('ui.top_50x_status_code_top5_site')}
+            >
               <Table
                 size="small"
                 rowKey="siteName"
                 pagination={false}
                 dataSource={s.top50xSites}
-                locale={{ emptyText: <Empty description="数据为空" /> }}
+                locale={{
+                  emptyText: (
+                    <Empty description={translate('ui.data_is_empty')} />
+                  ),
+                }}
                 columns={[
-                  { title: '站点', dataIndex: 'siteName' },
-                  { title: '请求数', dataIndex: 'count', width: 90 },
+                  { title: translate('ui.site'), dataIndex: 'siteName' },
+                  {
+                    title: translate('ui.number_requested'),
+                    dataIndex: 'count',
+                    width: 90,
+                  },
                 ]}
               />
             </Card>
           </Col>
           <Col xs={24} lg={12}>
-            <Card size="small" title="40x 状态码最多的 Top5 站点">
+            <Card
+              size="small"
+              title={translate('ui.top_40x_status_code_top5_site')}
+            >
               <Table
                 size="small"
                 rowKey="siteName"
                 pagination={false}
                 dataSource={s.top40xSites}
-                locale={{ emptyText: <Empty description="数据为空" /> }}
+                locale={{
+                  emptyText: (
+                    <Empty description={translate('ui.data_is_empty')} />
+                  ),
+                }}
                 columns={[
-                  { title: '站点', dataIndex: 'siteName' },
-                  { title: '请求数', dataIndex: 'count', width: 90 },
+                  { title: translate('ui.site'), dataIndex: 'siteName' },
+                  {
+                    title: translate('ui.number_requested'),
+                    dataIndex: 'count',
+                    width: 90,
+                  },
                 ]}
               />
             </Card>
@@ -778,12 +842,12 @@ export default function Overview() {
         <Row gutter={[SPACING.md, SPACING.md]}>
           {(
             [
-              ['notFound', '404 最新日志'],
-              ['perm', '文件权限 最新日志'],
-              ['proxy', '代理异常 最新日志'],
-              ['php', 'php异常 最新日志'],
-              ['lua', 'lua错误 最新日志'],
-              ['other', '其他错误 最新日志'],
+              ['notFound', translate('ui.404_recent_log')],
+              ['perm', translate('ui.file_permissions_updated_log')],
+              ['proxy', translate('ui.agent_anomaly_latest_log')],
+              ['php', translate('ui.php_anomaly_latest_log')],
+              ['lua', translate('ui.lua_error_recent_log')],
+              ['other', translate('ui.other_errors_recent_log')],
             ] as const
           ).map(([key, title]) => (
             <Col xs={24} lg={12} key={key}>
@@ -793,11 +857,27 @@ export default function Overview() {
                   rowKey={(_, idx) => String(idx)}
                   pagination={false}
                   dataSource={s.errorGroups?.[key] ?? []}
-                  locale={{ emptyText: <Empty description="数据为空" /> }}
+                  locale={{
+                    emptyText: (
+                      <Empty description={translate('ui.data_is_empty')} />
+                    ),
+                  }}
                   columns={[
-                    { title: '站点', dataIndex: 'siteName', width: 120 },
-                    { title: '时间', dataIndex: 'time', width: 150 },
-                    { title: '信息', dataIndex: 'message', ellipsis: true },
+                    {
+                      title: translate('ui.site'),
+                      dataIndex: 'siteName',
+                      width: 120,
+                    },
+                    {
+                      title: translate('ui.time_2'),
+                      dataIndex: 'time',
+                      width: 150,
+                    },
+                    {
+                      title: translate('ui.information'),
+                      dataIndex: 'message',
+                      ellipsis: true,
+                    },
                   ]}
                 />
               </Card>
@@ -805,16 +885,18 @@ export default function Overview() {
           ))}
         </Row>
 
-        <Card size="small" title="最新10条访客信息">
+        <Card size="small" title={translate('ui.10_new_visitors_information')}>
           <Table
             size="small"
             rowKey="id"
             pagination={false}
             dataSource={s.latestVisitors}
-            locale={{ emptyText: <Empty description="数据为空" /> }}
+            locale={{
+              emptyText: <Empty description={translate('ui.data_is_empty')} />,
+            }}
             columns={[
               {
-                title: '时间',
+                title: translate('ui.time_2'),
                 dataIndex: 'startedAt',
                 width: 160,
                 render: (v: number) =>
@@ -830,23 +912,32 @@ export default function Overview() {
                   </Typography.Text>
                 ),
               },
-              { title: '归属地', dataIndex: 'region', width: 140 },
-              { title: '入口URL', dataIndex: 'entryUrl', ellipsis: true },
               {
-                title: '最后访问',
+                title: translate('ui.place_of_origin'),
+                dataIndex: 'region',
+                render: regionLabel,
+                width: 140,
+              },
+              {
+                title: translate('ui.enter_url_2'),
+                dataIndex: 'entryUrl',
+                ellipsis: true,
+              },
+              {
+                title: translate('ui.final_visit'),
                 dataIndex: 'lastSeenAt',
                 width: 160,
                 render: (v: number) =>
                   dayjs.unix(v).format('YYYY-MM-DD HH:mm:ss'),
               },
               {
-                title: '来源',
+                title: translate('ui.source'),
                 dataIndex: 'referer',
                 ellipsis: true,
-                render: (v: string) => v || '直接访问',
+                render: (v: string) => v || t('ui.direct_access'),
               },
               {
-                title: '状态',
+                title: translate('ui.status_3'),
                 dataIndex: 'status',
                 width: 72,
                 render: (v: number) => <Tag>{v}</Tag>,
@@ -855,17 +946,27 @@ export default function Overview() {
           />
         </Card>
 
-        <Card size="small" title="慢请求站点+URI Top5">
+        <Card size="small" title={translate('ui.slow_request_site_uri_top5')}>
           <Table
             size="small"
             rowKey={(r) => `${r.siteName}-${r.uri}`}
             pagination={false}
             dataSource={s.topSlowUris}
-            locale={{ emptyText: <Empty description="数据为空" /> }}
+            locale={{
+              emptyText: <Empty description={translate('ui.data_is_empty')} />,
+            }}
             columns={[
-              { title: '站点', dataIndex: 'siteName', width: 180 },
+              {
+                title: translate('ui.site'),
+                dataIndex: 'siteName',
+                width: 180,
+              },
               { title: 'URI', dataIndex: 'uri', ellipsis: true },
-              { title: '平均耗时(ms)', dataIndex: 'avgMs', width: 120 },
+              {
+                title: translate('ui.average_time_ms'),
+                dataIndex: 'avgMs',
+                width: 120,
+              },
             ]}
           />
         </Card>
@@ -921,24 +1022,33 @@ export default function Overview() {
             dataSource={d.trend}
             pagination={false}
             scroll={{ x: 960, y: 520 }}
-            locale={{ emptyText: <Empty description="暂无统计数据" /> }}
+            locale={{
+              emptyText: (
+                <Empty description={translate('ui.no_statistics_available')} />
+              ),
+            }}
             columns={[
-              { title: '时段', dataIndex: 'label', width: 90, fixed: 'left' },
-              { title: '浏览量(PV)', dataIndex: 'pv' },
-              { title: '访客量(UV)', dataIndex: 'uv' },
-              { title: 'IP数', dataIndex: 'ips' },
               {
-                title: '流量',
+                title: translate('ui.period'),
+                dataIndex: 'label',
+                width: 90,
+                fixed: 'left',
+              },
+              { title: translate('ui.browser_pv'), dataIndex: 'pv' },
+              { title: translate('ui.visitors_uv'), dataIndex: 'uv' },
+              { title: translate('ui.number_of_ip'), dataIndex: 'ips' },
+              {
+                title: translate('ui.traffic'),
                 dataIndex: 'traffic',
                 render: (v: number) => formatBytes(v),
               },
-              { title: '请求', dataIndex: 'requests' },
-              { title: 'PC', dataIndex: 'pc' },
-              { title: 'Mobile', dataIndex: 'mobile' },
+              { title: translate('ui.request'), dataIndex: 'requests' },
+              { title: translate('ui.desktop_device'), dataIndex: 'pc' },
+              { title: translate('ui.mobile_device'), dataIndex: 'mobile' },
               { title: 'GET', dataIndex: 'getCount' },
               { title: 'POST', dataIndex: 'postCount' },
-              { title: '慢请求', dataIndex: 'slowCount' },
-              { title: '蜘蛛', dataIndex: 'spiderCount' },
+              { title: translate('ui.slow_request'), dataIndex: 'slowCount' },
+              { title: translate('ui.spider'), dataIndex: 'spiderCount' },
             ]}
           />
         </Card>
@@ -948,11 +1058,11 @@ export default function Overview() {
 
   // ========== 形态 2：图表（参考图 1） ==========
   const metricLabels: Record<TrendMetric, string> = {
-    pv: '浏览量(PV)',
-    uv: '访客数(UV)',
-    ips: 'IP数',
-    traffic: '流量',
-    requests: '请求',
+    pv: translate('ui.browser_pv'),
+    uv: translate('ui.number_of_visitors_uv'),
+    ips: translate('ui.number_of_ip'),
+    traffic: translate('ui.traffic'),
+    requests: translate('ui.request'),
   };
 
   const trendOption = {
@@ -988,7 +1098,9 @@ export default function Overview() {
       ...(compareParam !== 'none' && d.trendCompare?.length
         ? [
             {
-              name: comparePrev ? '对比前一天' : '对比上周同期',
+              name: comparePrev
+                ? t('ui.previous_day')
+                : t('ui.same_day_last_week'),
               type: 'line',
               smooth: true,
               showSymbol: false,
@@ -1022,7 +1134,7 @@ export default function Overview() {
       splitLine: { lineStyle: { color: token.colorBorderSecondary } },
     },
     series: spiderNames.map((name) => ({
-      name,
+      name: monitorLabel(name),
       type: 'line',
       smooth: true,
       showSymbol: false,
@@ -1079,12 +1191,12 @@ export default function Overview() {
         <Col xs={24} lg={4}>
           <Card size="small" style={{ height: '100%' }}>
             <Statistic
-              title="10分钟活跃用户"
+              title={translate('ui.10_minute_active_users')}
               value={d.activeUsers}
               valueStyle={{ color: token.colorWarning, fontWeight: 700 }}
             />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              近10分钟独立访问 IP
+              {translate('ui.i_ve_been_on_my_own_for_almost')}
             </Typography.Text>
           </Card>
         </Col>
@@ -1093,32 +1205,32 @@ export default function Overview() {
             <Row gutter={[SPACING.md, SPACING.md]}>
               {[
                 {
-                  label: '浏览量(PV)',
+                  label: translate('ui.browser_pv'),
                   val: d.summary.pv,
                   prev: d.prevSummary.pv,
                 },
                 {
-                  label: '访客数(UV)',
+                  label: translate('ui.number_of_visitors_uv'),
                   val: d.summary.uv,
                   prev: d.prevSummary.uv,
                 },
                 {
-                  label: 'IP数',
+                  label: translate('ui.number_of_ip'),
                   val: d.summary.ips,
                   prev: d.prevSummary.ips,
                 },
                 {
-                  label: '请求',
+                  label: translate('ui.request'),
                   val: d.summary.requests,
                   prev: d.prevSummary.requests,
                 },
                 {
-                  label: '流量',
+                  label: translate('ui.traffic'),
                   val: formatBytes(d.summary.traffic),
                   prev: formatBytes(d.prevSummary.traffic),
                 },
                 {
-                  label: '蜘蛛爬虫',
+                  label: translate('ui.spider_reptiles'),
                   val: d.summary.spiders,
                   prev: d.prevSummary.spiders,
                 },
@@ -1138,7 +1250,8 @@ export default function Overview() {
                     {item.val}
                   </div>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    同期 {item.prev}
+                    {translate('ui.for_the_same_period')}
+                    {item.prev}
                   </Typography.Text>
                 </Col>
               ))}
@@ -1151,7 +1264,7 @@ export default function Overview() {
       <Row gutter={[SPACING.md, SPACING.md]}>
         <Col xs={24} lg={17}>
           <Flex vertical gap={SPACING.md}>
-            <Card size="small" title="趋势分析">
+            <Card size="small" title={translate('ui.analysis_of_trends')}>
               <Flex
                 justify="space-between"
                 align="center"
@@ -1164,17 +1277,19 @@ export default function Overview() {
                   value={metric}
                   onChange={(e) => setMetric(e.target.value as TrendMetric)}
                 >
-                  <Radio value="pv">浏览量(PV)</Radio>
-                  <Radio value="uv">访客数(UV)</Radio>
-                  <Radio value="ips">IP数</Radio>
-                  <Radio value="traffic">流量</Radio>
-                  <Radio value="requests">请求</Radio>
+                  <Radio value="pv">{translate('ui.browser_pv')}</Radio>
+                  <Radio value="uv">
+                    {translate('ui.number_of_visitors_uv')}
+                  </Radio>
+                  <Radio value="ips">{translate('ui.number_of_ip')}</Radio>
+                  <Radio value="traffic">{translate('ui.traffic')}</Radio>
+                  <Radio value="requests">{translate('ui.request')}</Radio>
                 </Radio.Group>
 
                 <Space size={14} wrap>
                   <Space size={4}>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      粒度：
+                      {translate('ui.gravity')}
                     </Typography.Text>
                     <Radio.Group
                       size="small"
@@ -1183,8 +1298,8 @@ export default function Overview() {
                         setGranularity(e.target.value as 'hour' | 'minute')
                       }
                     >
-                      <Radio value="minute">分钟</Radio>
-                      <Radio value="hour">小时</Radio>
+                      <Radio value="minute">{translate('ui.min_4')}</Radio>
+                      <Radio value="hour">{translate('ui.hours_2')}</Radio>
                     </Radio.Group>
                   </Space>
                   <Space size={8}>
@@ -1195,7 +1310,7 @@ export default function Overview() {
                         if (e.target.checked) setCompareLastWeek(false);
                       }}
                     >
-                      对比前一天
+                      {translate('ui.previous_day')}
                     </Checkbox>
                     <Checkbox
                       checked={compareLastWeek}
@@ -1204,7 +1319,7 @@ export default function Overview() {
                         if (e.target.checked) setComparePrev(false);
                       }}
                     >
-                      对比上周同期
+                      {translate('ui.same_day_last_week')}
                     </Checkbox>
                   </Space>
                 </Space>
@@ -1216,7 +1331,7 @@ export default function Overview() {
               />
             </Card>
 
-            <Card size="small" title="蜘蛛分析">
+            <Card size="small" title={translate('ui.spider_analysis')}>
               <ReactECharts
                 echarts={echarts}
                 option={spiderOption}
@@ -1230,7 +1345,7 @@ export default function Overview() {
           <Flex vertical gap={SPACING.md}>
             <Card
               size="small"
-              title={`Qps：${d.curQPS}/次`}
+              title={translate('ui.qps_sub', d.curQPS)}
               bodyStyle={{ padding: '8px 12px' }}
             >
               <ReactECharts
@@ -1245,13 +1360,13 @@ export default function Overview() {
             </Card>
             <Card
               size="small"
-              title={`平均响应耗时：${d.curAvgMs} ms`}
+              title={translate('ui.average_response_time_ms', d.curAvgMs)}
               bodyStyle={{ padding: '8px 12px' }}
             >
               <ReactECharts
                 echarts={echarts}
                 option={makeMiniOption(
-                  '平均耗时',
+                  t('ui.average_latency'),
                   (d.realtime ?? []).map((p) => p.avgMs),
                   token.colorPrimary,
                   'ms',
@@ -1261,13 +1376,13 @@ export default function Overview() {
             </Card>
             <Card
               size="small"
-              title={`流量：${formatTrafficRate(d.curTraffic)}`}
+              title={translate('ui.flow', formatTrafficRate(d.curTraffic))}
               bodyStyle={{ padding: '8px 12px' }}
             >
               <ReactECharts
                 echarts={echarts}
                 option={makeMiniOption(
-                  '出站流量',
+                  t('ui.outbound_traffic'),
                   (d.realtime ?? []).map((p) => p.bytesPerSec),
                   token.colorWarning,
                 )}
@@ -1281,17 +1396,21 @@ export default function Overview() {
       {/* 底部三列 TOP100 */}
       <Row gutter={[SPACING.md, SPACING.md]}>
         <Col xs={24} lg={8}>
-          <Card size="small" title="URI统计（TOP100）">
+          <Card size="small" title={translate('ui.uri_statistics_top100')}>
             <Table
               size="small"
               rowKey="uri"
               pagination={{ pageSize: 8, simple: true }}
               dataSource={d.topUris}
-              locale={{ emptyText: <Empty description="暂无记录" /> }}
+              locale={{
+                emptyText: (
+                  <Empty description={translate('ui.no_record_available')} />
+                ),
+              }}
               columns={[
                 { title: 'URI', dataIndex: 'uri', ellipsis: true },
                 {
-                  title: '请求数',
+                  title: translate('ui.number_requested'),
                   dataIndex: 'requests',
                   width: 72,
                   align: 'right',
@@ -1303,17 +1422,26 @@ export default function Overview() {
           </Card>
         </Col>
         <Col xs={24} lg={8}>
-          <Card size="small" title="来源统计（TOP100）">
+          <Card size="small" title={translate('ui.source_statistics_top100')}>
             <Table
               size="small"
               rowKey="source"
               pagination={{ pageSize: 8, simple: true }}
               dataSource={d.topSources}
-              locale={{ emptyText: <Empty description="暂无记录" /> }}
+              locale={{
+                emptyText: (
+                  <Empty description={translate('ui.no_record_available')} />
+                ),
+              }}
               columns={[
-                { title: '来源', dataIndex: 'source', ellipsis: true },
                 {
-                  title: '请求数',
+                  title: translate('ui.source'),
+                  dataIndex: 'source',
+                  render: monitorLabel,
+                  ellipsis: true,
+                },
+                {
+                  title: translate('ui.number_requested'),
                   dataIndex: 'requests',
                   width: 80,
                   align: 'right',
@@ -1323,13 +1451,17 @@ export default function Overview() {
           </Card>
         </Col>
         <Col xs={24} lg={8}>
-          <Card size="small" title="IP统计（TOP100）">
+          <Card size="small" title={translate('ui.ip_statistics_top100')}>
             <Table
               size="small"
               rowKey="source"
               pagination={{ pageSize: 8, simple: true }}
               dataSource={d.topIps}
-              locale={{ emptyText: <Empty description="暂无记录" /> }}
+              locale={{
+                emptyText: (
+                  <Empty description={translate('ui.no_record_available')} />
+                ),
+              }}
               columns={[
                 {
                   title: 'IP',
@@ -1341,7 +1473,7 @@ export default function Overview() {
                   ),
                 },
                 {
-                  title: '请求数',
+                  title: translate('ui.number_requested'),
                   dataIndex: 'requests',
                   width: 80,
                   align: 'right',

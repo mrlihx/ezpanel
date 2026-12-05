@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,6 +15,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/server"
 	"ezpanel/internal/store"
@@ -33,19 +34,21 @@ const (
 
 // Config stores the MCP server configuration and tool permission flags.
 type Config struct {
-	Enabled            bool     `json:"enabled"`
-	Port               int      `json:"port,omitempty"`
-	Token              string   `json:"token,omitempty"`
-	AllowSystemRead    bool     `json:"allowSystemRead"`   // default true: CPU/mem/disk/load/uptime
-	AllowWebsiteRead   bool     `json:"allowWebsiteRead"`  // default true: list websites & SSL status
-	AllowDockerRead    bool     `json:"allowDockerRead"`   // default true: list containers
-	AllowDockerManage  bool     `json:"allowDockerManage"` // default false: start/stop/restart container
-	FileRoots          []string `json:"fileRoots,omitempty"`
-	AllowFileRead      bool     `json:"allowFileRead"`      // default false: list/read files (read-only, max 128KB)
-	AllowWafRead       bool     `json:"allowWafRead"`       // default true: WAF overview & recent blocked events
-	AllowServiceRead   bool     `json:"allowServiceRead"`   // default true: list systemd services & read journalctl logs
-	AllowServiceManage bool     `json:"allowServiceManage"` // default false: restart non-protected systemd service
-	AllowCronRead      bool     `json:"allowCronRead"`      // default true: list cron jobs
+	// 只记录新版接口明确设置的上限，旧配置升级后继续按原凭据权限运行。
+	ToolLimits         map[string]bool `json:"toolLimits,omitempty"`
+	Enabled            bool            `json:"enabled"`
+	Port               int             `json:"port,omitempty"`
+	Token              string          `json:"token,omitempty"`
+	AllowSystemRead    bool            `json:"allowSystemRead"`   // default true: CPU/mem/disk/load/uptime
+	AllowWebsiteRead   bool            `json:"allowWebsiteRead"`  // default true: list websites & SSL status
+	AllowDockerRead    bool            `json:"allowDockerRead"`   // default true: list containers
+	AllowDockerManage  bool            `json:"allowDockerManage"` // default false: start/stop/restart container
+	FileRoots          []string        `json:"fileRoots,omitempty"`
+	AllowFileRead      bool            `json:"allowFileRead"`      // default false: list/read files (read-only, max 128KB)
+	AllowWafRead       bool            `json:"allowWafRead"`       // default true: WAF overview & recent blocked events
+	AllowServiceRead   bool            `json:"allowServiceRead"`   // default true: list systemd services & read journalctl logs
+	AllowServiceManage bool            `json:"allowServiceManage"` // default false: restart non-protected systemd service
+	AllowCronRead      bool            `json:"allowCronRead"`      // default true: list cron jobs
 }
 
 // ConfigResponse extends Config with the public MCP endpoint path.
@@ -58,16 +61,15 @@ type updateConfigInput struct {
 	Enabled            bool   `json:"enabled"`
 	Port               *int   `json:"port"`
 	Token              string `json:"token"`
-	AllowSystemRead    bool   `json:"allowSystemRead"`
-	AllowWebsiteRead   bool   `json:"allowWebsiteRead"`
-	AllowDockerRead    bool   `json:"allowDockerRead"`
-	AllowDockerManage  bool   `json:"allowDockerManage"`
-	AllowFileRead      bool   `json:"allowFileRead"`
-	AllowWafRead       bool   `json:"allowWafRead"`
-	AllowServiceRead   bool   `json:"allowServiceRead"`
-	AllowServiceManage bool   `json:"allowServiceManage"`
-	AllowCronRead      bool   `json:"allowCronRead"`
-	Endpoint           string `json:"endpoint,omitempty"`
+	AllowSystemRead    *bool  `json:"allowSystemRead"`
+	AllowWebsiteRead   *bool  `json:"allowWebsiteRead"`
+	AllowDockerRead    *bool  `json:"allowDockerRead"`
+	AllowDockerManage  *bool  `json:"allowDockerManage"`
+	AllowFileRead      *bool  `json:"allowFileRead"`
+	AllowWafRead       *bool  `json:"allowWafRead"`
+	AllowServiceRead   *bool  `json:"allowServiceRead"`
+	AllowServiceManage *bool  `json:"allowServiceManage"`
+	AllowCronRead      *bool  `json:"allowCronRead"`
 }
 
 // WAFReader provides read-only WAF queries backed by the shared waf.Module DB pool.
@@ -78,15 +80,17 @@ type WAFReader interface {
 
 // Module implements the panel MCP operations server.
 type Module struct {
-	db        *gorm.DB
-	cfg       config.Config
-	wafReader WAFReader
-	mu        sync.Mutex
-	listener  *server.Listener
-	syncPort  func(context.Context, int) error
-	bound     listenerConfig
-	listenErr string
-	initErr   error
+	toolsOnce   sync.Once
+	toolsByName map[string]registeredTool
+	db          *gorm.DB
+	cfg         config.Config
+	wafReader   WAFReader
+	mu          sync.Mutex
+	listener    *server.Listener
+	syncPort    func(context.Context, int) error
+	bound       listenerConfig
+	listenErr   string
+	initErr     error
 }
 
 // SetFirewallPortSync 在启动监听前接入面板管理的防火墙。
@@ -208,7 +212,7 @@ func (m *Module) loadConfig() (Config, error) {
 func (m *Module) handleGetConfig(c *gin.Context) {
 	cfg, err := m.loadConfig()
 	if err != nil {
-		response.Fail(c, response.Internal, "读取 MCP 配置失败")
+		response.FailEvent(c, response.Internal, "api.reading_mcp_configuration_failed")
 		return
 	}
 	response.OK(c, ConfigResponse{
@@ -228,25 +232,39 @@ func (m *Module) handleUpdateConfig(c *gin.Context) {
 
 	existing, err := m.loadConfigLocked()
 	if err != nil {
-		response.Fail(c, response.Internal, "读取 MCP 配置失败")
+		response.FailEvent(c, response.Internal, "api.reading_mcp_configuration_failed")
 		return
 	}
 
-	next := Config{
-		Enabled:            in.Enabled,
-		Port:               existing.Port,
-		AllowSystemRead:    in.AllowSystemRead,
-		AllowWebsiteRead:   in.AllowWebsiteRead,
-		AllowDockerRead:    in.AllowDockerRead,
-		AllowDockerManage:  in.AllowDockerManage,
-		AllowFileRead:      in.AllowFileRead,
-		AllowWafRead:       in.AllowWafRead,
-		AllowServiceRead:   in.AllowServiceRead,
-		AllowServiceManage: in.AllowServiceManage,
-		AllowCronRead:      in.AllowCronRead,
+	next := existing
+	next.ToolLimits = maps.Clone(existing.ToolLimits)
+	next.Enabled = in.Enabled
+	for _, change := range []struct {
+		name    string
+		input   *bool
+		current *bool
+	}{
+		{"allowSystemRead", in.AllowSystemRead, &next.AllowSystemRead},
+		{"allowWebsiteRead", in.AllowWebsiteRead, &next.AllowWebsiteRead},
+		{"allowDockerRead", in.AllowDockerRead, &next.AllowDockerRead},
+		{"allowDockerManage", in.AllowDockerManage, &next.AllowDockerManage},
+		{"allowFileRead", in.AllowFileRead, &next.AllowFileRead},
+		{"allowWafRead", in.AllowWafRead, &next.AllowWafRead},
+		{"allowServiceRead", in.AllowServiceRead, &next.AllowServiceRead},
+		{"allowServiceManage", in.AllowServiceManage, &next.AllowServiceManage},
+		{"allowCronRead", in.AllowCronRead, &next.AllowCronRead},
+	} {
+		if change.input == nil {
+			continue
+		}
+		*change.current = *change.input
+		if next.ToolLimits == nil {
+			next.ToolLimits = make(map[string]bool)
+		}
+		next.ToolLimits[change.name] = *change.input
 	}
 	if strings.TrimSpace(in.Token) != "" {
-		response.Fail(c, response.Invalid, "请在 MCP 凭据列表中创建或更新密钥")
+		response.FailEvent(c, response.Invalid, "api.please_create_or_update_keys_in_the")
 		return
 	}
 	if in.Port != nil {
@@ -254,7 +272,7 @@ func (m *Module) handleUpdateConfig(c *gin.Context) {
 	}
 
 	if code, err := m.updateListenerLocked(c.Request.Context(), existing, next, in.Port != nil); err != nil {
-		response.Fail(c, code, err.Error())
+		response.FailError(c, code, err)
 		return
 	}
 
@@ -265,23 +283,30 @@ func (m *Module) handleUpdateConfig(c *gin.Context) {
 }
 
 func (m *Module) handleRotateToken(c *gin.Context) {
+	// 保留旧客户端的轮换入口，新客户端使用独立凭据 API。
+	c.Header("Deprecation", "@1796428800")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	cfg, err := m.loadConfigLocked()
 	if err != nil {
-		response.Fail(c, response.Internal, "读取 MCP 配置失败")
+		response.FailEvent(c, response.Internal, "api.reading_mcp_configuration_failed")
 		return
 	}
 	token, err := generateToken()
 	if err != nil {
-		response.Fail(c, response.Internal, "生成 MCP 令牌失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_generate_mcp_tokens")
+		return
+	}
+	encToken, err := m.encryptToken(token)
+	if err != nil {
+		response.FailEvent(c, response.Internal, "api.failed_to_save_mcp_token")
 		return
 	}
 	now := time.Now().UTC()
 	cred := MCPCredential{
 		ID: "legacy-managed", Name: "兼容凭据", TokenPrefix: token[:12],
-		TokenEnc: m.encryptToken(token), TokenHash: hashMCPToken(token), Enabled: true,
+		TokenEnc: encToken, TokenHash: hashMCPToken(token), Enabled: true,
 		Permissions: ToolPermissions{
 			AllowSystemRead: cfg.AllowSystemRead, AllowWebsiteRead: cfg.AllowWebsiteRead,
 			AllowDockerRead: cfg.AllowDockerRead, AllowDockerManage: cfg.AllowDockerManage,
@@ -291,7 +316,7 @@ func (m *Module) handleRotateToken(c *gin.Context) {
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := m.db.Save(&cred).Error; err != nil {
-		response.Fail(c, response.Internal, "保存 MCP 令牌失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_save_mcp_token")
 		return
 	}
 
@@ -378,13 +403,13 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 		if errors.As(err, &maxErr) {
 			c.JSON(http.StatusRequestEntityTooLarge, rpcResponse{
 				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32600, Message: "Request body too large"},
+				Error:   &rpcError{Code: -32600, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.body_limit"))},
 			})
 			return
 		}
 		c.JSON(http.StatusBadRequest, rpcResponse{
 			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32700, Message: "Failed to read request body"},
+			Error:   &rpcError{Code: -32700, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.read_body"))},
 		})
 		return
 	}
@@ -393,7 +418,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		c.JSON(http.StatusBadRequest, rpcResponse{
 			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32700, Message: "Parse error"},
+			Error:   &rpcError{Code: -32700, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.parse_error"))},
 		})
 		return
 	}
@@ -402,7 +427,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Error:   &rpcError{Code: -32600, Message: "Invalid Request"},
+			Error:   &rpcError{Code: -32600, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.invalid_request"))},
 		})
 		return
 	}
@@ -449,7 +474,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"tools": m.listEnabledTools(cfg),
+				"tools": m.listEnabledTools(cfg, localize.FromRequest(c.Request)),
 			},
 		})
 
@@ -460,7 +485,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 			c.JSON(http.StatusOK, rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Error:   &rpcError{Code: -32602, Message: "Invalid tool call params"},
+				Error:   &rpcError{Code: -32602, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.invalid_tool_parameters"))},
 			})
 			return
 		}
@@ -471,7 +496,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 			c.JSON(http.StatusOK, rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Error:   &rpcError{Code: -32602, Message: fmt.Sprintf("Unknown tool: %s", params.Name)},
+				Error:   &rpcError{Code: -32602, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unknown_tool", params.Name))},
 			})
 			return
 		}
@@ -481,7 +506,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 			c.JSON(http.StatusOK, rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Error:   &rpcError{Code: -32003, Message: fmt.Sprintf("Permission denied for tool: %s", params.Name)},
+				Error:   &rpcError{Code: -32003, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.tool_permission_denied", params.Name))},
 			})
 			return
 		}
@@ -517,7 +542,7 @@ func (m *Module) handleMCPPost(c *gin.Context) {
 		c.JSON(http.StatusOK, rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Error:   &rpcError{Code: -32601, Message: fmt.Sprintf("Method not found: %s", req.Method)},
+			Error:   &rpcError{Code: -32601, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unknown_method", req.Method))},
 		})
 	}
 }

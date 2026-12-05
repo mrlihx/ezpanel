@@ -1,10 +1,14 @@
 # 安装与运维
 
+简体中文 · [English](operations.en.md)
+
 ## 安装前与首次登录
 
-正式部署建议使用 Ubuntu 22.04+ 或 Debian 12+，采用 amd64 或 arm64 的 Linux 主机，并以 root 权限在交互终端执行 [安装命令](../README.md#一键部署)。Docker 及网站、数据库运行环境可在面板中按需安装。
+正式部署建议使用 Ubuntu 22.04+ 或 Debian 12+，采用 amd64 或 arm64 的 Linux 主机，并以 root 权限在交互终端执行 [安装命令](../README.md#一键部署)。安装器在首次安装时准备 Docker Engine 和 Compose。网站运行环境与数据库实例可在面板应用商店按需安装。
 
-首次安装记录终端给出的地址和凭据。忘记端口或安全入口时，在服务器运行 `sudo ezpanel info`。面板直连端口和网站的 HTTP/HTTPS 端口分别由面板与网站运行环境提供。
+1. 首次安装完成后，记录终端显示的完整面板地址、管理员用户名和初始密码。地址包含随机端口和安全入口，初始密码只显示一次。可用 `sudo ezpanel info` 找回完整地址或用户名，忘记密码时使用 `sudo ezpanel reset-password`。
+2. 全新正式安装默认启用面板管理的系统防火墙，并加入面板和 SSH 管理端口的放行规则。云安全组或机房防火墙由服务商单独管理，需在对应控制台放通访问所需的端口。
+3. 先用安装器给出的地址登录。首次直连使用 HTTP。公开部署可按 [TLS 与反向代理](#tls-与反向代理) 配置独立 HTTPS 入口。面板管理端口和站点的 HTTP/HTTPS 端口分别配置。
 
 ## 本地构建与自建发布源
 
@@ -20,22 +24,22 @@ sudo bash scripts/install.sh install --release-url https://your-release-host/pat
 ## 安全设计
 
 - **访问入口**：全新安装默认监听 `0.0.0.0:<随机端口>`，首次安装生成随机安全入口和强密码（只在交互终端显示一次）。`ezpanel external-access --mode off` 可切回回环监听。
-- **Origin 与入口保护**：内置 SourceGuard 校验浏览器 `Origin`，安全入口校验签发限时 `HttpOnly` Cookie；业务 API、WebSocket 与插件路由均强制认证。
+- **Origin 与入口保护**。内置 SourceGuard 校验浏览器来源，完成安全入口校验后签发限时 `HttpOnly` Cookie。面板业务 API 和 WebSocket 需要认证，公开分享及插件 Webhook 由各自的访问校验处理。
 - **凭据加密**：数据库密码、SSH 私钥、私有仓库凭据等敏感信息均采用 **AES-GCM** 加密存储；查看密码接口强制附带 `Cache-Control: no-store`。
-- **网络与文件系统边界**：
-  - `pathsafe` 保护系统关键目录免遭误删或路径穿越；
-  - 计划任务 URL 与文件远程下载均拦截云元数据（`169.254.169.254`、`100.100.100.200`、`fd00:ec2::254`）及本机面板管理端口；
-  - `nftables` 防火墙通过 `docker_guard` 覆盖默认 `docker0`、面板托管网桥 `ezpanel0` 以及 Compose `br-*` 桥接网络。
-- **管理员会话**：宿主机文件管理、本地终端、Docker 管理、插件安装与凭据管理、Shell 任务及目录备份需要用管理员浏览器会话操作。普通用户仍可按授权连接自己的远程 SSH 主机。
+- **网络与文件系统边界**。文件操作根据 `pathsafe` 检查路径和受保护目录。计划任务 URL 与文件远程下载限制访问云元数据地址和本机面板管理端口。面板的 `nftables` 防火墙通过 `docker_guard` 覆盖默认 `docker0`、托管网桥 `ezpanel0` 及 Compose `br-*` 桥接网络。
+- **管理员会话**：本地终端、Docker 管理、插件安装与凭据管理、Shell 任务及目录备份需要用管理员浏览器会话操作。普通用户仍可按授权连接自己的远程 SSH 主机。
+- **文件权限**：授予普通用户「文件权限」后，可用浏览器会话操作服务器文件。请仅授予可信账号。普通用户可在「设置 → 安全设置」验证当前密码后改密。
+- **WebDAV**：在「文件 → 更多 → WebDAV」创建共享。每条共享可独立设置入口域名和端口。OpenResty 负责转发到面板的本机 WebDAV 服务。在「SSL 设置」中可以使用面板内已有的有效证书启用 HTTPS。切换时会更新使用同一入口的共享链接。管理员可创建需要独立账号密码的读写共享，默认上传上限为 100 MiB。面板安装目录、包含它的上级目录和虚拟系统目录不可共享。免登录共享仅允许浏览和下载可公开的目录。
+- **菜单布局**：隐藏项、顺序和分组按账号保存。升级前的全局布局由初始管理员继承。
 - **远程 SSH 指纹**：首次连接或指纹变化时，终端显示实际指纹。核对后点击「信任并连接」，面板会保存指纹并在同一条连接上继续认证。
 - **会话隔离**：浏览器 Cookie 按主机名隔离，不按端口隔离。公开部署面板时，请将面板放在独立 HTTPS 主机名上，避免与第三方应用共用同一个 IP 登录地址或域名。
 - **动态口令**：每个管理员的绑定单独存储。关闭或替换已启用的动态口令时，需要当前验证器生成的新验证码。
 - **公开文件分享**：默认允许分享建站目录。其他专用分享目录可在 `config.yaml` 的 `shareRoots` 列表中设置，使用绝对路径，修改后重启面板。备份和面板数据目录禁止公开分享。目录内新增的普通文件会自动进入分享。打包上限为 1,000 个文件和压缩前 500 MiB。旧版只保存路径的链接、原目标被替换或变成符号链接的链接，需要重新创建。
-- **真实活动续期**：仅真实用户操作才延长空闲会话，后台监控轮询不会导致会话永不过期。
+- **会话超时**。在「设置 → 基本设置」配置 1–168 小时的空闲超时。主动打开面板及面板操作会更新活动时间，后台刷新维持原有过期时间。单次登录最长 30 天。
 
 ---
 
-## TLS、反向代理与运维命令
+## TLS 与反向代理
 
 ### 配置文件示例（`/opt/ezpanel/data/config.yaml`，权限 `0600`）
 
@@ -53,7 +57,7 @@ timezone: Asia/Shanghai
 
 - 经 HTTPS 反向代理访问时，请确保代理透传 `Host`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-For` 以及 WebSocket 所需 `Upgrade` / `Connection` 请求头，并仅将实际代理地址写入 `trustedProxies`。
 
-### MCP 独立端口
+## MCP 独立端口
 
 在「设置 → MCP」创建凭据、勾选工具权限并启动服务。全新安装默认停止服务且凭据列表为空。凭据的「查看」可导出客户端接入说明，「日志」按该凭据筛选调用。
 
@@ -67,49 +71,59 @@ MCP 在非回环地址启动后会同步面板管理的系统防火墙，放行�
 - MCP 继承面板监听地址。面板使用原生 TLS 时，MCP 使用同一套证书。若面板只在回环地址监听，可在可信代理上单独配置 MCP 的 HTTPS 入口，转发到 `127.0.0.1:<MCP 端口>/mcp`，保留 Authorization 及原始 Host。此时客户端使用代理的 HTTPS 地址。
 - 直连部署时，按需在防火墙和云安全组放通独立端口，限定可信网段或指定客户端。跨不可信网络使用 HTTPS。
 
-### 常用 CLI 运维命令
+旧版轮换接口 `POST /api/mcp/token/rotate` 已弃用，仍可供旧客户端使用。新的集成应在「设置 → MCP」为每个客户端管理独立凭据。
 
-安装器将命令安装到 `/usr/local/bin/ezpanel`。默认数据目录为 `/opt/ezpanel`，配置相关命令可附加 `--install-dir <路径>`。
+## 常用 CLI 运维命令
 
-在终端直接运行 `ezpanel` 可打开运维菜单。输入数字并回车执行对应操作，`?` 重新显示菜单，`0` 退出。以 root 登录时直接运行 `ezpanel`，普通用户可用 `sudo ezpanel` 执行管理操作。
+安装器将命令安装到 `/usr/local/bin/ezpanel`。默认安装目录为 `/opt/ezpanel`，配置和面板数据库位于 `/opt/ezpanel/data/`。使用自定义安装目录时，读取面板配置的命令可附加 `--install-dir <路径>`。
 
-外网直连开关可在菜单选择，也可使用 `ezpanel external-access --mode on` 或 `--mode off`。它切换非回环网卡监听；独立反向代理的公网入口由反向代理管理。面板升级沿用已有监听设置。
+在终端直接运行 `ezpanel` 可打开运维菜单。输入数字并回车执行对应操作，`?` 重新显示菜单，`0` 退出。以 root 登录时直接运行 `ezpanel`，普通用户可用 `sudo ezpanel` 执行管理操作。选择 `[20] 语言` 可切换英文或简体中文，后续打开运维菜单时会继续使用所选语言。网页面板的账号语言在「设置 → 基础设置」中单独保存。
 
-```bash
-sudo ezpanel
-sudo ezpanel info
-sudo ezpanel status
-sudo ezpanel start       # 停止和重启分别使用 stop 和 restart
-sudo ezpanel logs --follow
-sudo ezpanel ready
-sudo ezpanel reset-port --port 18080
-sudo ezpanel reset-entry                 # 随机生成，也可指定 --entry
-sudo ezpanel reset-username --username admin_new
-sudo ezpanel reset-password              # 交互式输入，旧会话失效
-sudo ezpanel unlock-login --ip 192.0.2.10
-sudo ezpanel hardening-recover           # 紧急解除系统加固锁定
-ezpanel help
-ezpanel help reset-port
-```
+| 目的 | 命令 |
+| --- | --- |
+| 查看地址、用户名和版本 | `sudo ezpanel info` |
+| 查看面板服务状态 | `sudo ezpanel status` |
+| 查找启动错误或跟踪日志 | `sudo ezpanel logs` 或 `sudo ezpanel logs --follow` |
+| 检查入口和面板就绪状态 | `sudo ezpanel ready` |
+| 检查会阻止升级的活动任务 | `sudo ezpanel upgrade-check` |
+| 启动、停止或重启面板 | `sudo ezpanel start`、`sudo ezpanel stop` 或 `sudo ezpanel restart` |
+| 修改面板管理端口 | `sudo ezpanel reset-port --port 18080` |
+| 重新生成安全入口 | `sudo ezpanel reset-entry`，可用 `--entry` 指定入口 |
+| 修改管理员用户名 | `sudo ezpanel reset-username --username admin_new` |
+| 重置管理员密码并注销旧会话 | `sudo ezpanel reset-password`，在终端输入新密码 |
+| 解除指定来源 IP 的登录锁定 | `sudo ezpanel unlock-login --ip 192.0.2.10` |
+| 紧急解除面板系统加固 | `sudo ezpanel hardening-recover` |
+| 查看命令帮助 | `ezpanel help` 或 `ezpanel help reset-port` |
 
-同一来源 IP 连续输错 5 次后锁定 1 小时。CLI 的面板端口、入口重置与 Web 页面的热更新分别按命令提示执行。通过反向代理访问时，改端口后须同步调整代理的上游端口。
+外网直连可在菜单切换，也可运行 `sudo ezpanel external-access --mode on` 或 `sudo ezpanel external-access --mode off`。关闭后面板监听回环地址，反向代理的公网入口仍由反向代理管理。通过反向代理访问时，改端口后需同步调整代理上游；直接访问时需核对云安全组放行的端口。
+
+同一来源 IP 的账号密码校验失败累计达到 5 次时锁定 1 小时。命令行修改面板监听和入口时，运行中的面板会短暂停止并使用新配置重新启动。
 
 ## 常用功能入口
 
 | 任务 | 操作路径和约束 |
 | --- | --- |
 | 创建站点与绑定证书 | 先在「应用商店」准备 OpenResty 和所需运行环境，再到「网站」新建。SSL 设置按域名切换，覆盖多个域名的证书可共用。配置 HTTPS 跳转前先确认目标域名已被有效证书覆盖。 |
+| 部署 Java 项目 | 在「应用商店 → 运行环境」准备 Java 或 Tomcat，再到「网站 → Java 项目」选择启动方式。Spring Boot 等可执行 JAR 可直接启动，WAR 选择 Tomcat，也可指定自定义命令。 |
 | 管理数据库 | 在「应用商店 → 数据库」安装或管理实例，在「数据库」使用对应引擎的库、用户、备份、诊断等功能。Docker 业务通过面板容器网络连接时，可保持宿主机数据库端口仅在本机监听。 |
 | Docker 一键部署 | 在「Docker → 应用商店」检查端口和依赖。WordPress、Halo、Nextcloud 选择面板 MySQL，Paperless-ngx 选择面板 Redis。Dify 和 Immich 需要 PostgreSQL 专用库、向量扩展及面板 Redis。Dify 还需要独立插件库。部分模板可配置外部访问地址，对外服务所需的反向代理和证书在网站模块配置。 |
 | 处理 Compose 部署失败 | 在任务日志查看镜像拉取、端口或初始化错误。商店里的已登记项目可在 Compose 中管理，支持时可在商店对原项目重试。重建前确认命名卷和宿主目录的备份。 |
 | 文件分享 | 目录链接读取当前目录内容，新增文件符合分享路径约束时会进入分享。整目录打包下载最多 1,000 个文件，压缩前合计最多 500 MiB。 |
 | 服务器维护 | 「工具」依次提供磁盘清理、Systemd 服务、hosts、IP 设置、时区设置、磁盘挂载、镜像源、命令审计、Swap/虚拟内存。「终端 → 常用命令」提供保存和管理，终端会话中也可选择。 |
-| 告警与拨测 | 在「设置 → 告警通知」配置渠道和规则，通过可用性拨测查看 HTTP、TCP、Ping 的检查记录。 |
+| 告警与拨测 | 进入「设置 → 告警通知」配置渠道和规则，在该页的「可用性拨测」查看 HTTP、TCP、Ping 的检查记录。 |
+| IP 归属地显示 | 在「设置 → 基本设置 → IP 归属地库」选择数据源。选择纯真 QQWry 后自动获取 IPv4 库，IPv6 和下载期间继续使用原有库。 |
 | 外部自动化 | 在设置中创建有期限、按模块授权的 API 令牌，并参考 [OpenAPI](openapi.md)。MCP 和插件分别使用自己的认证方式。 |
+
+### CDN 与访客 IP
+
+- **网站日志和网站监控**使用站点自身的设置。可在「网站 → 项目设置 → 日志 → CDN 来源 IP」或「网站监控 → 网站列表」修改同一个站点开关。新站点默认关闭，访客 IP 请求头默认选中 `X-Forwarded-For`，开启后应选择代理实际写入的请求头。
+- **WAF**使用「WAF → 网站防护」中每个站点的 CDN 开关。来源地址与请求头在「WAF → 全局设置 → 可信代理」配置。自定义来源地址留空时，所选请求头在 WAF 日志中标为未核验。填写了来源地址后，匹配来源的请求可按已核验的访客 IP 执行 WAF IP 规则。内置 CDN 规则继续使用各自的地址名单。
 
 ### 商店应用数据目录
 
 点击应用名称可打开镜像仓库或上游构建页面。新装容器使用宿主机部署时的系统时区。之后修改系统时区时，已有 Compose 项目按其原配置运行。
+
+支持选择版本的应用在部署表单中默认填入 `latest`，也可输入镜像仓库发布的其他标签。模板指定特殊发行标签时，表单会显示默认拉取的实际镜像。所选标签保存到本次创建的 Compose 项目中。
 
 在「已安装」查看已登记的应用，包括已停止的实例。点击「管理」打开对应的 Compose 项目。MinIO 已移出商店，已有实例可直接在「容器编排」管理。
 
@@ -131,37 +145,43 @@ ezpanel help reset-port
 
 正式版二进制不内置应用模板。安装器会校验并保存发行版附带的初始签名目录。面板启动时检查目录，随后每 30 分钟检查一次。发现新清单时先校验并补齐 `data/catalog/files/` 中的文件，再切换列表。手动刷新也会补齐当前版本的缺失文件。同步失败时沿用上一次有效的目录。已装应用继续读取原项目的 Compose、`.env` 和卷。
 
-如需自定义目录，用 Ed25519 密钥通过 `go run ./cmd/catalog-pack -revision <版本> -out catalog.json` 签名并发布到 HTTPS 下载地址。在 Docker 应用商店中点击刷新左侧的设置按钮，填写地址和公钥。恢复默认地址会使用官方签名目录。Docker 推荐镜像源仍可在基础配置中选择，保存后应用到 Docker。
+自定义目录使用 Ed25519 密钥签名。将私钥提供给 `EPANEL_CATALOG_PRIVATE_KEY` 环境变量，用 `go run ./cmd/catalog-pack -revision <版本> -out catalog.json` 生成文件并发布到 HTTPS 下载地址。在「Docker → 应用商店」点击刷新左侧的设置按钮，填写目录地址及对应公钥。恢复默认地址会使用官方签名目录。Docker 镜像加速地址仍在「Docker → 设置」管理。
 
 远程模板使用面板支持的 Compose 字段，挂载范围限于项目相对路径和声明的数据卷。已有的 Portainer、CrossDesk Server、JSON Hero、OpenVPN 依赖额外宿主权限或构建能力，远程包可发布经过面板审核的对应 Compose 原文。调整这些特殊模板的部署能力需要随面板版本发布。
 
 ---
-
-## 官方双源发布
-
-GitHub Actions 负责构建和签名，签名私钥使用 `EPANEL_RELEASE_PRIVATE_KEY`。Gitee 由维护者手动推送源码、标签和应用目录，并上传 GitHub 发布的同一套发行附件。
-
-Gitee 的仓库默认分支建议设为 `main`。发行附件按 Gitee 的可用容量保留，历史源码及标签仍可访问。
-
 ## 升级、回滚与卸载
 
-日常升级直接使用 [README 的一键部署命令](../README.md#一键部署)。版本相同时，可以选择仅重装程序，保留面板配置、数据库、插件和业务文件。需要固定发布时，可通过 `--version` 指定标签。
+### 升级或同版本重装
+
+日常升级使用 [README 的一键部署命令](../README.md#一键部署) 进入安装器菜单。开始前可运行 `sudo ezpanel upgrade-check` 查看活动任务。若需要指定版本，将下列命令中的 `发布标签` 替换为实际已发布的较新版本标签。
 
 ```bash
-# 升级前检查活动任务与运行状态
-sudo ezpanel upgrade-check
-
-# 固定版本升级（自动在 .snapshots/ 保存旧二进制与 data/ 快照，失败自动回滚）
-sudo bash ezpanel-install.sh upgrade --version v0.1.1-r2
-
-# 指定快照手动回滚，将下面的目录名替换为实际快照目录名
-sudo bash ezpanel-install.sh rollback --snapshot /opt/ezpanel/.snapshots/SNAPSHOT_NAME
-
-# 卸载面板（默认仅移除服务与二进制，保留 data/、apps/ 与业务数据）
-sudo bash ezpanel-install.sh uninstall
-
-# 彻底清理面板私有数据与插件（仍始终保留网站、数据库、应用容器与业务备份）
-sudo bash ezpanel-install.sh uninstall --purge
+sudo bash ezpanel-install.sh upgrade --version '发布标签'
 ```
 
----
+同版本重装需输入 `REINSTALL` 确认。安装器只替换程序，继续使用现有配置和数据。
+
+### 从升级快照回滚
+
+升级前会在 `.snapshots/` 保存旧程序、systemd 服务文件、`data/` 和已有的 `plugins/`，升级失败时安装器会尝试恢复该快照。升级快照用于回滚面板。数据库和网站业务需要各自的备份，尤其是仍在写入的数据库文件。
+
+将 `SNAPSHOT_NAME` 换成实际快照目录名，运行命令并按提示输入 `ROLLBACK`。
+
+```bash
+sudo bash ezpanel-install.sh rollback --snapshot /opt/ezpanel/.snapshots/SNAPSHOT_NAME
+```
+
+回滚会用快照替换当前面板数据和插件目录。放在面板 `data/` 下的 Compose 项目文件和卷数据也在替换范围内。这类项目应在回滚前停止容器并单独备份。回滚前的当前面板数据由安装器移入快照下的诊断目录。
+
+### 卸载前选择清理范围
+
+| 操作 | 入口 | 清理范围 |
+| --- | --- | --- |
+| 普通卸载 | 运维菜单 `[99] 卸载面板` 或 `sudo ezpanel uninstall` | 移除面板程序和 systemd 服务。面板配置、应用环境和业务数据保留。 |
+| 普通卸载并清理数据目录 | `sudo bash ezpanel-install.sh uninstall --purge` | 额外删除安装目录下的 `data/`、`plugins/`、`tmp/`、`trash/` 和 `.snapshots/`。其中 `data/` 可能包含 Docker 商店项目的 Compose、`.env` 和卷数据。 |
+| 彻底卸载 | 运维菜单 `[98] 彻底卸载` 或 `sudo ezpanel purge` | 停止并清理可确认归属的服务和本机数据，包括清单中的网站、数据库、备份和 Docker 应用资源。 |
+
+如果要保留 Docker 应用，选择普通卸载。使用安装器的 `uninstall --purge` 前，先检查并备份放在 `data/` 下的业务文件和应用卷。
+
+彻底卸载前，用 `sudo ezpanel purge --preview` 查看删除和保留项。执行时在交互终端逐字输入屏幕显示的确认句。Docker 引擎、Compose、运行配置和 SSH 配置保留。容器、卷、网络和镜像按清单清理。APT 系统会核对旧版面板的安装事务。远程数据库、异地备份和归属不明的资源会保留。要恢复到安装前的系统状态，使用安装前的系统快照。

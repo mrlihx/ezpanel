@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/shirou/gopsutil/v3/process"
@@ -73,13 +74,13 @@ func (m *Module) networkList(c *gin.Context) {
 	}
 	snapshot, err := m.networkSnapshot(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
-	response.OK(c, networkRows(snapshot, c.Query("keyword"), page, size))
+	response.OK(c, networkRows(snapshot, c.Query("keyword"), page, size, localize.FromRequest(c.Request)))
 }
 
-func networkRows(snapshot networkSnapshot, keyword string, page, size int) gin.H {
+func networkRows(snapshot networkSnapshot, keyword string, page, size int, locale localize.Locale) gin.H {
 	keyword = strings.ToLower(strings.TrimSpace(keyword))
 	list := make([]NetworkProcess, 0, len(snapshot.list))
 	for _, item := range snapshot.list {
@@ -98,7 +99,11 @@ func networkRows(snapshot networkSnapshot, keyword string, page, size int) gin.H
 	}
 	total := len(list)
 	start, end := networkPage(total, page, size)
-	return gin.H{"list": list[start:end], "total": total, "sampledAt": snapshot.at, "notice": snapshot.notice}
+	rows := list[start:end]
+	for i := range rows {
+		rows[i].RateNote = locale.Record(rows[i].RateNote)
+	}
+	return gin.H{"list": rows, "total": total, "sampledAt": snapshot.at, "notice": locale.Record(snapshot.notice)}
 }
 
 func (m *Module) networkDetail(c *gin.Context) {
@@ -108,7 +113,7 @@ func (m *Module) networkDetail(c *gin.Context) {
 	}
 	started, err := strconv.ParseInt(c.Query("started"), 10, 64)
 	if err != nil || started <= 0 {
-		response.Fail(c, response.Invalid, "须提供列表中的有效创建时间")
+		response.FailEvent(c, response.Invalid, "api.should_provide_a_valid_creation_time_in")
 		return
 	}
 	page, size, ok := response.Page(c, 200, 50)
@@ -117,24 +122,24 @@ func (m *Module) networkDetail(c *gin.Context) {
 	}
 	snapshot, err := m.networkSnapshot(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
-	detail, err := networkConnectionRows(c.Request.Context(), snapshot, pid, started, page, size)
+	detail, err := networkConnectionRows(c.Request.Context(), snapshot, pid, started, page, size, localize.FromRequest(c.Request))
 	if err != nil {
 		code := response.NotFound
 		if errors.Is(err, errNetworkProcessChanged) {
 			code = response.Conflict
 		}
-		response.Fail(c, code, err.Error())
+		response.FailError(c, code, err)
 		return
 	}
 	response.OK(c, detail)
 }
 
-var errNetworkProcessChanged = errors.New("进程已退出或身份已变化，请刷新列表")
+var errNetworkProcessChanged = localize.Error("error.process_exited_or_identity_changed_please_refresh")
 
-func networkConnectionRows(ctx context.Context, snapshot networkSnapshot, pid int32, started int64, page, size int) (gin.H, error) {
+func networkConnectionRows(ctx context.Context, snapshot networkSnapshot, pid int32, started int64, page, size int, locale localize.Locale) (gin.H, error) {
 	// 使用新对象校验当前身份，缓存不能掩盖进程退出或 PID 重用。
 	pr := &process.Process{Pid: pid}
 	current, err := pr.CreateTimeWithContext(ctx)
@@ -147,9 +152,10 @@ func networkConnectionRows(ctx context.Context, snapshot networkSnapshot, pid in
 		}
 		connections := snapshot.connections[pid]
 		start, end := networkPage(len(connections), page, size)
-		return gin.H{"process": item, "connections": connections[start:end], "total": len(connections), "sampledAt": snapshot.at, "notice": snapshot.notice}, nil
+		item.RateNote = locale.Record(item.RateNote)
+		return gin.H{"process": item, "connections": connections[start:end], "total": len(connections), "sampledAt": snapshot.at, "notice": locale.Record(snapshot.notice)}, nil
 	}
-	return nil, errors.New("该进程暂无可读取的网络连接，请刷新列表")
+	return nil, localize.Error("error.no_network_connections_could_be_read_for")
 }
 
 func networkPage(total, page, size int) (int, int) {

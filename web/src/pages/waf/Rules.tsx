@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -31,6 +32,7 @@ import {
   type WAFCustomRule,
 } from '../../api/waf';
 import WafSimulatorModal from './WafSimulatorModal';
+import { language } from '../../i18n';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
 
 export default function Rules() {
@@ -66,7 +68,11 @@ export default function Rules() {
       values: Omit<WAFCustomRule, 'id'>;
     }) => (id ? updateWAFCustomRule(id, values) : createWAFCustomRule(values)),
     onSuccess: (_, vars) => {
-      message.success(vars.id ? '自定义规则已更新' : '自定义规则已创建');
+      message.success(
+        vars.id
+          ? translate('ui.custom_rules_updated')
+          : translate('ui.custom_rule_created'),
+      );
       setModalOpen(false);
       setEditing(null);
       void queryClient.invalidateQueries({ queryKey: ['waf-rules'] });
@@ -76,7 +82,7 @@ export default function Rules() {
   const deleteCustomMutation = useMutation({
     mutationFn: deleteWAFCustomRule,
     onSuccess: async (_, id) => {
-      message.success('自定义规则已删除');
+      message.success(translate('ui.custom_rule_deleted'));
       await queryClient.cancelQueries({ queryKey: ['waf-rules'] });
       queryClient.setQueryData<Awaited<ReturnType<typeof listWAFRules>>>(
         ['waf-rules'],
@@ -97,7 +103,7 @@ export default function Rules() {
         ['waf-exemptions'],
         (row) => row.id === id,
       );
-      message.success('已移除误报豁免');
+      message.success(translate('ui.exempted_from_misreported_exemption'));
     },
   });
 
@@ -146,17 +152,17 @@ export default function Rules() {
   return (
     <Flex vertical gap={SPACING.lg}>
       <Card
-        title="自定义规则"
+        title={translate('ui.custom_rules')}
         extra={
           <Space>
             <Button
               icon={<Terminal size={14} />}
               onClick={() => setSimOpen(true)}
             >
-              规则模拟器
+              {translate('ui.ruler_simulator')}
             </Button>
             <Button type="primary" onClick={openCreate}>
-              新增自定义规则
+              {translate('ui.add_custom_rule')}
             </Button>
           </Space>
         }
@@ -168,13 +174,17 @@ export default function Rules() {
           dataSource={rulesQuery.data?.custom ?? []}
           pagination={false}
           locale={{
-            emptyText: '暂无自定义规则，点击右上角「新增自定义规则」添加',
+            emptyText: translate('ui.no_custom_rule_at_this_time_click_new'),
           }}
           columns={[
-            { title: '优先级', dataIndex: 'priority', width: 80 },
-            { title: '规则名称', dataIndex: 'name', width: 160 },
             {
-              title: '生效站点',
+              title: translate('ui.priority'),
+              dataIndex: 'priority',
+              width: 80,
+            },
+            { title: translate('ui.rule_name'), dataIndex: 'name', width: 160 },
+            {
+              title: translate('ui.sites'),
               width: 180,
               render: (_, row) => {
                 const ids =
@@ -183,7 +193,8 @@ export default function Rules() {
                     : row.siteId
                       ? row.siteId.split(',').filter(Boolean)
                       : [];
-                if (ids.length === 0) return <Tag>全局生效</Tag>;
+                if (ids.length === 0)
+                  return <Tag>{translate('ui.applies_to_all_sites')}</Tag>;
                 return (
                   <Space size={4} wrap>
                     {ids.map((sid) => (
@@ -194,7 +205,7 @@ export default function Rules() {
               },
             },
             {
-              title: '匹配条件',
+              title: translate('ui.match_conditions'),
               render: (_, row) => (
                 <Space size={4} wrap>
                   <Tag>{row.matchField}</Tag>
@@ -204,20 +215,20 @@ export default function Rules() {
               ),
             },
             {
-              title: '动作',
+              title: translate('ui.actions'),
               dataIndex: 'action',
               width: 90,
               render: (v: string) =>
                 v === 'allow' ? (
-                  <Tag color="green">放行</Tag>
+                  <Tag color="green">{translate('ui.let_go')}</Tag>
                 ) : v === 'observe' ? (
-                  <Tag color="orange">观察</Tag>
+                  <Tag color="orange">{translate('ui.monitor')}</Tag>
                 ) : (
-                  <Tag color="red">拦截</Tag>
+                  <Tag color="red">{translate('ui.blocked_2')}</Tag>
                 ),
             },
             {
-              title: '命中次数',
+              title: translate('ui.number_of_hits'),
               dataIndex: 'hitCount',
               width: 100,
               render: (v: number | undefined) => (
@@ -225,7 +236,7 @@ export default function Rules() {
               ),
             },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               dataIndex: 'enabled',
               width: 86,
               render: (v: boolean, row) => (
@@ -255,7 +266,7 @@ export default function Rules() {
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 130,
               render: (_, row) => (
                 <Space size="small">
@@ -264,14 +275,14 @@ export default function Rules() {
                     size="small"
                     onClick={() => openEdit(row)}
                   >
-                    编辑
+                    {translate('ui.edit_3')}
                   </Button>
                   <Popconfirm
-                    title="删除该自定义规则？"
+                    title={translate('ui.delete_the_custom_rule')}
                     onConfirm={() => deleteCustomMutation.mutate(row.id)}
                   >
                     <Button type="link" size="small" danger>
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -282,7 +293,11 @@ export default function Rules() {
       </Card>
 
       {(exemptionsQuery.data?.list ?? []).length > 0 && (
-        <Card title="误报豁免列表（已添加的历史豁免）">
+        <Card
+          title={translate(
+            'ui.misreporting_list_of_exemptions_historical_exemptions_added',
+          )}
+        >
           <Table
             rowKey="id"
             scroll={{ x: 'max-content' }}
@@ -290,9 +305,13 @@ export default function Rules() {
             dataSource={exemptionsQuery.data?.list ?? []}
             pagination={false}
             columns={[
-              { title: '规则 ID', dataIndex: 'ruleId', width: 150 },
               {
-                title: '放行 URI',
+                title: translate('ui.rule_id'),
+                dataIndex: 'ruleId',
+                width: 150,
+              },
+              {
+                title: translate('ui.release_uri'),
                 dataIndex: 'uri',
                 render: (v: string) => (
                   <Typography.Text style={{ fontFamily: MONO_FONT }}>
@@ -300,23 +319,23 @@ export default function Rules() {
                   </Typography.Text>
                 ),
               },
-              { title: '备注', dataIndex: 'remark' },
+              { title: translate('ui.notes'), dataIndex: 'remark' },
               {
-                title: '创建时间',
+                title: translate('ui.created'),
                 dataIndex: 'createdAt',
                 width: 170,
                 render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
               },
               {
-                title: '操作',
+                title: translate('ui.actions_2'),
                 width: 90,
                 render: (_, row) => (
                   <Popconfirm
-                    title="移除该豁免规则？"
+                    title={translate('ui.remove_the_immunity_rule')}
                     onConfirm={() => deleteExemptionMutation.mutate(row.id)}
                   >
                     <Button type="link" size="small" danger>
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   </Popconfirm>
                 ),
@@ -327,7 +346,11 @@ export default function Rules() {
       )}
 
       <Modal
-        title={editing ? '编辑自定义规则' : '新增自定义规则'}
+        title={
+          editing
+            ? translate('ui.edit_custom_rules')
+            : translate('ui.add_custom_rule')
+        }
         open={modalOpen}
         onCancel={() => {
           setModalOpen(false);
@@ -340,7 +363,7 @@ export default function Rules() {
         <Form
           form={form}
           layout="horizontal"
-          labelCol={{ flex: '96px' }}
+          labelCol={{ flex: language === 'en' ? '132px' : '96px' }}
           wrapperCol={{ flex: 1 }}
           colon={false}
           onFinish={(values) =>
@@ -364,94 +387,126 @@ export default function Rules() {
         >
           <Form.Item
             name="name"
-            label="规则名称"
-            rules={[{ required: true, message: '请输入规则名称' }]}
+            label={translate('ui.rule_name')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_rule_name'),
+              },
+            ]}
           >
-            <Input placeholder="例如：屏蔽特定爬虫 UA" />
+            <Input
+              placeholder={translate(
+                'ui.for_example_block_specific_reptiles_ua',
+              )}
+            />
           </Form.Item>
-          <Form.Item name="siteIds" label="生效站点">
+          <Form.Item name="siteIds" label={translate('ui.sites')}>
             <Select
               mode="multiple"
               allowClear
-              placeholder="留空表示全局生效，可多选"
+              placeholder={translate(
+                'ui.leave_empty_means_global_validity_multiple_selections',
+              )}
               options={siteOptions}
             />
           </Form.Item>
           <Form.Item
             name="priority"
-            label="优先级"
+            label={translate('ui.priority')}
             rules={[{ required: true }]}
           >
             <InputNumber min={1} max={9999} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
             name="action"
-            label="处置动作"
+            label={translate('ui.action')}
             rules={[{ required: true }]}
           >
             <Select
               options={[
-                { label: '拦截 (403)', value: 'block' },
-                { label: '仅观察', value: 'observe' },
-                { label: '直接放行', value: 'allow' },
+                { label: translate('ui.interception_403'), value: 'block' },
+                { label: translate('ui.observe_only'), value: 'observe' },
+                { label: translate('ui.direct_release'), value: 'allow' },
               ]}
             />
           </Form.Item>
           <Form.Item
             name="matchField"
-            label="匹配字段"
+            label={translate('ui.field')}
             rules={[{ required: true }]}
           >
             <Select
               options={[
-                { label: 'URI 路径', value: 'uri' },
-                { label: 'Query 参数', value: 'query' },
-                { label: 'URI + 参数', value: 'args' },
+                { label: translate('ui.uri_path'), value: 'uri' },
+                { label: translate('ui.query_arguments'), value: 'query' },
+                { label: translate('ui.uri_arguments'), value: 'args' },
                 { label: 'User-Agent', value: 'user_agent' },
-                { label: 'HTTP 方法', value: 'method' },
-                { label: '客户端 IP', value: 'ip' },
-                { label: '指定请求头', value: 'header' },
+                { label: translate('ui.http_method'), value: 'method' },
+                { label: translate('ui.client_ip'), value: 'ip' },
+                {
+                  label: translate('ui.specify_the_header_of_the_request'),
+                  value: 'header',
+                },
               ]}
             />
           </Form.Item>
           {matchField === 'header' && (
             <Form.Item
               name="headerName"
-              label="请求头名称"
-              rules={[{ required: true, message: '请输入请求头名称' }]}
+              label={translate('ui.request_header_name')}
+              rules={[
+                {
+                  required: true,
+                  message: translate(
+                    'ui.please_enter_the_name_of_the_requested_header',
+                  ),
+                },
+              ]}
             >
-              <Input placeholder="例如：X-Custom-Token" />
+              <Input placeholder={translate('ui.for_example_x_custom_token')} />
             </Form.Item>
           )}
           <Form.Item
             name="matchOperator"
-            label="匹配方式"
+            label={translate('ui.match_type')}
             rules={[{ required: true }]}
           >
             <Select
               options={[
-                { label: '包含 (不区分大小写)', value: 'contains' },
-                { label: '前缀匹配', value: 'prefix' },
-                { label: '精确匹配', value: 'exact' },
-                { label: '正则匹配 (PCRE)', value: 'regex' },
+                {
+                  label: translate('ui.include_no_case_sensitive'),
+                  value: 'contains',
+                },
+                { label: translate('ui.prefix_match'), value: 'prefix' },
+                { label: translate('ui.exact_match'), value: 'exact' },
+                { label: translate('ui.regular_match_pcre'), value: 'regex' },
               ]}
             />
           </Form.Item>
           <Form.Item
             name="matchValue"
-            label="匹配内容"
-            rules={[{ required: true, message: '请输入匹配内容' }]}
+            label={translate('ui.match_value')}
+            rules={[
+              { required: true, message: translate('ui.please_enter_a_match') },
+            ]}
           >
             <Input.TextArea
               rows={3}
-              placeholder="输入关键字、精确值或正则表达式"
+              placeholder={translate(
+                'ui.enter_keyword_precise_value_or_regular_expression',
+              )}
               style={{ fontFamily: MONO_FONT }}
             />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input placeholder="可选备注信息" />
+          <Form.Item name="remark" label={translate('ui.notes')}>
+            <Input placeholder={translate('ui.optional_remarks_information')} />
           </Form.Item>
-          <Form.Item name="enabled" label="启用状态" valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={translate('ui.enabled')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </Form>

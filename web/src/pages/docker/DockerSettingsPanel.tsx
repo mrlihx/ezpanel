@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Space, Switch, Typography } from 'antd';
 import { applicationService, saveApplicationGuard } from '../../api/software';
 import DockerSettings from './DockerSettings';
@@ -31,44 +32,50 @@ export default function DockerSettingsPanel({
           disabled={!overview.data?.installed || online || busy}
           onClick={() => run(() => applicationService('docker', 'start'))}
         >
-          启动
+          {translate('ui.start')}
         </Button>
         <Button
           disabled={!online || busy}
           onClick={() =>
             modal.confirm({
-              title: '停止Docker服务？',
-              content: '依赖Docker的服务可能中断。',
+              title: translate('ui.stop_docker_services'),
+              content: translate(
+                'ui.services_relying_on_docker_may_be_disrupted',
+              ),
               onOk: () => run(() => applicationService('docker', 'stop')),
             })
           }
         >
-          停止
+          {translate('ui.stop')}
         </Button>
         <Button
           disabled={!overview.data?.installed || busy}
           onClick={() =>
             modal.confirm({
-              title: '重启Docker服务？',
-              content: '未配置live-restore的容器可能中断。',
+              title: translate('ui.restart_docker_service'),
+              content: translate(
+                'ui.packagings_that_are_not_configured_live_restore_may',
+              ),
               onOk: () => run(() => applicationService('docker', 'restart')),
             })
           }
         >
-          重启
+          {translate('ui.restart')}
         </Button>
         <Button
           disabled={!online || busy}
           onClick={() =>
             run(async () => {
               await applicationService('docker', 'reload');
-              message.success('已发起 Docker 配置重载');
+              message.success(
+                translate('ui.docker_configuration_reload_started'),
+              );
             })
           }
         >
-          重载配置
+          {translate('ui.reload_configuration')}
         </Button>
-        <Typography.Text>进程守护</Typography.Text>
+        <Typography.Text>{translate('ui.process_guardian')}</Typography.Text>
         <Switch
           disabled={!guard.data || busy}
           checked={guard.data?.enabled}

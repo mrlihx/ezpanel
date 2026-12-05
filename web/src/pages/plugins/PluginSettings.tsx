@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -68,9 +69,15 @@ export default function PluginSettings({
     try {
       await pluginAction(plugin.id, 'ui-isolation', { isolated });
       await Promise.all([onChanged(), detail.refetch()]);
-      message.success(isolated ? '已开启前端隔离' : '已切换为原生嵌入模式');
+      message.success(
+        isolated
+          ? translate('ui.open_frontend_quarantined')
+          : translate('ui.switched_to_original_embedded_mode'),
+      );
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '切换失败');
+      message.error(
+        error instanceof Error ? error.message : translate('ui.toggle_failed'),
+      );
     } finally {
       setIsolationBusy(false);
     }
@@ -96,9 +103,17 @@ export default function PluginSettings({
         }),
         onChanged(),
       ]);
-      message.success(enabled ? `已开启权限 ${code}` : `已关闭权限 ${code}`);
+      message.success(
+        enabled
+          ? translate('ui.permissions_enabled', code)
+          : translate('ui.disable_permissions', code),
+      );
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '权限切换失败');
+      message.error(
+        error instanceof Error
+          ? error.message
+          : translate('ui.permission_switch_failed'),
+      );
     } finally {
       setTogglingPermission(undefined);
     }
@@ -137,9 +152,11 @@ export default function PluginSettings({
         ),
       });
       await Promise.all([onChanged(), detail.refetch()]);
-      message.success('配置已保存');
+      message.success(translate('ui.configure_saved'));
     } catch (error) {
-      setConfigError(error instanceof Error ? error.message : '保存失败');
+      setConfigError(
+        error instanceof Error ? error.message : translate('ui.save_failed'),
+      );
     } finally {
       setConfigBusy(false);
     }
@@ -163,7 +180,8 @@ export default function PluginSettings({
   const importConfig = async (file: File) => {
     if (!configDetail) return false;
     try {
-      if (file.size > 1 << 20) throw new Error('配置文件过大');
+      if (file.size > 1 << 20)
+        throw new Error(translate('ui.the_profile_is_too_large'));
       const data = JSON.parse(await file.text()) as {
         pluginId?: string;
         values?: Record<string, unknown>;
@@ -174,7 +192,9 @@ export default function PluginSettings({
         Array.isArray(data.values) ||
         typeof data.values !== 'object'
       ) {
-        throw new Error('请导入此插件的配置文件');
+        throw new Error(
+          translate('ui.please_import_a_profile_for_this_plugin'),
+        );
       }
       const values = Object.fromEntries(
         (configDetail.manifest.env ?? [])
@@ -185,10 +205,14 @@ export default function PluginSettings({
           .map((field) => [field.key, data.values?.[field.key]]),
       );
       configForm.setFieldsValue({ values });
-      void message.success('配置已填写，确认后保存');
+      void message.success(
+        translate('ui.configuration_completed_confirm_and_save'),
+      );
     } catch (error) {
       void message.error(
-        error instanceof Error ? error.message : '配置导入失败',
+        error instanceof Error
+          ? error.message
+          : translate('ui.configure_import_failed'),
       );
     }
     return false;
@@ -198,14 +222,18 @@ export default function PluginSettings({
     <Alert
       type="error"
       message={detail.error.message}
-      action={<Button onClick={() => void detail.refetch()}>重试</Button>}
+      action={
+        <Button onClick={() => void detail.refetch()}>
+          {translate('ui.retry')}
+        </Button>
+      }
     />
   ) : (
     <Skeleton active />
   );
   return (
     <Modal
-      title={`${plugin.name} · 设置`}
+      title={translate('ui.settings', plugin.name)}
       open
       centered
       width={1040}
@@ -232,18 +260,20 @@ export default function PluginSettings({
         items={[
           {
             key: 'service',
-            label: '服务',
+            label: translate('ui.services_2'),
             children: (
               <div className="app-settings-stack">
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">基本信息</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.basic_information')}
+                  </div>
                   <Descriptions
                     size="small"
                     column={{ xs: 1, sm: 2 }}
                     items={[
                       {
                         key: 'state',
-                        label: '运行状态',
+                        label: translate('ui.status_4'),
                         children: (
                           <Badge
                             status={
@@ -262,19 +292,25 @@ export default function PluginSettings({
                       },
                       {
                         key: 'version',
-                        label: '当前版本',
+                        label: translate('ui.current_version'),
                         children: plugin.version,
                       },
-                      { key: 'id', label: '插件 ID', children: plugin.id },
+                      {
+                        key: 'id',
+                        label: translate('ui.plugin_id'),
+                        children: plugin.id,
+                      },
                       {
                         key: 'type',
-                        label: '插件类型',
+                        label: translate('ui.plugin_type'),
                         children:
-                          plugin.type === 'process' ? '进程插件' : '静态插件',
+                          plugin.type === 'process'
+                            ? translate('ui.process_plugin')
+                            : translate('ui.static_plugins'),
                       },
                       {
                         key: 'author',
-                        label: '作者',
+                        label: translate('ui.author'),
                         children:
                           plugin.homepage &&
                           /^https?:\/\//i.test(plugin.homepage) ? (
@@ -302,30 +338,37 @@ export default function PluginSettings({
                   <Alert type="info" message={plugin.runtimeError} />
                 )}
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">服务控制</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.service_control')}
+                  </div>
                   {serviceActions}
                   <Divider style={{ marginBlock: 4 }} />
                   <div className="app-settings-row">
                     <div className="app-settings-row-info">
-                      <span className="app-settings-row-title">前端隔离</span>
+                      <span className="app-settings-row-title">
+                        {translate('ui.front_end_quarantine')}
+                      </span>
                       <Typography.Text type="secondary">
-                        默认开启，在沙箱中隔离运行插件前端；关闭后以原生模式嵌入面板（仅建议对可信插件关闭）。
+                        {translate(
+                          'ui.by_default_separate_the_front_end_of_the',
+                        )}
                       </Typography.Text>
                     </div>
                     <Switch
                       checked={plugin.uiMode !== 'legacy'}
                       loading={isolationBusy}
                       disabled={!!plugin.activeTaskId}
-                      aria-label="前端隔离"
+                      aria-label={translate('ui.front_end_quarantine')}
                       onChange={(checked) => {
                         if (checked) {
                           void setIsolation(true);
                         } else {
                           modal.confirm({
-                            title: '关闭前端隔离？',
-                            content:
-                              '关闭后插件前端将与面板同源运行，仅建议对可信插件关闭。切换后重新进入插件页面生效。',
-                            okText: '确认关闭',
+                            title: translate('ui.close_front_end_quarantine'),
+                            content: translate(
+                              'ui.the_front_end_of_the_post_closure_plugin',
+                            ),
+                            okText: translate('ui.confirm_close'),
                             okButtonProps: { danger: true },
                             onOk: () => setIsolation(false),
                           });
@@ -339,18 +382,18 @@ export default function PluginSettings({
           },
           {
             key: 'config',
-            label: '配置',
+            label: translate('ui.configuration'),
             children: (
               <div className="app-settings-stack">
                 {configError && <Alert type="error" message={configError} />}
                 {!configDetail ? (
                   pending
                 ) : !configDetail.manifest.env?.length ? (
-                  <Empty description="无配置项" />
+                  <Empty description={translate('ui.no_profile')} />
                 ) : (
                   <div className="app-settings-section">
                     <div className="app-settings-section-title">
-                      环境变量配置
+                      {translate('ui.environmental_variable_configuration')}
                     </div>
                     <Form
                       className="plugin-config-form"
@@ -382,7 +425,12 @@ export default function PluginSettings({
                           extra={
                             env.help ||
                             (env.secret
-                              ? `${configDetail.config[env.key]?.isSet ? '已设置' : '未设置'}；留空保持原值`
+                              ? translate(
+                                  'ui.empty_to_maintain_original_values',
+                                  configDetail.config[env.key]?.isSet
+                                    ? translate('ui.set')
+                                    : translate('ui.not_set'),
+                                )
                               : undefined)
                           }
                         >
@@ -396,7 +444,11 @@ export default function PluginSettings({
                                 valuePropName="checked"
                                 noStyle
                               >
-                                <Checkbox>显式清空此秘密</Checkbox>
+                                <Checkbox>
+                                  {translate(
+                                    'ui.a_visible_emptiness_of_this_secret',
+                                  )}
+                                </Checkbox>
                               </Form.Item>
                             </div>
                           )}
@@ -409,15 +461,19 @@ export default function PluginSettings({
                             htmlType="submit"
                             loading={configBusy}
                           >
-                            保存配置
+                            {translate('ui.save_configuration')}
                           </Button>
-                          <Button onClick={exportConfig}>导出配置</Button>
+                          <Button onClick={exportConfig}>
+                            {translate('ui.export_configuration')}
+                          </Button>
                           <Upload
                             accept="application/json,.json"
                             showUploadList={false}
                             beforeUpload={importConfig}
                           >
-                            <Button>导入配置</Button>
+                            <Button>
+                              {translate('ui.import_configuration')}
+                            </Button>
                           </Upload>
                         </Space>
                       </div>
@@ -429,12 +485,12 @@ export default function PluginSettings({
           },
           {
             key: 'authorization',
-            label: '授权',
+            label: translate('ui.permissions'),
             children: <PluginCapabilities plugin={plugin} />,
           },
           {
             key: 'capabilities',
-            label: '能力',
+            label: translate('ui.capacity_2'),
             children: configDetail ? (
               <PluginAccessReview
                 startCollapsed={false}
@@ -449,13 +505,15 @@ export default function PluginSettings({
           },
           {
             key: 'logs',
-            label: '日志',
+            label: translate('ui.logs'),
             children:
               tab === 'logs' &&
               (plugin.type === 'process' ? (
                 <PluginLogs plugin={plugin} />
               ) : (
-                <Empty description="此插件没有进程日志" />
+                <Empty
+                  description={translate('ui.no_process_log_for_this_plugin')}
+                />
               )),
           },
         ]}
@@ -490,7 +548,9 @@ function PluginLogs({ plugin }: { plugin: Plugin }) {
         if (auto) timer = setTimeout(() => void refresh(), 3000);
       } catch (e) {
         if (!controller.signal.aborted)
-          setError(e instanceof Error ? e.message : '读取失败');
+          setError(
+            e instanceof Error ? e.message : translate('ui.could_not_read'),
+          );
       }
     };
     void refresh();
@@ -502,14 +562,19 @@ function PluginLogs({ plugin }: { plugin: Plugin }) {
   return (
     <div>
       <Flex gap={SPACING.lg} style={{ marginBottom: SPACING.lg }}>
-        <Button onClick={() => setAttempt((n) => n + 1)}>刷新</Button>
+        <Button onClick={() => setAttempt((n) => n + 1)}>
+          {translate('ui.refresh_2')}
+        </Button>
         <Checkbox checked={auto} onChange={(e) => setAuto(e.target.checked)}>
-          每 3 秒刷新
+          {translate('ui.refresh_every_3_seconds')}
         </Checkbox>
       </Flex>
       {error && <Alert type="error" message={error} />}
       {truncated && (
-        <Alert type="info" message="仅显示日志尾部，较早内容已截断" />
+        <Alert
+          type="info"
+          message={translate('ui.shows_only_the_end_of_the_log_earlier')}
+        />
       )}
       {content ? (
         <LogText
@@ -522,7 +587,7 @@ function PluginLogs({ plugin }: { plugin: Plugin }) {
           {content}
         </LogText>
       ) : (
-        <Empty description="暂无进程日志" />
+        <Empty description={translate('ui.process_log_not_available')} />
       )}
     </div>
   );

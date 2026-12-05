@@ -16,6 +16,7 @@ import (
 
 	"ezpanel/internal/executor"
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -41,14 +42,15 @@ func (m *Module) logRoutes(g *gin.RouterGroup) {
 func (m *Module) runtimeLog(c *gin.Context) {
 	text, err := logview.Read(filepath.Join(m.cfg.DataDir(), "logs/runtime.log"))
 	if err != nil {
-		response.Fail(c, response.System, "面板运行日志读取失败")
+		response.FailEvent(c, response.System, "api.panel_run_log_reading_failed")
 		return
 	}
+	text.Content = localize.FromRequest(c.Request).RuntimeLog(text.Content)
 	response.OK(c, text)
 }
 func (m *Module) clearRuntime(c *gin.Context) {
 	if err := m.runtime.Clear(); err != nil {
-		response.Fail(c, response.System, "面板运行日志清理失败")
+		response.FailEvent(c, response.System, "api.panel_run_log_cleanup_failed")
 		return
 	}
 	response.OK(c, nil)
@@ -56,15 +58,19 @@ func (m *Module) clearRuntime(c *gin.Context) {
 func (m *Module) appSources(c *gin.Context) {
 	sources, err := m.appLogSources(c)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
+	}
+	locale := localize.FromRequest(c.Request)
+	for i := range sources {
+		sources[i].Name = locale.Record(sources[i].Name)
 	}
 	response.OK(c, sources)
 }
 func (m *Module) appLog(c *gin.Context) {
 	sources, err := m.appLogSources(c)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	var source *pkgmgr.LogSource
@@ -75,16 +81,16 @@ func (m *Module) appLog(c *gin.Context) {
 		}
 	}
 	if source == nil {
-		response.Fail(c, response.NotFound, "应用未安装或日志类型不可用")
+		response.FailEvent(c, response.NotFound, "api.apply_uninstalled_or_log_type_not_available")
 		return
 	}
 	if c.Request.Method == "DELETE" {
 		if !source.Clearable {
-			response.Fail(c, response.Invalid, "运行日志由所属服务管理，不能单独清空")
+			response.FailEvent(c, response.Invalid, "api.the_running_log_is_managed_by_the")
 			return
 		}
 		if err := logview.Clear(source.Path); err != nil {
-			response.Fail(c, response.System, "应用日志清理失败")
+			response.FailEvent(c, response.System, "api.application_log_cleanup_failed")
 			return
 		}
 		response.OK(c, nil)
@@ -94,7 +100,7 @@ func (m *Module) appLog(c *gin.Context) {
 	if source.Container != "" {
 		result, e := m.packages.ReadServiceOutput(c.Request.Context(), *source)
 		if e != nil {
-			response.Fail(c, response.System, "容器日志读取失败")
+			response.FailEvent(c, response.System, "api.packaging_log_reading_failed")
 			return
 		}
 		text.Content = result.Stdout + result.Stderr
@@ -103,7 +109,7 @@ func (m *Module) appLog(c *gin.Context) {
 	} else if source.Unit != "" {
 		result, e := executor.Run(c.Request.Context(), 15*time.Second, "/usr/bin/journalctl", "--unit", source.Unit, "--lines=1000", "--no-pager", "--output=short-iso")
 		if e != nil {
-			response.Fail(c, response.System, "服务日志读取失败")
+			response.FailEvent(c, response.System, "api.service_log_reading_failed")
 			return
 		}
 		text.Content = result.Stdout
@@ -112,7 +118,7 @@ func (m *Module) appLog(c *gin.Context) {
 	} else if !strings.HasSuffix(c.FullPath(), "/download") {
 		text, err = logview.Read(source.Path)
 		if err != nil {
-			response.Fail(c, response.System, "应用日志读取失败")
+			response.FailEvent(c, response.System, "api.failed_to_apply_log_reading")
 			return
 		}
 	}
@@ -126,7 +132,7 @@ func (m *Module) appLog(c *gin.Context) {
 		}
 		f, e := logview.Open(source.Path, false)
 		if e != nil {
-			response.Fail(c, response.NotFound, "日志尚未生成")
+			response.FailEvent(c, response.NotFound, "api.log_not_generated")
 			return
 		}
 		defer f.Close()
@@ -160,7 +166,7 @@ func (m *Module) sshLog(c *gin.Context) {
 	// 只读取sshd相关记录，最多5000条；不查询外部IP归属服务。
 	result, err := executor.Run(c.Request.Context(), 15*time.Second, "/usr/bin/journalctl", "--identifier=sshd", "--identifier=sshd-session", "--lines=5000", "--reverse", "--no-pager", "--output=json", "--output-fields=MESSAGE,__REALTIME_TIMESTAMP")
 	if err != nil {
-		response.Fail(c, response.System, "SSH登录日志读取失败，请检查systemd日志服务")
+		response.FailEvent(c, response.System, "api.ssh_loglog_failed_to_read_check_systemmd")
 		return
 	}
 	rows := []sshEntry{}
@@ -172,7 +178,7 @@ func (m *Module) sshLog(c *gin.Context) {
 		}
 		if err := decoder.Decode(&item); err != nil {
 			if !errors.Is(err, io.EOF) && !result.Truncated {
-				response.Fail(c, response.System, "SSH日志格式无法读取")
+				response.FailEvent(c, response.System, "api.ssh_log_format_not_readable")
 				return
 			}
 			break
@@ -196,7 +202,8 @@ func (m *Module) sshLog(c *gin.Context) {
 		}
 		rows = append(rows, sshEntry{ID: len(rows), IP: match[3], Address: net.JoinHostPort(match[3], match[4]), Username: match[2], Success: match[1] == "Accepted", CreatedAt: time.UnixMicro(stamp).UTC()})
 	}
-	out := gin.H{"truncated": result.Truncated, "scope": "最近5000条sshd记录中的登录事件"}
+	locale := localize.FromRequest(c.Request)
+	out := gin.H{"truncated": result.Truncated, "scope": locale.Render(localize.New("panel.sign_in_events_in_the_last_5"))}
 	if c.Query("summary") == "1" {
 		loc, err := time.LoadLocation(m.cfg.Current().Timezone)
 		if err != nil {
@@ -232,21 +239,20 @@ func (m *Module) sshLog(c *gin.Context) {
 		response.OK(c, out)
 		return
 	}
-	if response.PageRequested(c) {
-		filtered := rows[:0]
-		for _, row := range rows {
-			if (status == "true" && !row.Success) || (status == "false" && row.Success) || !strings.Contains(row.Address+" "+row.Username, keyword) {
-				continue
-			}
-			filtered = append(filtered, row)
+	filtered := rows[:0]
+	for _, row := range rows {
+		if (status == "true" && !row.Success) || (status == "false" && row.Success) || !strings.Contains(row.Address+" "+row.Username, keyword) {
+			continue
 		}
-		out["total"] = len(filtered)
-		rows = response.PageSlice(filtered, page, size)
-	} else {
-		out["total"] = len(rows)
+		filtered = append(filtered, row)
+	}
+	out["total"] = len(filtered)
+	rows = filtered
+	if response.PageRequested(c) {
+		rows = response.PageSlice(rows, page, size)
 	}
 	for i := range rows {
-		rows[i].Location = geoip.Location(rows[i].IP)
+		rows[i].Location = geoip.LocationFor(rows[i].IP, locale)
 		if rows[i].Location == "" {
 			rows[i].Location = "—"
 		}
@@ -272,11 +278,13 @@ func (m *Module) cronLog(c *gin.Context) {
 	}
 	text, err := task.ReadLogTail(row, 1<<20)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		response.Fail(c, response.System, "任务日志读取失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_task_logs")
 		return
 	}
 	text.Truncated = text.Truncated || row.LogTruncated
-	response.OK(c, gin.H{"text": text, "run": task.Summary(row)})
+	locale := localize.FromRequest(c.Request)
+	text.Content = locale.ReadLog(text.Content)
+	response.OK(c, gin.H{"text": text, "run": task.Summary(row, locale)})
 }
 
 func (m *Module) sites(c *gin.Context) {

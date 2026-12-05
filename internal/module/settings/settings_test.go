@@ -16,6 +16,7 @@ import (
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestSettingsAPITokenCannotChangeSecurityOrReadTLSKey(t *testing.T) {
@@ -84,7 +85,7 @@ func TestHiddenMenusSetting(t *testing.T) {
 	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set("panel.session", auth.Session{User: store.User{ID: 1, Username: "admin"}})
+		c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Username: "admin", IsSystem: true}})
 	})
 	m.Routes(r.Group(""))
 
@@ -117,7 +118,7 @@ func TestHiddenMenusSetting(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("PUT /api/settings/menus status = %d: %+v", code, resp)
 	}
-	got := m.readHiddenMenus()
+	got := m.readHiddenMenus(store.User{ID: 1, IsSystem: true})
 	if !slices.Equal(got, []string{"/websites", "/tools", "/p/demo-app"}) {
 		t.Fatalf("saved hiddenMenus = %v", got)
 	}
@@ -134,7 +135,7 @@ func TestHiddenMenusSetting(t *testing.T) {
 		t.Fatalf("expected 400 for invalid menu, got %d", code)
 	}
 
-	if order := m.readMenuOrder(m.readMenuGroups()); len(order) != 0 {
+	if order := m.readMenuOrder(store.User{ID: 1, IsSystem: true}, m.readMenuGroups(store.User{ID: 1, IsSystem: true})); len(order) != 0 {
 		t.Fatalf("default menuOrder = %v, want empty", order)
 	}
 	code, _ = doReq(http.MethodPut, "/api/settings/menus", map[string]any{
@@ -143,11 +144,11 @@ func TestHiddenMenusSetting(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("expected 200 saving menuOrder, got %d", code)
 	}
-	if order := m.readMenuOrder(m.readMenuGroups()); !slices.Equal(order, []string{"/files", "/websites", "/p/demo-app"}) {
+	if order := m.readMenuOrder(store.User{ID: 1, IsSystem: true}, m.readMenuGroups(store.User{ID: 1, IsSystem: true})); !slices.Equal(order, []string{"/files", "/websites", "/p/demo-app"}) {
 		t.Fatalf("saved menuOrder = %v", order)
 	}
 	// 更新顺序不应覆盖已保存的隐藏菜单配置
-	if got := m.readHiddenMenus(); !slices.Equal(got, []string{"/websites", "/tools", "/p/demo-app"}) {
+	if got := m.readHiddenMenus(store.User{ID: 1, IsSystem: true}); !slices.Equal(got, []string{"/websites", "/tools", "/p/demo-app"}) {
 		t.Fatalf("hiddenMenus changed unexpectedly: %v", got)
 	}
 	for _, bad := range []string{"/", "logout", "/unknown"} {
@@ -158,10 +159,10 @@ func TestHiddenMenusSetting(t *testing.T) {
 	}
 
 	// 旧数据若在 menu_order 中包含 "/" 或 "logout"，读取时应自动过滤
-	if err := db.Save(&store.Setting{Key: menuOrderSettingKey, Value: `["/","/files","logout"]`}).Error; err != nil {
+	if err := db.Save(&store.Setting{Key: accountMenuKey(menuOrderSettingKey, store.User{ID: 1}), Value: `["/","/files","logout"]`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if order := m.readMenuOrder(m.readMenuGroups()); !slices.Equal(order, []string{"/files"}) {
+	if order := m.readMenuOrder(store.User{ID: 1, IsSystem: true}, m.readMenuGroups(store.User{ID: 1, IsSystem: true})); !slices.Equal(order, []string{"/files"}) {
 		t.Fatalf("legacy filtered menuOrder = %v, want [/files]", order)
 	}
 }
@@ -186,7 +187,7 @@ func TestMenuGroupsSetting(t *testing.T) {
 	}
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set("panel.session", auth.Session{User: store.User{ID: 1, Username: "admin"}})
+		c.Set("panel.session", auth.Session{Token: "test-session", User: store.User{ID: 1, Username: "admin", IsSystem: true}})
 	})
 	m.Routes(r.Group(""))
 
@@ -234,7 +235,7 @@ func TestMenuGroupsSetting(t *testing.T) {
 		t.Fatalf("PUT /api/settings/menus with groups status = %d: %+v", code, resp)
 	}
 
-	groups := m.readMenuGroups()
+	groups := m.readMenuGroups(store.User{ID: 1, IsSystem: true})
 	if len(groups) != 2 {
 		t.Fatalf("saved menuGroups len = %d, want 2: %+v", len(groups), groups)
 	}
@@ -244,7 +245,7 @@ func TestMenuGroupsSetting(t *testing.T) {
 	if groups[1].ID != "extensions" || groups[1].Icon != "blocks" || !slices.Equal(groups[1].Items, []string{"/p/demo-app"}) {
 		t.Fatalf("unexpected group[1]: %+v", groups[1])
 	}
-	if order := m.readMenuOrder(m.readMenuGroups()); !slices.Equal(order, []string{"/websites", "group:ops", "/apps", "group:extensions"}) {
+	if order := m.readMenuOrder(store.User{ID: 1, IsSystem: true}, m.readMenuGroups(store.User{ID: 1, IsSystem: true})); !slices.Equal(order, []string{"/websites", "group:ops", "/apps", "group:extensions"}) {
 		t.Fatalf("saved menuOrder = %v", order)
 	}
 
@@ -337,5 +338,58 @@ func TestNetworkPolicyPartialUpdate(t *testing.T) {
 	}
 	if a.SecurityPolicy().UnauthStatus != 403 {
 		t.Fatal("failed network save persisted policy")
+	}
+}
+
+func TestAccountSettingsRequireCurrentPassword(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("current-Password4"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := store.User{Username: "before", PasswordHash: string(hash), Role: "admin"}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	service, err := auth.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, err := New(db, cfg, service, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test", User: user})
+	})
+	module.Routes(router.Group(""))
+	for _, step := range []struct {
+		password string
+		username string
+		code     int
+	}{
+		{"", "before", http.StatusBadRequest},
+		{"current-Password4", "after", http.StatusOK},
+	} {
+		body, _ := json.Marshal(map[string]string{"username": "after", "currentPassword": step.password})
+		request := httptest.NewRequest(http.MethodPut, "/api/settings/account", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, request)
+		var stored store.User
+		if err := db.First(&stored, user.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != step.code || stored.Username != step.username {
+			t.Fatalf("status %d account %s, body %s", rec.Code, stored.Username, rec.Body)
+		}
 	}
 }

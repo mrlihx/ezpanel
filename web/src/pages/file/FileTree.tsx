@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Button, Input, Space, Spin, Tooltip, Typography } from 'antd';
 import {
@@ -78,7 +80,7 @@ function Folder({
                 message={query.error.message}
                 action={
                   <Button size="small" onClick={() => void query.refetch()}>
-                    重试
+                    {translate('ui.retry')}
                   </Button>
                 }
               />
@@ -110,7 +112,9 @@ function Folder({
                   >
                     <FileOutlined />
                     <span>{entry.name}</span>
-                    {entry.protected && <span>受保护</span>}
+                    {entry.protected && (
+                      <span>{translate('ui.protected')}</span>
+                    )}
                   </button>
                 </li>
               ),
@@ -123,13 +127,15 @@ function Folder({
                 loading={query.isFetchingNextPage}
                 onClick={() => void query.fetchNextPage()}
               >
-                加载更多
+                {translate('ui.load_more')}
               </Button>
             </li>
           )}
           {query.data?.pages[0].total === 0 && (
             <li role="none">
-              <Typography.Text type="secondary">空目录</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.empty_directory')}
+              </Typography.Text>
             </li>
           )}
         </ul>
@@ -169,14 +175,15 @@ export default function FileTree({
         ellipsis
         title={directory}
       >
-        目录：{directory}
+        {translate('ui.contents_4')}
+        {directory}
       </Typography.Text>
       <Space className="file-editor-tree-tools" size="small">
-        <Tooltip title="上一级">
+        <Tooltip title={translate('ui.upper')}>
           <Button
             type="text"
             size="small"
-            aria-label="编辑器目录上一级"
+            aria-label={translate('ui.editor_directory_above_level')}
             icon={<ArrowUpOutlined />}
             disabled={directory === '/'}
             onClick={() =>
@@ -186,11 +193,11 @@ export default function FileTree({
             }
           />
         </Tooltip>
-        <Tooltip title="刷新目录">
+        <Tooltip title={translate('ui.refresh_directory')}>
           <Button
             type="text"
             size="small"
-            aria-label="刷新编辑器目录"
+            aria-label={translate('ui.refresh_editor_directory')}
             icon={<ReloadOutlined />}
             onClick={() => {
               void client.invalidateQueries({
@@ -200,11 +207,11 @@ export default function FileTree({
             }}
           />
         </Tooltip>
-        <Tooltip title="新建文件">
+        <Tooltip title={translate('ui.new_file')}>
           <Button
             type="text"
             size="small"
-            aria-label="新建编辑器文件"
+            aria-label={translate('ui.new_editor_file')}
             icon={<PlusOutlined />}
             onClick={onCreate}
           />
@@ -212,7 +219,7 @@ export default function FileTree({
       </Space>
       <Input.Search
         className="file-editor-tree-search"
-        placeholder="搜索目录内文件"
+        placeholder={translate('ui.search_for_files_in_directory')}
         allowClear
         onSearch={(value) => setKeyword(value.trim())}
         onChange={(event) => {
@@ -228,7 +235,7 @@ export default function FileTree({
             )}
             {search.data?.truncated && (
               <Typography.Text type="secondary">
-                已显示前500项或10秒内的结果
+                {translate('ui.results_in_the_first_500_items_or_10')}
               </Typography.Text>
             )}
             <ul role="tree">
@@ -255,7 +262,9 @@ export default function FileTree({
               ))}
             </ul>
             {search.data?.list.length === 0 && (
-              <Typography.Text type="secondary">未找到文件</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.file_not_found')}
+              </Typography.Text>
             )}
           </>
         ) : (
@@ -263,7 +272,10 @@ export default function FileTree({
             <Folder
               key={directory}
               path={directory}
-              name={directory.split('/').filter(Boolean).pop() || '根目录'}
+              name={
+                directory.split('/').filter(Boolean).pop() ||
+                t('ui.root_directory')
+              }
               activePath={activePath}
               onOpen={onOpen}
               initiallyOpen

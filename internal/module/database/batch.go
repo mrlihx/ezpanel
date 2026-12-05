@@ -2,11 +2,11 @@ package database
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
@@ -30,14 +30,14 @@ func (m *Module) batchDatabases(c *gin.Context) {
 		return
 	}
 	if len(in.Databases) < 1 || len(in.Databases) > 100 {
-		response.Fail(c, response.Invalid, "请选择1至100个业务数据库")
+		response.FailEvent(c, response.Invalid, "api.select_1_to_100_business_databases")
 		return
 	}
 	seen := map[string]bool{}
 	names := []string{}
 	for _, name := range in.Databases {
 		if !identifier.MatchString(name) || protectedDB(name) {
-			response.Fail(c, response.Invalid, "数据库名称无效或为系统数据库")
+			response.FailEvent(c, response.Invalid, "api.database_name_is_invalid_or_system_database")
 			return
 		}
 		if !seen[name] {
@@ -50,31 +50,31 @@ func (m *Module) batchDatabases(c *gin.Context) {
 	case "access":
 		var err error
 		if hosts, err = normalizeAccessHosts(in.Host); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	case "password":
 		if in.Password == "" || len(in.Password) > 1024 || strings.ContainsRune(in.Password, 0) {
-			response.Fail(c, response.Invalid, "请输入1至1024字节的新密码")
+			response.FailEvent(c, response.Invalid, "api.please_enter_a_new_password_of_1")
 			return
 		}
 	case "delete":
-		if in.Confirmation != "删除数据库" {
-			response.Fail(c, response.Invalid, "请输入删除数据库完成二次确认")
+		if !localize.ValidConfirmation(in.Confirmation, "confirm.database") {
+			response.FailEvent(c, response.Invalid, "api.please_enter_to_delete_database_for_second")
 			return
 		}
 		if !in.Permanent {
 			if _, err := clientExecutable(s, true); err != nil {
-				response.Fail(c, response.Invalid, "缺少备份客户端，不支持回收；请安装客户端或明确选择永久删除")
+				response.FailEvent(c, response.Invalid, "api.no_backup_client_is_available_recovery_is")
 				return
 			}
 		}
 	default:
-		response.Fail(c, response.Invalid, "批量操作类型无效")
+		response.FailEvent(c, response.Invalid, "api.batch_operations_type_invalid")
 		return
 	}
 	session := auth.Current(c)
-	id, err := m.tasks.Submit(task.Meta{Module: "database", Action: in.Action, Target: s.Name + "/批量操作", ResourceID: s.ID, Username: session.User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(s.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
+	id, err := m.tasks.Submit(task.Meta{Module: "database", Action: in.Action, TargetEvent: localize.New("task.target.batch_database", s.Name), ResourceID: s.ID, Username: session.User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(s.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
 		log.Secrets(in.Password)
 		result := task.BatchResult{Results: []task.ItemResult{}}
 		for _, name := range names {
@@ -98,7 +98,7 @@ func (m *Module) batchDatabases(c *gin.Context) {
 				}
 				cancel()
 			}
-			item := task.ItemResult{Target: name, Msg: "操作完成"}
+			item := task.ItemResult{Target: name, Msg: localize.Encode(localize.New("task.operation_completed"))}
 			if err != nil {
 				item.Code = response.System
 				item.Msg = response.Summary(err.Error())
@@ -110,7 +110,7 @@ func (m *Module) batchDatabases(c *gin.Context) {
 			result.Results = append(result.Results, item)
 		}
 		if result.FailedCount > 0 {
-			return result, errors.New("部分数据库操作失败，请查看逐项结果")
+			return result, localize.Error("error.partial_database_operation_failed_see_item_by")
 		}
 		return result, nil
 	})

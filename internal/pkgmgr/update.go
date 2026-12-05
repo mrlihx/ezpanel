@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"fmt"
 	"gopkg.in/yaml.v3"
@@ -30,7 +31,7 @@ func processInfo(pid int) (oldProcess, error) {
 	end := strings.LastIndex(string(b), ")")
 	fields := strings.Fields(string(b)[end+1:])
 	if end < 0 || len(fields) < 20 {
-		return oldProcess{}, errors.New("进程状态无效")
+		return oldProcess{}, localize.Error("error.process_status_invalid")
 	}
 	return oldProcess{pid, fields[19]}, nil
 }
@@ -84,7 +85,7 @@ func (m *Manager) mainPID(ctx context.Context, unit string) (int, error) {
 	}
 	pid, e := strconv.Atoi(strings.TrimSpace(r.Stdout))
 	if e != nil || pid < 3 {
-		return 0, errors.New("服务没有有效主进程")
+		return 0, localize.Error("error.service_does_not_have_an_effective_master")
 	}
 	return pid, nil
 }
@@ -102,7 +103,7 @@ func (m *Manager) waitService(ctx context.Context, unit, prefix string, timeout 
 			}
 		}
 		if time.Now().After(deadline) {
-			return errors.New("新版本主进程未达到预期状态")
+			return localize.Error("error.the_new_version_master_process_did_not")
 		}
 		select {
 		case <-ctx.Done():
@@ -130,11 +131,11 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 	}
 	version, e := m.Run(ctx, 30*time.Second, nil, filepath.Join(prefix, binary), arg)
 	if e != nil || versionPattern.FindString(version.Stdout+" "+version.Stderr) != release.Version {
-		return State{}, errors.New("构建后的程序版本与所选版本不一致")
+		return State{}, localize.Error("error.the_built_version_of_the_program_is")
 	}
 	if id == "nginx" {
 		if _, e = m.Run(ctx, 30*time.Second, nil, prefix+"/sbin/nginx", "-t"); e != nil {
-			return State{}, errors.New("新版本Nginx配置检查失败，旧服务保持运行")
+			return State{}, localize.Error("error.new_version_of_the_nginx_configuration_check")
 		}
 	}
 	// 只重建本商店原本拥有的入口，保留系统其他客户端。
@@ -199,7 +200,7 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 	if id == "mysql" || id == "mariadb" || id == "redis" || id == "mongodb" {
 		backup = filepath.Join(m.cfg.Current().BackupRoot, "software", id, time.Now().UTC().Format("20060102T150405Z"))
 		if pathsafe.Contains(m.serviceDataDir(id), backup) {
-			return state, errors.New("软件更新备份目录不能位于该服务数据目录内")
+			return state, localize.Error("error.the_software_update_backup_directory_cannot_be")
 		}
 		if e = os.MkdirAll(backup, 0700); e != nil {
 			return state, e
@@ -220,7 +221,7 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 		}
 		var config map[string]any
 		if json.Unmarshal(b, &config) != nil || config["live-restore"] != true {
-			return state, errors.New("运行中的Docker更新须先在配置中开启live-restore；不会停止容器代替该设置")
+			return state, localize.Error("error.runn_docker_update_must_start_live_restore")
 		}
 	}
 	if running && id == "nginx" {
@@ -260,7 +261,7 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 				}
 			}
 		}
-		log("构建已完成，开始正常停止旧服务进行切换")
+		localize.Emit(ctx, log, localize.New("task.build_completed_start_normal_stop_and_go"))
 		if _, e = m.Run(ctx, 2*time.Minute, nil, "/usr/bin/systemctl", "stop", previous.Unit); e != nil {
 			return state, e
 		}
@@ -323,7 +324,7 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 		return state, errors.Join(cause, e)
 	}
 	if backup != "" {
-		log("旧服务已停止，保存完整服务数据及配置：" + backup)
+		localize.Emit(ctx, log, localize.New("task.the_old_service_has_been_discontinued_and", backup))
 		source := m.serviceDataDir(id)
 		cp, e := m.LookPath("cp")
 		if e != nil {
@@ -372,7 +373,7 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 			continue
 		}
 		if old != previous.Links[link] {
-			return restoreBeforePublic(errors.New("程序入口已被其他操作修改，拒绝接管"))
+			return restoreBeforePublic(localize.Error("error.the_program_portal_has_been_modified_by"))
 		}
 		temp := link + ".panel-next"
 		if e = os.Symlink(target, temp); e != nil {
@@ -402,7 +403,7 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 					if writeErr := m.writeRecord(record); writeErr != nil {
 						return state, errors.Join(e, writeErr)
 					}
-					return state, fmt.Errorf("新版本公开服务启动失败，已保留新旧程序与备份，不覆盖可能产生的新数据：%w", e)
+					return state, localize.Wrap("error.the_new_version_of_the_open_service", 0, e)
 				}
 				return restoreBeforePublic(e)
 			}
@@ -423,10 +424,10 @@ func (m *Manager) updateBuilt(ctx context.Context, id string, release Release, p
 	if e = m.writeRecord(record); e != nil {
 		return state, e
 	}
-	log("新版本已接管；旧程序将在旧进程退出后清理。配置和数据备份保留。")
+	localize.Emit(ctx, log, localize.New("task.a_new_version_has_been_taken_over"))
 	if len(previousProcesses) == 0 {
 		if e = m.cleanPrevious(&record); e != nil {
-			log("旧程序清理稍后重试：" + e.Error())
+			localize.Emit(ctx, log, localize.New("task.the_old_program_cleans_up_and_retrys", e.Error()))
 		}
 	}
 	return m.Status(ctx, id)
@@ -448,7 +449,7 @@ func (m *Manager) checkDataConfig(id string) error {
 			return err
 		}
 		if conf.Storage.DBPath != expected {
-			return errors.New("MongoDB数据目录已自定义，请先迁移到受控目录")
+			return localize.Error("error.mongodb_data_directory_is_customised_please_migrate")
 		}
 		return nil
 	}
@@ -464,13 +465,13 @@ func (m *Manager) checkDataConfig(id string) error {
 			continue
 		}
 		if strings.HasPrefix(line, "include") || strings.HasPrefix(line, "!include") {
-			return errors.New("存在外部包含配置，自动更新前请将服务数据路径配置集中到主配置")
+			return localize.Error("error.there_is_an_external_inclusion_configuration_please")
 		}
 		if id == "redis" {
 			f := strings.Fields(line)
 			if len(f) >= 2 && f[0] == "dir" {
 				if strings.Trim(f[1], `"'`) != expected {
-					return errors.New("Redis数据目录已自定义，当前自动更新不接管该目录")
+					return localize.Error("error.redis_data_directory_is_customised_and_is")
 				}
 				dataConfigured = true
 			}
@@ -479,14 +480,14 @@ func (m *Manager) checkDataConfig(id string) error {
 			key, value, ok := strings.Cut(line, "=")
 			if ok && strings.TrimSpace(key) == "datadir" {
 				if strings.Trim(strings.TrimSpace(value), `"'`) != expected {
-					return errors.New("数据库数据目录已自定义，当前自动更新不接管该目录")
+					return localize.Error("error.database_data_directory_is_customised_and_currently")
 				}
 				dataConfigured = true
 			}
 		}
 	}
 	if !dataConfigured {
-		return errors.New("主配置缺少受控数据目录，不能确认备份范围，请先恢复数据目录配置")
+		return localize.Error("error.the_master_configuration_lacks_a_controlled_data")
 	}
 	return nil
 }
@@ -516,9 +517,9 @@ func (m *Manager) saveRedis(ctx context.Context, prefix string, log func(string)
 	}
 	r, e := m.Run(ctx, 2*time.Minute, env, prefix+"/bin/redis-cli", "-h", host, "-p", port, "SAVE")
 	if e != nil || strings.TrimSpace(r.Stdout) != "OK" {
-		return errors.New("无法保存Redis内存数据，旧服务继续运行；请检查管理认证和持久化配置")
+		return localize.Error("error.could_not_save_redis_memory_data_old")
 	}
-	log("Redis已保存内存数据，继续切换")
+	localize.Emit(ctx, log, localize.New("task.redis_has_saved_memory_data_and_continues"))
 	return nil
 }
 func (m *Manager) verifyDatabaseUpgrade(ctx context.Context, id, prefix string, log func(string)) error {
@@ -528,7 +529,7 @@ func (m *Manager) verifyDatabaseUpgrade(ctx context.Context, id, prefix string, 
 		binary = "mariadbd"
 	}
 	dir := "/run/" + unit
-	log("使用独立私有socket检查数据库升级，不开放业务端口")
+	localize.Emit(ctx, log, localize.New("task.check_database_upgrades_using_stand_alone_private"))
 	args := []string{"--unit=" + unit, "--collect", "--service-type=simple", "--property=User=panel-mysql", "--property=Group=panel-mysql", "--property=RuntimeDirectory=" + unit, "--property=RuntimeDirectoryMode=0700", "--", prefix + "/bin/" + binary, "--defaults-file=" + m.configPath(id), "--basedir=" + prefix, "--skip-networking", "--socket=" + dir + "/mysql.sock", "--pid-file=" + dir + "/mysql.pid"}
 	if id == "mysql" {
 		args = append(args, "--mysqlx=OFF", "--event-scheduler=OFF", "--skip-replica-start")
@@ -552,7 +553,7 @@ func (m *Manager) verifyDatabaseUpgrade(ctx context.Context, id, prefix string, 
 			}
 		}
 		if time.Now().After(deadline) {
-			return errors.New("隔离数据库升级未达到可连接状态")
+			return localize.Error("error.isolated_database_upgrades_were_not_connected")
 		}
 		select {
 		case <-ctx.Done():
@@ -583,7 +584,7 @@ func (m *Manager) cleanPrevious(record *sourceInstall) error {
 		}
 	} else {
 		if !strings.HasPrefix(record.PreviousPrefix, root+"/releases/") {
-			return errors.New("旧程序目录不在受控版本目录")
+			return localize.Error("error.the_old_program_directory_is_not_in")
 		}
 		if e := os.RemoveAll(record.PreviousPrefix); e != nil {
 			return e

@@ -2,24 +2,25 @@ package plugin
 
 import (
 	"archive/zip"
-	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ezpanel/internal/localize"
 )
 
 const MaxUpload int64 = 200 << 20
 const MaxExpanded int64 = 500 << 20
 
-var ErrLimit = errors.New("插件包超过限额")
+var ErrLimit = localize.Error("error.plugin_in_excess_of_limit")
 
 // 解压只创建普通文件；实际读取时计数，不信任归档声明的长度。
 func unpack(zipPath, dir string) error {
 	z, e := zip.OpenReader(zipPath)
 	if e != nil {
-		return errors.New("无法读取 ZIP")
+		return localize.Error("error.unable_to_read_zip")
 	}
 	defer z.Close()
 	if len(z.File) > 5000 {
@@ -30,7 +31,7 @@ func unpack(zipPath, dir string) error {
 	for _, f := range z.File {
 		name := strings.TrimSuffix(f.Name, "/")
 		if !packagePath(name) || seen[name] || f.Mode()&(os.ModeSymlink|os.ModeDevice|os.ModeNamedPipe|os.ModeSocket|os.ModeSetuid|os.ModeSetgid) != 0 {
-			return errors.New("ZIP 包含非法类型、重复或越界路径")
+			return localize.Error("error.zip_includes_illegal_types_repeats_or_cross")
 		}
 		seen[name] = true
 		dst := filepath.Join(dir, filepath.FromSlash(name))
@@ -41,7 +42,7 @@ func unpack(zipPath, dir string) error {
 			continue
 		}
 		if !f.Mode().IsRegular() {
-			return errors.New("ZIP 只允许目录和普通文件")
+			return localize.Error("error.zip_allows_directory_and_normal_files_only")
 		}
 		if e = os.MkdirAll(filepath.Dir(dst), 0755); e != nil {
 			return e

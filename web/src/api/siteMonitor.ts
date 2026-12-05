@@ -77,7 +77,7 @@ export interface MonitorSiteItem {
 export interface MonitorSitesResponse {
   total: number;
   summary: MonitorSummaryCounts & { qps: number };
-  items: MonitorSiteItem[];
+  list: MonitorSiteItem[];
 }
 
 export interface MonitorGeoItem {
@@ -224,7 +224,7 @@ export interface MonitorErrorLogsResponse {
     lua: number;
     other: number;
   };
-  items: MonitorErrorLogLine[];
+  list: MonitorErrorLogLine[];
 }
 
 export interface MonitorSummaryAll {
@@ -329,7 +329,10 @@ export const getMonitorSites = (
   },
   signal?: AbortSignal,
 ) =>
-  request<MonitorSitesResponse>('/api/site-monitor/sites', { params, signal });
+  request<MonitorSitesResponse>('/api/v2/site-monitor/sites', {
+    params,
+    signal,
+  });
 
 export const updateMonitorSite = (
   siteId: string,
@@ -351,22 +354,25 @@ export const getMonitorRegion = (params: {
   date?: string;
 }) => request<MonitorRegionResponse>('/api/site-monitor/region', { params });
 
-export const getMonitorVisitors = (params: {
-  siteId?: string;
-  date?: string;
-  entryUrl?: string;
-  exitUrl?: string;
-  browseUrl?: string;
-  ip?: string;
-  region?: string;
-  referer?: string;
-  minViews?: number;
-  page?: number;
-  pageSize?: number;
-}) =>
-  request<{ total: number; items: MonitorVisitorItem[] }>(
-    '/api/site-monitor/visitors',
-    { params },
+export const getMonitorVisitors = (
+  params: {
+    siteId?: string;
+    date?: string;
+    entryUrl?: string;
+    exitUrl?: string;
+    browseUrl?: string;
+    ip?: string;
+    region?: string;
+    referer?: string;
+    minViews?: number;
+    page?: number;
+    page_size?: number;
+  },
+  signal?: AbortSignal,
+) =>
+  request<{ total: number; list: MonitorVisitorItem[] }>(
+    '/api/v2/site-monitor/visitors',
+    { params, signal, silentError: true },
   );
 
 export const getMonitorSpiderOverview = (params: {
@@ -379,19 +385,22 @@ export const getMonitorSpiderOverview = (params: {
     params,
   });
 
-export const getMonitorSpiderLogs = (params: {
-  siteId?: string;
-  range?: string;
-  startDate?: string;
-  endDate?: string;
-  spiderTypes?: string;
-  keyword?: string;
-  page?: number;
-  pageSize?: number;
-}) =>
-  request<{ total: number; items: MonitorAccessLogItem[] }>(
-    '/api/site-monitor/spiders/logs',
-    { params },
+export const getMonitorSpiderLogs = (
+  params: {
+    siteId?: string;
+    range?: string;
+    startDate?: string;
+    endDate?: string;
+    spiderTypes?: string;
+    keyword?: string;
+    page?: number;
+    page_size?: number;
+  },
+  signal?: AbortSignal,
+) =>
+  request<{ total: number; list: MonitorAccessLogItem[] }>(
+    '/api/v2/site-monitor/spiders/logs',
+    { params, signal, silentError: true },
   );
 
 export const getMonitorSpiderURLs = (
@@ -408,14 +417,14 @@ export const getMonitorSpiderURLs = (
 ) =>
   request<{
     total: number;
-    items: {
+    list: {
       host: string;
       uri: string;
       scheme?: string;
       spiderType: string;
       count: number;
     }[];
-  }>('/api/site-monitor/spiders/urls', { params, signal });
+  }>('/api/v2/site-monitor/spiders/urls', { params, signal });
 
 export const getMonitorSpiderConfigs = () =>
   request<MonitorSpiderRule[]>('/api/site-monitor/spiders/config');
@@ -520,7 +529,7 @@ export const getMonitorErrorLogs = (
   },
   signal?: AbortSignal,
 ) =>
-  request<MonitorErrorLogsResponse>('/api/site-monitor/logs/error', {
+  request<MonitorErrorLogsResponse>('/api/v2/site-monitor/logs/error', {
     params,
     signal,
   });
@@ -536,7 +545,7 @@ type MonitorLogQuery = MonitorLogFilters & {
   startDate?: string;
   endDate?: string;
   page?: number;
-  pageSize?: number;
+  page_size?: number;
 };
 
 type MonitorLogBounds = { startAt: number; endAt: number };
@@ -546,8 +555,8 @@ export const getMonitorLogs = (
   params: MonitorLogQuery,
   signal?: AbortSignal,
 ) =>
-  request<MonitorLogBounds & { total: number; items: MonitorAccessLogItem[] }>(
-    `/api/site-monitor/logs/${kind}`,
+  request<MonitorLogBounds & { total: number; list: MonitorAccessLogItem[] }>(
+    `/api/v2/site-monitor/logs/${kind}`,
     { params, signal },
   );
 

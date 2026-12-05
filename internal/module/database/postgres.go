@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/pkgmgr"
@@ -117,10 +118,10 @@ func (m *Module) pgContainer(ctx context.Context, instance string) (pkgmgr.Datab
 		return row, err
 	}
 	if row.ContainerID == "" {
-		return row, errors.New("PostgreSQL 实例不存在")
+		return row, localize.Error("error.no_instance_of_postgresql_exists")
 	}
 	if !row.Running {
-		return row, errors.New("PostgreSQL 实例未运行，请先启动实例")
+		return row, localize.Error("error.the_postgresql_instance_is_not_running_start")
 	}
 	return row, nil
 }
@@ -132,7 +133,7 @@ func (m *Module) pgExec(ctx context.Context, container, dbName, sqlText string, 
 func (m *Module) pgRun(ctx context.Context, container, dbName, sqlText string, private bool, output []string) (string, error) {
 	docker, err := executor.LookPath("docker")
 	if err != nil {
-		return "", errors.New("找不到 Docker 命令")
+		return "", localize.Error("error.docker_command_not_found")
 	}
 	if dbName == "" {
 		dbName = "postgres"
@@ -163,7 +164,7 @@ func (m *Module) pgRun(ctx context.Context, container, dbName, sqlText string, p
 		return "", errors.New(msg)
 	}
 	if res.Truncated {
-		return "", errors.New("PostgreSQL 查询输出超过 1 MiB，请缩小查询范围")
+		return "", localize.Error("error.postgresql_query_output_exceeding_1_mib_please")
 	}
 	if len(output) > 0 {
 		return res.Stdout, nil
@@ -174,7 +175,7 @@ func (m *Module) pgRun(ctx context.Context, container, dbName, sqlText string, p
 func (m *Module) pgInstances(c *gin.Context) {
 	rows, err := m.packages.DatabaseInstances(c.Request.Context(), "postgresql")
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"list": rows})
@@ -223,7 +224,7 @@ func (m *Module) postgresDatabaseRows(ctx context.Context, id string, window *ca
 		Total int     `json:"total"`
 	}
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		return nil, 0, errors.New("无法解析 PostgreSQL 查询结果")
+		return nil, 0, localize.Error("error.could_not_parse_postgresql_query_result")
 	}
 	if len(result.List) == 0 {
 		return result.List, result.Total, nil
@@ -232,7 +233,7 @@ func (m *Module) postgresDatabaseRows(ctx context.Context, id string, window *ca
 	var credentials []store.Setting
 	prefix := pgRolePasswordPrefix(row.ID)
 	if err := m.db.WithContext(ctx).Where("key LIKE ?", prefix+"%").Find(&credentials).Error; err != nil {
-		return nil, 0, errors.New("读取角色密码记录失败")
+		return nil, 0, localize.Error("error.failed_to_read_role_password_record")
 	}
 	roles := make(map[string]bool, len(credentials))
 	for _, entry := range credentials {
@@ -258,7 +259,7 @@ func (m *Module) postgresDatabaseRows(ctx context.Context, id string, window *ca
 func (m *Module) pgCreateDatabase(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	var in struct {
@@ -273,7 +274,7 @@ func (m *Module) pgCreateDatabase(c *gin.Context) {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if !pgIdent.MatchString(in.Name) || in.Name == "postgres" || in.Name == "template0" || in.Name == "template1" {
-		response.Fail(c, response.Invalid, "数据库名称无效或为系统保留名")
+		response.FailEvent(c, response.Invalid, "api.database_name_invalid_or_name_reserved_for")
 		return
 	}
 	encoding := strings.TrimSpace(in.Encoding)
@@ -281,7 +282,7 @@ func (m *Module) pgCreateDatabase(c *gin.Context) {
 		encoding = "UTF8"
 	}
 	if encoding != "UTF8" && encoding != "SQL_ASCII" && encoding != "LATIN1" {
-		response.Fail(c, response.Invalid, "不支持的字符编码")
+		response.FailEvent(c, response.Invalid, "api.unsupported_character_encoding")
 		return
 	}
 	owner := strings.TrimSpace(in.Username)
@@ -289,18 +290,18 @@ func (m *Module) pgCreateDatabase(c *gin.Context) {
 		owner, in.ReuseRole = "postgres", true
 	}
 	if !pgIdent.MatchString(owner) {
-		response.Fail(c, response.Invalid, "用户名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_username_format")
 		return
 	}
 	ctx := c.Request.Context()
 	if !in.ReuseRole {
 		if len(in.Password) < 6 {
-			response.Fail(c, response.Invalid, "新建角色密码至少需要 6 位")
+			response.FailEvent(c, response.Invalid, "api.new_role_password_needs_at_least_6")
 			return
 		}
 		createRole := fmt.Sprintf("CREATE ROLE %s WITH LOGIN PASSWORD %s;", pgQuoteIdent(owner), pgQuoteLiteral(in.Password))
 		if _, err := m.pgRun(ctx, row.ContainerID, "postgres", createRole, true, nil); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
@@ -310,12 +311,12 @@ func (m *Module) pgCreateDatabase(c *gin.Context) {
 			_, cleanupErr := m.pgExec(context.WithoutCancel(ctx), row.ContainerID, "postgres", "DROP ROLE "+pgQuoteIdent(owner)+";")
 			err = errors.Join(err, cleanupErr)
 		}
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if !in.ReuseRole {
 		if err := m.savePGRolePassword(ctx, row.ID, owner, in.Password); err != nil {
-			response.Fail(c, response.System, "数据库已创建，但面板保存角色密码失败")
+			response.FailEvent(c, response.System, "api.database_created_but_panel_failed_to_save")
 			return
 		}
 	}
@@ -325,19 +326,19 @@ func (m *Module) pgCreateDatabase(c *gin.Context) {
 func (m *Module) pgDropDatabase(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	name := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(name) || name == "postgres" || name == "template0" || name == "template1" {
-		response.Fail(c, response.Invalid, "不能删除系统默认数据库")
+		response.FailEvent(c, response.Invalid, "api.cannot_delete_system_default_database")
 		return
 	}
 	_, _ = m.pgExec(c.Request.Context(), row.ContainerID, "postgres",
 		fmt.Sprintf("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid();", pgQuoteLiteral(name)))
 	if _, err := m.pgExec(c.Request.Context(), row.ContainerID, "postgres",
 		fmt.Sprintf("DROP DATABASE IF EXISTS %s;", pgQuoteIdent(name))); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	m.pgMetaMu.Lock()
@@ -353,37 +354,37 @@ func (m *Module) pgRevealPassword(c *gin.Context) {
 	ctx := c.Request.Context()
 	row, err := m.pgContainer(ctx, c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	name := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(name) {
-		response.Fail(c, response.Invalid, "数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_name_format_2")
 		return
 	}
 	owner, err := m.pgExec(ctx, row.ContainerID, "postgres",
 		"SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname = "+pgQuoteLiteral(name)+";")
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	if owner == "" {
-		response.Fail(c, response.NotFound, "数据库不存在")
+		response.FailEvent(c, response.NotFound, "api.database_does_not_exist")
 		return
 	}
 	var record store.Setting
 	err = m.db.WithContext(ctx).First(&record, "key = ?", pgRolePasswordPrefix(row.ID)+owner).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "未记录该角色密码")
+		response.FailEvent(c, response.NotFound, "api.the_character_password_is_not_recorded")
 		return
 	}
 	if err != nil {
-		response.Fail(c, response.System, "读取密码记录失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_password_record")
 		return
 	}
 	plain, err := store.Decrypt(m.cfg.AESKey, record.Value)
 	if err != nil {
-		response.Fail(c, response.System, "解密密码失败")
+		response.FailEvent(c, response.System, "api.decrypt_password_failed")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -394,7 +395,7 @@ func (m *Module) pgDatabaseMetadata(c *gin.Context) {
 	instance := c.Param("instance")
 	name := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(name) {
-		response.Fail(c, response.Invalid, "数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_name_format_2")
 		return
 	}
 	var in struct {
@@ -404,21 +405,21 @@ func (m *Module) pgDatabaseMetadata(c *gin.Context) {
 		return
 	}
 	if len(in.Remark) > 512 {
-		response.Fail(c, response.Invalid, "备注长度不能超过 512 字符")
+		response.FailEvent(c, response.Invalid, "api.note_cannot_be_longer_than_512_characters")
 		return
 	}
 	m.pgMetaMu.Lock()
 	defer m.pgMetaMu.Unlock()
 	metaMap, err := m.readPGMeta()
 	if err != nil {
-		response.Fail(c, response.System, "读取元数据失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_metadata")
 		return
 	}
 	meta := metaMap[pgMetaKey(instance, name)]
 	meta.Remark = strings.TrimSpace(in.Remark)
 	metaMap[pgMetaKey(instance, name)] = meta
 	if err := m.savePGMeta(metaMap); err != nil {
-		response.Fail(c, response.System, "保存备注失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_comment")
 		return
 	}
 	response.OK(c, gin.H{"remark": meta.Remark})
@@ -427,7 +428,7 @@ func (m *Module) pgDatabaseMetadata(c *gin.Context) {
 func (m *Module) pgUsers(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	query := `SELECT coalesce(json_agg(t), '[]'::json) FROM (
@@ -438,12 +439,12 @@ func (m *Module) pgUsers(c *gin.Context) {
 	) t;`
 	out, err := m.pgExec(c.Request.Context(), row.ContainerID, "postgres", query)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	var list []map[string]any
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
+		response.FailEvent(c, response.System, "api.could_not_parse_postgresql_query_result")
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -452,7 +453,7 @@ func (m *Module) pgUsers(c *gin.Context) {
 func (m *Module) pgCreateUser(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	var in struct {
@@ -466,11 +467,11 @@ func (m *Module) pgCreateUser(c *gin.Context) {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if !pgIdent.MatchString(in.Name) || strings.HasPrefix(in.Name, "pg_") {
-		response.Fail(c, response.Invalid, "角色名无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_character_name")
 		return
 	}
 	if len(in.Password) < 6 {
-		response.Fail(c, response.Invalid, "密码至少需要 6 位")
+		response.FailEvent(c, response.Invalid, "api.password_takes_at_least_6_bits")
 		return
 	}
 	opts := []string{"LOGIN", "PASSWORD " + pgQuoteLiteral(in.Password)}
@@ -482,11 +483,11 @@ func (m *Module) pgCreateUser(c *gin.Context) {
 	}
 	if _, err := m.pgRun(c.Request.Context(), row.ContainerID, "postgres",
 		fmt.Sprintf("CREATE ROLE %s WITH %s;", pgQuoteIdent(in.Name), strings.Join(opts, " ")), true, nil); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := m.savePGRolePassword(c.Request.Context(), row.ID, in.Name, in.Password); err != nil {
-		response.Fail(c, response.System, "角色已创建，但面板保存密码失败")
+		response.FailEvent(c, response.System, "api.role_created_but_panel_save_password_failed")
 		return
 	}
 	response.OK(c, gin.H{"name": in.Name})
@@ -495,7 +496,7 @@ func (m *Module) pgCreateUser(c *gin.Context) {
 func (m *Module) pgUserPassword(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	name := strings.TrimSpace(c.Param("name"))
@@ -506,16 +507,16 @@ func (m *Module) pgUserPassword(c *gin.Context) {
 		return
 	}
 	if !pgIdent.MatchString(name) || len(in.Password) < 6 {
-		response.Fail(c, response.Invalid, "角色名无效或密码少于 6 位")
+		response.FailEvent(c, response.Invalid, "api.role_name_invalid_or_password_less_than")
 		return
 	}
 	if _, err := m.pgRun(c.Request.Context(), row.ContainerID, "postgres",
 		fmt.Sprintf("ALTER ROLE %s WITH PASSWORD %s;", pgQuoteIdent(name), pgQuoteLiteral(in.Password)), true, nil); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := m.savePGRolePassword(c.Request.Context(), row.ID, name, in.Password); err != nil {
-		response.Fail(c, response.System, "角色密码已更新，但面板保存密码失败")
+		response.FailEvent(c, response.System, "api.role_password_updated_but_panel_failed_to")
 		return
 	}
 	response.OK(c, gin.H{"updated": true})
@@ -524,21 +525,21 @@ func (m *Module) pgUserPassword(c *gin.Context) {
 func (m *Module) pgDropUser(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	name := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(name) || name == "postgres" {
-		response.Fail(c, response.Invalid, "不能删除 postgres 超级管理员")
+		response.FailEvent(c, response.Invalid, "api.cannot_delete_postgres_super_administrator")
 		return
 	}
 	if _, err := m.pgExec(c.Request.Context(), row.ContainerID, "postgres",
 		fmt.Sprintf("DROP ROLE IF EXISTS %s;", pgQuoteIdent(name))); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := m.db.Delete(&store.Setting{}, "key = ?", pgRolePasswordPrefix(row.ID)+name).Error; err != nil {
-		response.Fail(c, response.System, "角色已删除，但面板清理密码记录失败")
+		response.FailEvent(c, response.System, "api.role_deleted_but_panel_cleaning_password_record")
 		return
 	}
 	response.OK(c, gin.H{"deleted": true})
@@ -547,12 +548,12 @@ func (m *Module) pgDropUser(c *gin.Context) {
 func (m *Module) pgTables(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dbName := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "数据库名无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_invalid")
 		return
 	}
 	query := `SELECT coalesce(json_agg(t), '[]'::json) FROM (
@@ -570,12 +571,12 @@ func (m *Module) pgTables(c *gin.Context) {
 	) t;`
 	out, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName, query)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	var list []map[string]any
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
+		response.FailEvent(c, response.System, "api.could_not_parse_postgresql_query_result")
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -584,14 +585,14 @@ func (m *Module) pgTables(c *gin.Context) {
 func (m *Module) pgTableRows(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dbName := strings.TrimSpace(c.Param("name"))
 	schema := strings.TrimSpace(c.Param("schema"))
 	table := strings.TrimSpace(c.Param("table"))
 	if !pgIdent.MatchString(dbName) || !pgIdent.MatchString(schema) || !pgIdent.MatchString(table) {
-		response.Fail(c, response.Invalid, "参数无效")
+		response.FailEvent(c, response.Invalid, "api.parameters_invalid")
 		return
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -622,19 +623,19 @@ func (m *Module) pgTableRows(c *gin.Context) {
 	) t;`, pgQuoteLiteral(schema), pgQuoteLiteral(table))
 	colOut, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName, colSQL)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	var columns []map[string]any
 	if err := json.Unmarshal([]byte(colOut), &columns); err != nil {
-		response.Fail(c, response.System, "无法解析 PostgreSQL 表结构")
+		response.FailEvent(c, response.System, "api.could_not_parse_postgresql_table_structure")
 		return
 	}
 
 	qualified := pgQuoteIdent(schema) + "." + pgQuoteIdent(table)
 	countOut, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName, "SELECT count(*) FROM "+qualified+";")
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	total, _ := strconv.ParseInt(strings.TrimSpace(countOut), 10, 64)
@@ -642,12 +643,12 @@ func (m *Module) pgTableRows(c *gin.Context) {
 	rowsSQL := fmt.Sprintf("SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM %s LIMIT %d OFFSET %d) t;", qualified, pageSize, offset)
 	rowsOut, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName, rowsSQL)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	var rows []map[string]any
 	if err := json.Unmarshal([]byte(rowsOut), &rows); err != nil {
-		response.Fail(c, response.System, "无法解析 PostgreSQL 表数据")
+		response.FailEvent(c, response.System, "api.could_not_parse_postgresql_table_data")
 		return
 	}
 	response.OK(c, gin.H{"columns": columns, "rows": rows, "total": total, "page": page, "pageSize": pageSize})
@@ -656,12 +657,12 @@ func (m *Module) pgTableRows(c *gin.Context) {
 func (m *Module) pgQuery(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dbName := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "数据库名无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_invalid")
 		return
 	}
 	var in struct {
@@ -672,7 +673,7 @@ func (m *Module) pgQuery(c *gin.Context) {
 	}
 	sqlText := strings.TrimSpace(in.SQL)
 	if sqlText == "" {
-		response.Fail(c, response.Invalid, "请输入 SQL 语句")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_sql_statement")
 		return
 	}
 	statement := strings.TrimRight(sqlText, "; \t\r\n")
@@ -694,18 +695,19 @@ func (m *Module) pgQuery(c *gin.Context) {
 	}
 	out, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName, command, options...)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	columns := []string{}
 	rows := []map[string]any{}
+	locale := localize.FromRequest(c.Request)
 	message := out
 	if csvResult && out != "" {
 		reader := csv.NewReader(strings.NewReader(out))
 		reader.Comma = '.'
 		columns, err = reader.Read()
 		if err != nil {
-			response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
+			response.FailEvent(c, response.System, "api.could_not_parse_postgresql_query_result")
 			return
 		}
 		for len(rows) <= 500 {
@@ -714,7 +716,7 @@ func (m *Module) pgQuery(c *gin.Context) {
 				break
 			}
 			if err != nil {
-				response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
+				response.FailEvent(c, response.System, "api.could_not_parse_postgresql_query_result")
 				return
 			}
 			item := make(map[string]any, len(columns))
@@ -729,7 +731,7 @@ func (m *Module) pgQuery(c *gin.Context) {
 		}
 	} else if jsonResult {
 		if err := json.Unmarshal([]byte(out), &rows); err != nil {
-			response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
+			response.FailEvent(c, response.System, "api.could_not_parse_postgresql_query_result")
 			return
 		}
 		if len(rows) != 0 {
@@ -742,13 +744,13 @@ func (m *Module) pgQuery(c *gin.Context) {
 	if csvResult && out != "" || jsonResult {
 		if len(rows) > 500 {
 			rows = rows[:500]
-			message = "仅显示前 500 行，请缩小查询范围"
+			message = locale.Render(localize.New("database.query.limit", 500))
 		} else {
-			message = fmt.Sprintf("查询返回 %d 行", len(rows))
+			message = locale.Render(localize.New("database.query.rows", len(rows)))
 		}
 	}
 	if message == "" {
-		message = "执行成功"
+		message = locale.Render(localize.New("database.query.success"))
 	}
 	response.OK(c, gin.H{"columns": columns, "rows": rows, "message": message})
 }
@@ -764,7 +766,7 @@ func (m *Module) pgBackupDir(instance, dbName string) (string, error) {
 	safeInst := pathsafe.BackupName(instance)
 	safeDB := pathsafe.BackupName(dbName)
 	if safeInst == "" || safeDB == "" {
-		return "", errors.New("无效的数据库标识")
+		return "", localize.Error("error.invalid_database_identifier")
 	}
 	dir := filepath.Join(m.cfg.Current().BackupRoot, "database", "postgresql", safeInst, safeDB)
 	policy, err := pathsafe.New(m.cfg.InstallDir)
@@ -772,7 +774,7 @@ func (m *Module) pgBackupDir(instance, dbName string) (string, error) {
 		return "", err
 	}
 	if _, err := policy.Check(dir, true); err != nil {
-		return "", errors.New("数据库备份目录不可用或指向受保护目录")
+		return "", localize.Error("error.database_backup_directory_is_not_available_or")
 	}
 	return dir, nil
 }
@@ -825,12 +827,12 @@ func (m *Module) pgListBackups(c *gin.Context) {
 	}
 	dbName := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_name_format_2")
 		return
 	}
 	list, err := m.readPGBackups(c.Param("instance"), dbName)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	total := len(list)
@@ -843,26 +845,26 @@ func (m *Module) pgListBackups(c *gin.Context) {
 func (m *Module) pgCreateBackup(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dbName := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_name_format_2")
 		return
 	}
 	docker, err := executor.LookPath("docker")
 	if err != nil {
-		response.Fail(c, response.System, "找不到 Docker 命令")
+		response.FailEvent(c, response.System, "api.docker_command_not_found")
 		return
 	}
 	dir, err := m.pgBackupDir(row.ID, dbName)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		response.Fail(c, response.System, "备份目录不可写")
+		response.FailEvent(c, response.System, "api.backup_directory_is_not_written")
 		return
 	}
 	loc, err := time.LoadLocation(m.cfg.Current().Timezone)
@@ -875,7 +877,7 @@ func (m *Module) pgCreateBackup(c *gin.Context) {
 	partPath := finalPath + ".part"
 	f, err := os.OpenFile(partPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		response.Fail(c, response.System, "无法创建备份文件")
+		response.FailEvent(c, response.System, "api.cannot_create_backup_file")
 		return
 	}
 	defer func() {
@@ -894,25 +896,25 @@ func (m *Module) pgCreateBackup(c *gin.Context) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		response.Fail(c, response.System, "备份失败: "+response.Summary(msg))
+		response.FailEvent(c, response.System, "api.backup_failed", response.Summary(msg))
 		return
 	}
 	if closeErr != nil {
-		response.Fail(c, response.System, "写入压缩备份失败")
+		response.FailEvent(c, response.System, "api.writing_compression_backup_failed")
 		return
 	}
 	if err := f.Sync(); err != nil {
-		response.Fail(c, response.System, "保存备份文件失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_backup_file")
 		return
 	}
 	_ = f.Close()
 	if err := os.Rename(partPath, finalPath); err != nil {
-		response.Fail(c, response.System, "保存备份文件失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_backup_file")
 		return
 	}
 	info, err := os.Stat(finalPath)
 	if err != nil {
-		response.Fail(c, response.System, "读取备份文件信息失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_backup_file_information")
 		return
 	}
 	response.OK(c, pgBackupItem{
@@ -927,18 +929,18 @@ func (m *Module) pgDownloadBackup(c *gin.Context) {
 	dbName := strings.TrimSpace(c.Param("name"))
 	filename := c.Param("filename")
 	if !pgIdent.MatchString(dbName) || !pgSafeBackupFilename(filename) {
-		response.Fail(c, response.Invalid, "无效的备份文件名")
+		response.FailEvent(c, response.Invalid, "api.invalid_backup_file_name")
 		return
 	}
 	dir, err := m.pgBackupDir(c.Param("instance"), dbName)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	full := filepath.Join(dir, filename)
 	info, err := os.Stat(full)
 	if err != nil || !info.Mode().IsRegular() {
-		response.Fail(c, response.NotFound, "备份文件不存在")
+		response.FailEvent(c, response.NotFound, "api.backup_file_does_not_exist")
 		return
 	}
 	c.FileAttachment(full, filename)
@@ -948,17 +950,17 @@ func (m *Module) pgDeleteBackup(c *gin.Context) {
 	dbName := strings.TrimSpace(c.Param("name"))
 	filename := c.Param("filename")
 	if !pgIdent.MatchString(dbName) || !pgSafeBackupFilename(filename) {
-		response.Fail(c, response.Invalid, "无效的备份文件名")
+		response.FailEvent(c, response.Invalid, "api.invalid_backup_file_name")
 		return
 	}
 	dir, err := m.pgBackupDir(c.Param("instance"), dbName)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	full := filepath.Join(dir, filename)
 	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-		response.Fail(c, response.System, "删除备份文件失败")
+		response.FailEvent(c, response.System, "api.failed_to_delete_backup_file")
 		return
 	}
 	response.OK(c, gin.H{"deleted": filename})
@@ -1035,14 +1037,14 @@ func (m *Module) postgresDiagnostics(ctx context.Context, c *gin.Context, row pk
 		response.OK(c, gin.H{"enabled": enabled, "seconds": dur, "log": out})
 		return nil
 	default:
-		return errors.New("无效的 PostgreSQL 诊断类型")
+		return localize.Error("error.invalid_postgresql_diagnostic_type")
 	}
 }
 
 func (m *Module) pgExtensions(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dbName := strings.TrimSpace(c.Query("db"))
@@ -1050,7 +1052,7 @@ func (m *Module) pgExtensions(c *gin.Context) {
 		dbName = "postgres"
 	}
 	if !pgIdent.MatchString(dbName) {
-		response.Fail(c, response.Invalid, "数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_name_format_2")
 		return
 	}
 	query := `SELECT coalesce(json_agg(t), '[]'::json) FROM (
@@ -1063,12 +1065,12 @@ func (m *Module) pgExtensions(c *gin.Context) {
 	) t;`
 	out, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName, query)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	var list []map[string]any
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		response.Fail(c, response.System, "无法解析 PostgreSQL 查询结果")
+		response.FailEvent(c, response.System, "api.could_not_parse_postgresql_query_result")
 		return
 	}
 	dbsOut, _ := m.pgExec(c.Request.Context(), row.ContainerID, "postgres",
@@ -1083,7 +1085,7 @@ func (m *Module) pgExtensions(c *gin.Context) {
 func (m *Module) pgInstallExtension(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	var in struct {
@@ -1097,12 +1099,12 @@ func (m *Module) pgInstallExtension(c *gin.Context) {
 		in.DB = "postgres"
 	}
 	if !pgIdent.MatchString(in.DB) || !pgIdent.MatchString(in.Name) {
-		response.Fail(c, response.Invalid, "扩展名或数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_extension_or_database_name_format")
 		return
 	}
 	if _, err := m.pgExec(c.Request.Context(), row.ContainerID, in.DB,
 		fmt.Sprintf("CREATE EXTENSION IF NOT EXISTS %s;", pgQuoteIdent(in.Name))); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"installed": in.Name})
@@ -1111,7 +1113,7 @@ func (m *Module) pgInstallExtension(c *gin.Context) {
 func (m *Module) pgUninstallExtension(c *gin.Context) {
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dbName := strings.TrimSpace(c.Query("db"))
@@ -1120,12 +1122,12 @@ func (m *Module) pgUninstallExtension(c *gin.Context) {
 	}
 	name := strings.TrimSpace(c.Param("name"))
 	if !pgIdent.MatchString(dbName) || !pgIdent.MatchString(name) {
-		response.Fail(c, response.Invalid, "扩展名或数据库名格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_extension_or_database_name_format")
 		return
 	}
 	if _, err := m.pgExec(c.Request.Context(), row.ContainerID, dbName,
 		fmt.Sprintf("DROP EXTENSION IF EXISTS %s;", pgQuoteIdent(name))); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"uninstalled": name})

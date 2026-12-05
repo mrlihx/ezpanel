@@ -18,7 +18,7 @@ import (
 func (m *Module) authorizeResource(c *gin.Context, kind, id string) bool {
 	grant, err := m.grant(identity(c).id)
 	if err != nil || !grant.allowsResource(kind, id) {
-		response.Fail(c, response.Forbidden, "插件未获此资源授权")
+		response.FailEvent(c, response.Forbidden, "api.the_plugin_was_not_authorized_for_this")
 		m.hostAudit(c, "resource.denied", kind+":"+id, false)
 		return false
 	}
@@ -38,7 +38,7 @@ func (m *Module) deployCompose(c *gin.Context) {
 func logLines(c *gin.Context) (int, bool) {
 	lines, err := strconv.Atoi(c.DefaultQuery("lines", "200"))
 	if err != nil || lines < 1 || lines > 1000 {
-		response.Fail(c, response.Invalid, "日志行数须为 1 至 1000")
+		response.FailEvent(c, response.Invalid, "api.log_lines_must_be_1_to_1000")
 		return 0, false
 	}
 	return lines, true
@@ -55,7 +55,7 @@ func (m *Module) siteLogs(c *gin.Context) {
 	}
 	kind := c.DefaultQuery("type", "access")
 	if kind != "access" && kind != "error" {
-		response.Fail(c, response.Invalid, "网站日志类型须为 access 或 error")
+		response.FailEvent(c, response.Invalid, "api.the_website_log_type_must_be_access")
 		return
 	}
 	var start, end time.Time
@@ -66,19 +66,19 @@ func (m *Module) siteLogs(c *gin.Context) {
 		if raw := c.Query(field.name); raw != "" {
 			value, err := time.Parse(time.RFC3339, raw)
 			if err != nil {
-				response.Fail(c, response.Invalid, "日志时间须使用 RFC3339")
+				response.FailEvent(c, response.Invalid, "api.log_time_to_use_rfc_3339")
 				return
 			}
 			*field.value = value
 		}
 	}
 	if !start.IsZero() && !end.IsZero() && start.After(end) {
-		response.Fail(c, response.Invalid, "日志开始时间不能晚于结束时间")
+		response.FailEvent(c, response.Invalid, "api.the_log_should_start_not_later_than")
 		return
 	}
 	text, truncated, err := m.services.Websites.PluginLogTail(c.Request.Context(), id, kind, c.Query("keyword"), lines, start, end)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取此网站日志")
+		response.FailEvent(c, response.System, "api.could_not_read_logs_for_this_website")
 	}
 	m.hostAudit(c, "sites.logs.read", id, err == nil)
 	if err == nil {
@@ -100,7 +100,7 @@ func (m *Module) containerLogs(c *gin.Context) {
 		if value != "" {
 			n, err := strconv.ParseInt(value, 10, 64)
 			if err != nil || n < 0 {
-				response.Fail(c, response.Invalid, "容器日志时间须为 Unix 秒")
+				response.FailEvent(c, response.Invalid, "api.packaging_log_time_should_be_unix_seconds")
 				return
 			}
 		}
@@ -109,7 +109,7 @@ func (m *Module) containerLogs(c *gin.Context) {
 	defer cancel()
 	text, err := m.services.Docker.PluginContainerLogs(ctx, id, lines, since, until)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取此容器日志")
+		response.FailEvent(c, response.System, "api.could_not_read_this_container_log")
 	}
 	m.hostAudit(c, "containers.logs.read", id, err == nil)
 	if err == nil {
@@ -128,7 +128,7 @@ func (m *Module) submitManagedAction(c *gin.Context, action, target, id, lock st
 		if errors.Is(err, task.ErrBusy) {
 			code = response.Conflict
 		}
-		response.Fail(c, code, "无法提交操作，请检查是否有正在运行的任务")
+		response.FailEvent(c, code, "api.could_not_submit_operation_check_if_there")
 		return
 	}
 	response.OK(c, gin.H{"taskId": taskID})
@@ -151,7 +151,7 @@ func (m *Module) siteDetail(c *gin.Context) {
 	}
 	var row store.Website
 	if err := m.db.WithContext(c.Request.Context()).Select("id, name, project_type, runtime_version, runtime_port, runtime_pending, enabled, proxy_routes").First(&row, "id = ?", id).Error; err != nil {
-		response.Fail(c, response.NotFound, "网站不存在或详情无法读取")
+		response.FailEvent(c, response.NotFound, "api.website_does_not_exist_or_details_cannot")
 		return
 	}
 	routes := make([]gin.H, 0, len(row.ProxyRoutes))
@@ -172,13 +172,13 @@ func (m *Module) controlSite(c *gin.Context) {
 		return
 	}
 	if in.Action != "start" && in.Action != "stop" {
-		response.Fail(c, response.Invalid, "网站操作须为 start 或 stop")
+		response.FailEvent(c, response.Invalid, "api.website_operation_must_start_or_stop")
 		return
 	}
 	m.submitManagedAction(c, "site-"+in.Action, id, id, "website:"+id, func(ctx context.Context, log *task.Log) (any, error) {
 		_, err := m.services.Websites.SetSiteEnabled(ctx, id, in.Action == "start", log.Line)
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 		}
 		return nil, err
 	})
@@ -196,7 +196,7 @@ func (m *Module) controlContainer(c *gin.Context) {
 	switch in.Action {
 	case "start", "stop", "restart":
 	default:
-		response.Fail(c, response.Invalid, "仅支持启动、停止和重启容器")
+		response.FailEvent(c, response.Invalid, "api.only_support_starting_stopping_and_restarting_containers")
 		return
 	}
 	m.submitManagedAction(c, "container-"+in.Action, id, id, "docker:container:"+id, func(ctx context.Context, log *task.Log) (any, error) {
@@ -214,7 +214,7 @@ func (m *Module) containerStats(c *gin.Context) {
 	data, err := m.services.Docker.PluginContainerStats(c.Request.Context(), id)
 	m.hostAudit(c, "containers.metrics.read", id, err == nil)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取容器采样")
+		response.FailEvent(c, response.System, "api.could_not_read_container_sample")
 		return
 	}
 	response.OK(c, data)
@@ -227,7 +227,7 @@ func (m *Module) databaseNames(c *gin.Context) {
 	}
 	rows, err := m.services.Database.BackupDatabaseNames(c.Request.Context(), id)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取可备份数据库")
+		response.FailEvent(c, response.System, "api.cannot_read_backup_database")
 		return
 	}
 	response.OK(c, rows)
@@ -243,7 +243,7 @@ func (m *Module) databaseBackup(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 || strings.ContainsRune(in.Name, 0) {
-		response.Fail(c, response.Invalid, "数据库名称无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_is_invalid")
 		return
 	}
 	m.submitManagedAction(c, "database-backup", in.Name, id, database.LockKey(id), func(ctx context.Context, log *task.Log) (any, error) {
@@ -265,12 +265,12 @@ func (m *Module) databaseBackups(c *gin.Context) {
 	db := m.db.WithContext(c.Request.Context()).Model(&store.DBBackup{}).Where("server_id = ? AND storage_type = ?", id, "local")
 	var total int64
 	if err := db.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		response.Fail(c, response.System, "无法读取数据库备份")
+		response.FailEvent(c, response.System, "api.cannot_read_database_backup")
 		return
 	}
 	if int64(page-1) <= total/int64(size) {
 		if err := db.Session(&gorm.Session{}).Order("created_at DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
-			response.Fail(c, response.System, "无法读取数据库备份")
+			response.FailEvent(c, response.System, "api.cannot_read_database_backup")
 			return
 		}
 	}
@@ -287,13 +287,13 @@ func (m *Module) databaseRestore(c *gin.Context) {
 		return
 	}
 	if in.BackupID == "" || in.ConfirmDatabase == "" {
-		response.Fail(c, response.Invalid, "请选择备份并精确确认数据库名称")
+		response.FailEvent(c, response.Invalid, "api.please_select_backup_and_confirm_the_database")
 		return
 	}
 	m.submitManagedAction(c, "database-restore", in.ConfirmDatabase, id, database.LockKey(id), func(ctx context.Context, log *task.Log) (any, error) {
 		err := m.services.Database.RestorePluginBackup(ctx, id, in.BackupID, in.ConfirmDatabase, log)
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 		}
 		return gin.H{"backupId": in.BackupID}, err
 	})

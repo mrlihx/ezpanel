@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -14,7 +15,7 @@ import (
 func kvKey(c *gin.Context) (string, bool) {
 	key := c.Param("key")
 	if len(key) < 1 || len(key) > 128 || strings.ContainsRune(key, 0) {
-		response.Fail(c, response.Invalid, "KV key 必须为 1-128 字节")
+		response.FailEvent(c, response.Invalid, "api.kv_key_must_be_1_128_bytes")
 		return "", false
 	}
 	return key, true
@@ -23,12 +24,12 @@ func (m *Module) kvList(c *gin.Context) {
 	i := identity(c)
 	prefix := c.Query("prefix")
 	if len(prefix) > 128 {
-		response.Fail(c, response.Invalid, "prefix 过长")
+		response.FailEvent(c, response.Invalid, "api.too_long_prefix")
 		return
 	}
 	var rows []store.PluginKV
 	if m.db.Where("plugin_id = ?", i.id).Order("key").Find(&rows).Error != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	out := []gin.H{}
@@ -48,17 +49,17 @@ func (m *Module) kvGet(c *gin.Context) {
 	var row store.PluginKV
 	e := m.db.First(&row, "plugin_id = ? AND key = ?", i.id, key).Error
 	if errors.Is(e, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "KV 不存在")
+		response.FailEvent(c, response.NotFound, "api.kv_does_not_exist")
 		return
 	}
 	if e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	response.OK(c, gin.H{"value": redact(row.Value, m.hostSecrets(i))})
 }
 
-var errKVLimit = errors.New("KV 项目数量已达 1000")
+var errKVLimit = localize.Error("error.kv_projects_have_reached_1000")
 
 func (m *Module) kvPut(c *gin.Context) {
 	key, ok := kvKey(c)
@@ -72,7 +73,7 @@ func (m *Module) kvPut(c *gin.Context) {
 		return
 	}
 	if len(in.Value) > 64<<10 {
-		response.Fail(c, response.TooLarge, "KV value 超过 64KiB")
+		response.FailEvent(c, response.TooLarge, "api.kv_value_exceeding_64kib")
 		return
 	}
 	i := identity(c)
@@ -97,7 +98,7 @@ func (m *Module) kvPut(c *gin.Context) {
 		if errors.Is(e, errKVLimit) {
 			code = response.TooLarge
 		}
-		response.Fail(c, code, "KV 写入失败或超限")
+		response.FailEvent(c, code, "api.kv_writing_failed_or_exceeded")
 		return
 	}
 	response.OK(c, nil)
@@ -108,7 +109,7 @@ func (m *Module) kvDelete(c *gin.Context) {
 		return
 	}
 	if m.db.Where("plugin_id = ? AND key = ?", identity(c).id, key).Delete(&store.PluginKV{}).Error != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	response.OK(c, nil)

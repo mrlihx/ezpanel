@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import { Alert, App, Button, Form, Input, Modal, Skeleton, Space } from 'antd';
@@ -32,7 +33,7 @@ export default function RsyncWorkspace({
       client.setQueryData(rsyncWorkspaceQuery.queryKey, next);
       setSender(undefined);
       setRule(undefined);
-      message.success('配置已保存');
+      message.success(translate('ui.configure_saved'));
     },
   });
   const run = useMutation({
@@ -54,7 +55,7 @@ export default function RsyncWorkspace({
           type="primary"
           onClick={() => setRule({ id: '', name: '', patterns: '' })}
         >
-          新增排除规则
+          {translate('ui.add_exclusion_rule')}
         </Button>
         <ContentSizedTable<RsyncRule>
           dataSource={data.rules}
@@ -62,20 +63,20 @@ export default function RsyncWorkspace({
           fillColumn="patterns"
           pagination={false}
           columns={[
-            { title: '规则名称', dataIndex: 'name' },
+            { title: translate('ui.rule_name'), dataIndex: 'name' },
             {
-              title: '排除内容',
+              title: translate('ui.exclude'),
               dataIndex: 'patterns',
               render: (value: string) => (
                 <span style={{ whiteSpace: 'pre-wrap' }}>{value}</span>
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               render: (_, row) => (
                 <Space>
                   <Button type="link" size="small" onClick={() => setRule(row)}>
-                    编辑
+                    {translate('ui.edit_3')}
                   </Button>
                   <Button
                     type="link"
@@ -83,7 +84,10 @@ export default function RsyncWorkspace({
                     danger
                     onClick={() =>
                       modal.confirm({
-                        title: `删除排除规则「${row.name}」？`,
+                        title: translate(
+                          'ui.delete_the_exclusion_rule',
+                          row.name,
+                        ),
                         onOk: () =>
                           save.mutateAsync({
                             ...data,
@@ -94,7 +98,7 @@ export default function RsyncWorkspace({
                       })
                     }
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Space>
               ),
@@ -102,7 +106,11 @@ export default function RsyncWorkspace({
           ]}
         />
         <Modal
-          title={rule?.id ? '编辑排除规则' : '新增排除规则'}
+          title={
+            rule?.id
+              ? translate('ui.edit_exclusion_rules')
+              : translate('ui.add_exclusion_rule')
+          }
           open={!!rule}
           destroyOnHidden
           onCancel={() => setRule(undefined)}
@@ -126,16 +134,18 @@ export default function RsyncWorkspace({
           >
             <Form.Item
               name="name"
-              label="规则名称"
+              label={translate('ui.rule_name')}
               rules={[{ required: true }]}
             >
               <Input maxLength={256} />
             </Form.Item>
             <Form.Item
               name="patterns"
-              label="排除内容"
+              label={translate('ui.exclude')}
               rules={[{ required: true }]}
-              extra="每行一条，支持目录、文件名和通配符。"
+              extra={translate(
+                'ui.each_row_supports_the_directory_filename_and_wildcard',
+              )}
             >
               <Input.TextArea
                 rows={6}
@@ -166,7 +176,7 @@ export default function RsyncWorkspace({
           })
         }
       >
-        创建发送任务
+        {translate('ui.create_notification_task')}
       </Button>
       <ContentSizedTable<RsyncSender>
         dataSource={data.senders}
@@ -175,35 +185,42 @@ export default function RsyncWorkspace({
         pagination={false}
         scroll={{ x: 'max-content' }}
         columns={[
-          { title: '任务名称', dataIndex: 'name' },
-          { title: '数据源目录', dataIndex: 'source' },
-          { title: '目标', dataIndex: 'destination' },
+          { title: translate('ui.task_name'), dataIndex: 'name' },
           {
-            title: '同步方式',
+            title: translate('ui.directory_of_data_sources'),
+            dataIndex: 'source',
+          },
+          { title: translate('ui.objective'), dataIndex: 'destination' },
+          {
+            title: translate('ui.synchronisation_method'),
             dataIndex: 'mode',
-            render: (value) => (value === 'full' ? '完全' : '增量'),
+            render: (value) =>
+              value === 'full'
+                ? translate('ui.full')
+                : translate('ui.incremental'),
           },
           {
-            title: '限速',
+            title: translate('ui.speed_limit'),
             dataIndex: 'bandwidthKb',
-            render: (value: number) => (value ? `${value} KB/s` : '不限速'),
+            render: (value: number) =>
+              value ? `${value} KB/s` : translate('ui.unlimited'),
           },
           {
-            title: '同步周期',
+            title: translate('ui.sync_period'),
             render: (_, row) =>
               row.schedule === 'realtime'
-                ? '实时同步'
+                ? translate('ui.real_time_sync')
                 : row.checkMinutes
-                  ? `每隔 ${row.checkMinutes} 分钟`
-                  : '定时检查已关闭',
+                  ? translate('ui.every_min', row.checkMinutes)
+                  : translate('ui.scheduled_checks_are_disabled'),
           },
           {
-            title: '排除规则',
+            title: translate('ui.exclusion_rules'),
             render: (_, row) =>
               data.rules.find((item) => item.id === row.ruleId)?.name || '—',
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -212,19 +229,23 @@ export default function RsyncWorkspace({
                   disabled={busy || run.isPending}
                   onClick={() =>
                     modal.confirm({
-                      title: `执行发送任务「${row.name}」？`,
+                      title: translate('ui.run_notification_task', row.name),
                       content:
                         row.mode === 'full'
-                          ? '完全同步会删除目标端多余文件，排除文件会保留。'
-                          : '同名文件将按数据源目录更新，目标中的额外文件会保留。',
+                          ? translate(
+                              'ui.full_synchronization_removes_the_target_end_redundant_file',
+                            )
+                          : translate(
+                              'ui.the_same_file_will_be_updated_by_the',
+                            ),
                       onOk: () => run.mutateAsync(row.id),
                     })
                   }
                 >
-                  执行
+                  {translate('ui.implementation')}
                 </Button>
                 <Button type="link" size="small" onClick={() => setSender(row)}>
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button
                   type="link"
@@ -232,7 +253,7 @@ export default function RsyncWorkspace({
                   danger
                   onClick={() =>
                     modal.confirm({
-                      title: `删除发送任务「${row.name}」？`,
+                      title: translate('ui.delete_notification_task', row.name),
                       onOk: () =>
                         save.mutateAsync({
                           ...data,
@@ -243,7 +264,7 @@ export default function RsyncWorkspace({
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

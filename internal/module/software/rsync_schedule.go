@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/task"
 	"github.com/fsnotify/fsnotify"
@@ -34,7 +35,7 @@ func (m *Module) RunRsyncSchedule(ctx context.Context) {
 	for {
 		workspace, err := m.readRsyncWorkspace(ctx)
 		if err != nil {
-			slog.Error("读取 Rsync 自动同步配置失败", "error", err)
+			slog.Error("runtime.reading_rsync_autosync_configuration_failed", "error", err)
 		} else {
 			active := map[string]bool{}
 			for _, row := range workspace.Senders {
@@ -116,17 +117,17 @@ func (m *Module) runRsyncWatch(ctx context.Context, workspace rsyncWorkspace, ro
 		var err error
 		watcher, err = fsnotify.NewBufferedWatcher(256)
 		if err != nil {
-			slog.Error("创建 Rsync 实时监听失败", "task", row.Name, "error", err)
+			slog.Error("runtime.failed_to_create_rsync_live_listening", "task", row.Name, "error", err)
 			return
 		}
 		defer watcher.Close()
 		if err = watcher.Add(filepath.Dir(row.Source)); err != nil {
-			slog.Error("监听 Rsync 数据源父目录失败", "task", row.Name, "error", err)
+			slog.Error("runtime.failed_to_watch_the_parent_directory_of", "task", row.Name, "error", err)
 			return
 		}
 		if err := addTree(row.Source); err != nil {
 			rescanAt = time.Now().Add(time.Minute)
-			slog.Error("监听 Rsync 数据源目录失败", "task", row.Name, "error", err)
+			slog.Error("runtime.failed_to_listen_to_rsync_data_source", "task", row.Name, "error", err)
 		}
 		events, watchErrors = watcher.Events, watcher.Errors
 	}
@@ -141,7 +142,7 @@ func (m *Module) runRsyncWatch(ctx context.Context, workspace rsyncWorkspace, ro
 	defer tick.Stop()
 	completed := make(chan error, 1)
 	dirty := row.Schedule == "realtime"
-	trigger := "实时同步"
+	trigger := localize.Encode(localize.New("software.rsync.trigger_realtime"))
 	var retryAt time.Time
 	for {
 		select {
@@ -154,12 +155,12 @@ func (m *Module) runRsyncWatch(ctx context.Context, workspace rsyncWorkspace, ro
 			if !pathsafe.Contains(row.Source, event.Name) {
 				continue
 			}
-			dirty, trigger = true, "文件变更触发同步"
+			dirty, trigger = true, localize.Encode(localize.New("software.rsync.trigger_file_change"))
 			if event.Has(fsnotify.Create) {
 				if info, err := os.Lstat(event.Name); err == nil && info.IsDir() {
 					if err := addTree(event.Name); err != nil {
 						rescanAt = time.Now().Add(time.Minute)
-						slog.Error("添加 Rsync 子目录监听失败", "task", row.Name, "error", err)
+						slog.Error("runtime.failed_to_add_the_rsync_subdirectory_watcher", "task", row.Name, "error", err)
 					}
 				}
 			}
@@ -169,22 +170,22 @@ func (m *Module) runRsyncWatch(ctx context.Context, workspace rsyncWorkspace, ro
 			}
 			dirty = true
 			rescanAt = time.Now()
-			slog.Error("Rsync 目录监听异常", "task", row.Name, "error", err)
+			slog.Error("runtime.rsync_the_directory_is_listening_abnormally", "task", row.Name, "error", err)
 		case err := <-completed:
 			if err != nil {
 				dirty = true
 				retryAt = time.Now().Add(time.Minute)
 			}
 		case <-interval:
-			dirty, trigger = true, "定时同步检查"
+			dirty, trigger = true, localize.Encode(localize.New("software.rsync.trigger_interval"))
 		case now := <-tick.C:
 			if !rescanAt.IsZero() && !now.Before(rescanAt) {
 				if err := addTree(row.Source); err != nil {
 					rescanAt = now.Add(time.Minute)
-					slog.Warn("重新监听 Rsync 数据源目录失败", "task", row.Name, "error", err)
+					slog.Warn("runtime.failed_to_rehearse_rsync_data_source_directory", "task", row.Name, "error", err)
 				} else {
 					rescanAt = time.Time{}
-					dirty, trigger = true, "重新监听后同步"
+					dirty, trigger = true, localize.Encode(localize.New("software.rsync.trigger_rewatch"))
 				}
 			}
 			if !dirty || now.Before(retryAt) {
@@ -195,7 +196,7 @@ func (m *Module) runRsyncWatch(ctx context.Context, workspace rsyncWorkspace, ro
 				continue
 			}
 			if err != nil {
-				slog.Error("提交 Rsync 自动同步失败", "task", row.Name, "error", err)
+				slog.Error("runtime.failed_to_submit_the_automatic_rsync_job", "task", row.Name, "error", err)
 				retryAt = now.Add(time.Minute)
 				continue
 			}

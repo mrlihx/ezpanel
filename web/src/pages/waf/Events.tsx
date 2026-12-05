@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { requestAddress } from '../../utils/requestAddress';
 import { removeCachedRows } from '../../utils/removeCachedRows';
@@ -39,27 +40,33 @@ import { LAYOUT, MONO_FONT } from '../../styles/tokens';
 import './waf.css';
 
 const GROUP_OPTIONS = [
-  { label: '全部分组', value: '' },
-  { label: '敏感路径与泄露', value: 'sensitive' },
-  { label: 'SQL 注入', value: 'sqli' },
-  { label: 'XSS 跨站脚本', value: 'xss' },
-  { label: '命令注入与 RCE', value: 'rce' },
-  { label: '目录穿越', value: 'traversal' },
-  { label: '恶意扫描器', value: 'scanner' },
-  { label: '高危脚本与上传', value: 'upload' },
-  { label: 'CC 频率限制', value: 'cc' },
-  { label: '动态封禁', value: 'ban' },
-  { label: 'IP 黑名单', value: 'ip_deny' },
-  { label: 'UA 黑名单', value: 'ua_deny' },
-  { label: '地域访问控制', value: 'geo' },
-  { label: '恶意蜘蛛拦截', value: 'spider' },
-  { label: 'HTTP 请求过滤', value: 'http_filter' },
-  { label: 'URL 请求类型拦截', value: 'url_type' },
-  { label: '静态资源防护', value: 'static' },
-  { label: '非浏览器拦截', value: 'non_browser' },
-  { label: 'API 接口防护', value: 'api' },
-  { label: '敏感词/关键词拦截', value: 'sensitive_word' },
-  { label: '自定义规则', value: 'custom' },
+  { label: translate('ui.group_all'), value: '' },
+  {
+    label: translate('ui.sensitive_paths_and_disclosures'),
+    value: 'sensitive',
+  },
+  { label: translate('ui.sql_injection'), value: 'sqli' },
+  { label: translate('ui.xss_cross_script'), value: 'xss' },
+  { label: translate('ui.command_injection_with_rce'), value: 'rce' },
+  { label: translate('ui.directory_through'), value: 'traversal' },
+  { label: translate('ui.malicious_scanner'), value: 'scanner' },
+  { label: translate('ui.high_risk_script_and_upload'), value: 'upload' },
+  { label: translate('ui.cc_frequency_limit'), value: 'cc' },
+  { label: translate('ui.dynamic_ban'), value: 'ban' },
+  { label: translate('ui.ip_blacklist'), value: 'ip_deny' },
+  { label: translate('ui.ua_blacklist'), value: 'ua_deny' },
+  { label: translate('ui.geographical_access_control'), value: 'geo' },
+  { label: translate('ui.malignant_spider_interception'), value: 'spider' },
+  { label: translate('ui.http_request_filter'), value: 'http_filter' },
+  { label: translate('ui.url_request_type_interception'), value: 'url_type' },
+  { label: translate('ui.static_resource_protection'), value: 'static' },
+  { label: translate('ui.non_browser_intercept'), value: 'non_browser' },
+  { label: translate('ui.api_interface_protection'), value: 'api' },
+  {
+    label: translate('ui.sensitive_keyword_interception'),
+    value: 'sensitive_word',
+  },
+  { label: translate('ui.custom_rules'), value: 'custom' },
 ];
 
 type DetailPayload = {
@@ -79,10 +86,11 @@ type DetailPayload = {
 };
 
 function formatDuration(sec?: number): string {
-  if (!sec || sec <= 0) return '永久';
-  if (sec >= 86400 && sec % 86400 === 0) return `${sec / 86400} 天`;
-  if (sec >= 3600 && sec % 3600 === 0) return `${sec / 3600} 小时`;
-  return `${sec} 秒`;
+  if (!sec || sec <= 0) return translate('ui.permanent');
+  if (sec >= 86400 && sec % 86400 === 0)
+    return translate('ui.days_2', sec / 86400);
+  if (sec >= 3600 && sec % 3600 === 0) return translate('ui.hours', sec / 3600);
+  return translate('ui.sec_2', sec);
 }
 
 function isRootURI(uri?: string): boolean {
@@ -176,7 +184,9 @@ export default function Events({
   const allowURLMutation = useMutation({
     mutationFn: (uri: string) => importWAFList('allow_url', [uri]),
     onSuccess: () => {
-      void message.success('已将该 URL 加入全局白名单');
+      void message.success(
+        translate('ui.add_the_url_to_the_global_white_list'),
+      );
       void queryClient.invalidateQueries({ queryKey: ['waf-list'] });
     },
   });
@@ -199,7 +209,7 @@ export default function Events({
           },
       );
       await removeCachedRows(queryClient, ['waf-bans'], (row) => row.id === id);
-      void message.success('已解封该 IP');
+      void message.success(translate('ui.unsealed_the_ip'));
       void queryClient.invalidateQueries({
         queryKey: ['waf-overview'],
         refetchType: 'none',
@@ -222,8 +232,8 @@ export default function Events({
     onSuccess: (_, vars) => {
       void message.success(
         vars.durationSec === 0
-          ? `已将 ${vars.ip} 加入永久 IP 黑名单`
-          : `已临时封禁 ${vars.ip}`,
+          ? translate('ui.already_add_permanent_ip_blacklist', vars.ip)
+          : translate('ui.band_temporarily', vars.ip),
       );
       setBanTarget(null);
       void queryClient.invalidateQueries({ queryKey: ['waf-list'] });
@@ -239,7 +249,9 @@ export default function Events({
         { queryKey: ['waf-events', filters] },
         (data) => data && { ...data, list: [], total: 0 },
       );
-      void message.success(`已删除 ${deleted} 条匹配的攻击日志`);
+      void message.success(
+        translate('ui.deleted_a_matching_attack_log', deleted),
+      );
       void queryClient.invalidateQueries({
         queryKey: ['waf-events'],
         refetchType: 'none',
@@ -252,7 +264,7 @@ export default function Events({
   });
 
   const siteOptions = [
-    { label: '全部站点', value: '' },
+    { label: translate('ui.all_sites'), value: '' },
     ...(sitesQuery.data?.list ?? []).map((s) => ({
       label: s.name,
       value: s.siteId,
@@ -288,7 +300,7 @@ export default function Events({
       uri: row.uri || '/',
       userAgent: row.userAgent || '-',
       ruleGroup: row.ruleGroup || 'ban',
-      ruleName: row.reason || row.ruleName || '动态封禁',
+      ruleName: row.reason || row.ruleName || translate('ui.dynamic_ban'),
       matchBytes: row.matchBytes,
     });
   };
@@ -324,15 +336,15 @@ export default function Events({
             setPage(1);
           }}
           options={[
-            { label: '全部动作', value: '' },
-            { label: '拦截', value: 'block' },
-            { label: '观察', value: 'observe' },
-            { label: '质询', value: 'challenge' },
+            { label: translate('ui.all_actions'), value: '' },
+            { label: translate('ui.blocked_2'), value: 'block' },
+            { label: translate('ui.monitor'), value: 'observe' },
+            { label: translate('ui.question'), value: 'challenge' },
           ]}
         />
         <Input
           allowClear
-          placeholder="来源或转发 IP"
+          placeholder={translate('ui.source_or_forward_ip')}
           style={{ width: LAYOUT.dashboardNetworkSelectWidth }}
           value={ip}
           onChange={(e) => {
@@ -342,7 +354,7 @@ export default function Events({
         />
         <Input
           allowClear
-          placeholder="搜索 URI / 域名 / 规则"
+          placeholder={translate('ui.search_uri_domain_name_rule')}
           style={{ width: LAYOUT.dashboardProcessSearchWidth }}
           value={keyword}
           onChange={(e) => {
@@ -356,7 +368,9 @@ export default function Events({
               title={
                 Object.values(eventFilters).some(Boolean)
                   ? undefined
-                  : '请先设置至少一项筛选条件'
+                  : translate(
+                      'ui.please_set_at_least_one_filter_condition_first',
+                    )
               }
             >
               <Button
@@ -369,22 +383,25 @@ export default function Events({
                 }
                 onClick={() =>
                   modal.confirm({
-                    title: '清空当前筛选的攻击日志？',
-                    content:
-                      '按当前站点、规则组、动作、IP 和关键词清理匹配的日志，包含其他分页。',
-                    okText: '清空匹配日志',
+                    title: translate(
+                      'ui.empty_the_currently_screened_attack_log',
+                    ),
+                    content: translate(
+                      'ui.clears_logs_matching_current_sites_rule_groups_actions',
+                    ),
+                    okText: translate('ui.clear_matching_logs'),
                     okButtonProps: { danger: true },
                     onOk: () => clearMutation.mutateAsync(eventFilters),
                   })
                 }
               >
-                清空日志
+                {translate('ui.clear_logs')}
               </Button>
             </Tooltip>
           )}
           <Button
             icon={<RefreshCw size={14} />}
-            aria-label="刷新防护日志"
+            aria-label={translate('ui.refresh_protection_log')}
             loading={eventsQuery.isFetching}
             onClick={() => {
               // 清空后原页可能超出范围，手动刷新时从最新一页读取。
@@ -415,14 +432,14 @@ export default function Events({
         }}
         columns={[
           {
-            title: '时间',
+            title: translate('ui.time_2'),
             dataIndex: 'occurredAt',
             width: 175,
             render: (ts: number) =>
               dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss'),
           },
           {
-            title: '来源 IP',
+            title: translate('ui.source_ip'),
             dataIndex: 'clientIP',
             width: 190,
             render: (val: string, row) => (
@@ -432,7 +449,7 @@ export default function Events({
                 </Typography.Text>
                 {row.unverifiedIP && (
                   <Typography.Text type="secondary">
-                    连接 IP（访客未核验）
+                    {translate('ui.connect_ip_visitors_not_verified')}
                   </Typography.Text>
                 )}
                 {row.reportedIP && (
@@ -440,7 +457,8 @@ export default function Events({
                     type="secondary"
                     style={{ overflowWrap: 'anywhere' }}
                   >
-                    转发头 {row.reportedIP}
+                    {translate('ui.forward_header')}
+                    {row.reportedIP}
                   </Typography.Text>
                 )}
                 {row.location ? (
@@ -452,7 +470,7 @@ export default function Events({
             ),
           },
           {
-            title: '站点 / 请求',
+            title: translate('ui.site_request'),
             width: 220,
             render: (_, row) => (
               <Space direction="vertical" size={0}>
@@ -467,7 +485,7 @@ export default function Events({
             ),
           },
           {
-            title: '命中规则',
+            title: translate('ui.the_hit_rule'),
             width: 220,
             render: (_, row) => (
               <Space direction="vertical" size={0}>
@@ -488,7 +506,7 @@ export default function Events({
             ),
           },
           {
-            title: '动作',
+            title: translate('ui.actions'),
             dataIndex: 'action',
             width: 90,
             render: (act: string) => (
@@ -502,15 +520,15 @@ export default function Events({
                 }
               >
                 {act === 'block'
-                  ? '拦截'
+                  ? translate('ui.blocked_2')
                   : act === 'challenge'
-                    ? '质询'
-                    : '观察'}
+                    ? translate('ui.question')
+                    : translate('ui.monitor')}
               </Tag>
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 215,
             fixed: 'right',
             render: (_, row) => {
@@ -529,22 +547,29 @@ export default function Events({
                       setBanSegment(false);
                     }}
                   >
-                    拉黑
+                    {translate('ui.block_ip')}
                   </Button>
                   {rootUri ? (
-                    <Tooltip title="访问网站根目录禁止加白">
+                    <Tooltip
+                      title={translate(
+                        'ui.access_to_website_root_directory_is_forbidden_to',
+                      )}
+                    >
                       <Button
                         type="link"
                         size="small"
                         disabled
                         style={{ padding: 0 }}
                       >
-                        URL加白
+                        {translate('ui.url_white')}
                       </Button>
                     </Tooltip>
                   ) : (
                     <Popconfirm
-                      title={`将 ${row.uri} 加入全局 URL 白名单？`}
+                      title={translate(
+                        'ui.will_add_global_url_white_list',
+                        row.uri,
+                      )}
                       onConfirm={() => allowURLMutation.mutate(row.uri)}
                     >
                       <Button
@@ -553,7 +578,7 @@ export default function Events({
                         style={{ padding: 0 }}
                         disabled={!manageable}
                       >
-                        URL加白
+                        {translate('ui.url_white')}
                       </Button>
                     </Popconfirm>
                   )}
@@ -563,7 +588,7 @@ export default function Events({
                     style={{ padding: 0 }}
                     onClick={() => openEventDetail(row)}
                   >
-                    详情
+                    {translate('ui.details_2')}
                   </Button>
                 </Space>
               );
@@ -579,7 +604,9 @@ export default function Events({
       <div className="waf-toolbar">
         <Input
           allowClear
-          placeholder="搜索 IP / 域名 / URL / 原因 / 归属地"
+          placeholder={translate(
+            'ui.search_ip_domain_name_url_reason_place_of',
+          )}
           style={{ width: 280 }}
           value={banIPSearch}
           onChange={(e) => {
@@ -612,7 +639,7 @@ export default function Events({
         }}
         columns={[
           {
-            title: '时间',
+            title: translate('ui.time_2'),
             dataIndex: 'createdAt',
             width: 155,
             render: (ts: number) => (
@@ -632,7 +659,7 @@ export default function Events({
             ),
           },
           {
-            title: '域名',
+            title: translate('ui.domain_name'),
             dataIndex: 'domain',
             width: 120,
             ellipsis: true,
@@ -650,36 +677,38 @@ export default function Events({
             ),
           },
           {
-            title: '封锁原因',
+            title: translate('ui.reasons_for_the_blockade'),
             dataIndex: 'reason',
             ellipsis: true,
           },
           {
-            title: '封锁时长',
+            title: translate('ui.the_time_of_the_blockade'),
             dataIndex: 'duration',
             width: 82,
             render: (sec: number) => formatDuration(sec),
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             dataIndex: 'status',
             width: 76,
             render: (status: string | undefined, row) => {
               const s = status || (row.active ? 'active' : 'expired');
-              if (s === 'active') return <Tag color="red">封锁中</Tag>;
-              if (s === 'unbanned') return <Tag color="blue">已解封</Tag>;
-              return <Tag color="default">已过期</Tag>;
+              if (s === 'active')
+                return <Tag color="red">{translate('ui.blocked')}</Tag>;
+              if (s === 'unbanned')
+                return <Tag color="blue">{translate('ui.unblocked')}</Tag>;
+              return <Tag color="default">{translate('ui.expired_2')}</Tag>;
             },
           },
           {
-            title: 'IP归属地',
+            title: translate('ui.ip_location_2'),
             dataIndex: 'location',
             width: 90,
             ellipsis: true,
             render: (v: string) => v || '-',
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 110,
             render: (_, row) => {
               const isActive =
@@ -687,7 +716,7 @@ export default function Events({
               return (
                 <Space size={8}>
                   <Popconfirm
-                    title={`解封 ${row.ip}？`}
+                    title={translate('ui.unlock', row.ip)}
                     disabled={!isActive}
                     onConfirm={() => unbanMutation.mutate(row.id)}
                   >
@@ -697,7 +726,7 @@ export default function Events({
                       disabled={!isActive}
                       style={{ padding: 0 }}
                     >
-                      解封IP
+                      {translate('ui.unblock_ip')}
                     </Button>
                   </Popconfirm>
                   <Button
@@ -706,7 +735,7 @@ export default function Events({
                     style={{ padding: 0 }}
                     onClick={() => openBanDetail(row)}
                   >
-                    详情
+                    {translate('ui.details_2')}
                   </Button>
                 </Space>
               );
@@ -728,14 +757,22 @@ export default function Events({
           activeKey={subTab}
           onChange={(k) => setSubTab(k as 'events' | 'bans')}
           items={[
-            { key: 'events', label: '拦截记录', children: eventsPanel },
-            { key: 'bans', label: 'IP临时拉黑记录', children: bansPanel },
+            {
+              key: 'events',
+              label: translate('ui.blocked_requests'),
+              children: eventsPanel,
+            },
+            {
+              key: 'bans',
+              label: translate('ui.ip_temporary_black_record'),
+              children: bansPanel,
+            },
           ]}
         />
       )}
 
       <Modal
-        title="拦截详情"
+        title={translate('ui.block_details')}
         width={760}
         footer={null}
         open={detail != null}
@@ -744,12 +781,14 @@ export default function Events({
         {detail && (
           <Space direction="vertical" size={14} style={{ width: '100%' }}>
             <Descriptions bordered size="small" column={2}>
-              <Descriptions.Item label="时间">
+              <Descriptions.Item label={translate('ui.time_2')}>
                 {dayjs.unix(detail.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
               </Descriptions.Item>
               <Descriptions.Item
                 label={
-                  detail.unverifiedIP ? '连接 IP（访客未核验）' : '攻击 IP'
+                  detail.unverifiedIP
+                    ? translate('ui.connect_ip_visitors_not_verified')
+                    : translate('ui.attack_ip')
                 }
               >
                 <div
@@ -795,13 +834,18 @@ export default function Events({
                         setBanSegment(false);
                       }}
                     >
-                      拉黑 IP
+                      {translate('ui.lakker_ip')}
                     </Button>
                     {!detail.unverifiedIP &&
                       detail.clientIP.split('.').length === 4 && (
                         <Popconfirm
-                          title={`封禁 /24 网段（${ipToCIDR(detail.clientIP)}）？`}
-                          description="将永久加入 IP 黑名单并同步至系统防火墙"
+                          title={translate(
+                            'ui.ban_24',
+                            ipToCIDR(detail.clientIP),
+                          )}
+                          description={translate(
+                            'ui.add_ip_blacklist_permanently_and_sync_to_system',
+                          )}
                           disabled={!manageable}
                           onConfirm={() =>
                             banMutation.mutate({
@@ -818,7 +862,7 @@ export default function Events({
                             style={{ padding: 0 }}
                             disabled={!manageable}
                           >
-                            封禁 /24 网段
+                            {translate('ui.ban_24_net')}
                           </Button>
                         </Popconfirm>
                       )}
@@ -826,17 +870,20 @@ export default function Events({
                 </div>
               </Descriptions.Item>
               {detail.reportedIP && (
-                <Descriptions.Item label="转发 IP（未核验）" span={2}>
+                <Descriptions.Item
+                  label={translate('ui.forward_ip_uncertified')}
+                  span={2}
+                >
                   {detail.reportedIP}
                 </Descriptions.Item>
               )}
-              <Descriptions.Item label="类型">
+              <Descriptions.Item label={translate('ui.type')}>
                 {detail.method}
               </Descriptions.Item>
-              <Descriptions.Item label="过滤器">
+              <Descriptions.Item label={translate('ui.filter_2')}>
                 {detail.ruleGroup}
               </Descriptions.Item>
-              <Descriptions.Item label="URI地址" span={2}>
+              <Descriptions.Item label={translate('ui.uri_address_2')} span={2}>
                 <div
                   style={{
                     display: 'flex',
@@ -851,19 +898,26 @@ export default function Events({
                     {requestAddress(detail.domain, detail.uri, detail.scheme)}
                   </Typography.Text>
                   {isRootURI(detail.uri) ? (
-                    <Tooltip title="访问网站根目录禁止加白">
+                    <Tooltip
+                      title={translate(
+                        'ui.access_to_website_root_directory_is_forbidden_to',
+                      )}
+                    >
                       <Button
                         type="link"
                         size="small"
                         disabled
                         style={{ padding: 0, flexShrink: 0 }}
                       >
-                        URL加白
+                        {translate('ui.url_white')}
                       </Button>
                     </Tooltip>
                   ) : (
                     <Popconfirm
-                      title={`将 ${detail.uri} 加入 URL 白名单？`}
+                      title={translate(
+                        'ui.will_add_url_white_list',
+                        detail.uri,
+                      )}
                       onConfirm={() => allowURLMutation.mutate(detail.uri)}
                     >
                       <Button
@@ -871,7 +925,7 @@ export default function Events({
                         size="small"
                         style={{ color: '#1677ff', padding: 0, flexShrink: 0 }}
                       >
-                        URL加白
+                        {translate('ui.url_white')}
                       </Button>
                     </Popconfirm>
                   )}
@@ -882,12 +936,16 @@ export default function Events({
                   {detail.userAgent}
                 </Typography.Text>
               </Descriptions.Item>
-              <Descriptions.Item label="过滤规则" span={2}>
+              <Descriptions.Item label={translate('ui.filter_rules')} span={2}>
                 <span>{detail.ruleName}</span>
               </Descriptions.Item>
               {Boolean(detail.matchBytes) && (
-                <Descriptions.Item label="命中内容长度" span={2}>
-                  {detail.matchBytes} 字节
+                <Descriptions.Item
+                  label={translate('ui.length_of_hit_content')}
+                  span={2}
+                >
+                  {detail.matchBytes}
+                  {translate('ui.bytes')}
                 </Descriptions.Item>
               )}
             </Descriptions>
@@ -897,7 +955,7 @@ export default function Events({
                 strong
                 style={{ display: 'block', marginBottom: 8 }}
               >
-                请求摘要
+                {translate('ui.summary_of_request')}
               </Typography.Text>
               <div
                 style={{
@@ -934,7 +992,7 @@ export default function Events({
       </Modal>
 
       <Modal
-        title="拉黑 IP"
+        title={translate('ui.lakker_ip')}
         width={480}
         open={banTarget != null}
         confirmLoading={banMutation.isPending}
@@ -959,7 +1017,7 @@ export default function Events({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span style={{ width: 80, flexShrink: 0, color: '#666' }}>
-                目标对象
+                {translate('ui.target_object')}
               </span>
               <Typography.Text strong style={{ fontFamily: MONO_FONT }}>
                 {banSegment ? ipToCIDR(banTarget.clientIP) : banTarget.clientIP}
@@ -967,7 +1025,7 @@ export default function Events({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span style={{ width: 80, flexShrink: 0, color: '#666' }}>
-                拉黑时间
+                {translate('ui.zipper_time')}
               </span>
               <Space>
                 <InputNumber
@@ -976,20 +1034,23 @@ export default function Events({
                   value={banMinutes}
                   onChange={(v) => setBanMinutes(v ?? 0)}
                   style={{ width: 130 }}
-                  addonAfter="分钟"
+                  addonAfter={translate('ui.min_4')}
                 />
-                <Typography.Text type="secondary">0 为永久拉黑</Typography.Text>
+                <Typography.Text type="secondary">
+                  {translate('ui.0_for_permanent_blackening')}
+                </Typography.Text>
               </Space>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span style={{ width: 80, flexShrink: 0, color: '#666' }}>
-                拉黑范围
+                {translate('ui.lager_range')}
               </span>
               <Checkbox
                 checked={banSegment}
                 onChange={(e) => setBanSegment(e.target.checked)}
               >
-                拉黑整个 IP 段（{ipToCIDR(banTarget.clientIP)}）
+                {translate('ui.blacken_the_entire_ip_segment_in_2')}
+                {ipToCIDR(banTarget.clientIP)}）
               </Checkbox>
             </div>
           </Space>

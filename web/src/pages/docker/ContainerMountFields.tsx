@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import './docker-operation-form.css';
 import { Button, Checkbox, Form, Input, Select, Flex } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
@@ -11,10 +12,10 @@ export default function ContainerMountFields() {
             <div key={key} className="docker-create-mount">
               <Form.Item {...rest} name={[name, 'type']}>
                 <Select
-                  aria-label="挂载类型"
+                  aria-label={translate('ui.mount_type')}
                   options={[
-                    { value: 'bind', label: '主机目录' },
-                    { value: 'volume', label: '存储卷' },
+                    { value: 'bind', label: translate('ui.host_directory') },
+                    { value: 'volume', label: translate('ui.storage_volume') },
                   ]}
                 />
               </Form.Item>
@@ -23,31 +24,31 @@ export default function ContainerMountFields() {
                 name={[name, 'source']}
                 rules={[{ required: true }]}
               >
-                <Input placeholder="主机路径 / 卷名" />
+                <Input placeholder={translate('ui.host_path_volume_name')} />
               </Form.Item>
               <Form.Item
                 {...rest}
                 name={[name, 'target']}
                 rules={[{ required: true }]}
               >
-                <Input placeholder="容器路径" />
+                <Input placeholder={translate('ui.container_path')} />
               </Form.Item>
               <Form.Item
                 {...rest}
                 name={[name, 'readOnly']}
                 valuePropName="checked"
               >
-                <Checkbox>只读</Checkbox>
+                <Checkbox>{translate('ui.read_only')}</Checkbox>
               </Form.Item>
               <Button
-                aria-label="移除挂载"
+                aria-label={translate('ui.remove_mount')}
                 icon={<DeleteOutlined />}
                 onClick={() => remove(name)}
               />
             </div>
           ))}
           <Button onClick={() => add({ type: 'bind', readOnly: false })}>
-            添加挂载
+            {translate('ui.add_mount')}
           </Button>
         </Flex>
       )}

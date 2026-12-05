@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
@@ -19,10 +20,10 @@ func (m *Module) RestoreSiteFiles(ctx context.Context, id, confirm string, input
 		return "", err
 	}
 	if row.Enabled || row.Name != confirm {
-		return "", errors.New("请先停用站点并精确确认站点名称")
+		return "", localize.Error("error.please_disable_the_site_and_confirm_its")
 	}
 	if allowed, why := m.canDelete(row); !allowed {
-		return "", errors.New(why)
+		return "", localize.Error(why)
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(row.Root), ".ezpanel-restore-")
 	if err != nil {
@@ -45,14 +46,14 @@ func (m *Module) RestoreSiteFiles(ctx context.Context, id, confirm string, input
 	}
 	if archiveSize < 1 {
 		f.Close()
-		return "", errors.New("归档大小无效")
+		return "", localize.Error("error.archive_size_invalid")
 	}
 	copied, err := io.Copy(f, io.LimitReader(input, archiveSize+1))
 	if err := errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
 	if copied != archiveSize {
-		return "", errors.New("归档大小与登记记录不一致")
+		return "", localize.Error("error.the_size_of_the_archive_does_not")
 	}
 	if err := extract(ctx, archive, target, row.Root); err != nil {
 		return "", err
@@ -85,10 +86,10 @@ func (m *Module) RestoreSiteFiles(ctx context.Context, id, confirm string, input
 	defer m.mu.Unlock()
 	var latest store.Website
 	if err := m.db.Take(&latest, "id = ?", id).Error; err != nil || latest.Enabled || latest.Root != row.Root || latest.Name != confirm {
-		return "", errors.New("网站状态发生变化，未替换目录")
+		return "", localize.Error("error.change_in_website_status_not_replacing_directory")
 	}
 	if allowed, why := m.canDelete(latest); !allowed {
-		return "", errors.New(why)
+		return "", localize.Error(why)
 	}
 	if err := exchangeSiteDirectories(row.Root, target); err != nil {
 		return "", err

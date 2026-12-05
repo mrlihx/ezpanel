@@ -3,7 +3,6 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"mime"
 	"net/http"
 	"net/http/httputil"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -26,16 +26,16 @@ func (m *Module) ui(c *gin.Context) {
 		return
 	}
 	if !p.Enabled || p.Operation != nil || m.status(p) != "running" {
-		response.Fail(c, 3004, "插件未运行")
+		response.FailEvent(c, response.PluginUnavailable, "api.plugin_not_running")
 		return
 	}
 	if c.Param("version") != p.Version {
-		response.Fail(c, response.NotFound, "版本不存在")
+		response.FailEvent(c, response.NotFound, "api.version_does_not_exist")
 		return
 	}
 	var manifest Manifest
 	if json.Unmarshal([]byte(p.Manifest), &manifest) != nil || manifest.UIMode != "legacy" {
-		response.Fail(c, response.NotFound, "资源不存在")
+		response.FailEvent(c, response.NotFound, "api.resources_do_not_exist")
 		return
 	}
 	c.Header("Content-Security-Policy", isolatedDocument)
@@ -44,29 +44,29 @@ func (m *Module) ui(c *gin.Context) {
 
 func (m *Module) serveAsset(c *gin.Context, id, name string) {
 	if !packagePath(name) {
-		response.Fail(c, response.NotFound, "资源不存在")
+		response.FailEvent(c, response.NotFound, "api.resources_do_not_exist")
 		return
 	}
 	root := filepath.Join(m.packages(), id, "web")
 	realRoot, e := filepath.EvalSymlinks(root)
 	if e != nil {
-		response.Fail(c, response.NotFound, "资源不存在")
+		response.FailEvent(c, response.NotFound, "api.resources_do_not_exist")
 		return
 	}
 	real, e := filepath.EvalSymlinks(filepath.Join(realRoot, filepath.FromSlash(name)))
 	if e != nil || !within(real, realRoot) {
-		response.Fail(c, response.NotFound, "资源不存在")
+		response.FailEvent(c, response.NotFound, "api.resources_do_not_exist")
 		return
 	}
 	f, e := os.Open(real)
 	if e != nil {
-		response.Fail(c, response.NotFound, "资源不存在")
+		response.FailEvent(c, response.NotFound, "api.resources_do_not_exist")
 		return
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() {
-		response.Fail(c, response.NotFound, "资源不存在")
+		response.FailEvent(c, response.NotFound, "api.resources_do_not_exist")
 		return
 	}
 	contentType := mime.TypeByExtension(filepath.Ext(real))
@@ -80,6 +80,7 @@ func (m *Module) serveAsset(c *gin.Context, id, name string) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), f)
 }
+
 var sharedPluginProxyTransport = &http.Transport{
 	Proxy:                 nil,
 	MaxIdleConns:          64,
@@ -95,11 +96,11 @@ func (m *Module) proxy(c *gin.Context) {
 	}
 	rest := strings.TrimPrefix(c.Param("rest"), "/")
 	if rest == jobCallback || rest == eventCallback || rest == notificationCallback || rest == serviceCallback || rest == monitorCallback || rest == dnsCallback || rest == deploymentCallback || strings.HasPrefix(rest, storageCallback) {
-		response.Fail(c, response.Forbidden, "该路由由面板内部调用")
+		response.FailEvent(c, response.Forbidden, "api.this_route_is_called_from_inside_the")
 		return
 	}
 	if rest != "" && !packagePath(rest) {
-		response.Fail(c, response.Invalid, "代理路径无效")
+		response.FailEvent(c, response.Invalid, "api.proxy_path_invalid")
 		return
 	}
 	m.mu.Lock()
@@ -107,12 +108,12 @@ func (m *Module) proxy(c *gin.Context) {
 	ready := r != nil && m.statuses[p.ID] == "running"
 	m.mu.Unlock()
 	if !p.Enabled || p.Operation != nil || p.Type != "process" || !ready {
-		response.Fail(c, 3004, "插件未运行")
+		response.FailEvent(c, response.PluginUnavailable, "api.plugin_not_running")
 		return
 	}
 	var manifest Manifest
 	if json.Unmarshal([]byte(p.Manifest), &manifest) != nil {
-		response.Fail(c, response.System, "插件清单无效")
+		response.FailEvent(c, response.System, "api.the_plugin_list_is_invalid")
 		return
 	}
 	session := auth.Current(c)
@@ -132,7 +133,7 @@ func (m *Module) proxy(c *gin.Context) {
 				cancel()
 				return
 			case <-tick.C:
-				if _, e := m.auth.CheckSession(session.Token); e != nil {
+				if _, e := m.auth.RecheckSession(session); e != nil {
 					cancel()
 					return
 				}
@@ -177,31 +178,32 @@ func (m *Module) proxy(c *gin.Context) {
 		if location != "" {
 			u, e := url.Parse(location)
 			if e != nil || u.IsAbs() || u.Host != "" || strings.HasPrefix(location, "//") || strings.ContainsAny(location, "\\\r\n") {
-				return errors.New("插件重定向被拒绝")
+				return localize.Error("error.plugin_redirection_rejected")
 			}
 			if strings.HasPrefix(u.Path, "/api/") {
 				u.Path = prefix + strings.TrimPrefix(u.Path, "/api/")
 				u.RawPath = ""
 			} else if !strings.HasPrefix(u.Path, prefix) {
-				return errors.New("插件重定向越界")
+				return localize.Error("error.plugin_redirected_across_the_border")
 			}
 			if path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/") {
-				return errors.New("插件重定向路径非规范")
+				return localize.Error("error.plugin_redirective_path_is_non_standard")
 			}
 			decoded := u.Path
 			for _, part := range strings.Split(decoded, "/") {
 				if part == ".." || part == "." {
-					return errors.New("插件重定向越界")
+					return localize.Error("error.plugin_redirected_across_the_border")
 				}
 			}
 			res.Header.Set("Location", u.String())
 		}
 		return nil
 	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, e error) {
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(503)
-		json.NewEncoder(w).Encode(map[string]any{"code": 3004, "msg": "插件代理中断或响应不受允许", "data": nil})
+		w.WriteHeader(http.StatusServiceUnavailable)
+		msg := localize.FromRequest(r).Render(localize.New("api.plugin_proxy_unavailable"))
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": response.PluginUnavailable, "msg": msg, "data": nil})
 	}
 	req := c.Request.WithContext(ctx)
 	req.Body = http.MaxBytesReader(c.Writer, req.Body, 100<<20)

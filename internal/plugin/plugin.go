@@ -18,6 +18,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/sysinfo"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
@@ -73,7 +74,7 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service, m
 		core = CoreVersion
 	}
 	if _, e := versionParts(core); e != nil {
-		return nil, errors.New("发布版本必须为 x.y.z")
+		return nil, localize.Error("error.the_release_version_must_be_x_y")
 	}
 	policy, e := pathsafe.New(cfg.InstallDir)
 	if e != nil {
@@ -227,12 +228,12 @@ func (m *Module) cleanUploads() error {
 func (m *Module) list(c *gin.Context) {
 	var rows []store.Plugin
 	if m.db.Select("id, name, version, type, enabled, manifest, installed_at").Order("installed_at").Find(&rows).Error != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	var activeTasks []store.Task
 	if m.db.Select("id, resource_id").Where("module = ? AND status = ?", "plugins", "running").Find(&activeTasks).Error != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	activeByPlugin := make(map[string]string, len(activeTasks))
@@ -242,12 +243,14 @@ func (m *Module) list(c *gin.Context) {
 		}
 	}
 	out := make([]gin.H, 0, len(rows))
+	locale := localize.FromRequest(c.Request)
 	for _, p := range rows {
 		var manifest Manifest
 		if json.Unmarshal([]byte(p.Manifest), &manifest) != nil {
-			response.Fail(c, 5000, "")
+			response.Fail(c, response.Internal, "")
 			return
 		}
+		manifest = manifest.presentation(locale)
 		openMode := manifest.OpenMode
 		if openMode == "" {
 			openMode = "embed"
@@ -257,8 +260,8 @@ func (m *Module) list(c *gin.Context) {
 			uiMode = "isolated"
 		}
 		out = append(out, gin.H{
-			"id": p.ID, "name": p.Name, "version": p.Version, "type": p.Type, "enabled": p.Enabled,
-			"runtimeStatus": m.status(p), "runtimeError": m.startupError(p.ID), "menu": manifest.Menu, "settings": manifest.Settings,
+			"id": p.ID, "name": manifest.Name, "version": p.Version, "type": p.Type, "enabled": p.Enabled,
+			"runtimeStatus": m.status(p), "runtimeError": locale.Record(m.startupError(p.ID)), "menu": manifest.Menu, "settings": manifest.Settings,
 			"description": manifest.Description, "author": manifest.Author, "homepage": manifest.Homepage, "openMode": openMode,
 			"installedAt": p.InstalledAt, "activeTaskId": activeByPlugin[p.ID], "uiMode": uiMode,
 			"hasCapabilities":      hasCapabilities(manifest),
@@ -303,7 +306,7 @@ func (m *Module) detail(c *gin.Context) {
 	var mf Manifest
 	var values map[string]string
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil || json.Unmarshal([]byte(p.Config), &values) != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	cfg := map[string]any{}
@@ -315,9 +318,11 @@ func (m *Module) detail(c *gin.Context) {
 		}
 	}
 	grant, _ := m.grant(p.ID)
+	locale := localize.FromRequest(c.Request)
+	mf = mf.presentation(locale)
 	response.OK(c, gin.H{
 		"manifest":            publicManifest(mf),
-		"accessPreview":       previewManifestWithDisabled(mf, grant.DisabledPermissions, true),
+		"accessPreview":       previewManifestWithDisabled(mf, grant.DisabledPermissions, true).presentation(locale),
 		"disabledPermissions": grant.DisabledPermissions,
 		"config":              cfg,
 		"enabled":             p.Enabled,
@@ -336,7 +341,7 @@ func (m *Module) savePermissions(c *gin.Context) {
 	id := c.Param("id")
 	release, err := m.tasks.Acquire("plugin:" + id)
 	if err != nil {
-		response.Fail(c, response.Conflict, "插件忙")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy")
 		return
 	}
 	defer release()
@@ -345,18 +350,18 @@ func (m *Module) savePermissions(c *gin.Context) {
 		return
 	}
 	if p.Operation != nil {
-		response.Fail(c, response.Conflict, "插件存在未恢复的操作记录")
+		response.FailEvent(c, response.Conflict, "api.plugin_has_unrecovered_operation_records")
 		return
 	}
 	var mf Manifest
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil {
-		response.Fail(c, response.System, "无法读取插件清单")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_list")
 		return
 	}
 	disabled := slices.Clone(in.DisabledPermissions)
 	for _, code := range disabled {
 		if !slices.Contains(mf.Permissions, code) {
-			response.Fail(c, response.Invalid, "包含插件未声明的权限："+code)
+			response.FailEvent(c, response.Invalid, "api.include_plugin_undeclared_permissions", code)
 			return
 		}
 	}
@@ -364,12 +369,12 @@ func (m *Module) savePermissions(c *gin.Context) {
 	disabled = slices.Compact(disabled)
 	existing, err := loadTransitionGrant(m.db, id)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取插件当前授权")
+		response.FailEvent(c, response.System, "api.could_not_read_current_authorization_for_plugin")
 		return
 	}
 	existing.DisabledPermissions = disabled
 	if err := m.saveGrants(id, mf, existing); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	m.replaceSchedules(id, mf, existing)
@@ -380,20 +385,20 @@ func (m *Module) inspect(c *gin.Context) {
 	e := m.cleanUploads()
 	m.mu.Unlock()
 	if e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	// multipart 的边界开销独立限制；压缩包本体仍按真实写入字节限制。
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxUpload+(1<<20))
 	reader, e := c.Request.MultipartReader()
 	if e != nil {
-		response.Fail(c, 3001, "需要 multipart ZIP 文件")
+		response.FailEvent(c, response.PluginInvalid, "api.need_multipart_zip_file")
 		return
 	}
 	id := store.ID()
 	dir := filepath.Join(m.activeUploads(), id)
 	if e = os.Mkdir(dir, 0700); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	keep := false
@@ -414,16 +419,16 @@ func (m *Module) inspect(c *gin.Context) {
 		if err != nil {
 			var maxBytes *http.MaxBytesError
 			if errors.As(err, &maxBytes) {
-				response.Fail(c, response.TooLarge, "上传文件超过限额")
+				response.FailEvent(c, response.TooLarge, "api.upload_file_exceeding_limit")
 			} else {
-				response.Fail(c, response.Invalid, "上传内容格式无效或连接已中断")
+				response.FailEvent(c, response.Invalid, "api.uploading_content_format_invalid_or_connection_interrupted")
 			}
 			return
 		}
 		if part.FormName() == "signature" && part.FileName() != "" && signature == nil {
 			signature, err = io.ReadAll(io.LimitReader(part, ed25519.SignatureSize+1))
 			if err != nil || len(signature) != ed25519.SignatureSize {
-				response.Fail(c, response.Invalid, "签名文件须为 64 字节的 Ed25519 原始签名")
+				response.FailEvent(c, response.Invalid, "api.the_signature_file_must_be_64_bytes")
 				return
 			}
 			part.Close()
@@ -431,34 +436,34 @@ func (m *Module) inspect(c *gin.Context) {
 		}
 		if part.FormName() != "file" || part.FileName() == "" || found {
 			part.Close()
-			response.Fail(c, 3001, "仅允许一个 ZIP 和一个可选签名文件")
+			response.FailEvent(c, response.PluginInvalid, "api.allow_only_one_zip_and_one_optional")
 			return
 		}
 		found = true
 		f, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
-			response.Fail(c, 5000, "")
+			response.Fail(c, response.Internal, "")
 			return
 		}
 		n, copyErr := io.Copy(io.MultiWriter(f, digest), io.LimitReader(part, MaxUpload+1))
 		part.Close()
 		closeErr := f.Close()
 		if n > MaxUpload {
-			response.Fail(c, response.TooLarge, "压缩包不得超过 200MiB")
+			response.FailEvent(c, response.TooLarge, "api.the_compression_package_should_not_exceed_200mib")
 			return
 		}
 		if copyErr != nil || closeErr != nil {
-			response.Fail(c, 3001, "上传未完成")
+			response.FailEvent(c, response.PluginInvalid, "api.upload_not_completed")
 			return
 		}
 	}
 	if !found {
-		response.Fail(c, 3001, "缺少 file")
+		response.FailEvent(c, response.PluginInvalid, "api.missing_file")
 		return
 	}
 	contents := filepath.Join(dir, "contents")
 	if e = os.Mkdir(contents, 0755); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if e = unpack(archive, contents); e != nil {
@@ -466,13 +471,13 @@ func (m *Module) inspect(c *gin.Context) {
 		if errors.Is(e, ErrLimit) {
 			code = response.TooLarge
 		}
-		response.Fail(c, code, e.Error())
+		response.FailError(c, code, e)
 		return
 	}
 	os.Remove(archive)
 	f, e := os.Open(filepath.Join(contents, "plugin.yaml"))
 	if e != nil {
-		response.Fail(c, 3001, "缺少 plugin.yaml")
+		response.FailEvent(c, response.PluginInvalid, "api.missing_plugin_yaml")
 		return
 	}
 	mf, e := ReadManifest(f, contents, m.cfg.InstallDir, m.cfg.Dev, m.core)
@@ -482,16 +487,16 @@ func (m *Module) inspect(c *gin.Context) {
 		if errors.Is(e, ErrCompatibility) {
 			code = 3002
 		}
-		response.Fail(c, code, e.Error())
+		response.FailError(c, code, e)
 		return
 	}
 	signed, e := m.verifySignature(mf.ID, digest.Sum(nil), signature)
 	if e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	if e := m.checkDependencies(mf, false); e != nil {
-		response.Fail(c, response.Conflict, e.Error())
+		response.FailError(c, response.Conflict, e)
 		return
 	}
 	changes := PermissionChanges{Permissions: mf.Permissions, ExecAllow: mf.ExecAllow, FSRoots: mf.FSRoots}
@@ -499,7 +504,7 @@ func (m *Module) inspect(c *gin.Context) {
 	var old store.Plugin
 	e = m.db.First(&old, "id = ?", mf.ID).Error
 	if e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	installedVersion := ""
@@ -507,12 +512,12 @@ func (m *Module) inspect(c *gin.Context) {
 		installedVersion = old.Version
 		var before Manifest
 		if json.Unmarshal([]byte(old.Manifest), &before) != nil {
-			response.Fail(c, 5000, "")
+			response.Fail(c, response.Internal, "")
 			return
 		}
 		if before.Sandbox != nil && mf.Type == "process" && mf.Sandbox == nil {
 			if slices.Contains(mf.Permissions, "exec.run") {
-				response.Fail(c, response.Invalid, "已启用进程隔离的插件无法升级到特权命令模式")
+				response.FailEvent(c, response.Invalid, "api.enabled_process_separated_plugins_could_not_be")
 				return
 			}
 			mf.Sandbox = before.Sandbox
@@ -523,7 +528,7 @@ func (m *Module) inspect(c *gin.Context) {
 		changes = permissionChanges(before, mf)
 		revoked, e = m.grantPreview(mf.ID, before, mf)
 		if e != nil {
-			response.Fail(c, response.System, "无法检查升级对授权的影响")
+			response.FailEvent(c, response.System, "api.could_not_check_the_impact_of_the")
 			return
 		}
 		if before.UIMode == "legacy" {
@@ -540,12 +545,12 @@ func (m *Module) inspect(c *gin.Context) {
 	u := upload{Owner: auth.Current(c).User.Username, ExpiresAt: time.Now().UTC().Add(10 * time.Minute), Manifest: mf, RevokedGrants: revoked}
 	b, _ := json.Marshal(u)
 	if e = os.WriteFile(filepath.Join(dir, "upload.json"), b, 0600); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	ready := filepath.Join(m.staging(), id)
 	if e = os.Rename(dir, ready); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	keep = true
@@ -556,7 +561,9 @@ func (m *Module) inspect(c *gin.Context) {
 			os.RemoveAll(ready)
 		}
 	})
-	response.OK(c, gin.H{"uploadId": id, "expiresAt": u.ExpiresAt, "installedVersion": installedVersion, "manifest": publicManifest(mf), "accessPreview": previewManifest(mf), "permissionChanges": changes, "revokedGrants": revoked, "signatureVerified": signed})
+	locale := localize.FromRequest(c.Request)
+	mf = mf.presentation(locale)
+	response.OK(c, gin.H{"uploadId": id, "expiresAt": u.ExpiresAt, "installedVersion": installedVersion, "manifest": publicManifest(mf), "accessPreview": previewManifest(mf).presentation(locale), "permissionChanges": changes, "revokedGrants": revoked, "signatureVerified": signed})
 }
 func permissionChanges(old, next Manifest) PermissionChanges {
 	diff := func(before, after []string, roots bool) []string {
@@ -580,7 +587,7 @@ func permissionChanges(old, next Manifest) PermissionChanges {
 func (m *Module) consume(c *gin.Context, id string) (upload, string, bool) {
 	var u upload
 	if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
-		response.Fail(c, 3001, "uploadId 无效")
+		response.FailEvent(c, response.PluginInvalid, "api.invalid_2")
 		return u, "", false
 	}
 	m.mu.Lock()
@@ -588,12 +595,12 @@ func (m *Module) consume(c *gin.Context, id string) (upload, string, bool) {
 	dir := filepath.Join(m.staging(), id)
 	b, e := os.ReadFile(filepath.Join(dir, "upload.json"))
 	if e != nil || json.Unmarshal(b, &u) != nil || u.Owner != auth.Current(c).User.Username || time.Now().After(u.ExpiresAt) {
-		response.Fail(c, 3001, "上传已过期、已消费或不属于当前管理员")
+		response.FailEvent(c, response.PluginInvalid, "api.uploading_expired_consumed_or_not_current_administrator")
 		return u, "", false
 	}
 	active := filepath.Join(m.activeUploads(), id)
 	if e = os.Rename(dir, active); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return u, "", false
 	}
 	return u, active, true
@@ -613,12 +620,12 @@ func (m *Module) install(c *gin.Context) {
 	var count int64
 	if e := m.db.Model(&store.Plugin{}).Where("id = ?", mf.ID).Count(&count).Error; e != nil {
 		os.RemoveAll(dir)
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if count > 0 {
 		os.RemoveAll(dir)
-		response.Fail(c, 3002, "插件已安装")
+		response.FailEvent(c, response.PluginConflict, "api.plugin_installed")
 		return
 	}
 	session := auth.Current(c)
@@ -632,11 +639,11 @@ func (m *Module) install(c *gin.Context) {
 			return nil, e
 		}
 		if count > 0 {
-			return nil, errors.New("插件已安装")
+			return nil, localize.Error("error.plugin_installed")
 		}
 		dst := filepath.Join(m.packages(), mf.ID)
 		if _, e := os.Lstat(dst); !os.IsNotExist(e) {
-			return nil, errors.New("包目录已存在或不可访问")
+			return nil, localize.Error("error.package_directory_exists_or_is_not_accessible")
 		}
 		contents := filepath.Join(dir, "contents")
 		for _, entry := range mf.Entry {
@@ -674,16 +681,16 @@ func (m *Module) install(c *gin.Context) {
 			return nil
 		}); e != nil {
 			if cleanup := os.RemoveAll(dst); cleanup != nil {
-				return nil, errors.New("安装记录失败；本次包目录清理失败，需人工处理")
+				return nil, localize.Error("error.installation_log_failed_the_package_directory_cleanup")
 			}
 			return nil, e
 		}
-		log.Line("插件已安装为 disabled，未执行包内代码")
+		log.Event(localize.New("task.plugin_installed_as_disabled_not_implementing_package"))
 		return gin.H{"pluginId": mf.ID}, nil
 	})
 	if e != nil {
 		os.RemoveAll(dir)
-		response.Fail(c, response.Conflict, "插件忙或任务提交失败")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy_or_job_submission_failed")
 		return
 	}
 	c.Set("panel.taskSubmitted", true)

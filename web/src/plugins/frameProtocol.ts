@@ -10,6 +10,7 @@ export type FrameAPI = {
 };
 export type FrameCall =
   | { op: 'api'; input: FrameAPI }
+  | { op: 'downloadCSV'; input: { filename: string; content: string } }
   | {
       op: 'navigate' | 'pickFile' | 'pickDirectory' | 'pickResource' | 'task';
       input: string;

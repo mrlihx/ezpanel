@@ -2,11 +2,12 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ezpanel/internal/localize"
 )
 
 const (
@@ -126,7 +127,7 @@ func (m *Manager) phpCLIVersionPath(id string) string {
 // 如果尚未设置默认 /usr/local/bin/php，则自动将其指向该版本。
 func (m *Manager) EnsurePHPCLIWrapper(id string) error {
 	if !IsPHP(id) {
-		return errors.New("PHP 版本无效")
+		return localize.Error("error.php_version_invalid_2")
 	}
 	binDir := m.phpCLIBinDir()
 	if err := os.MkdirAll(binDir, 0755); err != nil {
@@ -135,7 +136,7 @@ func (m *Manager) EnsurePHPCLIWrapper(id string) error {
 	target := m.phpCLIVersionPath(id)
 	if _, err := os.Lstat(target); err == nil {
 		if _, managed := isManagedPHPCLIFile(target); !managed {
-			return fmt.Errorf("%s 已存在且非面板管理，未覆盖", target)
+			return localize.Error("error.existing_and_non_pane_management_not_covered", fmt.Sprintf("%s", target))
 		}
 	}
 	siteRoot := m.cfg.Current().SiteRoot
@@ -185,7 +186,7 @@ func (m *Manager) pointDefaultPHPCLI(versionBinPath string) error {
 	defaultPath := m.phpCLIDefaultPath()
 	if _, err := os.Lstat(defaultPath); err == nil {
 		if _, managed := isManagedPHPCLIFile(defaultPath); !managed {
-			return fmt.Errorf("%s 已存在且非面板管理，未覆盖", defaultPath)
+			return localize.Error("error.existing_and_non_pane_management_not_covered", fmt.Sprintf("%s", defaultPath))
 		}
 	}
 	f, err := os.CreateTemp(filepath.Dir(defaultPath), filepath.Base(defaultPath)+".tmp-*")
@@ -303,11 +304,11 @@ func (m *Manager) PHPCLIStatus(ctx context.Context) (PHPCLIState, error) {
 // SetDefaultPHPCLI 将系统默认 /usr/local/bin/php 切换到指定已安装的 PHP 版本。
 func (m *Manager) SetDefaultPHPCLI(ctx context.Context, id string) (PHPCLIState, error) {
 	if !IsPHP(id) {
-		return PHPCLIState{}, errors.New("PHP 版本无效")
+		return PHPCLIState{}, localize.Error("error.php_version_invalid_2")
 	}
 	st, err := m.Status(ctx, id)
 	if err != nil || !st.Installed {
-		return PHPCLIState{}, errors.New("请先安装对应的 PHP 版本")
+		return PHPCLIState{}, localize.Error("error.please_install_the_corresponding_php_version_first")
 	}
 	if err := m.EnsurePHPCLIWrapper(id); err != nil {
 		return PHPCLIState{}, err

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"io"
 	"net/netip"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"strings"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"ezpanel/internal/localize"
 )
 
 const qqwryIndexSize = 7
@@ -54,10 +55,10 @@ func openQQWry(path string) (*qqwryDB, error) {
 
 func openQQWryFile(file *os.File, size int64, precomputedDigest *[sha256.Size]byte) (*qqwryDB, error) {
 	if size < 8+qqwryIndexSize {
-		return nil, errors.New("QQWry 数据库不完整")
+		return nil, localize.Error("error.qqwry_database_incomplete")
 	}
 	if size > qqwryMaxSize {
-		return nil, errors.New("QQWry 数据库超过大小限制")
+		return nil, localize.Error("error.qqwry_database_exceeding_size_limit")
 	}
 	var header [8]byte
 	if _, err := io.ReadFull(io.NewSectionReader(file, 0, 8), header[:]); err != nil {
@@ -66,7 +67,7 @@ func openQQWryFile(file *os.File, size int64, precomputedDigest *[sha256.Size]by
 	first := int64(binary.LittleEndian.Uint32(header[:4]))
 	last := int64(binary.LittleEndian.Uint32(header[4:8]))
 	if first < 8 || first > last || last != size-qqwryIndexSize || (last-first)%qqwryIndexSize != 0 {
-		return nil, errors.New("QQWry 索引无效")
+		return nil, localize.Error("error.invalid_qqwry_index")
 	}
 
 	var digest [sha256.Size]byte
@@ -104,14 +105,14 @@ func openQQWryFile(file *os.File, size int64, precomputedDigest *[sha256.Size]by
 		start := binary.LittleEndian.Uint32(entry[:4])
 		offset := int64(qqwryOffset(entry[4:]))
 		if offset < 8 || offset+4 >= first || (i > 0 && start <= previousStart) {
-			return nil, errors.New("QQWry 记录或索引无效")
+			return nil, localize.Error("error.invalid_qqwry_record_or_index")
 		}
 		if _, err := io.ReadFull(io.NewSectionReader(file, offset, 8), recHeader[:]); err != nil {
-			return nil, errors.New("QQWry 记录或索引无效")
+			return nil, localize.Error("error.invalid_qqwry_record_or_index")
 		}
 		end := binary.LittleEndian.Uint32(recHeader[:4])
 		if start > end {
-			return nil, errors.New("QQWry 记录或索引无效")
+			return nil, localize.Error("error.invalid_qqwry_record_or_index")
 		}
 		previousStart = start
 

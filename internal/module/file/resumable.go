@@ -39,7 +39,7 @@ func (m *Module) uploadRoot() string {
 func (m *Module) lockUpload(c *gin.Context, id string) (func(), bool) {
 	unlock, err := m.tasks.Acquire("file:upload:" + id)
 	if errors.Is(err, task.ErrBusy) {
-		response.Fail(c, response.Conflict, "此文件正在上传，请稍后继续")
+		response.FailEvent(c, response.Conflict, "api.this_document_is_being_uploaded_please_continue")
 	} else if err != nil {
 		fail(c, err)
 	}
@@ -59,7 +59,7 @@ func (m *Module) beginUpload(c *gin.Context) {
 	}
 	parts := uploadPathParts(input.Path)
 	if parts == nil || input.Size <= 0 || input.Size > 1<<53-1 || input.Fingerprint == "" || len(input.Fingerprint) > 512 {
-		response.Fail(c, response.Invalid, "上传文件参数无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_upload_file_parameter")
 		return
 	}
 	dir, err := m.policy.Check(input.Dir, true)
@@ -73,7 +73,7 @@ func (m *Module) beginUpload(c *gin.Context) {
 		return
 	}
 	if !info.IsDir() {
-		response.Fail(c, response.Invalid, "上传目标必须为目录")
+		response.FailEvent(c, response.Invalid, "api.uploading_target_must_be_directory")
 		return
 	}
 	target := filepath.Join(dir, input.Path)
@@ -165,7 +165,7 @@ func (m *Module) cleanUploads(root string) {
 func (m *Module) withUpload(c *gin.Context, run func(string, uploadSession) error) {
 	id := c.Param("id")
 	if _, err := hex.DecodeString(id); err != nil || len(id) != sha256.Size*2 {
-		response.Fail(c, response.Invalid, "上传编号无效")
+		response.FailEvent(c, response.Invalid, "api.uploading_number_invalid")
 		return
 	}
 	unlock, ok := m.lockUpload(c, id)
@@ -194,7 +194,7 @@ func (m *Module) appendUpload(c *gin.Context) {
 	offset, err := strconv.ParseInt(c.Query("offset"), 10, 64)
 	length := c.Request.ContentLength
 	if err != nil || offset < 0 || length <= 0 {
-		response.Fail(c, response.Invalid, "分片参数无效")
+		response.FailEvent(c, response.Invalid, "api.the_fraction_parameter_is_invalid")
 		return
 	}
 	if length > uploadChunkSize {
@@ -212,7 +212,7 @@ func (m *Module) appendUpload(c *gin.Context) {
 			return err
 		}
 		if offset != info.Size() {
-			response.Fail(c, response.Conflict, "分片偏移已变化，请重新选择文件继续上传")
+			response.FailEvent(c, response.Conflict, "api.the_split_has_changed_please_re_select")
 			return nil
 		}
 		if length > session.Size-offset {
@@ -238,7 +238,7 @@ func (m *Module) finishUpload(c *gin.Context) {
 			return err
 		}
 		if !info.Mode().IsRegular() || info.Size() != session.Size {
-			response.Fail(c, response.Conflict, "文件分片尚未上传完成")
+			response.FailEvent(c, response.Conflict, "api.file_fraction_not_uploaded_yet")
 			return nil
 		}
 		target, err := m.policy.CheckLink(session.Target, true)
@@ -259,7 +259,7 @@ func (m *Module) finishUpload(c *gin.Context) {
 			return err
 		}
 		_ = os.RemoveAll(staging)
-		setAudit(c, "upload", fmt.Sprintf("上传文件 %s", target))
+		setAudit(c, "upload", "audit.file.uploaded_file", target)
 		response.OK(c, nil)
 		return nil
 	})

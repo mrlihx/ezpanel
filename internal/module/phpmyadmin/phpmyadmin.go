@@ -24,6 +24,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -62,7 +63,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 func (m *Module) settings(c *gin.Context) {
 	versions, err := m.packages.PHPMyAdminPHPVersions(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "PHP版本读取失败")
+		response.FailEvent(c, response.System, "api.php_version_failed_to_read")
 		return
 	}
 	if c.Request.Method == http.MethodGet {
@@ -84,7 +85,7 @@ func (m *Module) settings(c *gin.Context) {
 			}
 		}
 		if !available {
-			response.Fail(c, response.Invalid, "请选择已安装且扩展完整的兼容PHP版本")
+			response.FailEvent(c, response.Invalid, "api.please_select_a_fully_installed_and_extended")
 			return
 		}
 	}
@@ -93,7 +94,7 @@ func (m *Module) settings(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		response.Fail(c, response.System, "PHP版本设置保存失败")
+		response.FailEvent(c, response.System, "api.php_version_setup_failed_to_save")
 		return
 	}
 	response.OK(c, gin.H{"phpVersion": next.PHPMyAdminPHPVersion})
@@ -101,13 +102,13 @@ func (m *Module) settings(c *gin.Context) {
 func (m *Module) status(c *gin.Context) {
 	state, err := m.packages.Status(c.Request.Context(), "phpmyadmin")
 	if err != nil {
-		response.Fail(c, response.System, "phpMyAdmin安装状态读取失败")
+		response.FailEvent(c, response.System, "api.phpmyadmin_installation_failed_to_read")
 		return
 	}
 	_, runtimeErr := m.packages.PHPMyAdminRuntime(c.Request.Context())
 	reason := ""
 	if runtimeErr != nil {
-		reason = runtimeErr.Error()
+		reason = localize.FromRequest(c.Request).RenderError(runtimeErr)
 	}
 	response.OK(c, gin.H{"installed": state.Installed, "phpAvailable": runtimeErr == nil, "phpVersion": m.cfg.Current().PHPMyAdminPHPVersion, "reason": reason})
 }
@@ -120,21 +121,21 @@ func (m *Module) open(c *gin.Context) {
 		return
 	}
 	if _, err := os.Stat(filepath.Join(m.packages.PHPMyAdminRoot(), "index.php")); err != nil {
-		response.Fail(c, response.NotFound, "请先在应用商店安装phpMyAdmin")
+		response.FailEvent(c, response.NotFound, "api.please_install_phpmyadmin_at_the_app_store")
 		return
 	}
 	if _, err := m.packages.PHPMyAdminRuntime(c.Request.Context()); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	server, account, err := m.credentials(in.ServerID, in.Database)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	useSocket := server.Network == "unix" && account.Host == "localhost"
 	if err := m.packages.PreparePHPMyAdmin(useSocket); err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	session := auth.Current(c)
@@ -153,16 +154,16 @@ func (m *Module) credentials(serverID, database string) (store.DBServer, store.D
 	var server store.DBServer
 	var account store.DatabaseMetadata
 	if err := m.db.First(&server, "id = ?", serverID).Error; err != nil {
-		return server, account, errors.New("数据库服务器不存在")
+		return server, account, localize.Error("error.database_server_does_not_exist")
 	}
 	if server.Network == "unix" && server.SocketPath != m.packages.MySQLSocket() {
-		return server, account, errors.New("请使用面板安装的本机 MySQL 或远程 TCP 连接")
+		return server, account, localize.Error("error.please_use_mysql_or_remote_tcp_connection")
 	}
 	if err := m.db.First(&account, "server_id = ? AND name = ?", serverID, database).Error; err != nil || account.Username == "" || account.PasswordEnc == "" {
-		return server, account, errors.New("未保存该数据库的专属账号密码，请先设置数据库账号及密码")
+		return server, account, localize.Error("error.do_not_store_the_unique_account_password")
 	}
 	if server.Network != "unix" && server.TLSMode == "verify" && server.TLSServerName != "" && server.TLSServerName != server.Host {
-		return server, account, errors.New("phpMyAdmin需要连接地址与TLS校验主机名一致，请先调整数据库连接地址")
+		return server, account, localize.Error("error.phpmyadmin_needs_to_connect_to_the_hostname")
 	}
 	return server, account, nil
 }
@@ -172,7 +173,7 @@ func (m *Module) serve(c *gin.Context) {
 	item, ok := m.entries[id]
 	m.mu.Unlock()
 	if !ok || time.Now().After(item.Expires) || item.Session != sha256.Sum256([]byte(auth.Current(c).Token)) {
-		response.Fail(c, response.Forbidden, "phpMyAdmin入口已失效，请从数据库页面重新进入")
+		response.FailEvent(c, response.Forbidden, "api.the_phpmyadmin_entrance_is_disabled_please_re")
 		return
 	}
 	name := strings.TrimPrefix(c.Param("file"), "/")
@@ -186,7 +187,7 @@ func (m *Module) serve(c *gin.Context) {
 	}
 	root, err := filepath.EvalSymlinks(m.packages.PHPMyAdminRoot())
 	if err != nil {
-		response.Fail(c, response.NotFound, "phpMyAdmin未安装，请从数据库页面重新进入")
+		response.FailEvent(c, response.NotFound, "api.phpmyadmin_is_not_installed_please_re_enter")
 		return
 	}
 	file, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(name)))
@@ -237,12 +238,12 @@ func (m *Module) serve(c *gin.Context) {
 	}
 	server, account, err := m.credentials(item.Server, item.Database)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	endpoint, err := m.packages.PHPMyAdminRuntime(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	password, err := store.Decrypt(m.cfg.AESKey, account.PasswordEnc)
@@ -258,20 +259,20 @@ func (m *Module) serve(c *gin.Context) {
 	if server.InstanceID != "" {
 		instance, err := m.packages.RunningDatabaseInstance(c.Request.Context(), server.Type, server.InstanceID, server.Port)
 		if err != nil {
-			response.Fail(c, response.Invalid, "选中的 MySQL 实例未运行或连接地址已变更")
+			response.FailEvent(c, response.Invalid, "api.the_selected_mysql_instance_has_not_been")
 			return
 		}
 		if account.Host == "localhost" {
 			path, cleanup, err := m.packages.PHPMyAdminInstanceSocket(c.Request.Context(), instance)
 			if err != nil {
-				response.Fail(c, response.System, "无法接通所选 MySQL 实例的本地套接字")
+				response.FailEvent(c, response.System, "api.could_not_connect_to_the_selected_local")
 				return
 			}
 			defer cleanup()
 			host, socket, dbPort = "localhost", path, 0
 		} else {
 			if instance.ContainerIP == "" {
-				response.Fail(c, response.Invalid, "所选 MySQL 实例无法通过 Docker 网络连接")
+				response.FailEvent(c, response.Invalid, "api.the_selected_mysql_instance_cannot_be_connected")
 				return
 			}
 			host, dbPort = instance.ContainerIP, instance.ContainerPort
@@ -283,11 +284,11 @@ func (m *Module) serve(c *gin.Context) {
 			// 默认 Docker MySQL 实例：账号 host 为容器内网网段或 % 时，经 ezpanel-network TCP 连接以匹配授权。
 			instance, err := m.packages.DatabaseInstance(c.Request.Context(), "mysql", "default")
 			if err != nil || instance.ContainerID == "" || !instance.Running {
-				response.Fail(c, response.Invalid, "默认 MySQL 实例未运行，无法打开 phpMyAdmin")
+				response.FailEvent(c, response.Invalid, "api.the_default_mysql_instance_is_not_running")
 				return
 			}
 			if instance.ContainerIP == "" {
-				response.Fail(c, response.Invalid, "默认 MySQL 实例无法通过 Docker 网络连接")
+				response.FailEvent(c, response.Invalid, "api.the_default_mysql_instance_cannot_be_connected")
 				return
 			}
 			host, socket, dbPort = instance.ContainerIP, "", instance.ContainerPort
@@ -298,18 +299,18 @@ func (m *Module) serve(c *gin.Context) {
 	if verifyTLS && server.TLSCAPath != "" {
 		data, readErr := os.ReadFile(server.TLSCAPath)
 		if readErr != nil {
-			response.Fail(c, response.System, "数据库 TLS 证书无法读取")
+			response.FailEvent(c, response.System, "api.database_tls_certificate_not_readable")
 			return
 		}
 		caPath = filepath.Join(base, "tmp", store.ID()+".pem")
 		if err := os.WriteFile(caPath, data, 0600); err != nil {
-			response.Fail(c, response.System, "数据库 TLS 证书无法提供给 PHP")
+			response.FailEvent(c, response.System, "api.database_tls_certificates_cannot_be_provided_to")
 			return
 		}
 		defer os.Remove(caPath)
 		// 面板的 umask 会屏蔽读权限，PHP-FPM 需要读取公开的 CA 证书。
 		if err := os.Chmod(caPath, 0644); err != nil {
-			response.Fail(c, response.System, "数据库 TLS 证书无法提供给 PHP")
+			response.FailEvent(c, response.System, "api.database_tls_certificates_cannot_be_provided_to")
 			return
 		}
 	}
@@ -328,7 +329,7 @@ func (m *Module) serve(c *gin.Context) {
 		env = append(env, "HTTPS=on")
 	}
 	if c.Request.ContentLength > 64<<20 {
-		response.Fail(c, response.TooLarge, "phpMyAdmin单次上传不超过64MiB")
+		response.FailEvent(c, response.TooLarge, "api.phpmyadmin_uploads_no_more_than_64mib_single")
 		return
 	}
 	if c.Request.ContentLength > 0 {
@@ -350,23 +351,23 @@ func (m *Module) serve(c *gin.Context) {
 	err = pkgmgr.FastCGI(ctx, "unix", endpoint, env, http.MaxBytesReader(c.Writer, c.Request.Body, 64<<20), output)
 	switch {
 	case errors.Is(err, errSignonRedirect):
-		c.String(http.StatusBadGateway, "phpMyAdmin 自动登录失败，请检查数据库服务和面板中保存的数据库账号及密码。")
+		c.String(http.StatusBadGateway, "%s", localize.FromRequest(c.Request).Render(localize.New("phpmyadmin.login_failed")))
 	case c.Writer.Written():
 		if err != nil {
 			if c.Request.Context().Err() == nil {
-				slog.Warn("phpMyAdmin 响应传输中断")
+				slog.Warn("runtime.phpmyadmin_response_transmission_aborted")
 			}
 			panic(http.ErrAbortHandler)
 		}
 	case err == nil || errors.Is(err, errCGIHeaders):
-		response.Fail(c, response.System, "phpMyAdmin响应无效")
+		response.FailEvent(c, response.System, "api.phpmyadmin_response_invalid")
 	default:
 		var sizeErr *http.MaxBytesError
 		if errors.As(err, &sizeErr) {
-			response.Fail(c, response.TooLarge, "phpMyAdmin单次上传不超过64MiB")
+			response.FailEvent(c, response.TooLarge, "api.phpmyadmin_uploads_no_more_than_64mib_single")
 			return
 		}
-		response.Fail(c, response.System, "phpMyAdmin执行失败，请检查PHP扩展及任务配置")
+		response.FailEvent(c, response.System, "api.phpmyadmin_failed_check_php_extension_and_task")
 	}
 }
 

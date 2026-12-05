@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { useState, type ComponentProps } from 'react';
 import { Segmented, Skeleton } from 'antd';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -54,12 +55,12 @@ export default function ComposeWorkspace({
     <>
       <Segmented
         className="compose-subnav"
-        aria-label="容器编排视图"
+        aria-label={translate('ui.packaging_organization_view')}
         value={tab}
         onChange={(key) => void route.selectTab(key)}
         options={[
-          { value: 'projects', label: '编排项目' },
-          { value: 'templates', label: '编排模板' },
+          { value: 'projects', label: translate('ui.item_organization') },
+          { value: 'templates', label: translate('ui.organization_template') },
         ]}
       />
       <div hidden={tab !== 'projects'}>

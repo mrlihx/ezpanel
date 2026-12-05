@@ -46,15 +46,6 @@ export const savePanelMenus = (data: {
   menuOrder?: string[];
   menuGroups?: MenuGroup[];
 }) => request<PanelSettings>('/api/settings/menus', { method: 'PUT', data });
-export const saveAccount = (data: {
-  username: string;
-  currentPassword?: string;
-  newPassword?: string;
-}) =>
-  request<{ loginUrl: string }>('/api/settings/account', {
-    method: 'PUT',
-    data,
-  });
 export type NetworkSettings = Partial<
   Pick<PanelSettings, 'boundDomain' | 'sslEnabled' | 'certificate'>
 > & {
@@ -113,6 +104,7 @@ export type BackupChannelProvider = {
     type: 'text' | 'password' | 'number' | 'select';
     required?: boolean;
     options?: string[];
+    optionLabels?: Record<string, string>;
   }[];
 };
 export const backupChannelProviders = () =>

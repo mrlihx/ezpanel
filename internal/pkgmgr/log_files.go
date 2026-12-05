@@ -2,6 +2,7 @@ package pkgmgr
 
 import (
 	"context"
+	"ezpanel/internal/localize"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -76,7 +77,7 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 		}
 		for _, service := range services {
 			if service.Installed {
-				add(service.Role, service.Role+" 日志", service.LogPath)
+				add(service.Role, localize.Encode(localize.New("logs.frp_service", service.Role)), service.LogPath)
 			}
 		}
 	case "supervisor":
@@ -88,22 +89,22 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 	case "ftp":
 		if values, err := m.ftpValues(state); err == nil {
 			if _, file, ok := strings.Cut(values["AltLog"], ":"); ok && filepath.IsAbs(file) {
-				add("transfer", "传输日志", file)
+				add("transfer", localize.Encode(localize.New("logs.transfer_log")), file)
 			}
 		}
 	case "rsync":
 		if path := values["log-file"]; filepath.IsAbs(path) {
-			add("file", "同步日志", path)
+			add("file", localize.Encode(localize.New("logs.synchronization_log")), path)
 		} else {
-			add("file", "同步日志", m.layout().RsyncLog())
+			add("file", localize.Encode(localize.New("logs.synchronization_log")), m.layout().RsyncLog())
 		}
 	case "openresty":
 		if match := nginxErrorLogDirectivePattern.FindStringSubmatch(settings.Content); len(match) > 1 {
 			path := strings.Trim(match[1], "\"'")
 			if mapped := m.mountedLogPath(m.layout().OpenRestyLogDir(), path); mapped != "" {
-				add("error", "服务错误日志", mapped)
+				add("error", localize.Encode(localize.New("logs.service_error_log")), mapped)
 			} else if filepath.IsAbs(path) && strings.HasPrefix(filepath.Clean(path), WebsiteLogRoot+"/") {
-				add("error", "服务错误日志", path)
+				add("error", localize.Encode(localize.New("logs.service_error_log")), path)
 			}
 		}
 	case "nginx":
@@ -112,9 +113,9 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 			if match := regexp.MustCompile(`(?m)^\s*` + kind + `_log\s+([^;\s]+)`).FindStringSubmatch(settings.Content); len(match) > 1 && filepath.IsAbs(strings.Trim(match[1], "\"'")) {
 				path = strings.Trim(match[1], "\"'")
 			}
-			name := "错误日志"
+			name := localize.Encode(localize.New("logs.error_logs"))
 			if kind == "access" {
-				name = "访问日志"
+				name = localize.Encode(localize.New("logs.access_logs"))
 			}
 			add(kind, name, path)
 		}
@@ -143,12 +144,12 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 		if !filepath.IsAbs(slowPath) {
 			slowPath = filepath.Join(data, slowPath)
 		}
-		add("slow", "慢日志", slowPath)
+		add("slow", localize.Encode(localize.New("logs.slow_log")), slowPath)
 		if errorPath != "" && errorPath != "stderr" {
 			if !filepath.IsAbs(errorPath) {
 				errorPath = filepath.Join(data, errorPath)
 			}
-			add("error", "错误日志", errorPath)
+			add("error", localize.Encode(localize.New("logs.error_logs")), errorPath)
 		}
 	case "redis":
 		for _, line := range strings.Split(settings.Content, "\n") {
@@ -156,7 +157,7 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 			if len(parts) >= 2 && parts[0] == "logfile" {
 				path := strings.Trim(strings.Join(parts[1:], " "), "\"'")
 				if filepath.IsAbs(path) {
-					add("file", "运行日志", path)
+					add("file", localize.Encode(localize.New("logs.runtime_logs")), path)
 				}
 			}
 		}
@@ -168,13 +169,13 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 		}
 		_ = yaml.Unmarshal([]byte(settings.Content), &cfg)
 		if filepath.IsAbs(cfg.SystemLog.Path) {
-			add("file", "运行日志", cfg.SystemLog.Path)
+			add("file", localize.Encode(localize.New("logs.runtime_logs")), cfg.SystemLog.Path)
 		}
 	default:
 		if IsPHP(id) {
 			path := values["error-log"]
 			if mapped := m.mountedLogPath(m.layout().PHPLogDir(phpBranch(id)), path); mapped != "" {
-				add("error", "错误日志", mapped)
+				add("error", localize.Encode(localize.New("logs.error_logs")), mapped)
 			}
 		}
 	}
@@ -182,13 +183,13 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 		out = append(out, containerLogSource("ezpanel-"+id))
 	}
 	if state.Unit != "" {
-		out = append(out, LogSource{ID: "journal", Name: "服务日志", Path: "journalctl · " + state.Unit, Unit: state.Unit})
+		out = append(out, LogSource{ID: "journal", Name: localize.Encode(localize.New("logs.service_log")), Path: "journalctl · " + state.Unit, Unit: state.Unit})
 	}
 	return out, nil
 }
 
 func containerLogSource(name string) LogSource {
-	return LogSource{ID: "container", Name: "服务输出", Path: "Docker 日志驱动", Container: name}
+	return LogSource{ID: "container", Name: localize.Encode(localize.New("logs.service_output")), Path: "Docker 日志驱动", Container: name}
 }
 
 func (m *Manager) DatabaseLogSources(_ context.Context, app string, instance DatabaseInstance) ([]LogSource, error) {
@@ -208,30 +209,30 @@ func (m *Manager) DatabaseLogSources(_ context.Context, app string, instance Dat
 	logDir := m.layout().AppInstanceLogDir(app, instance.ID)
 	switch app {
 	case "mysql":
-		add("error", "错误日志", filepath.Join(logDir, "error.log"), true)
+		add("error", localize.Encode(localize.New("logs.error_logs")), filepath.Join(logDir, "error.log"), true)
 		for line := range strings.SplitSeq(string(raw), "\n") {
 			if key, value := databaseDirective(app, line); key == "slow_query_log_file" {
-				add("slow", "慢日志", m.mountedDatabaseLogPath(app, instance, strings.Trim(value, "\"'")), false)
+				add("slow", localize.Encode(localize.New("logs.slow_log")), m.mountedDatabaseLogPath(app, instance, strings.Trim(value, "\"'")), false)
 				break
 			}
 		}
 		if len(sources) == 1 {
 			if _, err := os.Stat(filepath.Join(logDir, "slow.log")); err == nil {
-				add("slow", "慢日志", filepath.Join(logDir, "slow.log"), false)
+				add("slow", localize.Encode(localize.New("logs.slow_log")), filepath.Join(logDir, "slow.log"), false)
 			} else if matches, _ := filepath.Glob(filepath.Join(instance.DataDir, "*-slow.log")); len(matches) > 0 {
-				add("slow", "慢日志", matches[len(matches)-1], false)
+				add("slow", localize.Encode(localize.New("logs.slow_log")), matches[len(matches)-1], false)
 			}
 		}
 	case "postgresql":
-		add("file", "服务日志", filepath.Join(logDir, "postgresql.log"), true)
+		add("file", localize.Encode(localize.New("logs.service_log")), filepath.Join(logDir, "postgresql.log"), true)
 	case "mongodb":
-		add("file", "服务日志", m.mountedDatabaseLogPath(app, instance, mongoOptionValues(string(raw))["logPath"]), false)
+		add("file", localize.Encode(localize.New("logs.service_log")), m.mountedDatabaseLogPath(app, instance, mongoOptionValues(string(raw))["logPath"]), false)
 	case "memcached":
-		add("file", "服务日志", instance.LogFile, true)
+		add("file", localize.Encode(localize.New("logs.service_log")), instance.LogFile, true)
 	case "redis":
 		for line := range strings.SplitSeq(string(raw), "\n") {
 			if key, value := databaseDirective(app, line); key == "logfile" {
-				add("file", "服务日志", m.mountedDatabaseLogPath(app, instance, strings.Trim(value, "\"'")), false)
+				add("file", localize.Encode(localize.New("logs.service_log")), m.mountedDatabaseLogPath(app, instance, strings.Trim(value, "\"'")), false)
 				break
 			}
 		}

@@ -7,15 +7,20 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"github.com/gin-gonic/gin"
 )
 
 type Stream struct {
 	writer     http.ResponseWriter
 	controller *http.ResponseController
+	locale     localize.Locale
 }
 
 func (s Stream) Send(event, id string, value any) bool {
+	if message, ok := value.(localize.Event); ok {
+		value = s.locale.Render(message)
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return false
@@ -42,7 +47,7 @@ func ServeModule(c *gin.Context, service *auth.Service, module string, done <-ch
 	c.Header("Content-Type", "text/event-stream; charset=utf-8")
 	c.Header("Cache-Control", "no-store, no-transform")
 	c.Header("X-Accel-Buffering", "no")
-	s := Stream{writer: c.Writer, controller: http.NewResponseController(c.Writer)}
+	s := Stream{writer: c.Writer, controller: http.NewResponseController(c.Writer), locale: localize.FromRequest(c.Request)}
 	if !s.writeFrame("retry: 2000\n\n") {
 		return
 	}
@@ -50,6 +55,7 @@ func ServeModule(c *gin.Context, service *auth.Service, module string, done <-ch
 		return
 	}
 	session := auth.Current(c)
+	requiresAdmin := auth.RequiresAdminSession(c)
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	recheck := time.NewTicker(auth.SessionRecheckInterval)
@@ -65,7 +71,7 @@ func ServeModule(c *gin.Context, service *auth.Service, module string, done <-ch
 		case <-done:
 			return
 		case <-recheck.C:
-			if fresh, err := service.RecheckSession(session); err != nil || module != "" && !fresh.CanAccessModule(module) {
+			if fresh, err := service.RecheckSession(session); err != nil || requiresAdmin && !fresh.IsAdminSession() || module != "" && !fresh.CanAccessModule(module) {
 				s.Send("session-expired", "", nil)
 				return
 			}

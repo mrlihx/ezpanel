@@ -152,7 +152,7 @@ export function waitForTask(id: string, signal?: AbortSignal): Promise<Task> {
 }
 
 export function subscribeTaskChanges(
-  module: 'software' | 'cron' | 'website',
+  module: 'software' | 'cron' | 'website' | 'docker',
   onChange: () => void,
 ) {
   return openEventStream(

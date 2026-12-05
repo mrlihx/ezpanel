@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useEffect, useState } from 'react';
 import {
@@ -8,10 +10,12 @@ import {
   Form,
   Input,
   Modal,
+  Pagination,
   Popconfirm,
   Popover,
   QRCode,
   Radio,
+  Skeleton,
   Space,
   Table,
   Tag,
@@ -22,7 +26,9 @@ import { Copy, Folder, FileText, QrCode } from 'lucide-react';
 import {
   createFileShare,
   deleteFileShare,
+  getFileShare,
   listFileShares,
+  type FileEntry,
   type FileShare,
 } from '../../api/file';
 import { formatTime } from '../../utils/format';
@@ -70,7 +76,7 @@ export default function FileShareModal({
   onClose,
 }: {
   open: boolean;
-  mode: 'list' | 'create';
+  mode: 'list' | 'create' | 'detail';
   targetPath?: string;
   targetName?: string;
   onClose: () => void;
@@ -89,16 +95,39 @@ export default function FileShareModal({
     share: FileShare;
     openedAt: number;
   } | null>(null);
-  const detailShare = detailState?.share ?? null;
+  const directOpen = open && mode === 'detail';
+  const closeDetail = () => {
+    setDetailState(null);
+    if (directOpen) {
+      setPage(1);
+      onClose();
+    }
+  };
   const openDetail = (share: FileShare) =>
     setDetailState({ share, openedAt: Date.now() });
 
   const sharesQuery = useQuery({
-    queryKey: ['file-shares', targetPath, page],
-    enabled: open && mode === 'list',
-    queryFn: ({ signal }) => listFileShares(page, targetPath, signal),
+    queryKey: ['file-shares', targetPath, page, mode],
+    enabled: open && (mode === 'list' || directOpen),
+    queryFn: ({ signal }) =>
+      listFileShares(page, targetPath, signal, directOpen),
     refetchOnWindowFocus: false,
   });
+
+  const selectedShare = directOpen
+    ? sharesQuery.data?.list[0]
+    : detailState?.share;
+  const detailQuery = useQuery({
+    queryKey: ['file-share-detail', selectedShare?.token],
+    enabled: Boolean(selectedShare?.hasCode && !selectedShare.code),
+    queryFn: ({ signal }) => getFileShare(selectedShare!.token, signal),
+    gcTime: 0,
+  });
+  const detailShare = detailQuery.data ?? selectedShare;
+  const detailLoading =
+    Boolean(directOpen && sharesQuery.isPending) || detailQuery.isLoading;
+  const detailError =
+    (directOpen ? sharesQuery.error : null) ?? detailQuery.error;
 
   useEffect(() => {
     if (open && mode === 'create') {
@@ -113,20 +142,23 @@ export default function FileShareModal({
   const buildShareUrl = (token: string) =>
     `${window.location.origin}/share/${token}`;
 
-  const copyText = async (text: string, label = '分享外链') => {
+  const copyText = async (
+    text: string,
+    label = translate('ui.share_the_outer_chain'),
+  ) => {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
-        message.success(`已复制${label}`);
+        message.success(translate('ui.copyed_2', label));
         return;
       }
     } catch {
       // Fallback to execCommand copy below (e.g. non-HTTPS HTTP LAN origins).
     }
     if (fallbackCopyText(text)) {
-      message.success(`已复制${label}`);
+      message.success(translate('ui.copyed_2', label));
     } else {
-      message.warning('复制失败，请手动复制');
+      message.warning(translate('ui.copy_failed_please_copy_manually'));
     }
   };
 
@@ -146,7 +178,7 @@ export default function FileShareModal({
       });
       void queryClient.invalidateQueries({ queryKey: ['files'] });
       await queryClient.invalidateQueries({ queryKey: ['file-shares'] });
-      message.success('分享外链已创建');
+      message.success(translate('ui.share_out_chain_created'));
       onClose();
       openDetail(created);
     } finally {
@@ -157,20 +189,31 @@ export default function FileShareModal({
   const handleDelete = async (token: string) => {
     setClosingToken(token);
     try {
-      await deleteFileShare(token);
-      message.success('已关闭分享外链');
+      const { filePath, shared } = await deleteFileShare(token);
+      const fileQueries = {
+        queryKey: ['files'],
+        predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+          typeof queryKey[1] === 'string' && queryKey[1].startsWith('/'),
+      };
+      await queryClient.cancelQueries(fileQueries);
+      queryClient.setQueriesData<{ list: FileEntry[] }>(fileQueries, (data) => {
+        if (!data?.list.some((entry) => entry.path === filePath)) return data;
+        return {
+          ...data,
+          list: data.list.map((entry) =>
+            entry.path === filePath ? { ...entry, shared } : entry,
+          ),
+        };
+      });
+      message.success(translate('ui.closed_sharing_outer_chain'));
       if (detailShare?.token === token) {
-        setDetailState(null);
+        closeDetail();
       }
       await removeCachedRows<FileShare>(
         queryClient,
         ['file-shares'],
         (row) => row.token === token,
       );
-      void queryClient.invalidateQueries({
-        queryKey: ['files'],
-        refetchType: 'none',
-      });
     } finally {
       setClosingToken(null);
     }
@@ -182,12 +225,12 @@ export default function FileShareModal({
     <>
       <Modal
         open={open && mode === 'create'}
-        title="分享文件"
+        title={translate('ui.share_file')}
         width={520}
         onCancel={onClose}
         onOk={() => form.submit()}
-        okText="创建分享"
-        cancelText="取消"
+        okText={translate('ui.create_share')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={creating}
         destroyOnClose
       >
@@ -202,33 +245,45 @@ export default function FileShareModal({
         >
           <Form.Item
             name="name"
-            label="分享名称"
+            label={translate('ui.share_name')}
             rules={[
-              { required: true, whitespace: true, message: '请输入分享名称' },
+              {
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_a_shared_name'),
+              },
             ]}
           >
-            <Input maxLength={255} placeholder="请输入分享名称" />
+            <Input
+              maxLength={255}
+              placeholder={translate('ui.please_enter_a_shared_name')}
+            />
           </Form.Item>
-          <Form.Item name="expireDays" label="有效期">
+          <Form.Item name="expireDays" label={translate('ui.valid_period')}>
             <Radio.Group
               options={[
-                { label: '1天', value: 1 },
-                { label: '7天', value: 7 },
-                { label: '永久', value: 0 },
+                { label: translate('ui.1_day'), value: 1 },
+                { label: translate('ui.last_7_days'), value: 7 },
+                { label: translate('ui.permanent'), value: 0 },
               ]}
             />
           </Form.Item>
-          <Form.Item label="提取码">
+          <Form.Item label={translate('ui.rip_code')}>
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item name="code" noStyle>
-                <Input maxLength={32} placeholder="留空则不设置密码" />
+                <Input
+                  maxLength={32}
+                  placeholder={translate(
+                    'ui.leave_empty_without_setting_password',
+                  )}
+                />
               </Form.Item>
               <Button
                 onClick={() =>
                   form.setFieldValue('code', generateRandomCode(4))
                 }
               >
-                随机
+                {translate('ui.random')}
               </Button>
             </Space.Compact>
           </Form.Item>
@@ -239,14 +294,17 @@ export default function FileShareModal({
         open={open && mode === 'list'}
         title={
           targetPath
-            ? `管理分享 · ${targetName ?? baseName(targetPath)}`
-            : '分享列表'
+            ? translate(
+                'ui.management_sharing_2',
+                targetName ?? baseName(targetPath),
+              )
+            : translate('ui.share_list')
         }
         width={780}
         onCancel={onClose}
         footer={[
           <Button key="close" type="primary" onClick={onClose}>
-            关闭
+            {translate('ui.close_2')}
           </Button>,
         ]}
       >
@@ -265,10 +323,10 @@ export default function FileShareModal({
             showSizeChanger: false,
             onChange: setPage,
           }}
-          locale={{ emptyText: '暂无分享记录' }}
+          locale={{ emptyText: translate('ui.no_shared_records') }}
           columns={[
             {
-              title: '分享名称',
+              title: translate('ui.share_name'),
               dataIndex: 'name',
               ellipsis: true,
               render: (name: string, row) => (
@@ -285,7 +343,7 @@ export default function FileShareModal({
               ),
             },
             {
-              title: '文件地址',
+              title: translate('ui.file_address'),
               dataIndex: 'filePath',
               ellipsis: true,
               render: (filePath: string) => (
@@ -295,18 +353,22 @@ export default function FileShareModal({
               ),
             },
             {
-              title: '有效期',
+              title: translate('ui.valid_period'),
               dataIndex: 'expiresAt',
               width: 155,
               render: (exp: string | null, row) => {
                 if (row.needsRecreate) {
                   return (
-                    <Typography.Text type="warning">需重新创建</Typography.Text>
+                    <Typography.Text type="warning">
+                      {translate('ui.recreate_required')}
+                    </Typography.Text>
                   );
                 }
                 if (!exp) {
                   return (
-                    <Typography.Text type="secondary">永久有效</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {translate('ui.never_expires')}
+                    </Typography.Text>
                   );
                 }
                 const expired = new Date(exp).getTime() < Date.now();
@@ -318,7 +380,7 @@ export default function FileShareModal({
               },
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 120,
               render: (_, row) => (
                 <Space size={4}>
@@ -327,12 +389,14 @@ export default function FileShareModal({
                     size="small"
                     onClick={() => openDetail(row)}
                   >
-                    详情
+                    {translate('ui.details_2')}
                   </Button>
                   <Popconfirm
-                    title="确认关闭此分享外链？"
-                    okText="关闭"
-                    cancelText="取消"
+                    title={translate(
+                      'ui.confirming_the_closing_of_this_sharing_exterior',
+                    )}
+                    okText={translate('ui.close_2')}
+                    cancelText={translate('ui.cancel_2')}
                     onConfirm={() => void handleDelete(row.token)}
                   >
                     <Button
@@ -341,7 +405,7 @@ export default function FileShareModal({
                       danger
                       loading={closingToken === row.token}
                     >
-                      关闭
+                      {translate('ui.close_2')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -352,22 +416,26 @@ export default function FileShareModal({
       </Modal>
 
       <Modal
-        open={Boolean(detailShare)}
-        title="分享详情"
+        open={directOpen || Boolean(selectedShare)}
+        title={translate('ui.share_details')}
         width={560}
         zIndex={1100}
-        onCancel={() => setDetailState(null)}
+        onCancel={closeDetail}
         footer={[
-          <Button key="cancel" onClick={() => setDetailState(null)}>
-            取消
+          <Button key="cancel" onClick={closeDetail}>
+            {translate('ui.cancel_2')}
           </Button>,
           <Popconfirm
             key="delete"
             zIndex={1200}
-            title="确认关闭此分享外链？"
-            description="关闭后该链接将立即失效。"
-            okText="确认关闭"
-            cancelText="取消"
+            title={translate(
+              'ui.confirming_the_closing_of_this_sharing_exterior',
+            )}
+            description={translate(
+              'ui.the_link_will_expire_immediately_after_closing',
+            )}
+            okText={translate('ui.confirm_close')}
+            cancelText={translate('ui.cancel_2')}
             onConfirm={() => {
               if (detailShare) void handleDelete(detailShare.token);
             }}
@@ -375,16 +443,36 @@ export default function FileShareModal({
             <Button
               danger
               type="primary"
+              disabled={!detailShare}
               loading={Boolean(
                 detailShare && closingToken === detailShare.token,
               )}
             >
-              关闭分享外链
+              {translate('ui.disable_public_share')}
             </Button>
           </Popconfirm>,
         ]}
       >
-        {detailShare && (
+        {detailError && (
+          <Alert type="error" showIcon message={detailError.message} />
+        )}
+        {detailLoading && <Skeleton active />}
+        {directOpen && (sharesQuery.data?.total ?? 0) > 1 && (
+          <Pagination
+            size="small"
+            current={page}
+            pageSize={1}
+            total={sharesQuery.data?.total}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        )}
+        {directOpen && !detailLoading && !detailError && !detailShare && (
+          <Typography.Text type="secondary">
+            {translate('ui.no_shared_records')}
+          </Typography.Text>
+        )}
+        {detailShare && !detailLoading && (
           <Descriptions
             column={1}
             bordered
@@ -392,7 +480,7 @@ export default function FileShareModal({
             style={{ marginTop: 12 }}
             labelStyle={{ width: 96 }}
           >
-            <Descriptions.Item label="分享名称">
+            <Descriptions.Item label={translate('ui.share_name')}>
               <Space size={6}>
                 {detailShare.isDir ? (
                   <Folder size={14} strokeWidth={1.9} />
@@ -402,7 +490,7 @@ export default function FileShareModal({
                 <span>{detailShare.name || detailShare.fileName}</span>
               </Space>
             </Descriptions.Item>
-            <Descriptions.Item label="分享外链">
+            <Descriptions.Item label={translate('ui.share_the_outer_chain')}>
               <Space.Compact style={{ width: '100%' }}>
                 <Input value={detailUrl} readOnly />
                 <Button
@@ -410,12 +498,12 @@ export default function FileShareModal({
                   onClick={() =>
                     void copyText(
                       detailShare.code
-                        ? `${detailUrl} 提取码: ${detailShare.code}`
+                        ? t('ui.access_code', detailUrl, detailShare.code)
                         : detailUrl,
                     )
                   }
                 >
-                  复制
+                  {translate('ui.copy_2')}
                 </Button>
                 <Popover
                   placement="top"
@@ -423,11 +511,13 @@ export default function FileShareModal({
                   zIndex={1200}
                   content={<QRCode value={detailUrl} bordered={false} />}
                 >
-                  <Button icon={<QrCode size={14} />}>二维码</Button>
+                  <Button icon={<QrCode size={14} />}>
+                    {translate('ui.two_dimensional_code')}
+                  </Button>
                 </Popover>
               </Space.Compact>
             </Descriptions.Item>
-            <Descriptions.Item label="过期时间">
+            <Descriptions.Item label={translate('ui.expiry_time')}>
               {detailShare.expiresAt ? (
                 <Typography.Text
                   type={
@@ -440,18 +530,20 @@ export default function FileShareModal({
                   {formatTime(detailShare.expiresAt)}
                 </Typography.Text>
               ) : (
-                <Typography.Text type="secondary">永久有效</Typography.Text>
+                <Typography.Text type="secondary">
+                  {translate('ui.never_expires')}
+                </Typography.Text>
               )}
             </Descriptions.Item>
             {detailShare.hasCode && (
-              <Descriptions.Item label="提取码">
+              <Descriptions.Item label={translate('ui.rip_code')}>
                 {detailShare.code ? (
                   <Tag color="blue" style={{ margin: 0 }}>
                     {detailShare.code}
                   </Tag>
                 ) : (
                   <Typography.Text type="secondary">
-                    已设置，仅在创建时显示
+                    {translate('ui.share_legacy_code_unavailable')}
                   </Typography.Text>
                 )}
               </Descriptions.Item>

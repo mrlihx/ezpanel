@@ -6,12 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path"
 	"path/filepath"
 	"strconv"
+
+	"ezpanel/internal/localize"
 )
 
 type SignedFile struct {
@@ -41,7 +42,7 @@ func validateAppFiles(revision uint64, app App, files AppFiles) error {
 	if !valid(files.Config, "app.yaml") ||
 		(files.Compose == nil && app.Unavailable == "") ||
 		(files.Compose != nil && !valid(*files.Compose, "compose.yaml")) {
-		return errors.New("应用文件清单无效")
+		return localize.Error("error.invalid_list_of_applications")
 	}
 	if app.RegistryURL != "" {
 		_, err := httpsURL(app.RegistryURL, true)
@@ -116,7 +117,7 @@ func (s *Store) fetchOfficial(ctx context.Context, name, expected string) ([]byt
 		data, err = fetchCatalog(ctx, url)
 		if err == nil {
 			if expected != "" && hashFile(data) != expected {
-				err = errors.New("应用配置 SHA-256 校验失败")
+				err = localize.Error("error.application_configuration_sha_256_verification_failed")
 				continue
 			}
 			return data, nil
@@ -159,7 +160,7 @@ func (s *Store) cacheApps(ctx context.Context, b *Bundle) error {
 	for _, file := range missing {
 		raw, ok := packed[file.Path]
 		if !ok || hashFile(raw) != file.Hash {
-			return fmt.Errorf("应用配置 SHA-256 校验失败：%s", file.Path)
+			return localize.Error("error.application_configuration_sha_256_verification_failed_2", fmt.Sprintf("%s", file.Path))
 		}
 	}
 	for hash, file := range missing {
@@ -199,7 +200,7 @@ func (s *Store) LoadApp(ctx context.Context, b *Bundle, app App) (App, error) {
 		return App{}, err
 	}
 	if full.ID != app.ID {
-		return App{}, fmt.Errorf("应用配置标识与目录不一致：%s", app.ID)
+		return App{}, localize.Error("error.application_of_profile_not_consistent_with_directory", fmt.Sprintf("%s", app.ID))
 	}
 	if files.Compose != nil {
 		compose, err := read(*files.Compose)

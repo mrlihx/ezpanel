@@ -10,12 +10,14 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/logview"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -173,6 +175,8 @@ func (r *realtimeStore) snapshot(siteID string, now int64) (activeUsers int, cur
 func (m *Module) Run(ctx context.Context) {
 	tailTicker := time.NewTicker(3 * time.Second)
 	cleanTicker := time.NewTicker(10 * time.Minute)
+	rotateTicker := time.NewTicker(time.Minute)
+	defer rotateTicker.Stop()
 	defer tailTicker.Stop()
 	defer cleanTicker.Stop()
 
@@ -182,9 +186,17 @@ func (m *Module) Run(ctx context.Context) {
 			return
 		case <-tailTicker.C:
 			if err := m.collectOnce(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("网站监控日志采集失败", "error", err)
+				slog.Warn("runtime.the_website_surveillance_log_collection_failed", "error", err)
 			}
 			m.realtime.prune(time.Now().Unix())
+		case <-rotateTicker.C:
+			if m.syncWAF != nil {
+				if err := logview.RotateCollectorLog(m.monitorLogPath(), 128<<20, func() error {
+					return m.syncWAF(ctx, true)
+				}); err != nil && ctx.Err() == nil {
+					slog.Warn("runtime.site_monitor_log_rotation_failed", "error", err)
+				}
+			}
 		case <-cleanTicker.C:
 			m.cleanup(ctx)
 		}
@@ -192,13 +204,37 @@ func (m *Module) Run(ctx context.Context) {
 }
 
 func (m *Module) collectOnce(ctx context.Context) error {
-	logPath := m.monitorLogPath()
-	info, err := os.Stat(logPath)
+	active := m.monitorLogPath()
+	rotated, err := filepath.Glob(active + ".[0-9]*")
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, path := range rotated {
+		failures = errors.Join(failures, m.collectFile(ctx, active, path))
+	}
+	// 旧文件偏移必须先持久化，才能让新文件覆盖活动路径的偏移。
+	if failures != nil {
+		return failures
+	}
+	return m.collectFile(ctx, active, active)
+}
+
+func (m *Module) collectFile(ctx context.Context, active, logPath string) error {
+	f, err := os.Open(logPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
 	}
 	var inode uint64
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
@@ -206,21 +242,28 @@ func (m *Module) collectOnce(ctx context.Context) error {
 	}
 	var offRow logOffsetRow
 	err = m.monDB.WithContext(ctx).First(&offRow, "file_path = ?", logPath).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) && logPath != active {
+		err = m.monDB.WithContext(ctx).First(&offRow, "file_path = ? AND inode = ?", active, inode).Error
+	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 	offset := offRow.Offset
 	if errors.Is(err, gorm.ErrRecordNotFound) || offRow.FilePath == "" || offRow.Inode != inode || info.Size() < offset {
 		offset = 0
-	} else if info.Size() == offset {
+	} else if info.Size() == offset && (logPath == active || offRow.FilePath == logPath) {
+		if logPath != active && time.Since(info.ModTime()) > 24*time.Hour {
+			if _, err := os.Stat(active + ".reload"); !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := os.Remove(logPath); err != nil {
+				return err
+			}
+			return m.monDB.WithContext(ctx).Delete(&offRow).Error
+		}
 		return nil
 	}
 
-	f, err := os.Open(logPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
 			return err
@@ -254,7 +297,11 @@ func (m *Module) collectOnce(ctx context.Context) error {
 				if sc, ok := siteMap[siteID]; ok && !sc.Enabled {
 					goto nextLine
 				}
-				if matchExclude(settings.ExcludeRules, ev.Host, ev.PeerIP, ev.Method, ev.URI, ev.Status, ev.UA) {
+				clientIP := ev.IP
+				if clientIP == "" {
+					clientIP = ev.PeerIP
+				}
+				if matchExclude(settings.ExcludeRules, ev.Host, clientIP, ev.Method, ev.URI, ev.Status, ev.UA) {
 					goto nextLine
 				}
 				detail := geoip.LookupDetail(ev.IP)
@@ -270,7 +317,6 @@ func (m *Module) collectOnce(ctx context.Context) error {
 				}
 				isSlow := ev.ReqMs >= slowThreshold
 
-				m.realtime.record(ev.TS, siteID, ev.IP, ev.ReqMs, ev.BytesIn, ev.BytesOut)
 				rows = append(rows, AccessLogRow{
 					OccurredAt: ev.TS,
 					SiteID:     siteID,
@@ -340,17 +386,16 @@ func (m *Module) collectOnce(ctx context.Context) error {
 		}
 	}
 
-	if len(rows) > 0 {
-		if err := m.monDB.WithContext(ctx).CreateInBatches(rows, 200).Error; err != nil {
-			return err
+	if err := m.monDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(rows) > 0 {
+			if err := tx.CreateInBatches(rows, 200).Error; err != nil {
+				return err
+			}
 		}
-	}
-	if len(sessUpdates) > 0 {
-		_ = m.monDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			for _, delta := range sessUpdates {
-				r := delta.row
-				if err := tx.Exec(
-					`INSERT INTO monitor_sessions (session_key, site_id, date_str, ip, region, entry_url, last_url, referer, last_status, started_at, last_seen_at, duration_sec, page_views)
+		for _, delta := range sessUpdates {
+			r := delta.row
+			if err := tx.Exec(
+				`INSERT INTO monitor_sessions (session_key, site_id, date_str, ip, region, entry_url, last_url, referer, last_status, started_at, last_seen_at, duration_sec, page_views)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
 					 ON CONFLICT(session_key) DO UPDATE SET
 					   last_url = excluded.last_url,
@@ -359,31 +404,24 @@ func (m *Module) collectOnce(ctx context.Context) error {
 					   last_seen_at = MAX(monitor_sessions.last_seen_at, excluded.last_seen_at),
 					   duration_sec = MAX(monitor_sessions.last_seen_at, excluded.last_seen_at) - MIN(monitor_sessions.started_at, excluded.started_at),
 					   page_views = monitor_sessions.page_views + excluded.page_views`,
-					r.SessionKey, r.SiteID, r.DateStr, r.IP, r.Region, r.EntryURL, r.LastURL, r.Referer, r.LastStatus, r.StartedAt, r.LastSeenAt, r.PageViews,
-				).Error; err != nil {
-					return err
-				}
+				r.SessionKey, r.SiteID, r.DateStr, r.IP, r.Region, r.EntryURL, r.LastURL, r.Referer, r.LastStatus, r.StartedAt, r.LastSeenAt, r.PageViews,
+			).Error; err != nil {
+				return err
 			}
-			return nil
-		})
-	}
-	if newOffset != offset || offRow.Inode != inode {
-		_ = m.monDB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&logOffsetRow{
-			FilePath: logPath,
-			Inode:    inode,
-			Offset:   newOffset,
-		}).Error
-	}
-	// 如果监控日志文件超过 128MB 且已全部采集，截断旧文件避免磁盘占满
-	if info.Size() > 128*1024*1024 && newOffset >= info.Size() {
-		if err := os.Truncate(logPath, 0); err == nil {
-			_ = m.monDB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&logOffsetRow{
-				FilePath: logPath,
-				Inode:    inode,
-				Offset:   0,
+		}
+		if newOffset != offset || offRow.Inode != inode || offRow.FilePath != logPath {
+			return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&logOffsetRow{
+				FilePath: logPath, Inode: inode, Offset: newOffset,
 			}).Error
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
+	for _, row := range rows {
+		m.realtime.record(row.OccurredAt, row.SiteID, row.IP, row.ReqMs, row.BytesIn, row.BytesOut)
+	}
+
 	return nil
 }
 

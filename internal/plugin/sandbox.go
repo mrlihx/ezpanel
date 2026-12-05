@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"gorm.io/gorm"
 )
 
@@ -25,7 +26,7 @@ func (m *Module) sandboxUID(id string) (int, error) {
 		}
 		if uid != 0 {
 			if _, err := user.LookupId(strconv.Itoa(uid)); !errors.As(err, new(user.UnknownUserIdError)) {
-				return errors.New("插件隔离 UID 已被系统账号占用")
+				return localize.Error("error.plugin_isolation_uid_is_already_occupied_by")
 			}
 			return nil
 		}
@@ -43,7 +44,7 @@ func (m *Module) sandboxUID(id string) (int, error) {
 				return result.Error
 			}
 		}
-		return errors.New("无法分配插件隔离 UID")
+		return localize.Error("error.unable_to_allocate_plugin_quarantine_uid")
 	})
 	return uid, err
 }
@@ -84,7 +85,7 @@ func preparePluginData(data string, uid, gid int) error {
 				return err
 			}
 			if !info.IsDir() && info.Sys().(*syscall.Stat_t).Nlink > 1 {
-				return errors.New("插件数据包含硬链接，无法安全切换隔离用户")
+				return localize.Error("error.plugin_data_contains_hard_links_and_cannot")
 			}
 			if path != "." {
 				paths = append(paths, path)
@@ -109,22 +110,22 @@ func preparePluginData(data string, uid, gid int) error {
 
 func (m *Module) sandboxOptions(id string, port int, box Sandbox, options executor.ProcessOptions) (executor.ProcessOptions, func(), error) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return options, nil, errors.New("插件沙箱需要 Linux systemd 和面板服务权限")
+		return options, nil, localize.Error("error.plugin_sandbox_requires_linux_systemmd_and_panel")
 	}
 	bin, err := executor.LookPath("systemd-run")
 	if err != nil {
-		return options, nil, errors.New("系统缺少 systemd-run，无法启用插件沙箱")
+		return options, nil, localize.Error("error.system_missing_ssystemd_run_unable_to_enable")
 	}
 	drop, err := executor.LookPath("setpriv")
 	if err != nil {
-		return options, nil, errors.New("系统缺少 setpriv，无法启用插件沙箱")
+		return options, nil, localize.Error("error.system_missing_setpriv_unable_to_enable_sandboxing")
 	}
 	file, err := os.CreateTemp(m.staging(), ".sandbox-env-*")
 	if err != nil {
 		return options, nil, err
 	}
 	cleanup := func() { _ = os.Remove(file.Name()) }
-	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
 	for _, entry := range options.Env {
 		key, value, _ := strings.Cut(entry, "=")
 		if _, err := fmt.Fprintf(file, "%s=\"%s\"\n", key, escape.Replace(value)); err != nil {

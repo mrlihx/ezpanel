@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { App, Descriptions, Space, Switch, Tag, Typography } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -5,11 +7,13 @@ import {
   type DatabaseInstance,
 } from '../../api/software';
 
+const unspecifiedHost = t('ui.server_ip');
+
 function externalHost() {
-  if (typeof window === 'undefined') return '<服务器IP>';
+  if (typeof window === 'undefined') return unspecifiedHost;
   const host = window.location.hostname;
   if (!host || host === '127.0.0.1' || host === 'localhost' || host === '::1') {
-    return '<服务器IP>';
+    return unspecifiedHost;
   }
   return host.includes(':') ? `[${host}]` : host;
 }
@@ -28,7 +32,7 @@ export default function DatabaseConnectionDetails({
   const externalCopyable =
     Boolean(instance.remoteAccess) &&
     Boolean(instance.port) &&
-    host !== '<服务器IP>';
+    host !== unspecifiedHost;
 
   return (
     <Descriptions
@@ -38,7 +42,7 @@ export default function DatabaseConnectionDetails({
       items={[
         {
           key: 'container',
-          label: '容器连接地址',
+          label: translate('ui.container_connection_address'),
           children: (
             <Space direction="vertical" size={2}>
               <Space size={8} wrap>
@@ -46,12 +50,16 @@ export default function DatabaseConnectionDetails({
                   {`${instance.containerHost}:${instance.containerPort}`}
                 </Typography.Text>
                 <Tag color={instance.networkReady ? 'blue' : 'default'}>
-                  {instance.networkReady ? 'ezpanel-network' : '未接入内网'}
+                  {instance.networkReady
+                    ? 'ezpanel-network'
+                    : translate('ui.not_connected_to_the_intranet')}
                 </Tag>
               </Space>
               {instance.networkReady && engine === 'mysql' && (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  供同机容器使用，本面板创建的数据库账号默认支持容器内网连接。
+                  {translate(
+                    'ui.for_the_same_packaging_the_database_account_number',
+                  )}
                 </Typography.Text>
               )}
             </Space>
@@ -59,18 +67,20 @@ export default function DatabaseConnectionDetails({
         },
         {
           key: 'host',
-          label: '宿主机连接地址',
+          label: translate('ui.host_connection_address'),
           children: instance.port ? (
             <Typography.Text code copyable>
               {`127.0.0.1:${instance.port}`}
             </Typography.Text>
           ) : (
-            <Typography.Text type="secondary">未映射端口</Typography.Text>
+            <Typography.Text type="secondary">
+              {translate('ui.unmapped_port')}
+            </Typography.Text>
           ),
         },
         {
           key: 'external',
-          label: '外部连接地址',
+          label: translate('ui.external_connection_address'),
           children:
             instance.remoteAccess && instance.port ? (
               <Space direction="vertical" size={2}>
@@ -78,22 +88,25 @@ export default function DatabaseConnectionDetails({
                   <Typography.Text code copyable={externalCopyable}>
                     {externalAddr}
                   </Typography.Text>
-                  <Tag color="success">已开放</Tag>
+                  <Tag color="success">{translate('ui.open')}</Tag>
                 </Space>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  已映射到 0.0.0.0:{instance.port}
-                  ，访问范围由当前防火墙和网络配置决定。
+                  {translate('ui.mapd_to_0_0_0_0')}
+                  {instance.port}
+                  {translate('ui.the_scope_of_the_visit_is_determined_by')}
                 </Typography.Text>
               </Space>
             ) : (
               <Space size={8} wrap>
-                <Tag>未开放</Tag>
+                <Tag>{translate('ui.unopen')}</Tag>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   {instance.port
                     ? engine === 'memcached'
-                      ? 'Memcached 仅支持本机与容器内网访问。'
-                      : '仅监听本机 127.0.0.1。'
-                    : '未映射端口。'}
+                      ? translate(
+                          'ui.memcached_only_supports_access_to_the_inner_network',
+                        )
+                      : translate('ui.this_is_only_a_listening_machine_127_0')
+                    : translate('ui.no_map_port')}
                 </Typography.Text>
               </Space>
             ),
@@ -104,7 +117,7 @@ export default function DatabaseConnectionDetails({
           ? [
               {
                 key: 'remoteToggle',
-                label: '允许远程访问',
+                label: translate('ui.allow_remote_access'),
                 children: (
                   <DatabaseRemoteAccess engine={engine} instance={instance} />
                 ),
@@ -136,10 +149,10 @@ export function DatabaseRemoteAccess({
       ]);
       void message.success(
         updated.pendingRemoteAccess !== undefined
-          ? '已保存，将在实例下次启动时应用'
+          ? translate('ui.saved_to_apply_to_the_next_start_of')
           : enabled
-            ? '已开启远程访问'
-            : '已关闭远程访问',
+            ? translate('ui.remote_access_enabled')
+            : translate('ui.closed_remote_access'),
       );
     },
   });
@@ -149,23 +162,24 @@ export function DatabaseRemoteAccess({
       return;
     }
     modal.confirm({
-      title: '开启数据库远程访问？',
-      content:
-        '实例运行后会向所有 IPv4 接口映射该端口。请确认数据库认证、系统防火墙和云安全组符合预期。',
-      okText: '确认开启',
+      title: translate('ui.start_remote_access_to_the_database'),
+      content: translate('ui.the_instance_will_map_the_port_for_all'),
+      okText: translate('ui.confirm_open'),
       onOk: () => remote.mutateAsync(true),
     });
   }
   return (
     <Space wrap>
       <Switch
-        aria-label="允许远程访问"
+        aria-label={translate('ui.allow_remote_access')}
         checked={instance.pendingRemoteAccess ?? instance.remoteAccess}
         loading={remote.isPending}
         onChange={change}
       />
       {instance.pendingRemoteAccess !== undefined && (
-        <Typography.Text type="secondary">下次启动时应用</Typography.Text>
+        <Typography.Text type="secondary">
+          {translate('ui.apply_next_startup')}
+        </Typography.Text>
       )}
     </Space>
   );

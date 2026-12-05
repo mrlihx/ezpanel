@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const (
@@ -27,7 +29,7 @@ func (m *Manager) ensureManagedNetwork(ctx context.Context) error {
 			return false, err
 		}
 		if strings.TrimSpace(out.Stdout) != ManagedNetwork+" bridge local" {
-			return false, fmt.Errorf("%s 已存在，但不是本机 bridge 网络", ManagedNetwork)
+			return false, localize.Error("error.existing_but_not_local_bridge_network", fmt.Sprintf("%s", ManagedNetwork))
 		}
 		return true, nil
 	}
@@ -94,7 +96,7 @@ func (m *Manager) ManagedNetworkSubnet(ctx context.Context) (string, error) {
 		}
 		return ip4.String() + "/" + mask.String(), nil
 	}
-	return "", fmt.Errorf("未找到 %s 的 IPv4 子网配置", ManagedNetwork)
+	return "", localize.Error("error.not_found_ipv4_subnet_configuration", fmt.Sprintf("%s", ManagedNetwork))
 }
 
 const (
@@ -109,7 +111,7 @@ func (m *Manager) EnsureManagedHosts() {
 		return
 	}
 	if err := ensureManagedHostsFile("/etc/hosts"); err != nil {
-		slog.Warn("更新 /etc/hosts 失败", "error", err)
+		slog.Warn("runtime.update_etc_hosts_failed", "error", err)
 	}
 }
 

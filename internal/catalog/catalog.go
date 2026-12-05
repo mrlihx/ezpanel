@@ -17,11 +17,14 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"ezpanel/internal/localize"
 )
 
 const Schema = 1
 
 type Field struct {
+	LabelCode      string `json:"-" yaml:"-"`
 	Label          string `json:"label" yaml:"label"`
 	Key            string `json:"key" yaml:"key"`
 	DefaultValue   string `json:"defaultValue" yaml:"defaultValue"`
@@ -55,6 +58,7 @@ type App struct {
 }
 
 type Bundle struct {
+	Official      bool                `json:"-" yaml:"-"`
 	Schema        int                 `json:"schema"`
 	Revision      uint64              `json:"revision"`
 	Apps          []App               `json:"apps"`
@@ -75,7 +79,7 @@ func ReadSource(files fs.FS) (*Bundle, error) {
 	}
 	for _, id := range ids {
 		if !appID.MatchString(id) {
-			return nil, fmt.Errorf("无效的应用目录：%s", id)
+			return nil, localize.Error("error.invalid_application_directory", id)
 		}
 		dir := path.Join("docker", id)
 		var app App
@@ -83,7 +87,7 @@ func ReadSource(files fs.FS) (*Bundle, error) {
 			return nil, err
 		}
 		if app.ID != id {
-			return nil, fmt.Errorf("应用 ID 与目录不一致：%s", id)
+			return nil, localize.Error("error.applying_id_does_not_match_directory", id)
 		}
 		compose, err := fs.ReadFile(files, path.Join(dir, "compose.yaml"))
 		if err != nil && !(app.Unavailable != "" && errors.Is(err, fs.ErrNotExist)) {
@@ -114,7 +118,7 @@ func decodeYAML(reader io.Reader, name string, target any) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("%s: 仅支持一份 YAML 文档", name)
+		return localize.Error("error.only_one_yaml_document_is_supported", name)
 	}
 	return nil
 }
@@ -126,28 +130,28 @@ func decodeJSON(data []byte, target any) error {
 		return err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return errors.New("目录只允许一个 JSON 文档")
+		return localize.Error("error.directory_allows_only_one_json_document")
 	}
 	return nil
 }
 
 func (b *Bundle) validate() error {
 	if b.Schema != Schema {
-		return errors.New("应用目录格式与此面板版本不兼容")
+		return localize.Error("error.apply_directory_format_not_compatible_with_this")
 	}
 	if b.Revision >= 1<<53 {
-		return errors.New("应用目录版本超过支持范围")
+		return localize.Error("error.apply_directory_version_beyond_support")
 	}
 	if len(b.Apps) == 0 || len(b.Apps) > 500 || len(b.DockerMirrors) > 32 {
-		return errors.New("应用目录或镜像源数量无效")
+		return localize.Error("error.invalid_number_of_directories_or_mirror_sources")
 	}
 	if b.Files != nil && (b.Revision == 0 || len(b.Files) != len(b.Apps)) {
-		return errors.New("应用目录文件清单不完整")
+		return localize.Error("error.incomplete_list_of_applications_catalogues")
 	}
 	seen := make(map[string]bool, len(b.Apps))
 	for _, app := range b.Apps {
 		if seen[app.ID] || !appID.MatchString(app.ID) || strings.TrimSpace(app.Name) == "" || strings.TrimSpace(app.Category) == "" || len([]rune(app.Name)) > 100 || strings.IndexFunc(app.Name, unicode.IsControl) >= 0 {
-			return fmt.Errorf("应用标识、名称或分类无效：%s", app.ID)
+			return localize.Error("error.invalid_application_of_identification_name_or_classification", app.ID)
 		}
 		seen[app.ID] = true
 		var err error
@@ -157,17 +161,17 @@ func (b *Bundle) validate() error {
 			err = app.validate()
 		}
 		if err != nil {
-			return fmt.Errorf("应用 %s：%w", app.ID, err)
+			return localize.Wrap("error.apply", 1, app.ID, err)
 		}
 	}
 	seenMirrors := make(map[string]bool, len(b.DockerMirrors))
 	for i, raw := range b.DockerMirrors {
 		mirror, err := NormalizeDockerMirror(raw)
 		if err != nil {
-			return fmt.Errorf("第 %d 个镜像源无效：%w", i+1, err)
+			return localize.Wrap("error.i_don_t_think_so_a_mirror", 1, fmt.Sprintf("%d", i+1), err)
 		}
 		if seenMirrors[mirror] {
-			return fmt.Errorf("第 %d 个镜像源重复：%s", i+1, mirror)
+			return localize.Error("error.i_don_t_think_so_mirror_source", fmt.Sprintf("%d", i+1), mirror)
 		}
 		seenMirrors[mirror] = true
 		b.DockerMirrors[i] = mirror
@@ -178,27 +182,27 @@ func (b *Bundle) validate() error {
 func (a App) validate() error {
 	if a.RegistryURL != "" {
 		if _, err := httpsURL(a.RegistryURL, true); err != nil {
-			return errors.New("镜像仓库链接无效")
+			return localize.Error("error.image_repository_link_invalid")
 		}
 	}
 	if a.Unavailable == "" && (a.DefaultPort < 1 || a.DefaultPort > 65535 || a.Image == "") || a.StartupTimeout < 0 || a.StartupTimeout > 1200 {
-		return errors.New("镜像、端口或启动超时无效")
+		return localize.Error("error.invalid_image_port_or_startup_timeout")
 	}
 	for _, arch := range a.Architectures {
 		if !slices.Contains([]string{"amd64", "arm64"}, arch) {
-			return errors.New("服务器架构无效")
+			return localize.Error("error.server_structure_is_invalid")
 		}
 	}
 	engines := make(map[string]bool, len(a.Databases))
 	for _, db := range a.Databases {
 		if !slices.Contains([]string{"mysql", "postgresql", "redis"}, db) || engines[db] {
-			return errors.New("数据库类型无效或重复")
+			return localize.Error("error.database_type_invalid_or_duplicate")
 		}
 		engines[db] = true
 	}
 	for _, ext := range a.PostgresExtensions {
 		if !engines["postgresql"] || ext != "vector" {
-			return errors.New("PostgreSQL 扩展无效")
+			return localize.Error("error.postgresql_extension_invalid")
 		}
 	}
 	// 发布时用占位值检查表单变量，部署时由同一套规则校验用户填写的端口。
@@ -209,12 +213,12 @@ func (a App) validate() error {
 			field.MaxLength > 0 && field.MinLength > field.MaxLength ||
 			!slices.Contains([]string{"", "public", "local", "host"}, field.Address) ||
 			!slices.Contains([]string{"", "base64", "base64url", "hex32", "uuid"}, field.SecretFormat) {
-			return fmt.Errorf("部署字段无效：%s", field.Key)
+			return localize.Error("error.deployment_field_is_invalid", field.Key)
 		}
 		portEnv[field.Key] = "8080"
 	}
 	if a.PublicURLKey != "" && !validEnvKey(a.PublicURLKey) {
-		return errors.New("访问地址字段无效")
+		return localize.Error("error.access_to_address_fields_is_invalid")
 	}
 	if a.Unavailable != "" && a.ComposeTemplate == "" {
 		return nil
@@ -230,14 +234,14 @@ func validEnvKey(key string) bool {
 func httpsURL(raw string, query bool) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (!query && (u.RawQuery != "" || u.ForceQuery || u.Fragment != "")) {
-		return nil, errors.New("需要有效的 HTTPS 地址")
+		return nil, localize.Error("error.require_effective_https_address")
 	}
 	return u, nil
 }
 
 func NormalizeDockerMirror(address string) (string, error) {
 	u, err := httpsURL(strings.TrimRight(strings.TrimSpace(address), "/"), false)
-	invalid := errors.New("请输入有效的 HTTPS 镜像加速地址，可带端口和仓库前缀")
+	invalid := localize.Error("error.please_enter_a_valid_https_mirror_acceleration")
 	if err != nil || u.RawPath != "" || !registryPrefix.MatchString(u.Path) {
 		return "", invalid
 	}

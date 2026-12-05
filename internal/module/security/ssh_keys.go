@@ -148,7 +148,7 @@ func (m *Module) ensureSSHKey(name string, regenerate bool) (managedSSHKey, bool
 func (m *Module) sshKeys(c *gin.Context) {
 	name := c.Param("name")
 	if !usernamePattern.MatchString(name) {
-		response.Fail(c, response.Invalid, "账号名无效")
+		response.FailEvent(c, response.Invalid, "api.accountname_invalid")
 		return
 	}
 	if _, err := userHome(name); err != nil {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 )
 
@@ -46,7 +47,7 @@ func (m *Module) cacheCountry(ctx context.Context, code string, refresh ...bool)
 		}
 		if res.StatusCode != 200 {
 			res.Body.Close()
-			return fmt.Errorf("地区IP来源返回HTTP %d，请确认国家代码", res.StatusCode)
+			return localize.Error("error.regional_ip_source_returns_http_please_confirm", fmt.Sprintf("%d", res.StatusCode))
 		}
 		data, err := io.ReadAll(io.LimitReader(res.Body, (4<<20)+1))
 		res.Body.Close()
@@ -54,18 +55,18 @@ func (m *Module) cacheCountry(ctx context.Context, code string, refresh ...bool)
 			return err
 		}
 		if len(data) > 4<<20 {
-			return errors.New("地区IP列表过大")
+			return localize.Error("error.area_ip_list_is_too_large")
 		}
 		for _, value := range strings.Fields(string(data)) {
 			prefix, err := netip.ParsePrefix(value)
 			if err != nil {
-				return errors.New("地区IP来源返回了无效CIDR，未应用")
+				return localize.Error("error.area_ip_source_returned_invalid_cidr_not")
 			}
 			prefixes = append(prefixes, prefix.Masked().String())
 		}
 	}
 	if len(prefixes) == 0 {
-		return errors.New("该地区没有可用IP数据")
+		return localize.Error("error.no_ip_data_available_in_this_area")
 	}
 	data, _ := json.Marshal(prefixes)
 	return write(path, data, 0600)
@@ -390,7 +391,7 @@ func (m *Module) nftConfig(ctx context.Context, state firewallState) (string, er
 		}
 		for _, port := range ports {
 			if row.Ports == strconv.Itoa(port) {
-				return "", errors.New("不能转发面板或SSH正在使用的管理端口")
+				return "", localize.Error("error.ports_used_by_the_panel_or_ssh")
 			}
 		}
 		family, target := "ip", row.TargetIP
@@ -409,7 +410,7 @@ func (m *Module) nftConfig(ctx context.Context, state firewallState) (string, er
 				if strings.Contains(peer, ":") == strings.Contains(row.TargetIP, ":") {
 					peers = append(peers, peer)
 				} else {
-					return "", errors.New("转发来源和目标IP必须使用相同地址族")
+					return "", localize.Error("error.forward_source_and_target_ip_must_use")
 				}
 			}
 			match += fmt.Sprintf("%s saddr { %s } ", family, strings.Join(peers, ", "))
@@ -470,7 +471,7 @@ func (m *Module) applyFirewall(ctx context.Context, state firewallState, clientI
 	}
 	nft, err := executor.LookPath("nft")
 	if err != nil {
-		return errors.New("请先安装发行版提供的nftables软件包")
+		return localize.Error("error.please_install_the_release_of_the_nftables")
 	}
 	content, err := m.nftConfig(ctx, state)
 	if err != nil {
@@ -595,8 +596,8 @@ func (m *Module) applyFirewall(ctx context.Context, state firewallState, clientI
 			restoreErr = errors.Join(restoreErr, e)
 		}
 		if restoreErr != nil {
-			slog.Error("防火墙保存恢复失败", "error", restoreErr)
-			err = errors.Join(err, errors.New("恢复不完整，请检查服务日志及.panel-backup文件"))
+			slog.Error("runtime.firewall_preservation_recovery_failed", "error", restoreErr)
+			err = errors.Join(err, localize.Error("error.restore_incomplete_check_service_logs_and_panel"))
 		}
 	}()
 	for path, b := range files {

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Button, Space, Tooltip, Typography } from 'antd';
 import { Eye, EyeOff } from 'lucide-react';
@@ -21,8 +22,12 @@ export default function DatabasePassword({
     `/api/db/servers/${encodeURIComponent(serverId)}/databases/${encodeURIComponent(name)}/password/reveal`;
   if (!recorded)
     return (
-      <Tooltip title="仅能显示面板记录的专属账号密码，无法还原已有密码">
-        未记录
+      <Tooltip
+        title={translate(
+          'ui.only_the_unique_account_password_that_is_recorded',
+        )}
+      >
+        {translate('ui.not_recorded')}
       </Tooltip>
     );
   const toggle = async () => {
@@ -51,15 +56,21 @@ export default function DatabasePassword({
                 method: 'POST',
               })
             ).password,
-          tooltips: ['复制密码', '已复制'],
+          tooltips: [translate('ui.copy_password'), translate('ui.copied')],
         }}
       >
-        {value === undefined ? '********' : value || '空密码'}
+        {value === undefined
+          ? '********'
+          : value || translate('ui.empty_password')}
       </Typography.Text>
       <Button
         type="text"
         size="small"
-        aria-label={value === undefined ? '显示密码' : '隐藏密码'}
+        aria-label={
+          value === undefined
+            ? translate('ui.show_password')
+            : translate('ui.hide_password')
+        }
         loading={busy}
         icon={
           value === undefined ? (

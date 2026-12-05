@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
@@ -26,21 +26,21 @@ func validateProxyURL(value string) (*url.URL, error) {
 	if strings.IndexFunc(value, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(";{}#$\\\"'", r)
 	}) >= 0 {
-		return nil, errors.New("目标 URL 包含不允许的字符")
+		return nil, localize.Error("error.destination_url_contains_an_impermissible_character")
 	}
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, errors.New("目标 URL 须为无账号、查询参数及片段的 HTTP 或 HTTPS 地址")
+		return nil, localize.Error("error.target_url_should_be_a_http_or")
 	}
 	if u.Port() != "" {
 		port, err := strconv.Atoi(u.Port())
 		if err != nil || port < 1 || port > 65535 {
-			return nil, errors.New("代理端口须为 1 到 65535")
+			return nil, localize.Error("error.proxy_port_must_be_1_to_65535")
 		}
 	}
 	if net.ParseIP(u.Hostname()) == nil {
 		if _, err := domain(u.Hostname()); err != nil || strings.HasPrefix(u.Hostname(), "*.") {
-			return nil, errors.New("代理目标主机格式无效")
+			return nil, localize.Error("error.invalid_upstream_hostname")
 		}
 	}
 	return u, nil
@@ -48,7 +48,7 @@ func validateProxyURL(value string) (*url.URL, error) {
 
 func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) ([]store.ProxyRoute, error) {
 	if len(input) > 50 {
-		return nil, errors.New("最多添加 50 条反向代理规则")
+		return nil, localize.Error("error.add_a_maximum_of_50_reverse_proxy")
 	}
 	routes := make([]store.ProxyRoute, 0, len(input))
 	seen := map[string]bool{}
@@ -61,18 +61,18 @@ func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) 
 	for _, route := range input {
 		route.Name = strings.TrimSpace(route.Name)
 		if route.Name == "" || len(route.Name) > 150 || strings.IndexFunc(route.Name, unicode.IsControl) >= 0 {
-			return nil, errors.New("请填写有效的代理名称")
+			return nil, localize.Error("error.please_fill_in_a_valid_proxy_name")
 		}
 		route.Path = strings.TrimSpace(route.Path)
 		if !proxyDirectory.MatchString(route.Path) || len(route.Path) > 255 {
-			return nil, errors.New("代理目录须以 / 开头，仅允许字母、数字和 ._~/-")
+			return nil, localize.Error("error.the_proxy_directory_must_start_with_allowing")
 		}
 		route.Path = path.Clean(route.Path)
 		if route.Path != "/" {
 			route.Path += "/"
 		}
 		if strings.HasPrefix(route.Path, "/.well-known/acme-challenge/") || seen[route.Path] {
-			return nil, fmt.Errorf("代理目录 %s 已占用", route.Path)
+			return nil, localize.Error("error.proxy_path_is_already_in_use", fmt.Sprintf("%s", route.Path))
 		}
 		seen[route.Path] = true
 		target, err := validateProxyURL(strings.TrimSpace(route.Target))
@@ -92,7 +92,7 @@ func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) 
 			route.TLSCAPEM = strings.TrimSpace(route.TLSCAPEM)
 			if route.TLSCAPEM != "" {
 				if route.TLSVerify == nil || !*route.TLSVerify {
-					return nil, fmt.Errorf("%s：使用私有 CA 时须启用上游证书验证", route.Name)
+					return nil, localize.Error("error.upstream_certificates_must_be_enabled_when_using", fmt.Sprintf("%s", route.Name))
 				}
 				if err := validateProxyCA(route.TLSCAPEM); err != nil {
 					return nil, fmt.Errorf("%s：%w", route.Name, err)
@@ -105,7 +105,7 @@ func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) 
 		if route.Host != "" && route.Host != "$host" {
 			host, err := validateProxyURL("http://" + route.Host)
 			if err != nil || host.Path != "" {
-				return nil, fmt.Errorf("%s：发送域名须为主机名或 IP，可带端口", route.Name)
+				return nil, localize.Error("error.send_domain_name_to_host_name_or", fmt.Sprintf("%s", route.Name))
 			}
 		}
 		if err := validateProxyAdvanced(route); err != nil {
@@ -118,19 +118,19 @@ func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) 
 
 func validateProxyCA(value string) error {
 	if len(value) > 64<<10 {
-		return errors.New("私有 CA 证书链最大为 64 KiB")
+		return localize.Error("error.private_ca_certificate_chain_maximum_64_kib")
 	}
 	for raw := []byte(value); len(raw) > 0; {
 		if !strings.HasPrefix(string(raw), "-----BEGIN CERTIFICATE-----") {
-			return errors.New("请粘贴 PEM 格式的 CA 证书")
+			return localize.Error("error.paste_ca_certificates_in_pem_format")
 		}
 		block, rest := pem.Decode(raw)
 		if block == nil || block.Type != "CERTIFICATE" {
-			return errors.New("请粘贴 PEM 格式的 CA 证书")
+			return localize.Error("error.paste_ca_certificates_in_pem_format")
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil || !cert.IsCA {
-			return errors.New("私有 CA 必须包含有效的 CA 证书")
+			return localize.Error("error.private_ca_must_contain_valid_ca_certificates")
 		}
 		raw = []byte(strings.TrimSpace(string(rest)))
 	}
@@ -139,35 +139,35 @@ func validateProxyCA(value string) error {
 
 func validateProxyAdvanced(route store.ProxyRoute) error {
 	if route.CacheTTL < 0 || route.CacheTTL > 86400 {
-		return errors.New("缓存时长须为 0 到 86400 秒")
+		return localize.Error("error.cache_time_must_be_0_to_86400")
 	}
 	if limit := route.RateLimit; limit != nil && (limit.RequestsPerSecond < 1 || limit.RequestsPerSecond > 10000 || limit.Burst < 0 || limit.Burst > 10000) {
-		return errors.New("限速须为每秒 1 到 10000 个请求，突发量须为 0 到 10000")
+		return localize.Error("error.the_speed_limit_must_be_1_to")
 	}
 	if len(route.Headers) > 20 {
-		return errors.New("最多设置 20 个自定义 Header")
+		return localize.Error("error.set_up_a_maximum_of_20_custom")
 	}
 	type headerKey struct{ direction, name string }
 	seen := make(map[headerKey]bool, len(route.Headers))
 	for _, header := range route.Headers {
 		if (header.Direction != "request" && header.Direction != "response") || !proxyHeaderName.MatchString(header.Name) {
-			return errors.New("请填写有效的 Header 类型和名称")
+			return localize.Error("error.please_fill_in_a_valid_header_type")
 		}
 		if len(header.Value) > 2048 || strings.IndexFunc(header.Value, unicode.IsControl) >= 0 || strings.ContainsRune(header.Value, '$') {
-			return errors.New("Header 值最多 2048 字节，不能包含控制字符或 Nginx 变量")
+			return localize.Error("error.header_values_of_up_to_2048_bytes")
 		}
 		name := strings.ToLower(header.Name)
 		switch name {
 		case "connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade":
-			return fmt.Errorf("%s 由代理协议管理", header.Name)
+			return localize.Error("error.administered_by_proxy_agreement", fmt.Sprintf("%s", header.Name))
 		case "host", "x-real-ip", "x-forwarded-for", "x-forwarded-proto":
 			if header.Direction == "request" {
-				return fmt.Errorf("%s 由面板管理", header.Name)
+				return localize.Error("error.managed_by_panel", fmt.Sprintf("%s", header.Name))
 			}
 		}
 		key := headerKey{header.Direction, name}
 		if seen[key] {
-			return fmt.Errorf("%s 在同一方向重复", header.Name)
+			return localize.Error("error.repeat_in_the_same_direction", fmt.Sprintf("%s", header.Name))
 		}
 		seen[key] = true
 	}

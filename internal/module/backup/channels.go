@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"path"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -37,9 +39,10 @@ type backupChannel struct {
 func (backupChannel) TableName() string { return "backup_channels" }
 
 type channelStorage struct {
-	db      *gorm.DB
-	key     string
-	plugins PluginStorage
+	webDAVClient *http.Client
+	db           *gorm.DB
+	key          string
+	plugins      PluginStorage
 }
 
 type channelInput struct {
@@ -55,9 +58,9 @@ type channelInput struct {
 }
 
 var (
-	errChannelBackups = errors.New("该渠道还有远程备份记录")
-	errChannelJobs    = errors.New("该渠道仍被计划任务引用")
-	errChannelActive  = errors.New("该渠道正在备份，请在任务结束后修改")
+	errChannelBackups = localize.Error("error.there_s_a_remote_backup_on_that")
+	errChannelJobs    = localize.Error("error.the_channel_is_still_being_cited_by")
+	errChannelActive  = localize.Error("error.the_channel_is_being_backed_up_please")
 )
 
 func sameChannelServer(a, b *url.URL) bool {
@@ -101,18 +104,18 @@ func (m *Module) listChannels(c *gin.Context) {
 			return
 		}
 		if query.Count(&total).Error != nil {
-			response.Fail(c, response.Internal, "读取备份渠道失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_read_backup_channels")
 			return
 		}
 		query = query.Offset((page - 1) * size).Limit(size)
 	}
 	if err := query.Order("name, id").Find(&rows).Error; err != nil {
-		response.Fail(c, response.Internal, "读取备份渠道失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_backup_channels")
 		return
 	}
-	providers, err := m.channels.providers(c.Request.Context())
+	providers, err := m.channels.providers(localize.WithLocale(c.Request.Context(), localize.FromRequest(c.Request)))
 	if err != nil {
-		response.Fail(c, response.Internal, "读取插件存储服务失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_plugin_storage_service")
 		return
 	}
 	descriptors := make(map[string]PluginProvider, len(providers))
@@ -182,7 +185,7 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 	}
 	endpoint, err := url.Parse(address)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || strings.IndexFunc(endpoint.Path, unicode.IsControl) >= 0 {
-		return channelTarget{}, errors.New("请填写不带账号、查询参数和片段的服务器目录地址")
+		return channelTarget{}, localize.Error("error.please_complete_the_server_directory_address_without")
 	}
 	schemes := map[string][]string{"webdav": {"http", "https"}, "ftp": {"ftp"}, "sftp": {"sftp"}}
 	validScheme := false
@@ -190,7 +193,7 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 		validScheme = validScheme || endpoint.Scheme == scheme
 	}
 	if !validScheme || in.Name == "" || len(in.Name) > 128 || len(in.Endpoint) > 4096 || len(in.Username) > 256 || len(in.Password) > 4096 || strings.IndexFunc(in.Username+in.Password, unicode.IsControl) >= 0 || (in.Protocol != "webdav" && in.Username == "") {
-		return channelTarget{}, errors.New("请检查渠道名称、协议地址和账号")
+		return channelTarget{}, localize.Error("error.please_check_the_channel_name_protocol_address")
 	}
 	if in.Protocol == "ftp" || in.Protocol == "sftp" {
 		port := in.Port
@@ -204,13 +207,13 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 			}
 		}
 		if port < 1 || port > 65535 {
-			return channelTarget{}, errors.New("端口须为 1 至 65535")
+			return channelTarget{}, localize.Error("error.port_must_be_1_to_65535")
 		}
 		endpoint.Host = net.JoinHostPort(endpoint.Hostname(), strconv.Itoa(port))
 		if in.Directory != nil {
 			directory := strings.TrimSpace(*in.Directory)
 			if !path.IsAbs(directory) || len(directory) > 4096 || strings.IndexFunc(directory, unicode.IsControl) >= 0 {
-				return channelTarget{}, errors.New("备份目录须为远程服务器上的绝对路径，例如 /backup")
+				return channelTarget{}, localize.Error("error.a_backup_directory_must_be_the_absolute")
 			}
 			endpoint.Path = path.Clean(directory)
 			endpoint.RawPath = ""
@@ -224,16 +227,16 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 	if old.ID != "" && in.Password == "" && in.Username != "" {
 		password, err := store.Decrypt(s.key, old.Secret)
 		if err != nil {
-			return channelTarget{}, errors.New("无法读取已有密码，请重新填写")
+			return channelTarget{}, localize.Error("error.could_not_read_the_current_password_enter")
 		}
 		address, _ := url.Parse(old.Endpoint)
 		if password != "" && (!sameChannelServer(address, endpoint) || in.Protocol != old.Protocol || in.Username != old.Username) {
-			return channelTarget{}, errors.New("更改服务器或账号后，请重新填写密码")
+			return channelTarget{}, localize.Error("error.please_refill_the_password_after_changing_the")
 		}
 		in.Password = password
 	}
 	row := backupChannel{ID: old.ID, Name: in.Name, Protocol: in.Protocol, Endpoint: endpoint.String(), Username: in.Username, Fingerprint: fingerprint, Enabled: in.Enabled}
-	return channelTarget{backupChannel: row, url: endpoint, password: in.Password}, nil
+	return channelTarget{backupChannel: row, url: endpoint, password: in.Password, storage: s}, nil
 }
 
 func (m *Module) saveChannel(c *gin.Context) {
@@ -251,7 +254,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 	}
 	if strings.HasPrefix(in.Protocol, PluginProtocolPrefix) || strings.HasPrefix(old.Protocol, PluginProtocolPrefix) {
 		if old.ID != "" && old.Protocol != in.Protocol {
-			response.Fail(c, response.Invalid, "插件渠道类型固定，请新建其他类型渠道")
+			response.FailEvent(c, response.Invalid, "api.plugin_channel_type_is_fixed_please_create")
 			return
 		}
 		m.savePluginChannel(c, in, old)
@@ -259,13 +262,13 @@ func (m *Module) saveChannel(c *gin.Context) {
 	}
 	target, err := m.channels.draft(in, old)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	row := target.backupChannel
 	row.Secret, err = store.Encrypt(m.channels.key, target.password)
 	if err != nil {
-		response.Fail(c, response.Internal, "无法保存渠道凭据")
+		response.FailEvent(c, response.Internal, "api.could_not_save_channel_evidence")
 		return
 	}
 	if row.ID == "" {
@@ -288,7 +291,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: backup_channels.name") {
-			response.Fail(c, response.Conflict, "备份渠道名称已存在")
+			response.FailEvent(c, response.Conflict, "api.backup_channel_name_already_exists")
 		} else {
 			channelFailure(c, err)
 		}
@@ -327,11 +330,11 @@ func checkBackupChannel(tx *gorm.DB, id string) error {
 func channelFailure(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "备份渠道不存在")
+		response.FailEvent(c, response.NotFound, "api.backup_channel_does_not_exist")
 	case errors.Is(err, errChannelBackups), errors.Is(err, errChannelJobs), errors.Is(err, errChannelActive):
-		response.Fail(c, response.Conflict, err.Error())
+		response.FailError(c, response.Conflict, err)
 	default:
-		response.Fail(c, response.Internal, "备份渠道操作失败")
+		response.FailEvent(c, response.Internal, "api.backup_channel_operation_failed")
 	}
 }
 
@@ -381,12 +384,12 @@ func (m *Module) testChannel(c *gin.Context) {
 		}
 	}
 	if in.Config == nil && old.ID == "" {
-		response.Fail(c, response.Invalid, "请选择或填写备份渠道")
+		response.FailEvent(c, response.Invalid, "api.please_select_or_fill_in_a_backup")
 		return
 	}
 	if strings.HasPrefix(old.Protocol, PluginProtocolPrefix) || in.Config != nil && strings.HasPrefix(in.Config.Protocol, PluginProtocolPrefix) {
 		if in.Config != nil && old.ID != "" && old.Protocol != in.Config.Protocol {
-			response.Fail(c, response.Invalid, "请使用原有渠道类型测试连接")
+			response.FailEvent(c, response.Invalid, "api.please_use_the_old_channel_type_to")
 			return
 		}
 		row := old
@@ -402,7 +405,7 @@ func (m *Module) testChannel(c *gin.Context) {
 			}
 		}
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		response.OK(c, nil)
@@ -420,9 +423,9 @@ func (m *Module) testChannel(c *gin.Context) {
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			err = errors.New("连接测试超时，请检查服务器地址和网络")
+			err = localize.Error("error.connection_testing_timeout_check_server_address_and")
 		}
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, nil)
@@ -436,16 +439,16 @@ func (m *Module) toggleChannel(c *gin.Context) {
 		return
 	}
 	if in.Enabled == nil {
-		response.Fail(c, response.Invalid, "请选择渠道状态")
+		response.FailEvent(c, response.Invalid, "api.please_select_channel_status")
 		return
 	}
 	result := m.db.WithContext(c.Request.Context()).Model(&backupChannel{}).Where("id = ?", c.Param("id")).Update("enabled", *in.Enabled)
 	if result.Error != nil {
-		response.Fail(c, response.Internal, "无法更新渠道状态")
+		response.FailEvent(c, response.Internal, "api.could_not_update_the_channel_status")
 		return
 	}
 	if result.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "备份渠道不存在")
+		response.FailEvent(c, response.NotFound, "api.backup_channel_does_not_exist")
 		return
 	}
 	response.OK(c, nil)

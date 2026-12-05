@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { databaseCatalog } from '../../api/database';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import ResourceActions, {
@@ -131,7 +132,7 @@ function PGExplorerModal({
     <Modal
       open
       centered
-      title={`PostgreSQL 管理 · ${database}`}
+      title={translate('ui.postgresql_management', database)}
       width="min(1100px, calc(100vw - 24px))"
       footer={null}
       onCancel={onClose}
@@ -141,7 +142,7 @@ function PGExplorerModal({
         items={[
           {
             key: 'browse',
-            label: '数据表浏览',
+            label: translate('ui.data_sheet_browse'),
             children: (
               <Flex
                 vertical={!isDesktop}
@@ -164,7 +165,9 @@ function PGExplorerModal({
                       align="center"
                       style={{ marginBottom: 8 }}
                     >
-                      <Typography.Text strong>数据表</Typography.Text>
+                      <Typography.Text strong>
+                        {translate('ui.data_tables')}
+                      </Typography.Text>
                       <Button
                         size="small"
                         type="text"
@@ -177,7 +180,7 @@ function PGExplorerModal({
                     ) : !tables.length ? (
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description="暂无数据表"
+                        description={translate('ui.data_sheet_not_available')}
                       />
                     ) : (
                       <Space
@@ -226,7 +229,7 @@ function PGExplorerModal({
                   <Flex gap={8} align="center">
                     <Select
                       style={{ flex: 1 }}
-                      placeholder="选择数据表"
+                      placeholder={translate('ui.select_data_sheet')}
                       value={
                         activeTable
                           ? `${activeTable.schema}.${activeTable.name}`
@@ -274,7 +277,7 @@ function PGExplorerModal({
                           icon={<RotateCw size={13} />}
                           onClick={() => void rowsQuery.refetch()}
                         >
-                          刷新
+                          {translate('ui.refresh_2')}
                         </Button>
                       </Flex>
                       <Table
@@ -315,14 +318,14 @@ function PGExplorerModal({
                           pageSize: 50,
                           total: rowsQuery.data?.total ?? 0,
                           onChange: (p) => setPage(p),
-                          showTotal: (t) => `共 ${t} 条`,
+                          showTotal: (t) => translate('ui.entries', t),
                         }}
                       />
                     </>
                   ) : (
                     <Empty
                       image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description="请选择左侧数据表"
+                      description={translate('ui.select_the_left_data_table')}
                     />
                   )}
                 </div>
@@ -331,7 +334,7 @@ function PGExplorerModal({
           },
           {
             key: 'sql',
-            label: 'SQL 查询',
+            label: translate('ui.sql_query'),
             children: (
               <Space
                 direction="vertical"
@@ -342,7 +345,7 @@ function PGExplorerModal({
                   rows={5}
                   value={sqlText}
                   onChange={(e) => setSqlText(e.target.value)}
-                  placeholder="输入 PostgreSQL SQL 语句..."
+                  placeholder={translate('ui.enter_postgresql_sql_statement')}
                   style={{ fontFamily: 'monospace' }}
                 />
                 <Flex justify="space-between" align="center" wrap gap={8}>
@@ -351,7 +354,7 @@ function PGExplorerModal({
                     loading={runSQL.isPending}
                     onClick={() => runSQL.mutate(sqlText)}
                   >
-                    执行 SQL
+                    {translate('ui.execute_sql')}
                   </Button>
                   {queryResult?.message && (
                     <Typography.Text type="secondary">
@@ -508,7 +511,7 @@ export default function PostgresPage() {
       void client.invalidateQueries({
         queryKey: ['pg-users', values.instanceId || activeInstance?.id],
       });
-      void message.success('数据库创建成功');
+      void message.success(translate('ui.database_created_successfully'));
     },
   });
 
@@ -524,7 +527,7 @@ export default function PostgresPage() {
           queryKey: ['pg-databases'],
         });
       }
-      void message.success('密码已修改');
+      void message.success(translate('ui.password_modified'));
     },
   });
 
@@ -545,7 +548,7 @@ export default function PostgresPage() {
     },
     rowKey: (row) => row._key,
     describe: (row) => `${row.name}（${row._instanceLabel}）`,
-    deleteNotice: '数据库及其数据将永久删除，请核对库名和所属实例。',
+    deleteNotice: translate('ui.the_database_and_its_data_will_be_permanently'),
     operate: (row, action) =>
       action === 'backup'
         ? pgCreateBackup(row._instanceId, row.name, true)
@@ -579,11 +582,12 @@ export default function PostgresPage() {
           type="error"
           showIcon
           message={
-            instancesQuery.error?.message || '读取 PostgreSQL 实例列表失败'
+            instancesQuery.error?.message ||
+            translate('ui.failed_to_read_postgresql_instance_list')
           }
           action={
             <Button size="small" onClick={() => void instancesQuery.refetch()}>
-              重试
+              {translate('ui.retry')}
             </Button>
           }
         />
@@ -627,7 +631,7 @@ export default function PostgresPage() {
                 setCreateDBOpen(true);
               }}
             >
-              添加数据库
+              {translate('ui.add_database')}
             </Button>
             {isAll && instances.length > 1 ? (
               <DatabaseInstancesStatus
@@ -656,14 +660,14 @@ export default function PostgresPage() {
           </Space>
           <Space wrap>
             <Select
-              placeholder="选择 PostgreSQL 实例"
+              placeholder={translate('ui.select_the_postgresql_instance')}
               style={{ width: LAYOUT.databaseSelectWidth, maxWidth: '100%' }}
               value={instanceId}
               options={[
-                { value: '__all__', label: '全部' },
+                { value: '__all__', label: translate('ui.all_2') },
                 ...instances.map((item) => ({
                   value: item.id,
-                  label: `${pgInstanceLabel(item)}${item.running ? '' : '（已停止）'}`,
+                  label: `${pgInstanceLabel(item)}${item.running ? '' : translate('ui.stopped_2')}`,
                 })),
               ]}
               onChange={(v) => {
@@ -675,16 +679,16 @@ export default function PostgresPage() {
             />
             <Input.Search
               allowClear
-              placeholder="请输入数据库名"
+              placeholder={translate('ui.please_enter_a_database_name')}
               onSearch={(value) => {
                 setKeyword(value);
                 batch.reset();
               }}
               style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
             />
-            <Tooltip title="刷新">
+            <Tooltip title={translate('ui.refresh_2')}>
               <Button
-                aria-label="刷新"
+                aria-label={translate('ui.refresh_2')}
                 icon={<RotateCw size={16} strokeWidth={1.9} />}
                 onClick={refresh}
               />
@@ -699,7 +703,9 @@ export default function PostgresPage() {
             type="warning"
             showIcon
             style={{ marginBottom: SPACING.md }}
-            message="部分 PostgreSQL 实例的数据库列表读取失败"
+            message={translate(
+              'ui.failed_to_read_database_list_of_selected_postgresql',
+            )}
             description={
               databases.error?.message ??
               databaseErrors.map(({ instanceId, message }) => (
@@ -716,7 +722,7 @@ export default function PostgresPage() {
                 loading={databases.isFetching}
                 onClick={() => void databases.refetch()}
               >
-                重试
+                {translate('ui.retry')}
               </Button>
             }
           />
@@ -725,7 +731,7 @@ export default function PostgresPage() {
           <Alert
             type="warning"
             showIcon
-            message="当前 PostgreSQL 实例未运行，请先启动服务。"
+            message={translate('ui.start_this_postgresql_instance_to_continue')}
           />
         ) : (
           <ContentSizedTable<PGDatabaseRow>
@@ -741,7 +747,9 @@ export default function PostgresPage() {
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={
-                    databaseErrors.length ? '未能获取完整列表' : '暂无数据库'
+                    databaseErrors.length
+                      ? translate('ui.cannot_get_full_list')
+                      : translate('ui.database_not_available')
                   }
                 />
               ),
@@ -749,7 +757,7 @@ export default function PostgresPage() {
             columns={[
               {
                 key: 'name',
-                title: '数据库名',
+                title: translate('ui.database_name'),
                 dataIndex: 'name',
                 minWidth: 160,
                 width: 180,
@@ -757,7 +765,7 @@ export default function PostgresPage() {
               },
               {
                 key: 'username',
-                title: '用户名',
+                title: translate('ui.username'),
                 dataIndex: 'username',
                 minWidth: 132,
                 width: 150,
@@ -767,13 +775,13 @@ export default function PostgresPage() {
                   return user ? (
                     <Typography.Text copyable>{user}</Typography.Text>
                   ) : (
-                    '未记录'
+                    translate('ui.not_recorded')
                   );
                 },
               },
               {
                 key: 'password',
-                title: '密码',
+                title: translate('ui.password'),
                 minWidth: 120,
                 width: 210,
                 render: (_, row) => (
@@ -788,7 +796,7 @@ export default function PostgresPage() {
               },
               {
                 key: 'backups',
-                title: '备份',
+                title: translate('ui.backup_2'),
                 dataIndex: 'backupCount',
                 minWidth: 102,
                 width: 120,
@@ -803,13 +811,15 @@ export default function PostgresPage() {
                       })
                     }
                   >
-                    {v && v > 0 ? `${v}份备份` : '无备份'}
+                    {v && v > 0
+                      ? translate('ui.backup', v)
+                      : translate('ui.no_backup')}
                   </Button>
                 ),
               },
               {
                 key: 'location',
-                title: '数据库位置',
+                title: translate('ui.database_location'),
                 dataIndex: '_instanceLabel',
                 minWidth: 132,
                 width: 160,
@@ -817,13 +827,13 @@ export default function PostgresPage() {
               },
               {
                 key: 'remark',
-                title: '备注',
+                title: translate('ui.notes'),
                 minWidth: 136,
                 width: 200,
                 render: (_, row) => (
                   <InlineRemark
                     value={row.remark || ''}
-                    label={`编辑${row.name}备注`}
+                    label={translate('ui.edit_remarks', row.name)}
                     maxLength={512}
                     onSave={async (value) => {
                       await pgSaveDatabaseRemark(
@@ -840,7 +850,7 @@ export default function PostgresPage() {
               },
               {
                 key: 'actions',
-                title: '操作',
+                title: translate('ui.actions_2'),
                 minWidth: 128,
                 width: 180,
                 fixed: fixedActions,
@@ -856,7 +866,7 @@ export default function PostgresPage() {
                         })
                       }
                     >
-                      管理
+                      {translate('ui.management_2')}
                     </Button>
                     <Button
                       type="link"
@@ -868,7 +878,7 @@ export default function PostgresPage() {
                         setPwdDB(row);
                       }}
                     >
-                      改密
+                      {translate('ui.change_password_2')}
                     </Button>
                     <Button
                       type="link"
@@ -880,7 +890,7 @@ export default function PostgresPage() {
                         })
                       }
                     >
-                      表级备份
+                      {translate('ui.table_backup')}
                     </Button>
                     <Button
                       type="link"
@@ -888,8 +898,10 @@ export default function PostgresPage() {
                       style={{ padding: 0 }}
                       onClick={() =>
                         modal.confirm({
-                          title: `删除数据库 ${row.name}？`,
-                          content: '删除后数据将无法恢复，请确认。',
+                          title: translate('ui.delete_database_2', row.name),
+                          content: translate(
+                            'ui.if_deleted_the_data_will_not_be_restored',
+                          ),
                           okButtonProps: { danger: true },
                           onOk: async () => {
                             await pgDropDatabase(row._instanceId, row.name);
@@ -902,12 +914,14 @@ export default function PostgresPage() {
                                 item.instanceId === row._instanceId &&
                                 item.name === row.name,
                             );
-                            void message.success('数据库已删除');
+                            void message.success(
+                              translate('ui.database_deleted'),
+                            );
                           },
                         })
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                     <ResourceActions
                       items={pluginActions(
@@ -934,7 +948,7 @@ export default function PostgresPage() {
 
       {backupDB && (
         <LocalBackupsModal
-          title={`[${backupDB.name}] 数据库备份`}
+          title={translate('ui.database_backup', backupDB.name)}
           queryKey={['pg-backups', backupDB.instanceId, backupDB.name]}
           allowCreate
           fetchList={(page, size, signal) =>
@@ -980,7 +994,7 @@ export default function PostgresPage() {
       <Modal
         open={createDBOpen}
         centered
-        title="添加数据库"
+        title={translate('ui.add_database')}
         onCancel={() => setCreateDBOpen(false)}
         onOk={() => dbForm.submit()}
         confirmLoading={createDB.isPending}
@@ -1012,14 +1026,19 @@ export default function PostgresPage() {
           }}
           onFinish={(v) => createDB.mutate(v)}
         >
-          <Form.Item label="数据库名" required>
+          <Form.Item label={translate('ui.database_name')} required>
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="name"
                 noStyle
-                rules={[{ required: true, message: '请输入数据库名' }]}
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_a_database_name'),
+                  },
+                ]}
               >
-                <Input placeholder="例如 app_db" />
+                <Input placeholder={translate('ui.for_example_app_db')} />
               </Form.Item>
               <Form.Item name="encoding" noStyle>
                 <Select
@@ -1033,18 +1052,23 @@ export default function PostgresPage() {
               </Form.Item>
             </Space.Compact>
           </Form.Item>
-          <Form.Item name="reuseRole" label="账号方式">
+          <Form.Item name="reuseRole" label={translate('ui.account_mode')}>
             <Select
               options={[
-                { value: false, label: '创建新角色' },
-                { value: true, label: '使用已有角色' },
+                { value: false, label: translate('ui.create_a_new_character') },
+                { value: true, label: translate('ui.use_existing_roles') },
               ]}
             />
           </Form.Item>
           <Form.Item
             name="username"
-            label="用户名"
-            rules={[{ required: true, message: '请输入用户名' }]}
+            label={translate('ui.username')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_a_username'),
+              },
+            ]}
           >
             {reuseRole ? (
               <Select
@@ -1055,24 +1079,32 @@ export default function PostgresPage() {
                 }))}
               />
             ) : (
-              <Input placeholder="用户名" />
+              <Input placeholder={translate('ui.username')} />
             )}
           </Form.Item>
           {!reuseRole && (
-            <Form.Item label="密码" required>
+            <Form.Item label={translate('ui.password')} required>
               <Space.Compact style={{ width: '100%' }}>
                 <Form.Item
                   name="password"
                   noStyle
                   rules={[
-                    { required: true, message: '请输入密码' },
-                    { min: 6, message: '密码至少 6 位' },
+                    {
+                      required: true,
+                      message: translate('ui.please_enter_the_password'),
+                    },
+                    {
+                      min: 6,
+                      message: translate('ui.password_at_least_6_bits'),
+                    },
                   ]}
                 >
-                  <Input.Password placeholder="至少 6 位" />
+                  <Input.Password
+                    placeholder={translate('ui.at_least_6_places')}
+                  />
                 </Form.Item>
                 <Button
-                  aria-label="随机生成密码"
+                  aria-label={translate('ui.random_generate_password')}
                   icon={<RotateCw size={14} />}
                   onClick={() =>
                     dbForm.setFieldValue('password', generatePassword())
@@ -1083,8 +1115,13 @@ export default function PostgresPage() {
           )}
           <Form.Item
             name="instanceId"
-            label="添加至"
-            rules={[{ required: true, message: '请选择 PostgreSQL 实例' }]}
+            label={translate('ui.add_to')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_select_a_postgresql_instance'),
+              },
+            ]}
           >
             <Select
               onChange={() => {
@@ -1092,7 +1129,7 @@ export default function PostgresPage() {
               }}
               options={instances.map((item) => ({
                 value: item.id,
-                label: `${pgInstanceLabel(item)}${item.running ? '' : '（已停止）'}`,
+                label: `${pgInstanceLabel(item)}${item.running ? '' : translate('ui.stopped_2')}`,
                 disabled: !item.running,
               }))}
             />
@@ -1103,7 +1140,10 @@ export default function PostgresPage() {
       <Modal
         open={Boolean(pwdDB)}
         centered
-        title={`修改角色密码 · ${pwdDB?.owner ?? ''}`}
+        title={translate(
+          'ui.change_the_character_password',
+          pwdDB?.owner ?? '',
+        )}
         onCancel={() => setPwdDB(null)}
         onOk={() => pwdForm.submit()}
         confirmLoading={changePwd.isPending}
@@ -1117,25 +1157,30 @@ export default function PostgresPage() {
           onFinish={(v) => changePwd.mutate(v)}
         >
           <Form.Item
-            label="角色"
-            extra="新密码对该实例内使用此角色的所有数据库生效。"
+            label={translate('ui.role')}
+            extra={translate('ui.the_new_password_is_valid_for_all_databases')}
           >
             <Input value={pwdDB?.owner || ''} readOnly />
           </Form.Item>
-          <Form.Item label="新密码" required>
+          <Form.Item label={translate('ui.new_password')} required>
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="password"
                 noStyle
                 rules={[
-                  { required: true, message: '请输入新密码' },
-                  { min: 6, message: '密码至少 6 位' },
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_a_new_password'),
+                  },
+                  { min: 6, message: translate('ui.password_at_least_6_bits') },
                 ]}
               >
-                <Input.Password placeholder="至少 6 位" />
+                <Input.Password
+                  placeholder={translate('ui.at_least_6_places')}
+                />
               </Form.Item>
               <Button
-                aria-label="随机生成密码"
+                aria-label={translate('ui.random_generate_password')}
                 icon={<RotateCw size={14} />}
                 onClick={() =>
                   pwdForm.setFieldValue('password', generatePassword())

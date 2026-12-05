@@ -1,6 +1,8 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Alert,
   Button,
   Card,
   DatePicker,
@@ -23,7 +25,7 @@ import {
   type MonitorVisitorItem,
 } from '../../api/siteMonitor';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
-import { SiteSelect } from './shared';
+import { regionLabel, SiteSelect } from './shared';
 
 export default function Visitors() {
   const [siteId, setSiteId] = useState('');
@@ -42,7 +44,7 @@ export default function Visitors() {
   const [detail, setDetail] = useState<MonitorVisitorItem | null>(null);
   const [advForm] = Form.useForm();
 
-  const { data, isFetching, refetch } = useQuery({
+  const { data, error, isPending, isFetching, refetch } = useQuery({
     queryKey: [
       'monitor-visitors',
       siteId,
@@ -52,19 +54,22 @@ export default function Visitors() {
       page,
       pageSize,
     ],
-    queryFn: () =>
-      getMonitorVisitors({
-        siteId: siteId || undefined,
-        date,
-        entryUrl: entryUrl || undefined,
-        exitUrl: advFilter.exitUrl || undefined,
-        referer: advFilter.referer || undefined,
-        browseUrl: advFilter.browseUrl || undefined,
-        region: advFilter.region || undefined,
-        minViews: advFilter.minViews,
-        page,
-        pageSize,
-      }),
+    queryFn: ({ signal }) =>
+      getMonitorVisitors(
+        {
+          siteId: siteId || undefined,
+          date,
+          entryUrl: entryUrl || undefined,
+          exitUrl: advFilter.exitUrl || undefined,
+          referer: advFilter.referer || undefined,
+          browseUrl: advFilter.browseUrl || undefined,
+          region: advFilter.region || undefined,
+          minViews: advFilter.minViews,
+          page,
+          page_size: pageSize,
+        },
+        signal,
+      ),
     placeholderData: (prev) => prev,
   });
 
@@ -75,7 +80,9 @@ export default function Visitors() {
           <Space size={12} wrap>
             <SiteSelect value={siteId} onChange={setSiteId} />
             <Space size={6}>
-              <Typography.Text type="secondary">时间：</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.time_3')}
+              </Typography.Text>
               <DatePicker
                 allowClear={false}
                 value={dayjs(date)}
@@ -90,11 +97,13 @@ export default function Visitors() {
           </Space>
 
           <Space size={8} wrap>
-            <Typography.Text type="secondary">入口URL：</Typography.Text>
+            <Typography.Text type="secondary">
+              {translate('ui.entry_url')}
+            </Typography.Text>
             <Input
               value={entryUrl}
               onChange={(e) => setEntryUrl(e.target.value)}
-              placeholder="示例：/index.html"
+              placeholder={translate('ui.example_index_html')}
               style={{ width: 220 }}
               allowClear
             />
@@ -105,7 +114,7 @@ export default function Visitors() {
                 void refetch();
               }}
             >
-              搜索
+              {translate('ui.search_2')}
             </Button>
             <Button
               type="link"
@@ -114,7 +123,7 @@ export default function Visitors() {
                 setAdvOpen(true);
               }}
             >
-              高级搜索
+              {translate('ui.advanced_search')}
             </Button>
             <Button
               icon={<RefreshCw size={14} />}
@@ -125,18 +134,26 @@ export default function Visitors() {
         </Flex>
       </Card>
 
+      {error && <Alert type="error" showIcon message={error.message} />}
       <Card size="small">
         <Table
           rowKey="id"
-          dataSource={data?.items ?? []}
-          locale={{ emptyText: <Empty description="暂无访客分析数据" /> }}
+          loading={isPending}
+          dataSource={data?.list ?? []}
+          locale={{
+            emptyText: error ? null : (
+              <Empty
+                description={translate('ui.no_data_available_for_visitors')}
+              />
+            ),
+          }}
           pagination={{
             current: page,
             pageSize,
             total: data?.total ?? 0,
             showSizeChanger: true,
             pageSizeOptions: ['13', '20', '50'],
-            showTotal: (t) => `共 ${t} 条`,
+            showTotal: (t) => translate('ui.entries', t),
             onChange: (p, ps) => {
               setPage(p);
               setPageSize(ps);
@@ -144,7 +161,7 @@ export default function Visitors() {
           }}
           columns={[
             {
-              title: '时间',
+              title: translate('ui.time_2'),
               dataIndex: 'startedAt',
               width: 190,
               render: (v: number) => (
@@ -153,10 +170,20 @@ export default function Visitors() {
                 </span>
               ),
             },
-            { title: '地区', dataIndex: 'region', width: 150, ellipsis: true },
-            { title: '入口URL', dataIndex: 'entryUrl', ellipsis: true },
             {
-              title: '最后访问',
+              title: translate('ui.region'),
+              dataIndex: 'region',
+              render: regionLabel,
+              width: 150,
+              ellipsis: true,
+            },
+            {
+              title: translate('ui.enter_url_2'),
+              dataIndex: 'entryUrl',
+              ellipsis: true,
+            },
+            {
+              title: translate('ui.final_visit'),
               dataIndex: 'lastSeenAt',
               width: 190,
               render: (v: number) => (
@@ -166,13 +193,13 @@ export default function Visitors() {
               ),
             },
             {
-              title: '来源',
+              title: translate('ui.source'),
               dataIndex: 'referer',
               ellipsis: true,
-              render: (v: string) => v || '直接访问',
+              render: (v: string) => v || translate('ui.direct_access'),
             },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               dataIndex: 'status',
               width: 80,
               render: (v: number) => (
@@ -180,14 +207,18 @@ export default function Visitors() {
               ),
             },
             {
-              title: '停留时长',
+              title: translate('ui.length_of_stay'),
               dataIndex: 'durationSec',
               width: 96,
               render: (v: number) => `${v}s`,
             },
-            { title: '浏览数', dataIndex: 'pageViews', width: 80 },
             {
-              title: '操作',
+              title: translate('ui.number_of_views'),
+              dataIndex: 'pageViews',
+              width: 80,
+            },
+            {
+              title: translate('ui.actions_2'),
               width: 80,
               render: (_, row) => (
                 <Button
@@ -196,7 +227,7 @@ export default function Visitors() {
                   style={{ padding: 0 }}
                   onClick={() => setDetail(row)}
                 >
-                  详情
+                  {translate('ui.details_2')}
                 </Button>
               ),
             },
@@ -206,7 +237,7 @@ export default function Visitors() {
 
       <Modal
         open={advOpen}
-        title="高级搜索"
+        title={translate('ui.advanced_search')}
         onCancel={() => setAdvOpen(false)}
         onOk={() => advForm.submit()}
         destroyOnClose
@@ -222,22 +253,25 @@ export default function Visitors() {
             setAdvOpen(false);
           }}
         >
-          <Form.Item label="跳出URL" name="exitUrl">
-            <Input placeholder="示例：/index.html" allowClear />
+          <Form.Item label={translate('ui.jumping_url')} name="exitUrl">
+            <Input
+              placeholder={translate('ui.example_index_html')}
+              allowClear
+            />
           </Form.Item>
-          <Form.Item label="来源(Referer)" name="referer">
-            <Input placeholder="示例：baidu" allowClear />
+          <Form.Item label={translate('ui.source_2')} name="referer">
+            <Input placeholder={translate('ui.example_baidu')} allowClear />
           </Form.Item>
-          <Form.Item label="浏览URL" name="browseUrl">
+          <Form.Item label={translate('ui.browse_urls')} name="browseUrl">
             <Input placeholder="/index.html" allowClear />
           </Form.Item>
-          <Form.Item label="访客地区" name="region">
-            <Input placeholder="示例：北京" allowClear />
+          <Form.Item label={translate('ui.visitors_area')} name="region">
+            <Input placeholder={translate('ui.example_beijing')} allowClear />
           </Form.Item>
-          <Form.Item label="浏览数大于" name="minViews">
+          <Form.Item label={translate('ui.more_views_than')} name="minViews">
             <InputNumber
               min={1}
-              placeholder="默认大于1"
+              placeholder={translate('ui.default_greater_than_1')}
               style={{ width: '100%' }}
             />
           </Form.Item>
@@ -246,34 +280,35 @@ export default function Visitors() {
 
       <Modal
         open={!!detail}
-        title="访客会话详情"
+        title={translate('ui.visitors_session_details')}
         footer={null}
         onCancel={() => setDetail(null)}
       >
         {detail && (
           <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="访客 IP">
+            <Descriptions.Item label={translate('ui.visitors_ip')}>
               <Typography.Text style={{ fontFamily: MONO_FONT }}>
                 {detail.ip}
               </Typography.Text>
             </Descriptions.Item>
-            <Descriptions.Item label="地区">
-              {detail.region || '未知'}
+            <Descriptions.Item label={translate('ui.region')}>
+              {regionLabel(detail.region) || translate('ui.unknown')}
             </Descriptions.Item>
-            <Descriptions.Item label="入口 URL">
+            <Descriptions.Item label={translate('ui.enter_url')}>
               {detail.entryUrl}
             </Descriptions.Item>
-            <Descriptions.Item label="最后访问 URL">
+            <Descriptions.Item label={translate('ui.last_access_url')}>
               {detail.lastUrl}
             </Descriptions.Item>
-            <Descriptions.Item label="来源">
-              {detail.referer || '直接访问'}
+            <Descriptions.Item label={translate('ui.source')}>
+              {detail.referer || translate('ui.direct_access')}
             </Descriptions.Item>
-            <Descriptions.Item label="浏览页数">
+            <Descriptions.Item label={translate('ui.browse_pages')}>
               {detail.pageViews}
             </Descriptions.Item>
-            <Descriptions.Item label="停留时长">
-              {detail.durationSec} 秒
+            <Descriptions.Item label={translate('ui.length_of_stay')}>
+              {detail.durationSec}
+              {translate('ui.sec')}
             </Descriptions.Item>
           </Descriptions>
         )}

@@ -1,27 +1,28 @@
+import { t as translate } from '../../i18n';
 import LogText from '../../components/LogText';
 import { Alert, Spin, Typography } from 'antd';
 import type { TextLog } from '../../api/oplog';
 import { formatSize } from '../../utils/format';
 
 export const moduleNames: Record<string, string> = {
-  website: '网站管理',
-  database: '数据库管理',
-  file: '文件管理',
-  software: '应用管理',
-  app_config: '应用配置',
-  settings: '面板设置',
-  process: '进程管理',
-  cron: '计划任务',
+  website: translate('ui.websites_2'),
+  database: translate('ui.database_management'),
+  file: translate('ui.file_manager'),
+  software: translate('ui.application_management'),
+  app_config: translate('ui.apply_configuration'),
+  settings: translate('ui.panel_settings'),
+  process: translate('ui.process_management'),
+  cron: translate('ui.scheduled_tasks'),
   waf: 'WAF',
   docker: 'Docker',
-  plugins: '应用插件',
-  security: '安全管理',
-  certificate: '证书管理',
-  alerts: '告警管理',
-  terminal: '终端',
-  toolbox: '系统工具',
-  oplog: '日志管理',
-  auth: '认证',
+  plugins: translate('ui.apply_plugins'),
+  security: translate('ui.security_management'),
+  certificate: translate('ui.certificate_management'),
+  alerts: translate('ui.police_management'),
+  terminal: translate('ui.terminal'),
+  toolbox: translate('ui.system_tools'),
+  oplog: translate('ui.log_management'),
+  auth: translate('ui.authentication'),
 };
 export function LogOutput({
   data,
@@ -55,15 +56,20 @@ export function LogOutput({
         <Alert
           type="info"
           showIcon
-          message="当前仅显示最近一段日志，较早内容未载入。"
+          message={translate('ui.only_the_most_recent_log_is_currently_shown')}
         />
       )}
       <Spin
         spinning={loading}
         className={fill ? 'logs-output-fill' : undefined}
       >
-        <LogText className="logs-output" tabIndex={0} aria-label="日志内容">
-          {content || (loading ? '正在读取日志…' : '暂无日志')}
+        <LogText
+          className="logs-output"
+          tabIndex={0}
+          aria-label={translate('ui.log_contents')}
+        >
+          {content ||
+            (loading ? translate('ui.loading_logs') : translate('ui.no_logs'))}
         </LogText>
       </Spin>
     </>

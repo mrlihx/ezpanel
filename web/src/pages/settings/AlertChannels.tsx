@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
@@ -54,13 +55,17 @@ function AlertChannelEditor({
   const clearPassword = Form.useWatch('clearPassword', form);
   return (
     <Modal
-      title={`${channel ? '修改' : '添加'}${label}配置`}
+      title={translate(
+        'ui.configure',
+        channel ? translate('ui.edit_2') : translate('ui.add_2'),
+        label,
+      )}
       open
       width={LAYOUT.modalWidth}
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
-      okText="保存"
+      okText={translate('ui.save_2')}
     >
       <ApplicationSettingsForm<AlertChannelInput>
         form={form}
@@ -79,7 +84,7 @@ function AlertChannelEditor({
       >
         <Form.Item
           name="name"
-          label="配置名称"
+          label={translate('ui.configure_name')}
           rules={[{ required: true, whitespace: true }]}
         >
           <Input maxLength={64} />
@@ -88,49 +93,59 @@ function AlertChannelEditor({
           <>
             <Form.Item
               name="smtpHost"
-              label="SMTP 服务器"
+              label={translate('ui.smtp_server')}
               rules={[{ required: true, whitespace: true }]}
             >
-              <Input placeholder="域名或 IP 地址" />
+              <Input placeholder={translate('ui.domain_name_or_ip_address')} />
             </Form.Item>
             <Form.Item
               name="smtpPort"
-              label="SMTP 端口"
+              label={translate('ui.smtp_port')}
               rules={[{ required: true, type: 'integer', min: 1, max: 65535 }]}
             >
               <InputNumber min={1} max={65535} precision={0} />
             </Form.Item>
             <Form.Item
               name="smtpMode"
-              label="加密方式"
+              label={translate('ui.encryption')}
               rules={[{ required: true }]}
             >
               <Select
                 options={[
                   { value: 'starttls', label: 'STARTTLS' },
                   { value: 'tls', label: 'SSL/TLS' },
-                  { value: 'plain', label: '无加密' },
+                  { value: 'plain', label: translate('ui.no_encryption') },
                 ]}
               />
             </Form.Item>
             <Form.Item
               name="from"
-              label="发件邮箱"
+              label={translate('ui.sender_address')}
               rules={[{ required: true, whitespace: true }]}
             >
               <Input />
             </Form.Item>
-            <Form.Item name="username" label="SMTP 用户名">
-              <Input autoComplete="off" placeholder="留空使用发件邮箱" />
+            <Form.Item name="username" label={translate('ui.smtp_username')}>
+              <Input
+                autoComplete="off"
+                placeholder={translate('ui.empty_mailbox')}
+              />
             </Form.Item>
-            <Form.Item name="password" label="密码或授权码">
+            <Form.Item
+              name="password"
+              label={translate('ui.password_or_authorization_code')}
+            >
               <Input.Password
                 autoComplete="new-password"
                 disabled={clearPassword}
                 placeholder={
                   channel?.hasPassword
-                    ? '留空沿用已有密码'
-                    : '需要 SMTP 认证时填写'
+                    ? translate(
+                        'ui.leave_empty_to_use_the_password_already_available',
+                      )
+                    : translate(
+                        'ui.fill_in_when_smtp_authentication_is_required',
+                      )
                 }
               />
             </Form.Item>
@@ -138,7 +153,7 @@ function AlertChannelEditor({
               <Form.Item
                 name="clearPassword"
                 valuePropName="checked"
-                label="已有密码"
+                label={translate('ui.password_already_available')}
               >
                 <Checkbox
                   onChange={(event) => {
@@ -146,19 +161,21 @@ function AlertChannelEditor({
                       form.setFieldValue('password', undefined);
                   }}
                 >
-                  清除已有密码
+                  {translate('ui.clear_existing_password')}
                 </Checkbox>
               </Form.Item>
             )}
             <Form.Item
               name="recipients"
-              label="收件邮箱"
+              label={translate('ui.recipient_address')}
               rules={[{ required: true, type: 'array', min: 1 }]}
             >
               <Select
                 mode="tags"
                 tokenSeparators={['\n', ',', '，', ';', '；']}
-                placeholder="输入邮箱后按回车，支持粘贴多行"
+                placeholder={translate(
+                  'ui.press_back_to_the_car_after_entering_the',
+                )}
               />
             </Form.Item>
           </>
@@ -166,19 +183,23 @@ function AlertChannelEditor({
           <>
             <Form.Item
               name="url"
-              label="Webhook 地址"
+              label={translate('ui.webhook_address')}
               rules={[{ required: !channel?.hasURL, whitespace: true }]}
             >
               <Input.Password
                 autoComplete="new-password"
                 placeholder={
-                  channel?.hasURL ? '留空沿用已有地址' : 'HTTP 或 HTTPS 地址'
+                  channel?.hasURL
+                    ? translate(
+                        'ui.leave_empty_to_continue_with_existing_address',
+                      )
+                    : translate('ui.http_or_https_address')
                 }
               />
             </Form.Item>
             <Form.Item
               name="method"
-              label="请求方法"
+              label={translate('ui.method_of_request_2')}
               rules={[{ required: true }]}
             >
               <Select
@@ -191,24 +212,26 @@ function AlertChannelEditor({
             {method !== 'GET' && (
               <Form.Item
                 name="format"
-                label="数据格式"
+                label={translate('ui.data_format')}
                 rules={[{ required: true }]}
               >
                 <Select
                   options={[
                     { value: 'json', label: 'JSON' },
-                    { value: 'form', label: '表单（URL 编码）' },
+                    { value: 'form', label: translate('ui.form_url_encoding') },
                   ]}
                 />
               </Form.Item>
             )}
             <Form.Item
               name="params"
-              label="请求参数"
+              label={translate('ui.request_parameters')}
               extra={
                 channel?.hasParams
-                  ? '留空沿用已有参数，填 {} 发送空对象。支持 {{title}} 和 {{message}}。'
-                  : '留空发送默认标题和正文。支持 {{title}} 和 {{message}}。'
+                  ? translate(
+                      'ui.leave_empty_to_follow_existing_parameters_and_fill',
+                    )
+                  : translate('ui.leave_empty_to_send_the_default_title_and')
               }
             >
               <Input.TextArea
@@ -218,11 +241,13 @@ function AlertChannelEditor({
             </Form.Item>
             <Form.Item
               name="headers"
-              label="请求头"
+              label={translate('ui.request_header')}
               extra={
                 channel?.hasHeaders
-                  ? '留空沿用已有请求头，填 {} 清空。'
-                  : '可选，填写 JSON 对象。'
+                  ? translate(
+                      'ui.leave_empty_the_existing_request_header_and_fill',
+                    )
+                  : translate('ui.optional_fill_in_json_objects')
               }
             >
               <Input.TextArea
@@ -232,21 +257,37 @@ function AlertChannelEditor({
             </Form.Item>
             <Form.Item
               name="verifyTLS"
-              label="校验证书"
+              label={translate('ui.validation')}
               valuePropName="checked"
             >
               <Switch />
             </Form.Item>
           </>
         ) : (
-          <Form.Item name="target" label="通知目标">
-            <Input maxLength={256} placeholder="填写插件要求的接收人或群组" />
+          <Form.Item
+            name="target"
+            label={translate('ui.notification_of_targets')}
+          >
+            <Input
+              maxLength={256}
+              placeholder={translate(
+                'ui.recipients_or_groups_to_fill_in_plugin_requirements',
+              )}
+            />
           </Form.Item>
         )}
-        <Form.Item name="enabled" label="启用配置" valuePropName="checked">
+        <Form.Item
+          name="enabled"
+          label={translate('ui.enable_configuration')}
+          valuePropName="checked"
+        >
           <Switch />
         </Form.Item>
-        <Form.Item name="isDefault" label="设为默认" valuePropName="checked">
+        <Form.Item
+          name="isDefault"
+          label={translate('ui.set_as_default')}
+          valuePropName="checked"
+        >
           <Switch />
         </Form.Item>
       </ApplicationSettingsForm>
@@ -273,15 +314,18 @@ export default function AlertChannels() {
       saveAlertChannel(editing?.channel?.id, data),
     onSuccess: async () => {
       setEditing(undefined);
-      void message.success('告警渠道已保存');
+      void message.success(translate('ui.the_alarm_channel_is_preserved'));
       await refresh();
     },
   });
   const test = useMutation({
     mutationFn: testAlertChannel,
     onSuccess: ({ success, error }) => {
-      if (success) void message.success('测试通知已发送');
-      else void message.error(error || '测试通知发送失败');
+      if (success) void message.success(translate('ui.test_notification_sent'));
+      else
+        void message.error(
+          error || translate('ui.test_notification_sent_failed'),
+        );
       void client.invalidateQueries({ queryKey: ['settings-alerts', 'logs'] });
     },
   });
@@ -317,7 +361,7 @@ export default function AlertChannels() {
           message={channels.error.message}
           action={
             <Button size="small" onClick={() => void channels.refetch()}>
-              重试
+              {translate('ui.retry')}
             </Button>
           }
         />
@@ -336,7 +380,9 @@ export default function AlertChannels() {
                 disabled={!channels.data || !available}
                 onClick={() => setEditing({ kind })}
               >
-                添加{label}配置
+                {translate('ui.add_2')}
+                {label}
+                {translate('ui.configuration')}
               </Button>
             </Flex>
             <ContentSizedTable<AlertChannel>
@@ -346,44 +392,46 @@ export default function AlertChannels() {
               loading={channels.isLoading}
               dataSource={rows}
               pagination={false}
-              locale={{ emptyText: `暂无${label}配置` }}
+              locale={{ emptyText: translate('ui.not_yet_configure', label) }}
               columns={[
                 {
-                  title: '配置名称',
+                  title: translate('ui.configure_name'),
                   dataIndex: 'name',
                   render: (name: string, row) => (
                     <Space size={SPACING.sm}>
                       {name}
-                      {row.isDefault && <Tag>默认</Tag>}
+                      {row.isDefault && <Tag>{translate('ui.default')}</Tag>}
                     </Space>
                   ),
                 },
                 kind === 'email'
                   ? {
-                      title: 'SMTP 服务器',
+                      title: translate('ui.smtp_server'),
                       key: 'server',
                       render: (_, row) => `${row.smtpHost}:${row.smtpPort}`,
                     }
                   : kind === 'webhook'
                     ? {
-                        title: '请求方法',
+                        title: translate('ui.method_of_request_2'),
                         dataIndex: 'method',
                       }
                     : {
-                        title: '通知目标',
+                        title: translate('ui.notification_of_targets'),
                         dataIndex: 'target',
                       },
                 {
-                  title: '状态',
+                  title: translate('ui.status_3'),
                   dataIndex: 'enabled',
                   render: (enabled: boolean) => (
                     <Tag color={enabled ? 'success' : 'default'}>
-                      {enabled ? '已启用' : '已停用'}
+                      {enabled
+                        ? translate('ui.enabled_2')
+                        : translate('ui.disabled_2')}
                     </Tag>
                   ),
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   key: 'actions',
                   render: (_, row) => (
                     <Space size={SPACING.xs}>
@@ -392,7 +440,7 @@ export default function AlertChannels() {
                         size="small"
                         onClick={() => setEditing({ kind, channel: row })}
                       >
-                        修改
+                        {translate('ui.edit_2')}
                       </Button>
                       <Button
                         type="link"
@@ -401,7 +449,7 @@ export default function AlertChannels() {
                         disabled={test.isPending}
                         onClick={() => test.mutate(row.id)}
                       >
-                        测试发送
+                        {translate('ui.send_test')}
                       </Button>
                       <Button
                         type="link"
@@ -409,8 +457,11 @@ export default function AlertChannels() {
                         danger
                         onClick={() =>
                           modal.confirm({
-                            title: `删除告警渠道「${row.name}」？`,
-                            okText: '删除',
+                            title: translate(
+                              'ui.delete_the_alarm_channel',
+                              row.name,
+                            ),
+                            okText: translate('ui.delete_3'),
                             okButtonProps: { danger: true },
                             onOk: async () => {
                               await deleteAlertChannel(row.id);
@@ -426,12 +477,14 @@ export default function AlertChannels() {
                                   (item) => item.id === row.id,
                                 ),
                               ]);
-                              void message.success('告警渠道已删除');
+                              void message.success(
+                                translate('ui.notification_channel_deleted'),
+                              );
                             },
                           })
                         }
                       >
-                        删除
+                        {translate('ui.delete_3')}
                       </Button>
                     </Space>
                   ),

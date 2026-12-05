@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -91,6 +93,7 @@ export default function Dashboard() {
   const { token } = theme.useToken();
   const client = useQueryClient();
   const [processFilter, setProcessFilter] = useState<MonitorProcessFilter>();
+  const [processStreamFailed, setProcessStreamFailed] = useState(false);
   const [networkFilter, setNetworkFilter] = useState<MonitorNetworkFilter>();
   const [networkFeed, setNetworkFeed] = useState<MonitorNetworkFeed>();
   const [livePoints, setLivePoints] = useState<Point[]>([]);
@@ -128,6 +131,8 @@ export default function Dashboard() {
         });
       }
       if (frame.overview) client.setQueryData(['sysinfo'], frame.overview);
+      if (frame.processError || frame.top)
+        setProcessStreamFailed(frame.processError === true);
       if (frame.top) {
         client.setQueryData(['processes', 'top', 'cpu'], frame.top.cpu);
         client.setQueryData(['processes', 'top', 'mem'], frame.top.mem);
@@ -174,7 +179,8 @@ export default function Dashboard() {
     receive,
     subscription,
   );
-  const connected = connection === '实时连接';
+  const connected = connection === 'connected';
+  const processLive = connected && !processStreamFailed;
   const info = useQuery({
     queryKey: ['sysinfo'],
     queryFn: ({ signal }) => overview(signal),
@@ -219,14 +225,18 @@ export default function Dashboard() {
     return info.isError ? (
       <Alert
         type="error"
-        message="服务器信息加载失败"
-        action={<Button onClick={() => void info.refetch()}>重试</Button>}
+        message={translate('ui.could_not_load_server_information')}
+        action={
+          <Button onClick={() => void info.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     ) : (
       <Skeleton active />
     );
 
-  const live = connection === '实时连接' ? latest : undefined;
+  const live = connected ? latest : undefined;
   const currentLoad = live?.load1 ?? data.load?.l1;
   const memoryPercent = live?.memPercent ?? data.mem?.usedPercent;
   const root = data.disks.find((disk) => disk.mount === '/');
@@ -244,34 +254,39 @@ export default function Dashboard() {
   }[] = [
     {
       kind: 'load',
-      title: '系统负载',
+      title: translate('ui.system_load'),
       value: number(currentLoad),
-      detail: `1 / 5 / 15 分钟：${number(currentLoad)} / ${number(data.load?.l5)} / ${number(data.load?.l15)}`,
+      detail: translate(
+        'ui.1_5_15_minutes',
+        number(currentLoad),
+        number(data.load?.l5),
+        number(data.load?.l15),
+      ),
       progress: loadPercent,
     },
     {
       kind: 'cpu',
       title: 'CPU',
-      value: `${data.cpu.cores ?? '--'} 核心`,
-      detail: data.cpu.model || 'CPU 型号不可用',
+      value: t('ui.cores', data.cpu.cores ?? '--'),
+      detail: data.cpu.model || translate('ui.cpu_model_not_available'),
       progress: live?.cpu ?? data.cpu.usage,
     },
     {
       kind: 'memory',
-      title: '内存',
+      title: translate('ui.memory'),
       value: bytes(
         data.mem && memoryPercent != null
           ? Math.round((data.mem.total * memoryPercent) / 100)
           : data.mem?.used,
       ),
-      detail: `总计 ${bytes(data.mem?.total)}`,
+      detail: translate('ui.total_3', bytes(data.mem?.total)),
       progress: memoryPercent,
     },
     {
       kind: 'disk',
-      title: '根磁盘 /',
+      title: translate('ui.root_disk'),
       value: bytes(root?.used),
-      detail: `总计 ${bytes(root?.total)}`,
+      detail: translate('ui.total_3', bytes(root?.total)),
       progress: root?.usedPercent,
     },
   ];
@@ -284,20 +299,24 @@ export default function Dashboard() {
     route?: string;
     note?: string;
   }[] = [
-    { key: 'websites', title: '网站', route: '/websites' },
+    { key: 'websites', title: translate('ui.websites'), route: '/websites' },
     {
       key: 'databases',
-      title: '数据库',
+      title: translate('ui.databases_2'),
       route: '/databases',
-      note: '已登记数据库服务器的业务库总数，不含系统库',
+      note: translate(
+        'ui.total_number_of_registered_database_servers_operating_library',
+      ),
     },
     {
       key: 'docker',
-      title: 'Docker 容器',
+      title: translate('ui.docker_container'),
       route: '/docker/containers',
-      note: '包含运行中与已停止的容器',
+      note: translate(
+        'ui.containing_running_containers_with_stopped_containers',
+      ),
     },
-    { key: 'crons', title: '计划任务', route: '/crons' },
+    { key: 'crons', title: translate('ui.scheduled_tasks'), route: '/crons' },
   ];
   const selectedNetwork = latest?.networks.find(
     (item) => item.name === network,
@@ -327,23 +346,20 @@ export default function Dashboard() {
         readLatency: latest?.diskReadLatency,
         writeLatency: latest?.diskWriteLatency,
       };
-  const chartMetric =
-    monitor === 'cpu'
-      ? 'CPU'
-      : monitor === 'memory'
-        ? '内存'
-        : monitor === 'disk'
-          ? '磁盘 IO'
-          : '网络';
   const series =
-    chartMetric === 'CPU'
+    monitor === 'cpu'
       ? [{ name: 'CPU', values: points.map((point) => point.cpu) }]
-      : chartMetric === '内存'
-        ? [{ name: '内存', values: points.map((point) => point.memPercent) }]
-        : chartMetric === '磁盘 IO'
+      : monitor === 'memory'
+        ? [
+            {
+              name: t('ui.memory'),
+              values: points.map((point) => point.memPercent),
+            },
+          ]
+        : monitor === 'disk'
           ? [
               {
-                name: '读取',
+                name: t('ui.read'),
                 values: points.map((point) =>
                   disk
                     ? (point.diskIO?.find((item) => item.name === disk)?.read ??
@@ -352,7 +368,7 @@ export default function Dashboard() {
                 ),
               },
               {
-                name: '写入',
+                name: t('ui.write'),
                 values: points.map((point) =>
                   disk
                     ? (point.diskIO?.find((item) => item.name === disk)
@@ -363,7 +379,7 @@ export default function Dashboard() {
             ]
           : [
               {
-                name: '上行',
+                name: t('ui.upload_3'),
                 values: points.map((point) =>
                   network
                     ? (point.networks.find((item) => item.name === network)
@@ -372,7 +388,7 @@ export default function Dashboard() {
                 ),
               },
               {
-                name: '下行',
+                name: t('ui.download_2'),
                 values: points.map((point) =>
                   network
                     ? (point.networks.find((item) => item.name === network)
@@ -381,7 +397,7 @@ export default function Dashboard() {
                 ),
               },
             ];
-  const percentMetric = chartMetric === 'CPU' || chartMetric === '内存';
+  const percentMetric = monitor === 'cpu' || monitor === 'memory';
   const release =
     data.release ||
     [data.platformName || data.platform || data.os, data.platformVersion]
@@ -398,7 +414,12 @@ export default function Dashboard() {
     >
       <SystemBar data={data} release={release} />
       {info.isError && (
-        <Alert type="warning" message="服务器信息更新失败，显示上次数据" />
+        <Alert
+          type="warning"
+          message={translate(
+            'ui.server_information_update_failed_to_display_last_data',
+          )}
+        />
       )}
       <Row gutter={[SPACING.lg, SPACING.lg]}>
         {resources.map((item) => {
@@ -427,7 +448,7 @@ export default function Dashboard() {
                 title={item.title}
                 data={data}
                 root={root}
-                live={connected}
+                live={processLive}
               >
                 <Card size="small" className="apple-resource-card">
                   <Flex
@@ -464,7 +485,7 @@ export default function Dashboard() {
                               marginLeft: 2,
                             }}
                           >
-                            去清理
+                            {translate('ui.clean_it_up')}
                           </Link>
                         )}
                       </Flex>
@@ -516,14 +537,14 @@ export default function Dashboard() {
         })}
       </Row>
       <PluginWidgets />
-      <Card title="概览" size="small">
+      <Card title={translate('ui.overview_2')} size="small">
         {counts.isError && (
           <Alert
             type="warning"
-            message="概览数量更新失败"
+            message={translate('ui.overview_number_update_failed')}
             action={
               <Button size="small" onClick={() => void counts.refetch()}>
-                重试
+                {translate('ui.retry')}
               </Button>
             }
             style={{ marginBottom: SPACING.lg }}
@@ -569,7 +590,7 @@ export default function Dashboard() {
                     <Link
                       to={item.route}
                       className="apple-count-link"
-                      aria-label={`打开${item.title}`}
+                      aria-label={translate('ui.open_4', item.title)}
                     >
                       {inner}
                     </Link>
@@ -597,11 +618,11 @@ export default function Dashboard() {
               activeKey={monitor}
               onChange={setMonitor}
               items={[
-                { key: 'traffic', label: '流量' },
+                { key: 'traffic', label: translate('ui.traffic') },
                 { key: 'cpu', label: 'CPU' },
-                { key: 'memory', label: '内存' },
-                { key: 'disk', label: '磁盘' },
-                { key: 'process', label: '进程' },
+                { key: 'memory', label: translate('ui.memory') },
+                { key: 'disk', label: translate('ui.disk') },
+                { key: 'process', label: translate('ui.process') },
               ]}
             />
             {monitor === 'traffic' && (
@@ -614,23 +635,28 @@ export default function Dashboard() {
               >
                 <Segmented
                   options={[
-                    { label: '流量趋势', value: 'trend' },
-                    { label: '网络详情', value: 'details' },
+                    { label: translate('ui.traffic_trends'), value: 'trend' },
+                    {
+                      label: translate('ui.network_details'),
+                      value: 'details',
+                    },
                   ]}
                   value={trafficView}
                   onChange={setTrafficView}
-                  aria-label="流量视图"
+                  aria-label={translate('ui.flow_view')}
                 />
                 <Space size={SPACING.sm}>
-                  <Typography.Text type="secondary">网卡</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {translate('ui.network_interface')}
+                  </Typography.Text>
                   <Select
-                    aria-label="选择监控网卡"
+                    aria-label={translate('ui.select_a_network_interface')}
                     disabled={trafficView !== 'trend'}
                     value={network}
                     onChange={setNetwork}
                     style={{ width: LAYOUT.dashboardNetworkSelectWidth }}
                     options={[
-                      { label: '所有网卡', value: '' },
+                      { label: translate('ui.all_interfaces'), value: '' },
                       ...(latest?.networks.map((item) => ({
                         label: item.name,
                         value: item.name,
@@ -650,23 +676,28 @@ export default function Dashboard() {
               >
                 <Segmented
                   options={[
-                    { label: '磁盘IO', value: 'io' },
-                    { label: '磁盘分区', value: 'partitions' },
+                    { label: translate('ui.disk_io'), value: 'io' },
+                    {
+                      label: translate('ui.disk_partition'),
+                      value: 'partitions',
+                    },
                   ]}
                   value={diskView}
                   onChange={setDiskView}
-                  aria-label="磁盘视图"
+                  aria-label={translate('ui.disk_view')}
                 />
                 <Space size={SPACING.sm}>
-                  <Typography.Text type="secondary">磁盘</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {translate('ui.disk')}
+                  </Typography.Text>
                   <Select
-                    aria-label="选择监控磁盘"
+                    aria-label={translate('ui.select_monitoring_disk')}
                     value={disk}
                     onChange={setDisk}
                     disabled={diskView !== 'io'}
                     style={{ width: LAYOUT.dashboardNetworkSelectWidth }}
                     options={[
-                      { label: '所有', value: '' },
+                      { label: translate('ui.all_3'), value: '' },
                       ...(latest?.diskIO?.map((item) => ({
                         label: item.name,
                         value: item.name,
@@ -677,7 +708,7 @@ export default function Dashboard() {
               </Flex>
             )}
             {monitor === 'process' ? (
-              <Processes live={connected} onFilter={setProcessFilter} />
+              <Processes live={processLive} onFilter={setProcessFilter} />
             ) : monitor === 'traffic' && trafficView === 'details' ? (
               <NetworkDetails
                 live={connected}
@@ -692,16 +723,16 @@ export default function Dashboard() {
                 pagination={false}
                 dataSource={data.disks}
                 columns={[
-                  { title: '挂载点', dataIndex: 'mount' },
-                  { title: '类型', dataIndex: 'fstype' },
+                  { title: translate('ui.mount_point'), dataIndex: 'mount' },
+                  { title: translate('ui.type'), dataIndex: 'fstype' },
                   {
-                    title: '已用 / 总计',
+                    title: translate('ui.used_total'),
                     align: 'right',
                     render: (_, disk) =>
                       `${bytes(disk.used)} / ${bytes(disk.total)}`,
                   },
                   {
-                    title: '使用率',
+                    title: translate('ui.usage'),
                     dataIndex: 'usedPercent',
                     align: 'right',
                     render: (value: number) => number(value, '%'),
@@ -714,35 +745,54 @@ export default function Dashboard() {
                 size={SPACING.lg}
                 style={{ width: '100%' }}
               >
-                {(chartMetric === '网络' || chartMetric === '磁盘 IO') && (
+                {(monitor === 'traffic' || monitor === 'disk') && (
                   <Row gutter={[SPACING.md, SPACING.sm]}>
-                    {(chartMetric === '网络'
+                    {(monitor === 'traffic'
                       ? [
                           [
-                            '上行',
+                            translate('ui.upload_3'),
                             `${bytes(traffic.up)}${traffic.up == null ? '' : '/s'}`,
                           ],
                           [
-                            '下行',
+                            translate('ui.download_2'),
                             `${bytes(traffic.down)}${traffic.down == null ? '' : '/s'}`,
                           ],
-                          ['累计发送', bytes(traffic.sent)],
-                          ['累计接收', bytes(traffic.recv)],
+                          [
+                            translate('ui.cumulative_send'),
+                            bytes(traffic.sent),
+                          ],
+                          [
+                            translate('ui.cumulative_receipt'),
+                            bytes(traffic.recv),
+                          ],
                         ]
                       : [
                           [
-                            '读取',
+                            translate('ui.read'),
                             `${bytes(diskMetrics?.read)}${diskMetrics?.read == null ? '' : '/s'}`,
                           ],
                           [
-                            '写入',
+                            translate('ui.write'),
                             `${bytes(diskMetrics?.write)}${diskMetrics?.write == null ? '' : '/s'}`,
                           ],
                           [
-                            '每秒读/写次数',
-                            `${diskMetrics?.readOps == null ? '--' : Math.round(diskMetrics.readOps)} / ${diskMetrics?.writeOps == null ? '--' : Math.round(diskMetrics.writeOps)} 次/s`,
+                            translate(
+                              'ui.number_of_readings_writings_per_second',
+                            ),
+                            translate(
+                              'ui.ops_s',
+                              diskMetrics?.readOps == null
+                                ? '--'
+                                : Math.round(diskMetrics.readOps),
+                              diskMetrics?.writeOps == null
+                                ? '--'
+                                : Math.round(diskMetrics.writeOps),
+                            ),
                           ],
-                          ['IO延迟', number(diskMetrics?.latency, ' ms')],
+                          [
+                            translate('ui.io_delay'),
+                            number(diskMetrics?.latency, ' ms'),
+                          ],
                         ]
                     ).map(([label, value]) => (
                       <Col xs={12} md={6} key={label}>
@@ -762,7 +812,11 @@ export default function Dashboard() {
                   </Row>
                 )}
                 {series.length > 1 && (
-                  <Space size={SPACING.lg} wrap aria-label="图例">
+                  <Space
+                    size={SPACING.lg}
+                    wrap
+                    aria-label={translate('ui.legend')}
+                  >
                     {series.map((item, index) => (
                       <Badge
                         key={item.name}
@@ -778,7 +832,11 @@ export default function Dashboard() {
                     align="center"
                     style={{ height: LAYOUT.chartHeight }}
                   >
-                    <Empty description="等待实时采样" />
+                    <Empty
+                      description={translate(
+                        'ui.waiting_for_real_time_sampling',
+                      )}
+                    />
                   </Flex>
                 ) : (
                   <div
@@ -830,7 +888,7 @@ export default function Dashboard() {
                         tooltip: {
                           trigger: 'axis',
                           renderMode: 'richText',
-                          ...(chartMetric === '磁盘 IO'
+                          ...(monitor === 'disk'
                             ? {
                                 formatter: (
                                   items: {
@@ -853,12 +911,34 @@ export default function Dashboard() {
                                       };
                                   return [
                                     new Date(point.ts).toLocaleTimeString(),
-                                    `读取：${bytes(metrics?.read)}/s`,
-                                    `写入：${bytes(metrics?.write)}/s`,
-                                    `读取次数：${metrics?.readOps == null ? '--' : Math.round(metrics.readOps)} 次/s`,
-                                    `写入次数：${metrics?.writeOps == null ? '--' : Math.round(metrics.writeOps)} 次/s`,
-                                    `读取延迟：${number(metrics?.readLatency, ' ms')}`,
-                                    `写入延迟：${number(metrics?.writeLatency, ' ms')}`,
+                                    translate(
+                                      'ui.read_s',
+                                      bytes(metrics?.read),
+                                    ),
+                                    translate(
+                                      'ui.write_s',
+                                      bytes(metrics?.write),
+                                    ),
+                                    translate(
+                                      'ui.read_operations_s',
+                                      metrics?.readOps == null
+                                        ? '--'
+                                        : Math.round(metrics.readOps),
+                                    ),
+                                    translate(
+                                      'ui.write_operations_s',
+                                      metrics?.writeOps == null
+                                        ? '--'
+                                        : Math.round(metrics.writeOps),
+                                    ),
+                                    translate(
+                                      'ui.read_latency',
+                                      number(metrics?.readLatency, ' ms'),
+                                    ),
+                                    translate(
+                                      'ui.write_latency',
+                                      number(metrics?.writeLatency, ' ms'),
+                                    ),
                                   ].join('\n');
                                 },
                               }
@@ -957,29 +1037,35 @@ export default function Dashboard() {
                   (history.isError ? (
                     <Alert
                       type="warning"
-                      message="历史采样加载失败"
+                      message={translate(
+                        'ui.historical_sampling_failed_to_load',
+                      )}
                       action={
                         <Button
                           size="small"
                           onClick={() => void history.refetch()}
                         >
-                          重试
+                          {translate('ui.retry')}
                         </Button>
                       }
                     />
                   ) : history.isPending || history.data.length === 0 ? (
                     <Typography.Text type="secondary">
                       {history.isPending
-                        ? '正在读取历史采样…'
-                        : '所选历史区间暂无采样'}
+                        ? translate('ui.reading_historical_sampling')
+                        : translate(
+                            'ui.no_sampling_of_selected_historical_areas',
+                          )}
                     </Typography.Text>
                   ) : null)}
-                {chartMetric === '网络' && (
+                {monitor === 'traffic' && (
                   <Typography.Text
                     type="secondary"
                     style={{ fontSize: FONT_SIZE.auxiliary }}
                   >
-                    累计流量来自网卡计数器，重启或网卡重建后会重置；所有网卡含虚拟网卡，可能重复统计转发流量。
+                    {translate(
+                      'ui.traffic_totals_come_from_interface_counters_they_reset',
+                    )}
                   </Typography.Text>
                 )}
               </Space>
@@ -992,7 +1078,7 @@ export default function Dashboard() {
             size={SPACING.lg}
             style={{ width: '100%' }}
           >
-            <Card title="服务器信息" size="small">
+            <Card title={translate('ui.server_information')} size="small">
               <Descriptions
                 column={1}
                 size="small"
@@ -1003,18 +1089,22 @@ export default function Dashboard() {
                 items={[
                   {
                     key: 'hostname',
-                    label: '主机名称',
+                    label: translate('ui.host_name'),
                     children: data.hostname || '--',
                   },
-                  { key: 'release', label: '发行版本', children: release },
+                  {
+                    key: 'release',
+                    label: translate('ui.release'),
+                    children: release,
+                  },
                   {
                     key: 'kernel',
-                    label: '内核',
+                    label: translate('ui.kernel'),
                     children: data.kernel || '--',
                   },
                   {
                     key: 'system-type',
-                    label: '系统类型',
+                    label: translate('ui.system_type'),
                     children:
                       [data.os === 'linux' ? 'Linux' : data.os, data.arch]
                         .filter(Boolean)
@@ -1027,14 +1117,14 @@ export default function Dashboard() {
                   },
                   {
                     key: 'boot',
-                    label: '启动时间',
+                    label: translate('ui.start_time'),
                     children: data.bootTime
                       ? new Date(data.bootTime).toLocaleString()
                       : '--',
                   },
                   {
                     key: 'ips',
-                    label: 'IP 地址',
+                    label: translate('ui.ip_address'),
                     children: data.ips.length ? (
                       <Flex wrap gap={SPACING.xs}>
                         {data.ips.map((ip) => (
@@ -1048,12 +1138,17 @@ export default function Dashboard() {
                           >
                             <button
                               type="button"
-                              title="点击复制"
-                              aria-label={`复制 IP 地址 ${ip}`}
+                              title={translate('ui.click_to_copy')}
+                              aria-label={translate('ui.copy_ip_address', ip)}
                               onClick={() => {
                                 if (copy(ip))
-                                  void message.success('IP 地址已复制');
-                                else void message.error('复制失败');
+                                  void message.success(
+                                    translate('ui.ip_address_copied'),
+                                  );
+                                else
+                                  void message.error(
+                                    translate('ui.could_not_copy'),
+                                  );
                               }}
                               style={{
                                 background: 'none',
@@ -1081,31 +1176,31 @@ export default function Dashboard() {
                 ]}
               />
             </Card>
-            <Card title="软件与工具" size="small">
+            <Card title={translate('ui.software_and_tools')} size="small">
               <Row gutter={[SPACING.sm, SPACING.sm]}>
                 {[
                   {
-                    name: '终端',
+                    name: t('ui.terminal'),
                     route: '/terminal',
                     icon: <Code size={16} strokeWidth={1.9} />,
                   },
                   {
-                    name: '网站管理',
+                    name: t('ui.websites_2'),
                     route: '/websites',
                     icon: <Globe size={16} strokeWidth={1.9} />,
                   },
                   {
-                    name: '数据库',
+                    name: t('ui.databases_2'),
                     route: '/databases',
                     icon: <Database size={16} strokeWidth={1.9} />,
                   },
                   {
-                    name: '文件管理',
+                    name: t('ui.file_manager'),
                     route: '/files',
                     icon: <Folder size={16} strokeWidth={1.9} />,
                   },
                   {
-                    name: '应用商店',
+                    name: t('ui.app_store'),
                     route: '/apps',
                     icon: <Boxes size={16} strokeWidth={1.9} />,
                   },

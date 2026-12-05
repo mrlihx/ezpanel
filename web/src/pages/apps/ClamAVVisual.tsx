@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import {
@@ -47,12 +48,15 @@ type Quarantine = { id: string; path: string; source: string; time: string };
 
 const endpoint = '/api/software/clamav';
 const queryKey = ['clamav-visual'];
-const policyLabels = { report: '仅报告', quarantine: '移入隔离目录' };
+const policyLabels = {
+  report: translate('ui.report_only'),
+  quarantine: translate('ui.move_to_segregation_directory'),
+};
 const statusLabels = {
-  running: '扫描中',
-  success: '已完成',
-  failed: '失败',
-  interrupted: '已中断',
+  running: translate('ui.scaning'),
+  success: translate('ui.completed_2'),
+  failed: translate('ui.failed'),
+  interrupted: translate('ui.interrupted'),
 };
 
 export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
@@ -76,7 +80,7 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
       setMode(undefined);
       setTarget(undefined);
       setScheduleOpen(false);
-      message.success('ClamAV 配置已保存');
+      message.success(translate('ui.clamav_configuration_saved'));
     },
   });
   const run = useMutation({
@@ -103,34 +107,37 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
   if (tab === 'service') {
     return (
       <ApplicationSettingsForm>
-        <Form.Item label="病毒库">
+        <Form.Item label={translate('ui.virus_repository')}>
           <Space wrap>
             <Tag color={status.version ? 'success' : 'default'}>
-              {status.version || '未加载'}
+              {status.version || translate('ui.unmounted')}
             </Tag>
             <Typography.Text type="secondary">
-              自动更新服务{status.updaterRunning ? '运行中' : '已停止'}
+              {translate('ui.automatically_update_service')}
+              {status.updaterRunning
+                ? translate('ui.running_2')
+                : translate('ui.stopped')}
             </Typography.Text>
             <Button
               loading={run.isPending}
               onClick={() => run.mutate({ action: 'signatures' })}
             >
-              检查更新
+              {translate('ui.check_for_updates')}
             </Button>
           </Space>
         </Form.Item>
         <Form.Item
-          label="扫描策略"
-          extra="普通扫描按需载入病毒库。快速扫描使用常驻服务。"
+          label={translate('ui.scan_policy')}
+          extra={translate('ui.the_usual_scan_is_loaded_into_a_virus')}
         >
           <Space wrap>
             <Select<Config['mode']>
-              aria-label="扫描策略"
+              aria-label={translate('ui.scan_policy')}
               value={mode ?? settings.mode}
               onChange={setMode}
               options={[
-                { value: 'normal', label: '普通扫描' },
-                { value: 'quick', label: '快速扫描' },
+                { value: 'normal', label: translate('ui.normal_scan') },
+                { value: 'quick', label: translate('ui.quick_scan') },
               ]}
             />
             <Button
@@ -138,7 +145,7 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
               loading={save.isPending}
               onClick={() => mode && save.mutate({ ...settings, mode })}
             >
-              保存
+              {translate('ui.save_2')}
             </Button>
           </Space>
         </Form.Item>
@@ -154,14 +161,16 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
             setTarget({ path: siteRoot, policy: 'report', scheduled: false })
           }
         >
-          添加检测目录
+          {translate('ui.add_check_directory')}
         </Button>
-        <Button onClick={() => setScheduleOpen(true)}>自动检测配置</Button>
+        <Button onClick={() => setScheduleOpen(true)}>
+          {translate('ui.auto_detect_configuration')}
+        </Button>
         <Button
           loading={run.isPending}
           onClick={() => run.mutate({ action: 'scan' })}
         >
-          扫描默认建站目录
+          {translate('ui.scan_default_site_directory')}
         </Button>
       </Space>
       <ContentSizedTable<Target>
@@ -170,20 +179,24 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
         dataSource={settings.targets}
         scroll={{ x: 'max-content' }}
         columns={[
-          { title: '名称', dataIndex: 'name' },
-          { title: '检测目录', dataIndex: 'path' },
+          { title: translate('ui.name'), dataIndex: 'name' },
+          { title: translate('ui.check_directory'), dataIndex: 'path' },
           {
-            title: '感染文件策略',
+            title: translate('ui.infection_documentation_policy'),
             render: (_, row) => policyLabels[row.policy],
           },
-          { title: '备注', dataIndex: 'remark' },
+          { title: translate('ui.notes'), dataIndex: 'remark' },
           {
-            title: '定时扫描',
+            title: translate('ui.time_scan'),
             render: (_, row) =>
-              row.scheduled ? <Tag color="success">启用</Tag> : '关闭',
+              row.scheduled ? (
+                <Tag color="success">{translate('ui.enable')}</Tag>
+              ) : (
+                translate('ui.close_2')
+              ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -193,17 +206,20 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
                   onClick={() => {
                     if (row.policy === 'quarantine')
                       modal.confirm({
-                        title: `扫描 ${row.name} 并隔离感染文件？`,
+                        title: translate(
+                          'ui.scan_and_quarantine_the_infection_file',
+                          row.name,
+                        ),
                         onOk: () =>
                           run.mutateAsync({ action: 'scan', id: row.id }),
                       });
                     else run.mutate({ action: 'scan', id: row.id });
                   }}
                 >
-                  扫描
+                  {translate('ui.scan')}
                 </Button>
                 <Button type="link" size="small" onClick={() => setTarget(row)}>
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button
                   type="link"
@@ -211,7 +227,10 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
                   danger
                   onClick={() =>
                     modal.confirm({
-                      title: `删除检测目录配置 ${row.name}？`,
+                      title: translate(
+                        'ui.remove_the_detector_directory_configuration',
+                        row.name,
+                      ),
                       onOk: () =>
                         save.mutateAsync({
                           ...settings,
@@ -222,7 +241,7 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
                     })
                   }
                 >
-                  删除配置
+                  {translate('ui.delete_configuration')}
                 </Button>
               </Space>
             ),
@@ -230,7 +249,11 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
         ]}
       />
       <Modal
-        title={target?.id ? '编辑检测目录' : '添加检测目录'}
+        title={
+          target?.id
+            ? translate('ui.edit_check_directory')
+            : translate('ui.add_check_directory')
+        }
         open={!!target}
         destroyOnHidden
         onCancel={() => setTarget(undefined)}
@@ -254,15 +277,23 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
             });
           }}
         >
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+          <Form.Item
+            name="name"
+            label={translate('ui.name')}
+            rules={[{ required: true }]}
+          >
             <Input maxLength={120} />
           </Form.Item>
-          <Form.Item name="path" label="检测目录" rules={[{ required: true }]}>
+          <Form.Item
+            name="path"
+            label={translate('ui.check_directory')}
+            rules={[{ required: true }]}
+          >
             <HostToolDirectory />
           </Form.Item>
           <Form.Item
             name="policy"
-            label="感染文件策略"
+            label={translate('ui.infection_documentation_policy')}
             rules={[{ required: true }]}
           >
             <Select
@@ -272,16 +303,20 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
               }))}
             />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={translate('ui.notes')}>
             <Input maxLength={500} />
           </Form.Item>
-          <Form.Item name="scheduled" label="定时扫描" valuePropName="checked">
+          <Form.Item
+            name="scheduled"
+            label={translate('ui.time_scan')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </ApplicationSettingsForm>
       </Modal>
       <Modal
-        title="自动检测配置"
+        title={translate('ui.auto_detect_configuration')}
         open={scheduleOpen}
         destroyOnHidden
         onCancel={() => setScheduleOpen(false)}
@@ -295,17 +330,25 @@ export function ClamAVSettings({ tab }: { tab: 'service' | 'scan' }) {
           initialValues={settings}
           onFinish={(values) => save.mutate({ ...settings, ...values })}
         >
-          <Form.Item name="auto" label="自动检测开关" valuePropName="checked">
+          <Form.Item
+            name="auto"
+            label={translate('ui.automatically_detect_switches')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
-          <Form.Item name="hour" label="扫描小时" rules={[{ required: true }]}>
+          <Form.Item
+            name="hour"
+            label={translate('ui.scan_hours')}
+            rules={[{ required: true }]}
+          >
             <InputNumber min={0} max={23} precision={0} />
           </Form.Item>
           <Form.Item
             name="minute"
-            label="扫描分钟"
+            label={translate('ui.scan_minutes')}
             rules={[{ required: true }]}
-            extra="按服务器时间每日扫描开启了定时扫描的目录。"
+            extra={translate('ui.a_time_scanned_directory_was_opened_by_daily')}
           >
             <InputNumber min={0} max={59} precision={0} />
           </Form.Item>
@@ -327,7 +370,7 @@ export function ClamAVHistory() {
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Button loading={query.isFetching} onClick={() => void query.refetch()}>
-        刷新
+        {translate('ui.refresh_2')}
       </Button>
       {query.error && <Alert type="error" message={query.error.message} />}
       <ContentSizedTable<Scan>
@@ -344,25 +387,35 @@ export function ClamAVHistory() {
           showSizeChanger: false,
         }}
         columns={[
-          { title: '扫描目标', dataIndex: 'target' },
-          { title: '开始时间', render: (_, row) => formatTime(row.startedAt) },
-          { title: '结果', render: (_, row) => statusLabels[row.status] },
+          { title: translate('ui.scan_target'), dataIndex: 'target' },
           {
-            title: '发现感染',
+            title: translate('ui.start_time_2'),
+            render: (_, row) => formatTime(row.startedAt),
+          },
+          {
+            title: translate('ui.result'),
+            render: (_, row) => statusLabels[row.status],
+          },
+          {
+            title: translate('ui.i_ve_got_an_infection'),
             dataIndex: 'infected',
             render: (infected?: boolean) =>
-              infected === undefined ? '—' : infected ? '是' : '否',
+              infected === undefined
+                ? '—'
+                : infected
+                  ? translate('ui.yes')
+                  : translate('ui.no'),
           },
-          { title: '已隔离', dataIndex: 'quarantined' },
+          { title: translate('ui.isolated'), dataIndex: 'quarantined' },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Button
                 type="link"
                 size="small"
                 onClick={() => useMessageBox.getState().show(row.taskId)}
               >
-                日志
+                {translate('ui.logs')}
               </Button>
             ),
           },
@@ -387,11 +440,11 @@ export function ClamAVQuarantine() {
     modal.confirm({
       title:
         action === 'restore'
-          ? `还原 ${ids.length} 个隔离文件？`
-          : `永久删除 ${ids.length} 个隔离文件？`,
+          ? translate('ui.revert_a_quarantine_file', ids.length)
+          : translate('ui.delete_permanently_a_quarantine_file', ids.length),
       content:
         action === 'restore'
-          ? '文件将移回原路径，可能仍包含恶意内容。'
+          ? translate('ui.the_document_will_be_moved_back_to_its')
           : undefined,
       okButtonProps: { danger: true },
       onOk: async () => {
@@ -401,8 +454,10 @@ export function ClamAVQuarantine() {
         );
         const errors = Object.values(failed);
         if (errors.length)
-          message.error(`${errors.length} 项处理失败：${errors[0]}`);
-        else message.success('隔离文件已处理');
+          message.error(
+            translate('ui.entry_processing_failed', errors.length, errors[0]),
+          );
+        else message.success(translate('ui.isolation_files_processed'));
         setSelected([]);
         if (
           ids.length === query.data?.list.length &&
@@ -418,20 +473,20 @@ export function ClamAVQuarantine() {
     <Space direction="vertical" style={{ width: '100%' }}>
       <Space wrap>
         <Button loading={query.isFetching} onClick={() => void query.refetch()}>
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
         <Button
           disabled={!selected.length}
           onClick={() => change('restore', selected)}
         >
-          还原所选
+          {translate('ui.revert_selected')}
         </Button>
         <Button
           danger
           disabled={!selected.length}
           onClick={() => change('delete', selected)}
         >
-          删除所选
+          {translate('ui.delete_selected')}
         </Button>
       </Space>
       {query.error && <Alert type="error" message={query.error.message} />}
@@ -456,11 +511,14 @@ export function ClamAVQuarantine() {
           showSizeChanger: false,
         }}
         columns={[
-          { title: '原文件路径', dataIndex: 'path' },
-          { title: '扫描目录', dataIndex: 'source' },
-          { title: '隔离时间', render: (_, row) => formatTime(row.time) },
+          { title: translate('ui.path_to_original_file'), dataIndex: 'path' },
+          { title: translate('ui.scan_directory'), dataIndex: 'source' },
           {
-            title: '操作',
+            title: translate('ui.isolation_time'),
+            render: (_, row) => formatTime(row.time),
+          },
+          {
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -468,7 +526,7 @@ export function ClamAVQuarantine() {
                   size="small"
                   onClick={() => change('restore', [row.id])}
                 >
-                  还原
+                  {translate('ui.restore_3')}
                 </Button>
                 <Button
                   type="link"
@@ -476,7 +534,7 @@ export function ClamAVQuarantine() {
                   danger
                   onClick={() => change('delete', [row.id])}
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

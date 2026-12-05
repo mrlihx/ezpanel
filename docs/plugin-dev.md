@@ -1,5 +1,7 @@
 # EzPanel 插件开发指南（SDK 1 / Host v1）
 
+简体中文 · [English](plugin-dev.en.md)
+
 插件 Host API 使用插件自己的身份。外部服务器脚本使用面板 API 令牌时，参见 [OpenAPI 指南](openapi.md)。
 
 EzPanel 插件分为 `static`（纯前端）与 `process`（前端 + 独立后端进程）两类。新安装插件默认启用**前端隔离**（`iframe` 沙箱）与 **Linux 进程沙箱**（独立 UID/GID + `systemd-run`，声明 `exec.run` 的兼容包除外）；高风险 Host 权限在安装后**默认关闭**，由管理员按需在应用商店「设置 → 能力」中开启。
@@ -154,6 +156,26 @@ sandbox:
 ```
 
 ---
+
+### 插件翻译
+
+在 `plugin.yaml` 的 `translations` 下按语言填写固定字段编号和译文，例如 `name`、`menu.title` 和 `env.PORT.label`。支持 `en` 和 `zh-CN`。面板按当前界面语言显示插件名称、描述、菜单、扩展入口、任务标题和配置字段说明。缺少某个译文时会显示字段原文。
+
+```yaml
+name: 状态助手
+description: 查看服务运行状态
+menu:
+  title: 服务状态
+  icon: Activity
+  order: 60
+translations:
+  en:
+    name: Status Helper
+    description: View service status
+    menu.title: Service status
+```
+
+插件页面可读取 `sdk.language` 选择自己的文案。该字段在旧面板上可能为空，插件可按自身默认语言回退。子菜单使用 `menu.children.<path>.title`，任务参数使用 `jobs.<任务 ID>.params.<key>.label` 或 `.help`。选项文案可用 `env.<key>.options.<值>` 定义，实际选项值保持原样。旧插件按原文定义的词表仍可读取。
 
 ## 3. 前端开发与 `PanelSDK`
 

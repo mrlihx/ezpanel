@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,7 +20,11 @@ import CronForm from '../cron/CronForm';
 import { LAYOUT } from '../../styles/tokens';
 import { formatTime } from '../../utils/format';
 
-const actions = { start: '启动', stop: '停止', restart: '重启' };
+const actions = {
+  start: translate('ui.start'),
+  stop: translate('ui.stop'),
+  restart: translate('ui.restart'),
+};
 
 export default function ProjectService({
   site,
@@ -40,7 +45,8 @@ export default function ProjectService({
   const action = useMutation({
     mutationFn: (action: keyof typeof actions) =>
       changeWebsiteService(site, action),
-    onSuccess: (_, action) => void message.success(`项目已${actions[action]}`),
+    onSuccess: (_, action) =>
+      void message.success(translate('ui.project_already', actions[action])),
     onError: (error) => void message.error(error.message),
     onSettled: async () => {
       await Promise.all([query.refetch(), onChanged()]);
@@ -53,7 +59,11 @@ export default function ProjectService({
       <Alert
         type="error"
         message={query.error.message}
-        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void query.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     );
   if (!data) return null;
@@ -67,7 +77,9 @@ export default function ProjectService({
         <Alert
           type="info"
           showIcon
-          message="运行配置已保存，下次启动或重启时生效。"
+          message={translate(
+            'ui.run_configuration_saved_effective_next_time_start_or',
+          )}
         />
       )}
       <Descriptions
@@ -77,39 +89,52 @@ export default function ProjectService({
         items={[
           {
             key: 'state',
-            label: '服务状态',
+            label: translate('ui.service_status'),
             children: (
               <Tag color={container.running ? 'green' : 'default'}>
                 {container.running
-                  ? '运行中'
+                  ? translate('ui.running_2')
                   : site.runtimeConfigured
-                    ? '已停止'
-                    : '待配置'}
+                    ? translate('ui.stopped')
+                    : translate('ui.to_be_configured')}
               </Tag>
             ),
           },
           {
             key: 'port',
-            label: '配置端口',
-            children: data.configuredPort || '自动识别',
+            label: translate('ui.configure_port'),
+            children:
+              data.configuredPort || translate('ui.automatic_recognition'),
           },
-          { key: 'target', label: '服务地址', children: data.target || '—' },
-          { key: 'bindings', label: '端口映射', children: ports || '—' },
+          {
+            key: 'target',
+            label: translate('ui.chile'),
+            children: data.target || '—',
+          },
+          {
+            key: 'bindings',
+            label: translate('ui.port_map'),
+            children: ports || '—',
+          },
           {
             key: 'container',
-            label: '容器名称',
+            label: translate('ui.name_of_container'),
             children: container.name || '—',
           },
           {
             key: 'id',
-            label: '容器 ID',
+            label: translate('ui.container_id'),
             children: container.id.slice(0, 12) || '—',
           },
-          { key: 'image', label: '容器镜像', children: container.image || '—' },
+          {
+            key: 'image',
+            label: translate('ui.image_container'),
+            children: container.image || '—',
+          },
           { key: 'pid', label: 'PID', children: container.pid || '—' },
           {
             key: 'started',
-            label: '启动时间',
+            label: translate('ui.start_time'),
             children:
               container.id &&
               container.startedAt &&
@@ -132,7 +157,11 @@ export default function ProjectService({
             loading={action.isPending && action.variables === name}
             onClick={() =>
               modal.confirm({
-                title: `${actions[name]}「${site.name}」？`,
+                title: translate(
+                  'ui.confirm_action_on_target',
+                  actions[name],
+                  site.name,
+                ),
                 onOk: () => action.mutateAsync(name),
               })
             }
@@ -144,14 +173,14 @@ export default function ProjectService({
           disabled={!site.runtimeConfigured}
           onClick={() => setScheduleOpen(true)}
         >
-          设置定时重启
+          {translate('ui.set_time_start_up')}
         </Button>
         <Button loading={query.isFetching} onClick={() => void query.refetch()}>
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
       </Space>
       <Modal
-        title="设置定时重启"
+        title={translate('ui.set_time_start_up')}
         open={scheduleOpen}
         width={LAYOUT.logDrawerWidth}
         footer={null}
@@ -164,7 +193,7 @@ export default function ProjectService({
           onSaved={() => {
             setScheduleOpen(false);
             void client.invalidateQueries({ queryKey: ['crons'] });
-            void message.success('项目重启计划已添加');
+            void message.success(translate('ui.project_restart_scheduled'));
           }}
         />
       </Modal>

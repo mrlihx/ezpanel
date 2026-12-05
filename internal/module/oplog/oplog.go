@@ -5,6 +5,7 @@ import (
 	"errors"
 	"ezpanel/internal/config"
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/pkgmgr"
 	"net/http"
@@ -51,28 +52,40 @@ func (m *Module) list(c *gin.Context) {
 	}
 	f.Page = page
 	f.Size = size
-	rows, total := store.QueryOpLogs(m.db, f)
-	for i := range rows {
-		rows[i].Location = geoip.Location(rows[i].IP)
+	rows, total, err := store.QueryOpLogs(m.db, f)
+	locale := localize.FromRequest(c.Request)
+	var warning string
+	if err != nil {
+		warning = locale.Render(localize.New("api.audit_log_unavailable"))
 	}
-	response.OK(c, gin.H{"list": rows, "total": total})
+	for i := range rows {
+		rows[i].Location = geoip.LocationFor(rows[i].IP, locale)
+		rows[i].ActionLabel = locale.Label(rows[i].Action, "")
+		rows[i].ErrorMsg = locale.Record(rows[i].ErrorMsg)
+		rows[i].Target = locale.AuditTarget(rows[i].Target)
+	}
+	response.OK(c, gin.H{"list": rows, "total": total, "warning": warning})
 }
 func (m *Module) detail(c *gin.Context) {
 	id, e := strconv.ParseUint(c.Param("id"), 10, 64)
 	if e != nil || id == 0 {
-		response.Fail(c, response.Invalid, "日志ID无效")
+		response.FailEvent(c, response.Invalid, "api.log_id_invalid")
 		return
 	}
 	r, e := store.GetOpLog(m.db, id)
 	if e != nil {
 		if errors.Is(e, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "日志不存在")
+			response.FailEvent(c, response.NotFound, "api.log_does_not_exist")
 		} else {
-			response.Fail(c, response.Internal, "")
+			response.FailEvent(c, response.System, "api.audit_log_unavailable")
 		}
 		return
 	}
-	r.Location = geoip.Location(r.IP)
+	locale := localize.FromRequest(c.Request)
+	r.Location = geoip.LocationFor(r.IP, locale)
+	r.ActionLabel = locale.Label(r.Action, "")
+	r.ErrorMsg = locale.Record(r.ErrorMsg)
+	r.Target = locale.AuditTarget(r.Target)
 	response.OK(c, r)
 }
 func (m *Module) clear(c *gin.Context) {
@@ -83,7 +96,7 @@ func (m *Module) clear(c *gin.Context) {
 		return
 	}
 	if p.BeforeDays == nil || *p.BeforeDays < 0 || *p.BeforeDays > 36500 {
-		response.Fail(c, response.Invalid, "beforeDays须为0至36500整数")
+		response.FailEvent(c, response.Invalid, "api.before_days_must_be_0_to_36500")
 		return
 	}
 	f, ok := m.filter(c)
@@ -101,7 +114,7 @@ func (m *Module) clear(c *gin.Context) {
 		return
 	}
 	user := auth.Current(c).User.Username
-	_ = m.db.Create(&store.OpLog{Username: &user, IP: m.auth.ClientIP(c), Module: "oplog", Action: "clear", Target: "保留" + strconv.Itoa(*p.BeforeDays) + "天；删除" + strconv.FormatInt(deleted, 10) + "条", Phase: "completed", Success: true, CreatedAt: time.Now().UTC()}).Error
+	_ = m.db.Create(&store.OpLog{Username: &user, IP: m.auth.ClientIP(c), Module: "oplog", Action: "clear", Target: localize.Encode(localize.New("audit.kept_days_and_removed_records", *p.BeforeDays, deleted)), Phase: "completed", Success: true, CreatedAt: time.Now().UTC()}).Error
 	c.Set("panel.auditRecorded", true)
 	response.OK(c, gin.H{"deletedCount": deleted})
 }
@@ -113,7 +126,7 @@ func (m *Module) filter(c *gin.Context) (store.OpLogFilter, bool) {
 	}
 	if value, exists := c.GetQuery("success"); exists {
 		if value != "true" && value != "false" {
-			response.Fail(c, response.Invalid, "success须为true或false")
+			response.FailEvent(c, response.Invalid, "api.success_shall_be_true_or_false")
 			return f, false
 		}
 		b := value == "true"
@@ -127,14 +140,14 @@ func (m *Module) filter(c *gin.Context) (store.OpLogFilter, bool) {
 		if raw := c.Query(field.name); raw != "" {
 			parsed, e := time.Parse(time.RFC3339, raw)
 			if e != nil {
-				response.Fail(c, response.Invalid, "时间须为RFC3339")
+				response.FailEvent(c, response.Invalid, "api.the_time_must_be_rfc_3339")
 				return f, false
 			}
 			*field.dst = parsed.UTC()
 		}
 	}
 	if !start.IsZero() && !end.IsZero() && start.After(end) {
-		response.Fail(c, response.Invalid, "开始时间不能晚于结束时间")
+		response.FailEvent(c, response.Invalid, "api.the_beginning_must_not_be_later_than")
 		return f, false
 	}
 	f.Start = start
@@ -144,7 +157,7 @@ func (m *Module) filter(c *gin.Context) (store.OpLogFilter, bool) {
 	case "login", "operation", "":
 		f.Kind = c.Query("kind")
 	default:
-		response.Fail(c, response.Invalid, "日志类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_log_type")
 		return f, false
 	}
 	if resource := c.Query("resourceId"); resource != "" {
@@ -165,34 +178,50 @@ func (m *Module) stats(c *gin.Context) {
 	if !ok {
 		return
 	}
-	response.OK(c, store.OpLogIPStats(m.db, f))
+	stats, err := store.OpLogIPStats(m.db, f)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.audit_log_unavailable")
+		return
+	}
+	response.OK(c, stats)
 }
 func (m *Module) export(c *gin.Context) {
 	f, ok := m.filter(c)
 	if !ok {
 		return
 	}
-	f.OrderAsc = true
-	rows, _ := store.QueryOpLogs(m.db, f)
+	rows, err := store.ExportOpLogs(m.db, f)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.audit_log_unavailable")
+		return
+	}
 	c.Header("Content-Disposition", `attachment; filename="panel-logs.csv"`)
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Status(http.StatusOK)
 	_, _ = c.Writer.Write([]byte("\xef\xbb\xbf"))
 	writer := csv.NewWriter(c.Writer)
-	_ = writer.Write([]string{"用户", "IP", "操作类型", "行为", "详情", "用户代理", "状态", "时间"})
-	for _, r := range rows {
+	locale := localize.FromRequest(c.Request)
+	headings := []string{"audit.csv.user", "audit.csv.ip", "audit.csv.type", "audit.csv.action", "audit.csv.details", "audit.csv.user_agent", "audit.csv.status", "audit.csv.time"}
+	for i, code := range headings {
+		headings[i] = locale.Render(localize.New(code))
+	}
+	_ = writer.Write(headings)
+	for r := range rows {
+		if c.Request.Context().Err() != nil {
+			return
+		}
 		user := ""
 		if r.Username != nil {
 			user = *r.Username
 		}
-		status := "失败"
+		status := "audit.failed"
 		if r.Success {
-			status = "成功"
+			status = "audit.success"
 		}
 		if r.Phase == "submitted" {
-			status = "任务已提交"
+			status = "audit.task_submitted"
 		}
-		cells := []string{user, r.IP, r.Module, r.Action, r.Target, r.UserAgent, status, r.CreatedAt.Format(time.RFC3339)}
+		cells := []string{user, r.IP, r.Module, locale.Label(r.Action, r.Action), locale.AuditTarget(r.Target), r.UserAgent, locale.Render(localize.New(status)), r.CreatedAt.Format(time.RFC3339)}
 		for i, v := range cells {
 			trimmed := strings.TrimSpace(v)
 			if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -45,7 +46,7 @@ export default function TableBackupModal({
 
   const handleFinish = async (values: FormValues) => {
     if (!values.tables?.length) {
-      setError('请至少选择一张数据表');
+      setError(translate('ui.please_select_at_least_one_data_sheet'));
       return;
     }
     setSaving(true);
@@ -53,12 +54,18 @@ export default function TableBackupModal({
     try {
       const res = await backupDatabaseTables(serverId, database, values.tables);
       void message.success(
-        `表级备份完成：${res.filename}（${formatSize(res.size)}）`,
+        translate(
+          'ui.table_backup_complete',
+          res.filename,
+          formatSize(res.size),
+        ),
       );
       onBackedUp();
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '表级备份失败');
+      setError(
+        e instanceof Error ? e.message : translate('ui.form_backup_failed'),
+      );
     } finally {
       setSaving(false);
     }
@@ -66,7 +73,7 @@ export default function TableBackupModal({
 
   return (
     <Modal
-      title={`表级备份 — ${database}`}
+      title={translate('ui.table_backup_2', database)}
       open
       centered
       width={560}
@@ -74,7 +81,7 @@ export default function TableBackupModal({
         if (!saving) onClose();
       }}
       onOk={() => form.submit()}
-      okText="开始备份"
+      okText={translate('ui.start_backup')}
       confirmLoading={saving}
       closable={!saving}
       cancelButtonProps={{ disabled: saving }}
@@ -94,7 +101,7 @@ export default function TableBackupModal({
           message={
             tablesQuery.error instanceof Error
               ? tablesQuery.error.message
-              : '读取数据表失败'
+              : translate('ui.failed_to_read_data_sheet')
           }
           style={{ marginBottom: SPACING.md }}
         />
@@ -106,16 +113,25 @@ export default function TableBackupModal({
         wrapperCol={{ span: 18 }}
         onFinish={handleFinish}
       >
-        <Form.Item label="目标数据库">
+        <Form.Item label={translate('ui.target_database')}>
           <Typography.Text strong>{database}</Typography.Text>
         </Form.Item>
         <Form.Item
-          label="选择数据表"
+          label={translate('ui.select_data_sheet')}
           name="tables"
-          rules={[{ required: true, message: '请至少选择一张数据表' }]}
+          rules={[
+            {
+              required: true,
+              message: translate('ui.please_select_at_least_one_data_sheet'),
+            },
+          ]}
           extra={
             <Space size={8}>
-              <span>共 {tables.length} 张表</span>
+              <span>
+                {translate('ui.total')}
+                {tables.length}
+                {translate('ui.watch')}
+              </span>
               {tables.length > 0 && (
                 <Button
                   type="link"
@@ -128,7 +144,7 @@ export default function TableBackupModal({
                     )
                   }
                 >
-                  全选
+                  {translate('ui.select_all')}
                 </Button>
               )}
             </Space>
@@ -139,10 +155,12 @@ export default function TableBackupModal({
             allowClear
             showSearch
             loading={tablesQuery.isLoading}
-            placeholder="请选择需要备份的数据表"
+            placeholder={translate(
+              'ui.please_select_the_data_sheet_that_needs_backup',
+            )}
             options={tables.map((t) => ({
               value: t.name,
-              label: `${t.name} (${t.rows} 行 / ${formatSize(t.size)})`,
+              label: translate('ui.lines', t.name, t.rows, formatSize(t.size)),
             }))}
           />
         </Form.Item>

@@ -34,12 +34,12 @@ func (m *Module) workspace(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		response.Fail(c, response.System, "读取文件工作区失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_file_workspace")
 		return
 	}
 	var workspace fileWorkspace
 	if json.Unmarshal([]byte(setting.Value), &workspace) != nil {
-		response.Fail(c, response.System, "文件工作区记录损坏")
+		response.FailEvent(c, response.System, "api.document_workspace_records_are_corrupted")
 		return
 	}
 	response.OK(c, workspace)
@@ -53,26 +53,26 @@ func (m *Module) saveWorkspace(c *gin.Context) {
 	ids := make(map[string]bool, len(workspace.Tabs))
 	for i, tab := range workspace.Tabs {
 		if tab.ID == "" || len(tab.ID) > 64 || ids[tab.ID] || !filepath.IsAbs(tab.Path) || strings.ContainsRune(tab.Path, 0) {
-			response.Fail(c, response.Invalid, "文件工作区参数无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_file_workspace_parameter")
 			return
 		}
 		ids[tab.ID] = true
 		workspace.Tabs[i].Path = filepath.Clean(tab.Path)
 	}
 	if !ids[workspace.Active] {
-		response.Fail(c, response.Invalid, "当前目录选项卡不存在")
+		response.FailEvent(c, response.Invalid, "api.current_directory_tab_does_not_exist")
 		return
 	}
 	// 这里只保存目录位置；恢复后仍由文件接口执行原有路径保护。
 	data, err := json.Marshal(workspace)
 	if err != nil {
-		response.Fail(c, response.System, "保存文件工作区失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_file_workspace")
 		return
 	}
 	key := fmt.Sprintf("files.workspace.%d", auth.Current(c).User.ID)
 	err = m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&store.Setting{Key: key, Value: string(data)}).Error
 	if err != nil {
-		response.Fail(c, response.System, "保存文件工作区失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_file_workspace")
 		return
 	}
 	response.OK(c, nil)

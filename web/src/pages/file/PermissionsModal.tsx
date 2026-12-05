@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState, type CSSProperties } from 'react';
 import {
   Alert,
@@ -105,15 +106,18 @@ export default function PermissionsModal({
           messages.push({
             action,
             success: result.failedCount === 0,
-            message: `成功 ${result.successCount}，失败 ${result.failedCount}${
+            message: translate(
+              'ui.success_failure',
+              result.successCount,
+              result.failedCount,
               result.failedCount
                 ? '；' +
-                  result.results
-                    .filter((row) => row.code)
-                    .map((row) => `${row.target}: ${row.msg}`)
-                    .join('；')
-                : ''
-            }`,
+                    result.results
+                      .filter((row) => row.code)
+                      .map((row) => `${row.target}: ${row.msg}`)
+                      .join('；')
+                : '',
+            ),
           });
         } catch (error) {
           setApplied((current) =>
@@ -124,7 +128,10 @@ export default function PermissionsModal({
           messages.push({
             action,
             success: false,
-            message: error instanceof Error ? error.message : '应用失败',
+            message:
+              error instanceof Error
+                ? error.message
+                : translate('ui.application_failed_2'),
           });
         }
       }
@@ -133,9 +140,11 @@ export default function PermissionsModal({
           ? messages
           : [
               {
-                action: '设置',
+                action: translate('ui.settings_2'),
                 success: true,
-                message: '权限、所有者和用户组均未变化',
+                message: translate(
+                  'ui.permissions_owners_and_user_groups_remain_unchanged',
+                ),
               },
             ],
       );
@@ -149,7 +158,7 @@ export default function PermissionsModal({
   }
   return (
     <Modal
-      title={`[ ${entry.name} ] — 文件属性`}
+      title={translate('ui.file_properties', entry.name)}
       open
       width={LAYOUT.formMaxWidth}
       onCancel={onClose}
@@ -173,9 +182,9 @@ export default function PermissionsModal({
           activeKey={tab}
           onChange={setTab}
           items={[
-            { key: 'general', label: '常规' },
-            { key: 'details', label: '详细信息' },
-            { key: 'permissions', label: '权限' },
+            { key: 'general', label: translate('ui.general') },
+            { key: 'details', label: translate('ui.details_3') },
+            { key: 'permissions', label: translate('ui.permissions_2') },
           ]}
         />
         {tab !== 'permissions' && (
@@ -215,7 +224,11 @@ export default function PermissionsModal({
               {entry.path}
             </Typography.Paragraph>
             <div className="file-permissions-grid">
-              {['所有者', '用户组', '公共'].map((label, index) => (
+              {[
+                translate('ui.owner'),
+                translate('ui.user_group'),
+                translate('ui.public'),
+              ].map((label, index) => (
                 <fieldset key={label}>
                   <legend>{label}</legend>
                   <Space direction="vertical" size="middle">
@@ -236,7 +249,13 @@ export default function PermissionsModal({
                           );
                         }}
                       >
-                        {['读取', '写入', '执行'][i]}
+                        {
+                          [
+                            translate('ui.read'),
+                            translate('ui.write'),
+                            translate('ui.implementation'),
+                          ][i]
+                        }
                       </Checkbox>
                     ))}
                   </Space>
@@ -245,7 +264,7 @@ export default function PermissionsModal({
             </div>
             <div className="file-permissions-apply">
               <Input
-                aria-label="数字权限"
+                aria-label={translate('ui.number_permissions')}
                 className="file-permissions-mode"
                 value={mode}
                 maxLength={3}
@@ -253,9 +272,11 @@ export default function PermissionsModal({
                 status={/^[0-7]{3}$/.test(mode) ? '' : 'error'}
                 onChange={(event) => setMode(event.target.value)}
               />
-              <Typography.Text>权限，所有者</Typography.Text>
+              <Typography.Text>
+                {translate('ui.permissions_owner')}
+              </Typography.Text>
               <Select
-                aria-label="文件所有者"
+                aria-label={translate('ui.document_owner')}
                 className="file-permissions-owner"
                 value={owner}
                 showSearch
@@ -281,7 +302,7 @@ export default function PermissionsModal({
                   disabled={busy}
                   onChange={(event) => setRecursive(event.target.checked)}
                 >
-                  应用到子目录
+                  {translate('ui.apply_to_subdirectories')}
                 </Checkbox>
               )}
               <Button
@@ -290,30 +311,32 @@ export default function PermissionsModal({
                 disabled={!valid}
                 onClick={() => void save()}
               >
-                应用
+                {translate('ui.apply_2')}
               </Button>
             </div>
             {accounts.error && (
               <Alert
                 type="error"
-                message="系统账号列表加载失败"
+                message={translate('ui.system_account_list_loaded_failed')}
                 action={
                   <Button size="small" onClick={() => void accounts.refetch()}>
-                    重试
+                    {translate('ui.retry')}
                   </Button>
                 }
               />
             )}
             {recursive && (
               <Typography.Paragraph type="secondary">
-                所选权限、所有者和用户组将应用到全部子目录和文件，跳过符号链接。
+                {translate(
+                  'ui.the_selected_permissions_owners_and_user_groups_will',
+                )}
               </Typography.Paragraph>
             )}
             {results.map((result) => (
               <Alert
                 key={result.action}
                 type={result.success ? 'success' : 'error'}
-                message={`${result.action === 'chmod' ? '权限' : result.action === 'chown' ? '所有者 / 用户组' : result.action}：${result.message}`}
+                message={`${result.action === 'chmod' ? translate('ui.permissions_2') : result.action === 'chown' ? translate('ui.owner_user_group') : result.action}：${result.message}`}
               />
             ))}
           </>

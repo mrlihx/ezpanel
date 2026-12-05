@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
+	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ezpanel/internal/localize"
 
 	"gorm.io/gorm"
 )
@@ -38,6 +42,7 @@ type OpLogIPStat struct {
 
 type opLogFileStore struct {
 	mu         sync.RWMutex
+	flushMu    sync.Mutex
 	path       string // empty => in-memory only (for :memory: tests)
 	appendFile *os.File
 	nextID     uint
@@ -45,6 +50,8 @@ type opLogFileStore struct {
 	mem        []OpLog
 	byTime     []int
 	loadErr    error
+	retryLoad  time.Time
+	taskAudits map[taskAuditKey]struct{}
 }
 
 var opLogStores sync.Map // map[gorm.ConnPool]*opLogFileStore
@@ -79,27 +86,48 @@ func SetOpLogPath(db *gorm.DB, path string) {
 	s.byTime = nil
 	s.loadErr = nil
 	s.nextID = 0
+	s.taskAudits = make(map[taskAuditKey]struct{})
 }
 
 const maxOpLogEntries = 50000
 
+// CloseOpLogs 在任务和审计写入者退出后关闭此数据库对应的日志。
+func CloseOpLogs(db *gorm.DB) error {
+	value, ok := opLogStores.LoadAndDelete(db.Config.ConnPool)
+	if !ok {
+		return nil
+	}
+	s := value.(*opLogFileStore)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.appendFile == nil {
+		return nil
+	}
+	err := s.appendFile.Close()
+	s.appendFile = nil
+	return err
+}
+
 func (s *opLogFileStore) ensureLoadedLocked() {
-	if s.loaded {
+	if s.loaded && (s.loadErr == nil || time.Now().Before(s.retryLoad)) {
 		return
 	}
+	s.retryLoad = time.Now().Add(time.Minute)
 	s.loadErr = nil
+	s.loaded = true
+	if s.taskAudits == nil {
+		s.taskAudits = make(map[taskAuditKey]struct{})
+	}
 	if s.path == "" {
-		s.loaded = true
 		return
 	}
 	f, err := os.Open(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			s.loaded = true
 			return
 		}
 		s.loadErr = err
-		slog.Error("读取操作日志失败", "error", err)
+		slog.Error("runtime.failed_to_read_operation_log", "error", err)
 		return
 	}
 	defer f.Close()
@@ -107,13 +135,14 @@ func (s *opLogFileStore) ensureLoadedLocked() {
 	var maxID uint
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
+	for lineNumber := 1; scanner.Scan(); lineNumber++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var item OpLog
 		if err := json.Unmarshal([]byte(line), &item); err != nil {
+			slog.Error("runtime.operation_log_not_fully_read", "line", lineNumber, "error", err)
 			continue
 		}
 		if item.ID > maxID {
@@ -123,13 +152,11 @@ func (s *opLogFileStore) ensureLoadedLocked() {
 	}
 	if err := scanner.Err(); err != nil {
 		s.loadErr = err
-		slog.Error("操作日志未完整读入", "error", err)
-		return
+		slog.Error("runtime.operation_log_not_fully_read", "error", err)
 	}
 	s.mem = loaded
 	s.nextID = maxID
 	s.indexLocked()
-	s.loaded = true
 }
 
 func opLogEarlier(a, b OpLog) bool {
@@ -141,8 +168,12 @@ func opLogEarlier(a, b OpLog) bool {
 
 func (s *opLogFileStore) indexLocked() {
 	s.byTime = make([]int, len(s.mem))
-	for i := range s.byTime {
+	clear(s.taskAudits)
+	for i, item := range s.mem {
 		s.byTime[i] = i
+		if item.TaskID != nil {
+			s.taskAudits[taskAuditKey{*item.TaskID, item.Phase}] = struct{}{}
+		}
 	}
 	sort.Slice(s.byTime, func(i, j int) bool {
 		return opLogEarlier(s.mem[s.byTime[i]], s.mem[s.byTime[j]])
@@ -152,6 +183,10 @@ func (s *opLogFileStore) indexLocked() {
 func (s *opLogFileStore) append(entry *OpLog) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.appendLocked(entry)
+}
+
+func (s *opLogFileStore) appendLocked(entry *OpLog) error {
 	s.ensureLoadedLocked()
 	if s.loadErr != nil {
 		return s.loadErr
@@ -176,10 +211,20 @@ func (s *opLogFileStore) append(entry *OpLog) error {
 			}
 			s.appendFile = f
 		}
-		if _, werr := s.appendFile.Write(append(raw, '\n')); werr != nil {
+		if n, err := s.appendFile.Write(append(raw, '\n')); err != nil {
+			if n > 0 {
+				end, rollbackErr := s.appendFile.Seek(0, io.SeekEnd)
+				if rollbackErr == nil {
+					rollbackErr = s.appendFile.Truncate(end - int64(n))
+				}
+				if rollbackErr != nil {
+					s.loadErr = rollbackErr
+					err = errors.Join(err, rollbackErr)
+				}
+			}
 			_ = s.appendFile.Close()
 			s.appendFile = nil
-			return werr
+			return err
 		}
 	}
 	i := sort.Search(len(s.byTime), func(i int) bool {
@@ -187,6 +232,9 @@ func (s *opLogFileStore) append(entry *OpLog) error {
 	})
 	s.byTime = slices.Insert(s.byTime, i, len(s.mem))
 	s.mem = append(s.mem, *entry)
+	if entry.TaskID != nil {
+		s.taskAudits[taskAuditKey{*entry.TaskID, entry.Phase}] = struct{}{}
+	}
 	if len(s.mem) > maxOpLogEntries+5000 {
 		keep := make([]OpLog, 0, maxOpLogEntries)
 		for _, idx := range s.byTime[len(s.byTime)-maxOpLogEntries:] {
@@ -225,19 +273,6 @@ func matchOpLog(item OpLog, f OpLogFilter) bool {
 	if f.Success != nil && item.Success != *f.Success {
 		return false
 	}
-	if f.Keyword != "" {
-		user := ""
-		if item.Username != nil {
-			user = *item.Username
-		}
-		if !strings.Contains(item.Target, f.Keyword) &&
-			!strings.Contains(item.Action, f.Keyword) &&
-			!strings.Contains(item.IP, f.Keyword) &&
-			!strings.Contains(user, f.Keyword) &&
-			!strings.Contains(item.UserAgent, f.Keyword) {
-			return false
-		}
-	}
 	if !f.Start.IsZero() && item.CreatedAt.Before(f.Start) {
 		return false
 	}
@@ -258,6 +293,20 @@ func matchOpLog(item OpLog, f OpLogFilter) bool {
 		inResource := item.ResourceID == f.ResourceID
 		inTask := item.ResourceID == "" && item.TaskID != nil && f.ResourceTaskIDs[*item.TaskID]
 		if !inResource && !inTask {
+			return false
+		}
+	}
+	if f.Keyword != "" {
+		user := ""
+		if item.Username != nil {
+			user = *item.Username
+		}
+		if !strings.Contains(item.Action, f.Keyword) &&
+			!strings.Contains(item.IP, f.Keyword) &&
+			!strings.Contains(user, f.Keyword) &&
+			!strings.Contains(item.UserAgent, f.Keyword) &&
+			!strings.Contains(localize.Chinese.AuditTarget(item.Target), f.Keyword) &&
+			!strings.Contains(localize.English.AuditTarget(item.Target), f.Keyword) {
 			return false
 		}
 	}
@@ -300,21 +349,46 @@ func (s *opLogFileStore) rewriteLocked(items []OpLog) error {
 	return os.Rename(f.Name(), s.path)
 }
 
-func QueryOpLogs(db *gorm.DB, f OpLogFilter) ([]OpLog, int64) {
-	s := opLogStoreFor(db)
-	if s == nil {
-		return []OpLog{}, 0
-	}
+func (s *opLogFileStore) lockRead() {
 	s.mu.RLock()
-	if !s.loaded {
+	if !s.loaded || (s.loadErr != nil && !time.Now().Before(s.retryLoad)) {
 		s.mu.RUnlock()
 		s.mu.Lock()
 		s.ensureLoadedLocked()
 		s.mu.Unlock()
 		s.mu.RLock()
 	}
-	defer s.mu.RUnlock()
+}
 
+func (s *opLogFileStore) timeRange(f OpLogFilter) (start, end int) {
+	end = len(s.byTime)
+	if !f.Start.IsZero() {
+		start = sort.Search(end, func(i int) bool {
+			return !s.mem[s.byTime[i]].CreatedAt.Before(f.Start)
+		})
+	}
+	if !f.End.IsZero() {
+		end = sort.Search(end, func(i int) bool {
+			return s.mem[s.byTime[i]].CreatedAt.After(f.End)
+		})
+	}
+	return start, end
+}
+
+func QueryOpLogs(db *gorm.DB, f OpLogFilter) ([]OpLog, int64, error) {
+	s := opLogStoreFor(db)
+	if s == nil {
+		return []OpLog{}, 0, nil
+	}
+	flushErr := FlushTaskAudits(db)
+	s.lockRead()
+	defer s.mu.RUnlock()
+	readErr := errors.Join(s.loadErr, flushErr)
+
+	start, end := s.timeRange(f)
+	if end <= start {
+		return []OpLog{}, 0, readErr
+	}
 	var offset int
 	if f.Size > 0 {
 		page := max(f.Page, 1)
@@ -326,12 +400,32 @@ func QueryOpLogs(db *gorm.DB, f OpLogFilter) ([]OpLog, int64) {
 	}
 	result := []OpLog{}
 	total := 0
-	for i := range s.byTime {
-		at := s.byTime[i]
+	unfiltered := f.Module == "" && len(f.Modules) == 0 && f.Success == nil &&
+		f.Kind == "" && f.ResourceID == "" && f.Keyword == ""
+	indexes := s.byTime[start:end]
+	if unfiltered {
+		total = len(indexes)
+		first := min(offset, total)
+		last := total
+		if f.Size > 0 {
+			last = min(first+f.Size, total)
+		}
+		if f.OrderAsc {
+			indexes = indexes[first:last]
+		} else {
+			indexes = indexes[total-last : total-first]
+		}
+	}
+	for i := range indexes {
+		at := indexes[i]
 		if !f.OrderAsc {
-			at = s.byTime[len(s.byTime)-1-i]
+			at = indexes[len(indexes)-1-i]
 		}
 		item := s.mem[at]
+		if unfiltered {
+			result = append(result, item)
+			continue
+		}
 		if !matchOpLog(item, f) {
 			continue
 		}
@@ -340,7 +434,29 @@ func QueryOpLogs(db *gorm.DB, f OpLogFilter) ([]OpLog, int64) {
 		}
 		total++
 	}
-	return result, int64(total)
+	return result, int64(total), readErr
+}
+
+// ExportOpLogs 固定排序索引，导出期间不持有锁，也不复制整批日志行。
+func ExportOpLogs(db *gorm.DB, filter OpLogFilter) (iter.Seq[OpLog], error) {
+	if err := FlushTaskAudits(db); err != nil {
+		return nil, err
+	}
+	s := opLogStoreFor(db)
+	s.lockRead()
+	defer s.mu.RUnlock()
+	if s.loadErr != nil {
+		return nil, s.loadErr
+	}
+	start, end := s.timeRange(filter)
+	rows, indexes := s.mem, slices.Clone(s.byTime[start:end])
+	return func(yield func(OpLog) bool) {
+		for _, idx := range indexes {
+			if row := rows[idx]; matchOpLog(row, filter) && !yield(row) {
+				return
+			}
+		}
+	}, nil
 }
 
 func GetOpLog(db *gorm.DB, id uint64) (OpLog, error) {
@@ -348,19 +464,16 @@ func GetOpLog(db *gorm.DB, id uint64) (OpLog, error) {
 	if s == nil {
 		return OpLog{}, gorm.ErrRecordNotFound
 	}
-	s.mu.RLock()
-	if !s.loaded {
-		s.mu.RUnlock()
-		s.mu.Lock()
-		s.ensureLoadedLocked()
-		s.mu.Unlock()
-		s.mu.RLock()
-	}
+	flushErr := FlushTaskAudits(db)
+	s.lockRead()
 	defer s.mu.RUnlock()
 	for i := len(s.mem) - 1; i >= 0; i-- {
 		if uint64(s.mem[i].ID) == id {
 			return s.mem[i], nil
 		}
+	}
+	if err := errors.Join(s.loadErr, flushErr); err != nil {
+		return OpLog{}, err
 	}
 	return OpLog{}, gorm.ErrRecordNotFound
 }
@@ -368,7 +481,10 @@ func GetOpLog(db *gorm.DB, id uint64) (OpLog, error) {
 func ClearOpLogs(db *gorm.DB, f OpLogFilter, before *time.Time) (int64, error) {
 	s := opLogStoreFor(db)
 	if s == nil {
-		return 0, errors.New("日志存储未初始化")
+		return 0, localize.Error("error.log_storage_not_initialized")
+	}
+	if err := FlushTaskAudits(db); err != nil {
+		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -399,33 +515,25 @@ func ClearOpLogs(db *gorm.DB, f OpLogFilter, before *time.Time) (int64, error) {
 	return deleted, nil
 }
 
-func OpLogIPStats(db *gorm.DB, f OpLogFilter) []OpLogIPStat {
+func OpLogIPStats(db *gorm.DB, f OpLogFilter) ([]OpLogIPStat, error) {
 	s := opLogStoreFor(db)
 	if s == nil {
-		return []OpLogIPStat{}
+		return []OpLogIPStat{}, nil
 	}
-	s.mu.RLock()
-	if !s.loaded {
+	if err := FlushTaskAudits(db); err != nil {
+		return nil, err
+	}
+	s.lockRead()
+	if s.loadErr != nil {
+		err := s.loadErr
 		s.mu.RUnlock()
-		s.mu.Lock()
-		s.ensureLoadedLocked()
-		s.mu.Unlock()
-		s.mu.RLock()
+		return nil, err
 	}
 	counts := map[string]int64{}
-	filter := OpLogFilter{
-		Module:          f.Module,
-		Modules:         f.Modules,
-		Success:         f.Success,
-		Keyword:         f.Keyword,
-		Start:           f.Start,
-		End:             f.End,
-		Kind:            f.Kind,
-		ResourceID:      f.ResourceID,
-		ResourceTaskIDs: f.ResourceTaskIDs,
-	}
-	for _, item := range s.mem {
-		if matchOpLog(item, filter) {
+	start, end := s.timeRange(f)
+	for i := start; i < end; i++ {
+		item := s.mem[s.byTime[i]]
+		if matchOpLog(item, f) {
 			counts[item.IP]++
 		}
 	}
@@ -443,7 +551,7 @@ func OpLogIPStats(db *gorm.DB, f OpLogFilter) []OpLogIPStat {
 	if len(out) > 100 {
 		out = out[:100]
 	}
-	return out
+	return out, nil
 }
 
 func registerOpLogCallbacks(db *gorm.DB, dbPath string) {

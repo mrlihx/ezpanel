@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Alert, Button, List, Modal, Space, Spin, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
@@ -17,9 +18,9 @@ const statusConfig: Record<
   DiagnoseItem['status'],
   { color: string; text: string }
 > = {
-  ok: { color: 'success', text: '正常' },
-  warn: { color: 'warning', text: '警告' },
-  error: { color: 'error', text: '异常' },
+  ok: { color: 'success', text: translate('ui.normal') },
+  warn: { color: 'warning', text: translate('ui.warning') },
+  error: { color: 'error', text: translate('ui.unusual') },
 };
 
 export default function SiteDiagnoseModal({ site, onClose }: Props) {
@@ -31,7 +32,7 @@ export default function SiteDiagnoseModal({ site, onClose }: Props) {
 
   return (
     <Modal
-      title={`上线前体检 — ${site.name}`}
+      title={translate('ui.pre_line_medical_check_ups', site.name)}
       open
       centered
       width={620}
@@ -43,24 +44,28 @@ export default function SiteDiagnoseModal({ site, onClose }: Props) {
             loading={query.isFetching}
             onClick={() => void query.refetch()}
           >
-            重新检测
+            {translate('ui.retest')}
           </Button>
           <Button type="primary" onClick={onClose}>
-            关闭
+            {translate('ui.close_2')}
           </Button>
         </Space>
       }
     >
       {query.isPending ? (
         <div style={{ textAlign: 'center', padding: SPACING.xl }}>
-          <Spin tip="正在检测 DNS、端口、SSL 与 HTTP 响应..." />
+          <Spin
+            tip={translate('ui.checking_dns_ports_tls_and_the_http_response')}
+          />
         </div>
       ) : query.isError ? (
         <Alert
           type="error"
           showIcon
           message={
-            query.error instanceof Error ? query.error.message : '体检失败'
+            query.error instanceof Error
+              ? query.error.message
+              : translate('ui.medical_examination_failed')
           }
         />
       ) : (

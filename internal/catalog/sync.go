@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/version"
 )
 
@@ -49,16 +50,16 @@ func ParseSource(rawURL, publicKey string) (Source, error) {
 	}
 	u, err := httpsURL(rawURL, false)
 	if err != nil {
-		return Source{}, errors.New("应用目录地址必须是 HTTPS 下载链接")
+		return Source{}, localize.Error("error.apply_directory_address_must_be_https_download")
 	}
 	block, rest := pem.Decode([]byte(publicKey))
 	if block == nil || block.Type != "PUBLIC KEY" || len(bytes.TrimSpace(rest)) != 0 {
-		return Source{}, errors.New("应用目录需要 PEM 格式的 Ed25519 公钥")
+		return Source{}, localize.Error("error.apply_directory_requires_the_ed25519_public_key")
 	}
 	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
 	key, ok := pub.(ed25519.PublicKey)
 	if err != nil || !ok {
-		return Source{}, errors.New("应用目录需要 Ed25519 公钥")
+		return Source{}, localize.Error("error.apply_directory_requires_ed25519_public_key")
 	}
 	return Source{url: u.String(), key: key}, nil
 }
@@ -84,7 +85,7 @@ func Open(source Source, cacheFile, sourceFile string) *Store {
 			continue
 		}
 		if err != nil {
-			slog.Warn("无法读取应用目录缓存", "error", err)
+			slog.Warn("runtime.could_not_read_application_directory_cache", "error", err)
 			continue
 		}
 		b, err := source.verify(data)
@@ -92,7 +93,7 @@ func Open(source Source, cacheFile, sourceFile string) *Store {
 			s.current.Store(b)
 			break
 		}
-		slog.Warn("应用目录缓存校验失败", "error", err)
+		slog.Warn("runtime.application_of_directory_cache_verification_failed", "error", err)
 	}
 	return s
 }
@@ -126,7 +127,7 @@ var catalogClient = &http.Client{
 	Timeout: 25 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.User != nil {
-			return errors.New("应用目录下载重定向无效")
+			return localize.Error("error.applying_directory_download_redirective_invalid")
 		}
 		return nil
 	},
@@ -137,7 +138,7 @@ func (s *Store) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := s.refresh(ctx, false); err != nil && ctx.Err() == nil {
-			slog.Warn("应用目录同步失败，沿用本地目录", "error", err)
+			slog.Warn("runtime.applying_directory_synchronisation_failed_following_local_directory", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -166,7 +167,7 @@ func (s *Store) Configure(ctx context.Context, source Source, save func() error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if previous.url != s.source.url || !bytes.Equal(previous.key, s.source.key) {
-		return errors.New("应用目录地址已更改，请重新打开设置")
+		return localize.Error("error.apply_directory_address_changed_reopen_settings")
 	}
 	if err := s.saveBundle(source, b, data); err != nil {
 		return err
@@ -208,7 +209,7 @@ func (s *Store) refresh(ctx context.Context, manual bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if source.url != s.source.url || !bytes.Equal(source.key, s.source.key) {
-		return errors.New("应用目录配置已更改，请重新刷新")
+		return localize.Error("error.apply_directory_configuration_changed_please_refresh")
 	}
 	current = s.Snapshot()
 	if b.Revision < current.Revision || (b.Revision == current.Revision && (current.Files != nil || b.Files == nil)) {
@@ -218,7 +219,7 @@ func (s *Store) refresh(ctx context.Context, manual bool) error {
 		return err
 	}
 	s.current.Store(b)
-	slog.Info("已更新应用目录", "revision", b.Revision, "apps", len(b.Apps))
+	slog.Info("runtime.updated_application_directory", "revision", b.Revision, "apps", len(b.Apps))
 	return nil
 }
 
@@ -258,11 +259,11 @@ func fetchCatalog(ctx context.Context, url string) ([]byte, error) {
 	req.Header.Set("Cache-Control", "no-cache")
 	res, err := catalogClient.Do(req)
 	if err != nil {
-		return nil, errors.New("无法连接远程应用目录")
+		return nil, localize.Error("error.could_not_connect_remote_application_directory")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("目录服务器返回 HTTP %d", res.StatusCode)
+		return nil, localize.Error("error.directory_server_returns_http", fmt.Sprintf("%d", res.StatusCode))
 	}
 	if strings.HasPrefix(url, giteeCatalogRoot) {
 		// Gitee 的内容接口将文件字节封装为 Base64。
@@ -271,7 +272,7 @@ func fetchCatalog(ctx context.Context, url string) ([]byte, error) {
 			Content  []byte `json:"content"`
 		}
 		if err := json.NewDecoder(io.LimitReader(res.Body, 2*maxBundleBytes)).Decode(&file); err != nil || file.Encoding != "base64" || len(file.Content) == 0 || len(file.Content) > maxBundleBytes {
-			return nil, errors.New("Gitee 目录文件响应无效")
+			return nil, localize.Error("error.gitee_directory_file_response_invalid")
 		}
 		return file.Content, nil
 	}
@@ -288,38 +289,39 @@ func (s Source) verify(data []byte) (*Bundle, error) {
 		key, err := x509.ParsePKIXPublicKey(block.Bytes)
 		rsaKey, ok := key.(*rsa.PublicKey)
 		if err != nil || !ok {
-			return nil, errors.New("官方目录公钥无效")
+			return nil, localize.Error("error.invalid_public_key_for_official_directory")
 		}
 		digest := sha256.Sum256(append([]byte("ezpanel-catalog-v1\x00"), packed.Payload...))
 		if rsa.VerifyPKCS1v15(rsaKey, crypto.SHA256, digest[:], packed.Signature) != nil {
-			return nil, errors.New("官方应用目录签名无效")
+			return nil, localize.Error("error.invalid_signature_of_official_directory")
 		}
 	} else if !ed25519.Verify(s.key, packed.Payload, packed.Signature) {
-		return nil, errors.New("应用目录签名无效")
+		return nil, localize.Error("error.invalid_application_directory_signature")
 	}
 	var bundle Bundle
 	if err := decodeJSON(packed.Payload, &bundle); err != nil {
 		return nil, err
 	}
 	if bundle.Revision == 0 {
-		return nil, errors.New("远程目录版本必须为正整数")
+		return nil, localize.Error("error.remote_directory_version_must_be_positive_integer")
 	}
 	if s.url != "" && bundle.Files != nil {
-		return nil, errors.New("自定义应用目录需要完整的签名目录文件")
+		return nil, localize.Error("error.custom_application_directory_requires_a_complete_signing")
 	}
+	bundle.Official = s.url == ""
 	return &bundle, bundle.validate()
 }
 
 func SignOfficial(b *Bundle, privateKey string) ([]byte, error) {
 	if b.Revision == 0 {
-		return nil, errors.New("请指定正整数目录版本")
+		return nil, localize.Error("error.please_specify_a_positive_integer_version_of")
 	}
 	if err := b.validate(); err != nil {
 		return nil, err
 	}
 	block, _ := pem.Decode([]byte(privateKey))
 	if block == nil {
-		return nil, errors.New("缺少官方发布签名私钥")
+		return nil, localize.Error("error.missing_private_key_for_official_release_signature")
 	}
 	var key *rsa.PrivateKey
 	if block.Type == "RSA PRIVATE KEY" {
@@ -328,7 +330,7 @@ func SignOfficial(b *Bundle, privateKey string) ([]byte, error) {
 		key, _ = raw.(*rsa.PrivateKey)
 	}
 	if key == nil {
-		return nil, errors.New("官方目录需要 RSA 发布私钥")
+		return nil, localize.Error("error.official_directory_requires_rsa_to_publish_a")
 	}
 	payload, err := json.Marshal(b)
 	if err != nil {
@@ -349,19 +351,19 @@ func SignOfficial(b *Bundle, privateKey string) ([]byte, error) {
 // Sign 生成一个文件，面板可以一次下载并原子替换缓存。
 func Sign(b *Bundle, privateKey string) ([]byte, error) {
 	if b.Revision == 0 {
-		return nil, errors.New("请指定正整数目录版本")
+		return nil, localize.Error("error.please_specify_a_positive_integer_version_of")
 	}
 	if err := b.validate(); err != nil {
 		return nil, err
 	}
 	block, rest := pem.Decode([]byte(privateKey))
 	if block == nil || block.Type != "PRIVATE KEY" || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, errors.New("应用目录需要 PEM 格式的 Ed25519 私钥")
+		return nil, localize.Error("error.apply_directory_requires_a_private_key_in")
 	}
 	raw, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	key, ok := raw.(ed25519.PrivateKey)
 	if err != nil || !ok {
-		return nil, errors.New("应用目录需要 Ed25519 私钥")
+		return nil, localize.Error("error.apply_directory_requires_ed25519_private_key")
 	}
 	payload, err := json.Marshal(b)
 	if err != nil {
@@ -369,7 +371,7 @@ func Sign(b *Bundle, privateKey string) ([]byte, error) {
 	}
 	data, err := json.Marshal(envelope{Payload: payload, Signature: ed25519.Sign(key, payload)})
 	if err == nil && len(data) > maxBundleBytes {
-		return nil, errors.New("签名目录超过 8 MiB")
+		return nil, localize.Error("error.sign_directory_exceeding_8_mib")
 	}
 	return data, err
 }
@@ -386,7 +388,7 @@ func readLimitedFile(path string) ([]byte, error) {
 func readLimited(reader io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, maxBundleBytes+1))
 	if err == nil && len(data) > maxBundleBytes {
-		return nil, errors.New("应用目录超过 8 MiB")
+		return nil, localize.Error("error.apply_directory_exceeding_8_mib")
 	}
 	return data, err
 }

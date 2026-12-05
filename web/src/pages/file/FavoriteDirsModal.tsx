@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import {
   App,
@@ -26,6 +28,23 @@ export const DEFAULT_FAVORITE_DIRS: FavoriteDir[] = [
   { name: '主目录', path: '/root' },
   { name: '临时目录', path: '/tmp' },
 ];
+
+export function favoriteDirLabel({ path, name }: FavoriteDir): string {
+  switch (path) {
+    case '/':
+      return name === '根目录' ? t('ui.root_directory') : name;
+    case '/www':
+      return name === '网站目录' ? t('ui.website_directory') : name;
+    case '/etc':
+      return name === '配置目录' ? t('ui.configuration_directory') : name;
+    case '/root':
+      return name === '主目录' ? t('ui.home_directory') : name;
+    case '/tmp':
+      return name === '临时目录' ? t('ui.temporary_directory') : name;
+    default:
+      return name;
+  }
+}
 
 const FAVORITE_DIRS_STORAGE_KEY = 'ezpanel:file-favorite-dirs';
 const FAVORITE_DIRS_EVENT = 'ezpanel:file-favorite-dirs-changed';
@@ -161,11 +180,13 @@ export default function FavoriteDirsModal({
     const normalized = normalizeFavoritePath(values.path);
     const status = addDir(values.name, normalized);
     if (status === 'duplicate') {
-      void message.info('该目录已在常用目录中');
+      void message.info(
+        translate('ui.the_directory_is_already_in_common_directory'),
+      );
       return;
     }
     void message.success(
-      `已添加常用目录「${values.name.trim() || normalized}」`,
+      translate('ui.added_common_directory', values.name.trim() || normalized),
     );
     form.resetFields();
   };
@@ -174,25 +195,27 @@ export default function FavoriteDirsModal({
     <>
       <Modal
         open={open}
-        title="管理常用目录"
+        title={translate('ui.manage_common_directories')}
         width={680}
         onCancel={onClose}
         footer={[
           <Popconfirm
             key="reset"
-            title="恢复默认常用目录？"
-            description="将重置为系统默认常用目录列表。"
-            okText="恢复"
-            cancelText="取消"
+            title={translate('ui.restore_default_common_directory')}
+            description={translate('ui.resets_to_the_system_s_default_list_of')}
+            okText={translate('ui.restore_2')}
+            cancelText={translate('ui.cancel_2')}
             onConfirm={() => {
               resetDirs();
-              void message.success('已恢复默认常用目录');
+              void message.success(
+                translate('ui.default_favorite_directories_restored'),
+              );
             }}
           >
-            <Button>恢复默认</Button>
+            <Button>{translate('ui.restore_default')}</Button>
           </Popconfirm>,
           <Button key="close" type="primary" onClick={onClose}>
-            关闭
+            {translate('ui.close_2')}
           </Button>,
         ]}
         destroyOnClose
@@ -208,34 +231,51 @@ export default function FavoriteDirsModal({
         >
           <Form.Item
             name="name"
-            label="目录名称"
+            label={translate('ui.directory_name')}
             rules={[
-              { required: true, whitespace: true, message: '请输入目录名称' },
-            ]}
-          >
-            <Input maxLength={64} placeholder="例如：网站目录" />
-          </Form.Item>
-          <Form.Item
-            name="path"
-            label="目录路径"
-            rules={[
-              { required: true, whitespace: true, message: '请输入目录路径' },
               {
-                validator: (_, value: string) =>
-                  !value || value.trim().startsWith('/')
-                    ? Promise.resolve()
-                    : Promise.reject(new Error('请输入以 / 开头的绝对路径')),
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_a_directory_name'),
               },
             ]}
           >
             <Input
-              placeholder="例如：/www/wwwroot"
+              maxLength={64}
+              placeholder={translate('ui.for_example_website_catalogue')}
+            />
+          </Form.Item>
+          <Form.Item
+            name="path"
+            label={translate('ui.directory_path')}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_a_directory_path'),
+              },
+              {
+                validator: (_, value: string) =>
+                  !value || value.trim().startsWith('/')
+                    ? Promise.resolve()
+                    : Promise.reject(
+                        new Error(
+                          translate(
+                            'ui.please_enter_an_absolute_path_starting_with',
+                          ),
+                        ),
+                      ),
+              },
+            ]}
+          >
+            <Input
+              placeholder={translate('ui.for_example_www_wwwroot')}
               addonAfter={
                 <Button
                   type="text"
                   size="small"
                   icon={<FolderOpen size={15} strokeWidth={1.85} />}
-                  aria-label="选择目录"
+                  aria-label={translate('ui.select_directory')}
                   onClick={() => setPickingDir(true)}
                 />
               }
@@ -247,7 +287,7 @@ export default function FavoriteDirsModal({
               htmlType="submit"
               icon={<Plus size={14} strokeWidth={2} />}
             >
-              添加常用目录
+              {translate('ui.add_common_directory')}
             </Button>
           </Form.Item>
         </Form>
@@ -258,19 +298,25 @@ export default function FavoriteDirsModal({
           dataSource={dirs}
           pagination={false}
           scroll={{ y: 300 }}
-          locale={{ emptyText: '暂无常用目录，请在上方添加' }}
+          locale={{
+            emptyText: translate(
+              'ui.no_common_directory_at_this_time_please_add',
+            ),
+          }}
           columns={[
             {
-              title: '名称',
+              title: translate('ui.name'),
               dataIndex: 'name',
               width: 160,
               ellipsis: true,
-              render: (name: string) => (
-                <Typography.Text strong>{name}</Typography.Text>
+              render: (_, dir) => (
+                <Typography.Text strong>
+                  {favoriteDirLabel(dir)}
+                </Typography.Text>
               ),
             },
             {
-              title: '路径',
+              title: translate('ui.path'),
               dataIndex: 'path',
               ellipsis: true,
               render: (dirPath: string) => (
@@ -285,41 +331,41 @@ export default function FavoriteDirsModal({
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 132,
               align: 'right',
               render: (_, row, index) => (
                 <Space size={2}>
-                  <Tooltip title="上移">
+                  <Tooltip title={translate('ui.move_up')}>
                     <Button
                       type="text"
                       size="small"
-                      aria-label="上移"
+                      aria-label={translate('ui.move_up')}
                       disabled={index === 0}
                       icon={<ArrowUp size={14} />}
                       onClick={() => moveDir(index, -1)}
                     />
                   </Tooltip>
-                  <Tooltip title="下移">
+                  <Tooltip title={translate('ui.move_down')}>
                     <Button
                       type="text"
                       size="small"
-                      aria-label="下移"
+                      aria-label={translate('ui.move_down')}
                       disabled={index === dirs.length - 1}
                       icon={<ArrowDown size={14} />}
                       onClick={() => moveDir(index, 1)}
                     />
                   </Tooltip>
-                  <Tooltip title="删除">
+                  <Tooltip title={translate('ui.delete_3')}>
                     <Button
                       type="text"
                       size="small"
                       danger
-                      aria-label="删除"
+                      aria-label={translate('ui.delete_3')}
                       icon={<Trash2 size={14} />}
                       onClick={() => {
                         removeDir(row.path);
-                        void message.success(`已移除「${row.name}」`);
+                        void message.success(translate('ui.removed', row.name));
                       }}
                     />
                   </Tooltip>

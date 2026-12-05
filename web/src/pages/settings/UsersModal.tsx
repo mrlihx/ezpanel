@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,35 +34,35 @@ import { validPassword } from '../../utils/format';
 import { useAuth } from '../../stores/auth';
 
 const ROLE_OPTIONS: { value: PanelRole; label: string }[] = [
-  { value: 'admin', label: '管理员' },
-  { value: 'user', label: '普通用户' },
+  { value: 'admin', label: translate('ui.administrator') },
+  { value: 'user', label: translate('ui.normal_user') },
 ];
 
 const ROLE_LABELS: Record<PanelRole, { label: string; color: string }> = {
-  admin: { label: '管理员', color: 'gold' },
-  user: { label: '普通用户', color: 'blue' },
+  admin: { label: translate('ui.administrator'), color: 'gold' },
+  user: { label: translate('ui.normal_user'), color: 'blue' },
 };
 
 export const PERMISSION_MODULES: { value: string; label: string }[] = [
-  { value: 'website', label: '网站管理' },
-  { value: 'certificate', label: 'SSL 证书' },
-  { value: 'database', label: '数据库' },
+  { value: 'website', label: translate('ui.websites_2') },
+  { value: 'certificate', label: translate('ui.ssl_certificate') },
+  { value: 'database', label: translate('ui.databases_2') },
   { value: 'phpmyadmin', label: 'phpMyAdmin' },
   { value: 'docker', label: 'Docker' },
-  { value: 'file', label: '文件管理' },
-  { value: 'waf', label: 'WAF 防火墙' },
-  { value: 'sitemonitor', label: '网站监控' },
-  { value: 'security', label: '系统安全' },
-  { value: 'apps', label: '软件商店' },
-  { value: 'plugins', label: '插件' },
-  { value: 'cron', label: '计划任务' },
-  { value: 'terminal', label: '终端' },
-  { value: 'tools', label: '系统工具' },
-  { value: 'oplog', label: '操作日志' },
-  { value: 'settings', label: '面板设置' },
-  { value: 'alerts', label: '告警通知' },
-  { value: 'sysinfo', label: '系统信息' },
-  { value: 'backup', label: '备份管理' },
+  { value: 'file', label: translate('ui.server_file_permission') },
+  { value: 'waf', label: translate('ui.waf_firewall') },
+  { value: 'sitemonitor', label: translate('ui.website_monitoring') },
+  { value: 'security', label: translate('ui.system_security') },
+  { value: 'apps', label: translate('ui.software_store') },
+  { value: 'plugins', label: translate('ui.plugin') },
+  { value: 'cron', label: translate('ui.scheduled_tasks') },
+  { value: 'terminal', label: translate('ui.terminal') },
+  { value: 'tools', label: translate('ui.system_tools') },
+  { value: 'oplog', label: translate('ui.audit_logs_2') },
+  { value: 'settings', label: translate('ui.panel_settings') },
+  { value: 'alerts', label: translate('ui.alerts') },
+  { value: 'sysinfo', label: translate('ui.system_information') },
+  { value: 'backup', label: translate('ui.backup_management') },
 ];
 
 const ALL_MODULE_KEYS = PERMISSION_MODULES.map((m) => m.value);
@@ -117,7 +118,11 @@ export default function UsersModal({
     try {
       await updateUserStatus(record.id, !record.enabled);
       await refreshUsers();
-      message.success(record.enabled ? '账号已停用' : '账号已启用');
+      message.success(
+        record.enabled
+          ? translate('ui.account_disabled')
+          : translate('ui.account_enabled'),
+      );
     } finally {
       setTogglingId(null);
     }
@@ -132,7 +137,7 @@ export default function UsersModal({
     try {
       await createUser(values);
       await refreshUsers();
-      message.success('用户已添加');
+      message.success(translate('ui.user_added'));
       setAddOpen(false);
       addForm.resetFields();
     } finally {
@@ -153,7 +158,9 @@ export default function UsersModal({
         password: values.password,
       });
       message.success(
-        self && values.password ? '账号已更新，请重新登录' : '账号已更新',
+        self && values.password
+          ? translate('ui.account_updated_please_re_entry')
+          : translate('ui.account_updated'),
       );
       setPwdUser(null);
       pwdForm.resetFields();
@@ -172,16 +179,13 @@ export default function UsersModal({
     setSaving(true);
     try {
       const modules = values.modules ?? [];
-      const permissions =
-        values.role === 'admin' || modules.length === ALL_MODULE_KEYS.length
-          ? '*'
-          : modules.join(',');
+      const permissions = values.role === 'admin' ? '*' : modules.join(',');
       await updateUserPermissions(permUser.id, {
         role: values.role,
         permissions,
       });
       await refreshUsers();
-      message.success('权限已保存');
+      message.success(translate('ui.permissions_saved'));
       setPermUser(null);
       permForm.resetFields();
     } finally {
@@ -196,14 +200,14 @@ export default function UsersModal({
       ['panel-users'],
       (row) => row.id === record.id,
     );
-    message.success('账号已删除');
+    message.success(translate('ui.account_deleted'));
   }
 
   return (
     <>
       <Modal
         open={open}
-        title="面板账号管理"
+        title={translate('ui.manage_panel_accounts')}
         width={760}
         onCancel={onClose}
         footer={null}
@@ -215,7 +219,9 @@ export default function UsersModal({
           style={{ marginBottom: 16 }}
         >
           <Typography.Text type="secondary">
-            管理系统登录账号、角色与模块访问权限。
+            {translate(
+              'ui.management_system_access_to_accounts_roles_and_modules',
+            )}
           </Typography.Text>
           <Button
             type="primary"
@@ -226,7 +232,7 @@ export default function UsersModal({
               setAddOpen(true);
             }}
           >
-            添加用户
+            {translate('ui.add_user')}
           </Button>
         </Flex>
 
@@ -238,19 +244,23 @@ export default function UsersModal({
           pagination={false}
           columns={[
             {
-              title: '用户名',
+              title: translate('ui.username'),
               dataIndex: 'username',
               key: 'username',
               render: (username: string, record) => (
                 <Space size={6}>
                   <span>{username}</span>
-                  {record.isSystem && <Tag>默认账号</Tag>}
-                  {username === currentUsername && <Tag color="blue">当前</Tag>}
+                  {record.isSystem && (
+                    <Tag>{translate('ui.default_account')}</Tag>
+                  )}
+                  {username === currentUsername && (
+                    <Tag color="blue">{translate('ui.current_2')}</Tag>
+                  )}
                 </Space>
               ),
             },
             {
-              title: '角色',
+              title: translate('ui.role'),
               dataIndex: 'role',
               key: 'role',
               width: 120,
@@ -261,7 +271,7 @@ export default function UsersModal({
               },
             },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               dataIndex: 'enabled',
               key: 'enabled',
               width: 100,
@@ -282,7 +292,9 @@ export default function UsersModal({
                       }
                     }}
                   >
-                    {enabled ? '启用' : '停用'}
+                    {enabled
+                      ? translate('ui.enable')
+                      : translate('ui.disable_3')}
                   </Tag>
                 );
                 if (locked) {
@@ -290,8 +302,12 @@ export default function UsersModal({
                     <Tooltip
                       title={
                         record.isSystem
-                          ? '系统默认账号不可停用'
-                          : '当前登录账号不可停用'
+                          ? translate(
+                              'ui.system_default_account_is_not_disabled',
+                            )
+                          : translate(
+                              'ui.current_login_account_is_not_disabled',
+                            )
                       }
                     >
                       {tag}
@@ -299,14 +315,20 @@ export default function UsersModal({
                   );
                 }
                 return (
-                  <Tooltip title={enabled ? '点击停用账号' : '点击启用账号'}>
+                  <Tooltip
+                    title={
+                      enabled
+                        ? translate('ui.click_to_disable_the_account')
+                        : translate('ui.click_to_enable_account')
+                    }
+                  >
                     {tag}
                   </Tooltip>
                 );
               },
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               key: 'actions',
               width: 180,
               render: (_, record) => {
@@ -322,7 +344,7 @@ export default function UsersModal({
                         setPwdUser(record);
                       }}
                     >
-                      修改
+                      {translate('ui.edit_2')}
                     </Button>
                     <Button
                       type="link"
@@ -330,12 +352,13 @@ export default function UsersModal({
                       disabled={record.isSystem}
                       onClick={() => {
                         const selected =
-                          !record.permissions || record.permissions === '*'
+                          record.role === 'admin'
                             ? ALL_MODULE_KEYS
-                            : record.permissions
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter(Boolean);
+                            : record.permissions === '*'
+                              ? ALL_MODULE_KEYS.filter((key) => key !== 'file')
+                              : (record.permissions ?? '')
+                                  .split(',')
+                                  .filter(Boolean);
                         permForm.setFieldsValue({
                           role: record.role === 'admin' ? 'admin' : 'user',
                           modules: selected,
@@ -343,14 +366,19 @@ export default function UsersModal({
                         setPermUser(record);
                       }}
                     >
-                      权限
+                      {translate('ui.permissions_2')}
                     </Button>
                     <Popconfirm
-                      title={`确定删除账号「${record.username}」？`}
-                      description="删除后该账号的会话和 API 令牌将全部失效。"
-                      okText="删除"
+                      title={translate(
+                        'ui.make_sure_to_delete_the_account_number',
+                        record.username,
+                      )}
+                      description={translate(
+                        'ui.deletes_the_session_and_api_tokens_of_the',
+                      )}
+                      okText={translate('ui.delete_3')}
                       okButtonProps={{ danger: true }}
-                      cancelText="取消"
+                      cancelText={translate('ui.cancel_2')}
                       disabled={record.isSystem || isSelf}
                       onConfirm={() => void handleDeleteUser(record)}
                     >
@@ -360,7 +388,7 @@ export default function UsersModal({
                         danger
                         disabled={record.isSystem || isSelf}
                       >
-                        删除
+                        {translate('ui.delete_3')}
                       </Button>
                     </Popconfirm>
                   </Space>
@@ -373,11 +401,11 @@ export default function UsersModal({
 
       <Modal
         open={addOpen}
-        title="添加用户"
+        title={translate('ui.add_user')}
         width={480}
         maskClosable={false}
         confirmLoading={saving}
-        okText="确定"
+        okText={translate('ui.ok_2')}
         onCancel={() => setAddOpen(false)}
         onOk={() => addForm.submit()}
         destroyOnClose
@@ -389,48 +417,65 @@ export default function UsersModal({
           onFinish={(v) => void handleCreateUser(v)}
         >
           <Form.Item
-            label="角色"
+            label={translate('ui.role')}
             name="role"
-            rules={[{ required: true, message: '请选择角色' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_select_the_character'),
+              },
+            ]}
           >
             <Select options={ROLE_OPTIONS} />
           </Form.Item>
           <Form.Item
-            label="用户名"
+            label={translate('ui.username')}
             name="username"
             rules={[
-              { required: true, message: '请输入用户名' },
+              {
+                required: true,
+                message: translate('ui.please_enter_a_username'),
+              },
               {
                 pattern: /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{2,31}$/,
-                message: '3至32位字母、数字或_.-，首位为字母、数字或下划线',
+                message: translate('ui.3_to_32_bit_letters_numbers_or_with'),
               },
             ]}
           >
             <Input
-              placeholder="请输入用户名"
+              placeholder={translate('ui.please_enter_a_username')}
               autoComplete="off"
               maxLength={32}
             />
           </Form.Item>
-          <Form.Item label="密码" required>
+          <Form.Item label={translate('ui.password')} required>
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="password"
                 noStyle
                 rules={[
-                  { required: true, message: '请输入密码' },
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_the_password'),
+                  },
                   {
                     validator: (_, value: string) =>
                       !value || validPassword(value)
                         ? Promise.resolve()
                         : Promise.reject(
-                            new Error('至少8个字符，包含字母和数字'),
+                            new Error(
+                              translate(
+                                'ui.use_at_least_8_characters_with_letters_and',
+                              ),
+                            ),
                           ),
                   },
                 ]}
               >
                 <Input.Password
-                  placeholder="至少8位，含字母和数字"
+                  placeholder={translate(
+                    'ui.at_least_eight_alphabetical_and_numerical',
+                  )}
                   autoComplete="new-password"
                 />
               </Form.Item>
@@ -439,7 +484,7 @@ export default function UsersModal({
                   addForm.setFieldValue('password', randomPassword())
                 }
               >
-                随机生成
+                {translate('ui.random_generate')}
               </Button>
             </Space.Compact>
           </Form.Item>
@@ -448,11 +493,11 @@ export default function UsersModal({
 
       <Modal
         open={!!pwdUser}
-        title="修改面板账号"
+        title={translate('ui.modify_panel_account')}
         width={480}
         maskClosable={false}
         confirmLoading={saving}
-        okText="保存"
+        okText={translate('ui.save_2')}
         onCancel={() => setPwdUser(null)}
         onOk={() => pwdForm.submit()}
         destroyOnClose
@@ -463,19 +508,24 @@ export default function UsersModal({
           onFinish={(v) => void handleEditUser(v)}
         >
           <Form.Item
-            label="用户名"
+            label={translate('ui.username')}
             name="username"
             rules={[
-              { required: true, message: '请输入用户名' },
+              {
+                required: true,
+                message: translate('ui.please_enter_a_username'),
+              },
               {
                 pattern: /^[a-zA-Z0-9_.-]{3,32}$/,
-                message: '请输入3至32位字母、数字或_.-',
+                message: translate(
+                  'ui.please_enter_3_to_32_bit_letters_numbers',
+                ),
               },
             ]}
           >
             <Input maxLength={32} autoComplete="off" />
           </Form.Item>
-          <Form.Item label="新密码">
+          <Form.Item label={translate('ui.new_password')}>
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name="password"
@@ -486,13 +536,19 @@ export default function UsersModal({
                       !value || validPassword(value)
                         ? Promise.resolve()
                         : Promise.reject(
-                            new Error('至少8个字符，包含字母和数字'),
+                            new Error(
+                              translate(
+                                'ui.use_at_least_8_characters_with_letters_and',
+                              ),
+                            ),
                           ),
                   },
                 ]}
               >
                 <Input.Password
-                  placeholder="留空保留原密码"
+                  placeholder={translate(
+                    'ui.leave_empty_for_original_password',
+                  )}
                   autoComplete="new-password"
                 />
               </Form.Item>
@@ -502,12 +558,12 @@ export default function UsersModal({
                   pwdForm.setFieldsValue({ password: pwd, confirm: pwd });
                 }}
               >
-                随机生成
+                {translate('ui.random_generate')}
               </Button>
             </Space.Compact>
           </Form.Item>
           <Form.Item
-            label="确认密码"
+            label={translate('ui.confirm_password')}
             name="confirm"
             dependencies={['password']}
             rules={[
@@ -515,12 +571,14 @@ export default function UsersModal({
                 validator: (_, value) =>
                   (value || '') === (getFieldValue('password') || '')
                     ? Promise.resolve()
-                    : Promise.reject(new Error('两次输入的密码不一致')),
+                    : Promise.reject(
+                        new Error(translate('ui.the_passwords_do_not_match')),
+                      ),
               }),
             ]}
           >
             <Input.Password
-              placeholder="请再次输入新密码"
+              placeholder={translate('ui.please_enter_a_new_password_again')}
               autoComplete="new-password"
             />
           </Form.Item>
@@ -529,11 +587,14 @@ export default function UsersModal({
 
       <Modal
         open={!!permUser}
-        title={`权限配置：${permUser?.username ?? ''}`}
+        title={translate(
+          'ui.permission_configuration',
+          permUser?.username ?? '',
+        )}
         width={560}
         maskClosable={false}
         confirmLoading={saving}
-        okText="保存"
+        okText={translate('ui.save_2')}
         onCancel={() => setPermUser(null)}
         onOk={() => permForm.submit()}
         destroyOnClose
@@ -544,26 +605,34 @@ export default function UsersModal({
           onFinish={(v) => void handleSavePermissions(v)}
         >
           <Form.Item
-            label="角色"
+            label={translate('ui.role')}
             name="role"
-            rules={[{ required: true, message: '请选择角色' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_select_the_character'),
+              },
+            ]}
           >
             <Select
               options={ROLE_OPTIONS}
               onChange={(val: PanelRole) => {
-                if (val === 'admin') {
-                  permForm.setFieldValue('modules', ALL_MODULE_KEYS);
-                }
+                permForm.setFieldValue(
+                  'modules',
+                  val === 'admin' ? ALL_MODULE_KEYS : [],
+                );
               }}
             />
           </Form.Item>
           <Form.Item
-            label="模块权限"
+            label={translate('ui.module_permissions')}
             name="modules"
             extra={
               permRole === 'admin'
-                ? '管理员默认拥有全部模块读写权限。'
-                : '勾选该普通用户允许访问和管理的功能模块。'
+                ? translate(
+                    'ui.administrator_defaults_to_have_all_module_reading_and',
+                  )
+                : translate('ui.server_file_permission_hint')
             }
           >
             <Checkbox.Group

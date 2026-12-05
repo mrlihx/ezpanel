@@ -33,7 +33,7 @@ func (m *Module) streamSession(c *gin.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if fresh, e := m.auth.RecheckSession(session); e != nil || !fresh.IsAdminSession() {
+				if fresh, err := m.auth.RecheckSession(session); err != nil || !fresh.CanUseFileManager() {
 					cancel()
 					body.Close()
 					return

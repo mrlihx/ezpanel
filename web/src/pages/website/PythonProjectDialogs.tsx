@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Form, Modal } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import SiteForm, { type SiteFormValues } from './SiteForm';
@@ -18,7 +19,7 @@ export function PythonAddModal({
   const [form] = Form.useForm<SiteFormValues>();
   return (
     <Modal
-      title="添加Python项目"
+      title={translate('ui.add_python_item')}
       open
       width={LAYOUT.databaseModalWidth}
       centered
@@ -27,7 +28,7 @@ export function PythonAddModal({
         if (!pending) onClose();
       }}
       onOk={() => form.submit()}
-      okText="创建项目"
+      okText={translate('ui.create_item_2')}
       confirmLoading={pending}
       closable={!pending}
       cancelButtonProps={{ disabled: pending }}
@@ -39,11 +40,14 @@ export function PythonAddModal({
 }
 
 export function PythonSettingsModal(props: ProjectSettingsProps) {
-  const dialog = useSettingsDialog(props, 'Python项目设置');
+  const dialog = useSettingsDialog(
+    props,
+    translate('ui.python_project_settings'),
+  );
   const launch = dialog.content.site.data?.runtimeLaunch;
   const sections = [
     { key: 'runtime' },
-    { key: 'domains', label: '域名管理' },
+    { key: 'domains', label: translate('ui.domain_name_management') },
     { key: 'ssl' },
     { key: 'redirect' },
     { key: 'extras' },
@@ -51,15 +55,18 @@ export function PythonSettingsModal(props: ProjectSettingsProps) {
       ? [
           {
             key: 'wsgi',
-            label: launch === 'uwsgi' ? 'uWSGI配置' : 'Gunicorn配置',
+            label:
+              launch === 'uwsgi'
+                ? translate('ui.uwsgi_configuration')
+                : translate('ui.gunicorn_configuration'),
           },
         ]
       : []),
     { key: 'dependencies' },
     { key: 'runtime-load' },
     { key: 'runtime-service' },
-    { key: 'runtime-logs', label: '项目日志' },
-    { key: 'logs', label: '网站日志' },
+    { key: 'runtime-logs', label: translate('ui.project_log') },
+    { key: 'logs', label: translate('ui.website_logs') },
     { key: 'snapshots' },
     { key: 'clone' },
   ];

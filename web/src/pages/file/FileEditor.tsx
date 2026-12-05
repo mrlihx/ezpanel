@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   useCallback,
   useEffect,
@@ -115,10 +116,10 @@ function EditorWorkspace({
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
     const confirm = modal.confirm({
-      title: '文件尚未保存，确定离开？',
-      content: '离开文件页面将丢弃编辑器中未保存的修改。',
-      okText: '放弃修改并离开',
-      cancelText: '继续编辑',
+      title: translate('ui.the_file_has_not_yet_been_saved_are'),
+      content: translate('ui.leaves_the_file_page_to_discard_unsaved_changes'),
+      okText: translate('ui.undo_changes_and_leave'),
+      cancelText: translate('ui.continue_editing'),
       okButtonProps: { danger: true },
       onOk: () => blocker.proceed(),
       onCancel: () => blocker.reset(),
@@ -218,14 +219,16 @@ function EditorWorkspace({
         if (controller.signal.aborted) return;
         if (error instanceof APIError && error.code === 1003)
           modal.confirm({
-            title: '此文件不能在文本编辑器中打开',
+            title: translate('ui.this_file_cannot_be_opened_in_the_text'),
             content: error.message,
-            okText: '下载',
+            okText: translate('ui.download_3'),
             onOk: () => downloadFile(path),
           });
         else
           void message.error(
-            error instanceof Error ? error.message : '读取文件失败',
+            error instanceof Error
+              ? error.message
+              : translate('ui.failed_to_read_file'),
           );
       } finally {
         reads.current.delete(controller);
@@ -294,17 +297,17 @@ function EditorWorkspace({
           count++;
         } catch (error) {
           failed.push(
-            `${doc.path}：${error instanceof Error ? error.message : '保存失败'}`,
+            `${doc.path}：${error instanceof Error ? error.message : translate('ui.save_failed')}`,
           );
         }
       }
       if (count) {
-        void message.success(`已保存 ${count} 个文件`);
+        void message.success(translate('ui.saved_file', count));
         onSaved();
       }
       if (failed.length)
         modal.error({
-          title: '部分文件未保存',
+          title: translate('ui.part_of_file_not_saved'),
           content: (
             <div>
               {failed.map((line) => (
@@ -313,7 +316,7 @@ function EditorWorkspace({
             </div>
           ),
         });
-      else if (!count) void message.info('没有需要保存的修改');
+      else if (!count) void message.info(translate('ui.no_changes_to_save'));
     } finally {
       setSaving(false);
     }
@@ -342,14 +345,15 @@ function EditorWorkspace({
     );
     if (dirty.length)
       modal.confirm({
-        title: `${dirty.length} 个文件尚未保存`,
+        title: translate('ui.file_not_saved', dirty.length),
         content: (
           <Typography.Paragraph>
-            关闭将丢弃这些文件的修改：{dirty.map((doc) => doc.path).join('、')}
+            {translate('ui.close_will_discard_the_changes_to_the_files')}
+            {dirty.map((doc) => doc.path).join('、')}
           </Typography.Paragraph>
         ),
-        okText: '放弃修改并关闭',
-        cancelText: '返回编辑',
+        okText: translate('ui.discard_changes_and_close'),
+        cancelText: translate('ui.back_edit'),
         okButtonProps: { danger: true },
         onOk: finish,
       });
@@ -381,9 +385,11 @@ function EditorWorkspace({
     };
     if (doc.content !== doc.saved)
       modal.confirm({
-        title: '重新读取文件？',
-        content: '当前未保存的修改将被磁盘中的内容替换。',
-        okText: '重新读取',
+        title: translate('ui.read_the_file_again'),
+        content: translate(
+          'ui.the_currently_unsaved_changes_will_be_replaced_by',
+        ),
+        okText: translate('ui.reread'),
         onOk: read,
       });
     else void read();
@@ -422,29 +428,44 @@ function EditorWorkspace({
           icon={<SaveOutlined />}
           onClick={() => onMinimizedChange(false)}
         >
-          恢复编辑器 · {documents.length} 个文件
+          {translate('ui.restore_editor')}
+          {documents.length}
+          {translate('ui.file')}
         </Button>
       )}
       <Modal
         className={`file-editor-modal${full ? ' file-editor-full' : ''}`}
         title={
           <div className="file-editor-heading" {...floating.titleProps}>
-            <span>在线文本编辑器{opening ? ' · 正在读取…' : ''}</span>
+            <span>
+              {translate('ui.online_text_editor')}
+              {opening ? translate('ui.reading') : ''}
+            </span>
             <Space size="small">
-              <Tooltip title="最小化">
+              <Tooltip title={translate('ui.minimize')}>
                 <Button
                   type="text"
                   size="small"
-                  aria-label="最小化编辑器"
+                  aria-label={translate('ui.minimise_editor')}
                   icon={<MinusOutlined />}
                   onClick={() => onMinimizedChange(true)}
                 />
               </Tooltip>
-              <Tooltip title={full ? '还原窗口' : '最大化'}>
+              <Tooltip
+                title={
+                  full
+                    ? translate('ui.revert_window')
+                    : translate('ui.maximize')
+                }
+              >
                 <Button
                   type="text"
                   size="small"
-                  aria-label={full ? '还原编辑器' : '最大化编辑器'}
+                  aria-label={
+                    full
+                      ? translate('ui.revert_editor')
+                      : translate('ui.maximize_editor')
+                  }
                   icon={
                     full ? <FullscreenExitOutlined /> : <FullscreenOutlined />
                   }
@@ -454,7 +475,7 @@ function EditorWorkspace({
               <Button
                 type="text"
                 size="small"
-                aria-label="关闭编辑器"
+                aria-label={translate('ui.close_editor')}
                 disabled={saving}
                 icon={<CloseOutlined />}
                 onClick={() =>
@@ -502,7 +523,7 @@ function EditorWorkspace({
               loading={saving}
               onClick={() => void saveDocuments(current ? [current] : [])}
             >
-              保存
+              {translate('ui.save_2')}
             </Button>
             <Button
               type="text"
@@ -510,7 +531,7 @@ function EditorWorkspace({
               disabled={!documents.length || saving}
               onClick={() => void saveDocuments(documents)}
             >
-              全部保存
+              {translate('ui.save_all')}
             </Button>
             <Button
               type="text"
@@ -518,7 +539,7 @@ function EditorWorkspace({
               disabled={!current || saving}
               onClick={reload}
             >
-              刷新
+              {translate('ui.refresh_2')}
             </Button>
             <Button
               type="text"
@@ -526,21 +547,21 @@ function EditorWorkspace({
               disabled={!current}
               onClick={() => action('actions.find')}
             >
-              搜索
+              {translate('ui.search_2')}
             </Button>
             <Button
               type="text"
               disabled={!current}
               onClick={() => action('editor.action.startFindReplaceAction')}
             >
-              替换
+              {translate('ui.replace')}
             </Button>
             <Button
               type="text"
               disabled={!current}
               onClick={() => action('editor.action.gotoLine')}
             >
-              跳转行
+              {translate('ui.jump_lines')}
             </Button>
             <Dropdown
               trigger={['click']}
@@ -562,35 +583,47 @@ function EditorWorkspace({
                 onClick: ({ key }) => setFontSize(Number(key)),
               }}
             >
-              <Button type="text">字体大小</Button>
+              <Button type="text">{translate('ui.font_size')}</Button>
             </Dropdown>
             <Button
               type="text"
               icon={<SettingOutlined />}
               onClick={() => setSettingsOpen(true)}
             >
-              设置
+              {translate('ui.settings_2')}
             </Button>
             <Button
               type="text"
               onClick={() =>
                 modal.info({
-                  title: '编辑器快捷键',
+                  title: translate('ui.editor_shortcuts'),
                   content: (
                     <div>
-                      <p>{modifierKey} + S：保存当前文件</p>
-                      <p>{modifierKey} + Shift + S：全部保存</p>
                       <p>
-                        {modifierKey} + F：查找；
-                        {isMac ? '⌘ + Option + F' : 'Ctrl + H'}：替换
+                        {modifierKey}
+                        {translate('ui.s_save_the_current_file')}
                       </p>
-                      <p>Ctrl + G：跳转行；{modifierKey} + Z：撤销</p>
+                      <p>
+                        {modifierKey}
+                        {translate('ui.shift_s_save_all')}
+                      </p>
+                      <p>
+                        {modifierKey}
+                        {translate('ui.f_find')}
+                        {isMac ? '⌘ + Option + F' : 'Ctrl + H'}
+                        {translate('ui.replace_2')}
+                      </p>
+                      <p>
+                        {translate('ui.ctrl_g_jumping_in_line')}
+                        {modifierKey}
+                        {translate('ui.z_undo')}
+                      </p>
                     </div>
                   ),
                 })
               }
             >
-              快捷键
+              {translate('ui.shortcut_keys')}
             </Button>
           </div>
           <div className="file-editor-main">
@@ -612,8 +645,16 @@ function EditorWorkspace({
               <button
                 type="button"
                 className="file-editor-tree-toggle"
-                aria-label={treeVisible ? '收起目录' : '展开目录'}
-                title={treeVisible ? '收起目录' : '展开目录'}
+                aria-label={
+                  treeVisible
+                    ? translate('ui.collapse_directory')
+                    : translate('ui.expand_directory')
+                }
+                title={
+                  treeVisible
+                    ? translate('ui.collapse_directory')
+                    : translate('ui.expand_directory')
+                }
                 aria-expanded={treeVisible}
                 aria-controls="file-editor-tree"
                 onClick={() => setTreeVisible((value) => !value)}
@@ -635,15 +676,18 @@ function EditorWorkspace({
                       trigger={['contextMenu']}
                       menu={{
                         items: [
-                          { key: 'close', label: '关闭当前' },
+                          {
+                            key: 'close',
+                            label: translate('ui.close_current'),
+                          },
                           {
                             key: 'others',
-                            label: '关闭其它',
+                            label: translate('ui.close_other'),
                             disabled: documents.length === 1,
                           },
                           {
                             key: 'right',
-                            label: '关闭右侧',
+                            label: translate('ui.close_right'),
                             disabled: index === documents.length - 1,
                           },
                         ],
@@ -736,7 +780,9 @@ function EditorWorkspace({
                 ) : (
                   <Empty
                     description={
-                      opening ? '正在读取文件' : '从左侧目录选择文件'
+                      opening
+                        ? translate('ui.reading_files')
+                        : translate('ui.select_file_from_left_directory')
                     }
                   />
                 )}
@@ -745,26 +791,42 @@ function EditorWorkspace({
           </div>
           <div className="file-editor-status">
             <Typography.Text ellipsis title={active}>
-              文件位置：{active || '—'}
+              {translate('ui.file_location')}
+              {active || '—'}
             </Typography.Text>
             <Space wrap size="small">
               <span>{eol}</span>
               <span>
-                行 {position.lineNumber}，列 {position.column}
+                {translate('ui.okay_4')}
+                {position.lineNumber}
+                {translate('ui.columns')}
+                {position.column}
               </span>
-              <span>空格：{tabSize}</span>
-              <span>编码：UTF-8</span>
-              <span>语言：{language || '—'}</span>
-              {current?.content !== current?.saved && <span>未保存</span>}
+              <span>
+                {translate('ui.space_2')}
+                {tabSize}
+              </span>
+              <span>{translate('ui.encoding_utf_8')}</span>
+              <span>
+                {translate('ui.languages')}
+                {language || '—'}
+              </span>
+              {current?.content !== current?.saved && (
+                <span>{translate('ui.unsaved')}</span>
+              )}
             </Space>
           </div>
         </div>
       </Modal>
       <Modal
-        title="编辑器设置"
+        title={translate('ui.editor_settings')}
         open={settingsOpen}
         onCancel={() => setSettingsOpen(false)}
-        footer={<Button onClick={() => setSettingsOpen(false)}>完成</Button>}
+        footer={
+          <Button onClick={() => setSettingsOpen(false)}>
+            {translate('ui.completed')}
+          </Button>
+        }
       >
         <Form
           layout="horizontal"
@@ -772,26 +834,26 @@ function EditorWorkspace({
           wrapperCol={{ flex: 1 }}
           colon={false}
         >
-          <Form.Item label="缩进宽度">
+          <Form.Item label={translate('ui.indentation_width')}>
             <Select
               value={tabSize}
               options={[2, 4, 8].map((size) => ({
                 value: size,
-                label: `${size} 个空格`,
+                label: translate('ui.space', size),
               }))}
               onChange={setTabSize}
             />
           </Form.Item>
-          <Form.Item label="自动换行">
+          <Form.Item label={translate('ui.auto_line_break')}>
             <Switch checked={wordWrap} onChange={setWordWrap} />
           </Form.Item>
-          <Form.Item label="代码缩略图">
+          <Form.Item label={translate('ui.code_thumbnail')}>
             <Switch checked={minimap} onChange={setMinimap} />
           </Form.Item>
         </Form>
       </Modal>
       <Modal
-        title={`新建文件 · ${directory}`}
+        title={translate('ui.new_file_2', directory)}
         open={createOpen}
         confirmLoading={creating}
         onCancel={() => {
@@ -824,16 +886,21 @@ function EditorWorkspace({
         >
           <Form.Item
             name="name"
-            label="文件名"
+            label={translate('ui.file_name')}
             rules={[
-              { required: true, message: '请输入文件名' },
+              {
+                required: true,
+                message: translate('ui.please_enter_a_filename'),
+              },
               {
                 validator: (_, value: string) =>
                   !value ||
                   ['.', '..'].includes(value) ||
                   /[/\\]/.test(value) ||
                   value.includes(String.fromCharCode(0))
-                    ? Promise.reject(new Error('请输入单个文件名'))
+                    ? Promise.reject(
+                        new Error(translate('ui.enter_one_filename')),
+                      )
                     : Promise.resolve(),
               },
             ]}

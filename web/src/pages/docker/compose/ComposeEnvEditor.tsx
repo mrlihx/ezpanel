@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { useState } from 'react';
 import { App, Button, Flex, Input, Segmented, Space } from 'antd';
 import { Minus, Plus } from 'lucide-react';
@@ -75,11 +76,11 @@ export default function ComposeEnvEditor({
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
       {!masked && (
         <Segmented
-          aria-label="环境变量编辑模式"
+          aria-label={translate('ui.environment_variable_edit_mode')}
           value={table ? 'table' : 'text'}
           options={[
-            { label: '文本', value: 'text' },
-            { label: '键值对', value: 'table' },
+            { label: translate('ui.text'), value: 'text' },
+            { label: translate('ui.key_pairing'), value: 'table' },
           ]}
           onChange={(mode) => setTable(mode === 'table')}
         />
@@ -90,34 +91,42 @@ export default function ComposeEnvEditor({
             row.key === undefined ? (
               <Input
                 key={row.id}
-                aria-label="环境变量原始行"
+                aria-label={translate(
+                  'ui.original_row_for_environment_variables',
+                )}
                 value={row.line}
                 readOnly
-                placeholder="空行"
+                placeholder={translate('ui.empty_lines')}
               />
             ) : (
               <Flex key={row.id} gap={8}>
                 <Input
-                  aria-label="变量名称"
+                  aria-label={translate('ui.variable_name')}
                   className="compose-env-key"
                   readOnly={readOnly}
                   status={envName.test(row.key) ? undefined : 'error'}
                   value={row.key}
-                  placeholder="变量名称"
+                  placeholder={translate('ui.variable_name')}
                   onChange={(event) => editRow(row, 'key', event.target.value)}
                 />
                 <Input
-                  aria-label={`${row.key || '环境变量'}的值`}
+                  aria-label={translate(
+                    'ui.value',
+                    row.key || translate('ui.environmental_variables'),
+                  )}
                   readOnly={readOnly}
                   value={row.value}
-                  placeholder="变量值"
+                  placeholder={translate('ui.variable_value')}
                   onChange={(event) =>
                     editRow(row, 'value', event.target.value)
                   }
                 />
                 {!readOnly && (
                   <Button
-                    aria-label={`删除 ${row.key || '变量'}`}
+                    aria-label={translate(
+                      'ui.delete_5',
+                      row.key || translate('ui.variables'),
+                    )}
                     icon={<Minus size={15} />}
                     onClick={() =>
                       edit(rows.filter((item) => item.id !== row.id))
@@ -136,7 +145,9 @@ export default function ComposeEnvEditor({
                     (row) => row.key !== undefined && !envName.test(row.key),
                   )
                 ) {
-                  void message.warning('请输入有效的环境变量名称');
+                  void message.warning(
+                    translate('ui.enter_a_valid_environment_variable_name'),
+                  );
                   return;
                 }
                 edit([
@@ -146,13 +157,13 @@ export default function ComposeEnvEditor({
                 setNextId(nextId + 1);
               }}
             >
-              添加变量
+              {translate('ui.add_variable')}
             </Button>
           )}
         </Flex>
       ) : (
         <Input.TextArea
-          aria-label=".env 内容"
+          aria-label={translate('ui.env_content')}
           autoComplete="off"
           spellCheck={false}
           className="compose-env-text"

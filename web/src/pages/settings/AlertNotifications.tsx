@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Skeleton } from 'antd';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import SectionTabs from '../../components/SectionTabs';
@@ -36,7 +37,7 @@ export default function AlertNotifications({ active }: { active: boolean }) {
       items={[
         {
           key: 'rules',
-          label: '告警列表',
+          label: translate('ui.the_list_of_alarms'),
           children: (
             <AlertRules
               active={active && tab === 'rules'}
@@ -47,13 +48,17 @@ export default function AlertNotifications({ active }: { active: boolean }) {
         },
         {
           key: 'uptime',
-          label: '可用性拨测',
+          label: translate('ui.availability_checks'),
           children: <AlertUptime active={active && tab === 'uptime'} />,
         },
-        { key: 'channels', label: '告警设置', children: <AlertChannels /> },
+        {
+          key: 'channels',
+          label: translate('ui.police_settings'),
+          children: <AlertChannels />,
+        },
         {
           key: 'logs',
-          label: '告警日志',
+          label: translate('ui.the_alarm_log'),
           children: (
             <AlertLogs
               key={ruleId}

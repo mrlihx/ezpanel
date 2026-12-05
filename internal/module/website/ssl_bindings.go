@@ -3,7 +3,7 @@ package website
 import (
 	"crypto/x509"
 	"encoding/pem"
-	"net/netip"
+	"ezpanel/internal/localize"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,6 +228,83 @@ func pruneRemovedDomainsFromBindings(row *store.Website) {
 	}
 }
 
+func (m *Module) certificateDeployments(c *gin.Context) {
+	db := m.db.WithContext(c.Request.Context())
+	var candidate store.Certificate
+	if err := db.Select("certificate").Take(&candidate, "id = ?", c.Query("certificateId")).Error; err != nil {
+		failure(c, err)
+		return
+	}
+	block, _ := pem.Decode([]byte(candidate.Certificate))
+	if block == nil {
+		failure(c, localize.Error("error.could_not_read_the_assigned_certificate"))
+		return
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+
+	q := db.Model(&store.Website{})
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(keyword)
+		q = q.Where("name LIKE ? ESCAPE '\\' OR domains LIKE ? ESCAPE '\\'", "%"+escaped+"%", "%"+escaped+"%")
+	}
+	var sites []store.Website
+	if err := q.Select("id", "name", "domains", "ssl_enabled", "ssl_bindings", "certificate_id", "force_https", "ssl_allow_mismatch").
+		Order("name, id").Find(&sites).Error; err != nil {
+		failure(c, err)
+		return
+	}
+	type deployment struct {
+		SiteID    string    `json:"siteId"`
+		SiteName  string    `json:"siteName"`
+		BindingID string    `json:"bindingId"`
+		Domains   []string  `json:"domains"`
+		Issuer    string    `json:"issuer"`
+		ExpireAt  time.Time `json:"expireAt,omitempty"`
+	}
+	const limit = 30
+	options := make([]deployment, 0, limit)
+	for _, site := range sites {
+		bindings, uncovered := resolveBindingCoverage(site, m.effectiveSSLBindings(site))
+		for _, binding := range bindings {
+			if len(binding.CoveredDomains) == 0 || len(uncoveredDomains(leaf, binding.CoveredDomains)) > 0 {
+				continue
+			}
+			option := deployment{SiteID: site.ID, SiteName: site.Name, BindingID: binding.ID, Domains: binding.CoveredDomains, ExpireAt: binding.ExpireAt}
+			certPath, _ := m.bindingCertPaths(site.ID, binding.ID)
+			if cert, err := os.ReadFile(certPath); err == nil {
+				if block, _ := pem.Decode(cert); block != nil {
+					if current, err := x509.ParseCertificate(block.Bytes); err == nil {
+						option.Issuer = strings.Join(current.Issuer.Organization, "、")
+						if option.Issuer == "" {
+							option.Issuer = current.Issuer.CommonName
+						}
+						option.ExpireAt = current.NotAfter
+					}
+				}
+			}
+			options = append(options, option)
+			if len(options) == limit {
+				break
+			}
+		}
+		if len(options) == limit {
+			break
+		}
+		matched := slices.DeleteFunc(uncovered, func(host string) bool { return leaf.VerifyHostname(strings.Trim(host, "[]")) != nil })
+		if len(matched) > 0 {
+			options = append(options, deployment{SiteID: site.ID, SiteName: site.Name, Domains: matched})
+		}
+		if len(options) == limit {
+			break
+		}
+	}
+	response.OK(c, gin.H{"list": options})
+}
+
 func (m *Module) saveSSLBinding(c *gin.Context) {
 	var in struct {
 		BindingID           string   `json:"bindingId"`
@@ -236,6 +313,7 @@ func (m *Module) saveSSLBinding(c *gin.Context) {
 		Key                 string   `json:"key"`
 		Domains             []string `json:"domains"`
 		ForceHTTPS          bool     `json:"forceHttps"`
+		PreserveForceHTTPS  bool     `json:"preserveForceHttps"`
 		AllowDomainMismatch bool     `json:"allowDomainMismatch"`
 	}
 	if !response.Bind(c, &in) {
@@ -264,7 +342,7 @@ func (m *Module) saveSSLBinding(c *gin.Context) {
 			}
 		}
 		if editIdx < 0 {
-			response.Fail(c, response.NotFound, "证书绑定记录不存在")
+			response.FailEvent(c, response.NotFound, "api.certificate_binding_record_does_not_exist")
 			return
 		}
 	}
@@ -287,9 +365,13 @@ func (m *Module) saveSSLBinding(c *gin.Context) {
 		in.CertificateID = bindings[editIdx].CertificateID
 	}
 
+	if in.PreserveForceHTTPS && editIdx >= 0 {
+		in.ForceHTTPS = bindings[editIdx].ForceHTTPS
+	}
+
 	leaf, err := certificate(in.Cert, in.Key, nil)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	sans := extractCertSANs(leaf)
@@ -321,13 +403,13 @@ func (m *Module) saveSSLBinding(c *gin.Context) {
 		}
 	}
 	if len(targetDomains) == 0 {
-		response.Fail(c, response.Invalid, "请选择至少一个需要启用 HTTPS 的域名")
+		response.FailEvent(c, response.Invalid, "api.please_select_at_least_one_domain_name")
 		return
 	}
 
 	missing := uncoveredDomains(leaf, targetDomains)
 	if len(missing) > 0 && !in.AllowDomainMismatch {
-		response.Fail(c, response.Invalid, "证书未覆盖所选域名："+strings.Join(missing, "、"))
+		response.FailEvent(c, response.Invalid, "api.the_certificate_does_not_cover_the_selected", strings.Join(missing, "、"))
 		return
 	}
 
@@ -370,8 +452,8 @@ func (m *Module) saveSSLBinding(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	auditSite(c, "配置域名 SSL", "绑定域名 "+strings.Join(targetDomains, "、"), "证书 ID "+in.CertificateID)
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	auditSite(c, "audit.website.configure_domain_ssl", localize.New("audit.website.domains", strings.Join(targetDomains, ", ")), localize.New("audit.website.certificate", in.CertificateID))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 
 func (m *Module) deleteSSLBinding(c *gin.Context) {
@@ -400,7 +482,7 @@ func (m *Module) deleteSSLBinding(c *gin.Context) {
 		next = append(next, b)
 	}
 	if !found {
-		response.Fail(c, response.NotFound, "证书绑定记录不存在")
+		response.FailEvent(c, response.NotFound, "api.certificate_binding_record_does_not_exist")
 		return
 	}
 
@@ -436,14 +518,8 @@ func (m *Module) deleteSSLBinding(c *gin.Context) {
 		_ = os.Remove(certPath)
 		_ = os.Remove(keyPath)
 	}
-	auditSite(c, "移除域名 SSL", "绑定 ID "+bindingID)
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
-}
-
-func isIPHost(host string) bool {
-	h := strings.Trim(host, "[]")
-	_, err := netip.ParseAddr(h)
-	return err == nil
+	auditSite(c, "audit.website.remove_domain_ssl", localize.New("audit.website.binding", bindingID))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 
 func sortStringsCopy(in []string) []string {

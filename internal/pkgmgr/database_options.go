@@ -2,7 +2,6 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"ezpanel/internal/localize"
 )
 
 var databaseNumberOptions = map[string]map[string]int64{
@@ -19,14 +20,14 @@ var databaseNumberOptions = map[string]map[string]int64{
 		"max_connections": 1, "sort_buffer_size": 32 << 10, "read_buffer_size": 8192,
 		"read_rnd_buffer_size": 1, "join_buffer_size": 128, "thread_stack": 128 << 10, "binlog_cache_size": 4096,
 	},
-	"redis":      {"timeout": 0, "maxclients": 1, "databases": 1, "maxmemory": 0, "tcp-keepalive": 0},
-	"memcached":  {"m": 1, "c": 1, "t": 1},
-	"mongodb":    {"maxIncomingConnections": 1, "verbosity": 0, "slowOpThresholdMs": 0},
+	"redis":     {"timeout": 0, "maxclients": 1, "databases": 1, "maxmemory": 0, "tcp-keepalive": 0},
+	"memcached": {"m": 1, "c": 1, "t": 1},
+	"mongodb":   {"maxIncomingConnections": 1, "verbosity": 0, "slowOpThresholdMs": 0},
 	"postgresql": {
-		"max_connections":           1,
-		"max_prepared_transactions": 0,
-		"bgwriter_lru_maxpages":     0,
-		"max_worker_processes":      1,
+		"max_connections":            1,
+		"max_prepared_transactions":  0,
+		"bgwriter_lru_maxpages":      0,
+		"max_worker_processes":       1,
 		"log_min_duration_statement": -1,
 	},
 }
@@ -104,13 +105,13 @@ func databaseDirective(id, line string) (string, string) {
 
 func (m *Manager) SaveDatabaseInstanceOptions(ctx context.Context, id, instance, revision string, values map[string]string) error {
 	if len(values) == 0 {
-		return errors.New("请填写要保存的配置项")
+		return localize.Error("error.please_fill_in_the_configuration_to_save")
 	}
 	for key, value := range values {
 		if min, ok := databaseNumberOptions[id][key]; ok {
 			n, err := strconv.ParseInt(value, 10, 64)
 			if err != nil || n < min || (key == "verbosity" && n > 5) || (key == "binlog_cache_size" && n%4096 != 0) {
-				return fmt.Errorf("%s 的数值无效", key)
+				return localize.Error("error.invalid_value", fmt.Sprintf("%s", key))
 			}
 			continue
 		}
@@ -153,7 +154,7 @@ func (m *Manager) SaveDatabaseInstanceOptions(ctx context.Context, id, instance,
 				continue
 			}
 		}
-		return fmt.Errorf("配置项 %s 的值无效", key)
+		return localize.Error("error.configure_item_invalid_value", fmt.Sprintf("%s", key))
 	}
 	return m.changeDatabaseInstanceSettings(ctx, id, instance, revision, func(content string) (string, error) {
 		return editDatabaseOptions(id, content, values)
@@ -260,7 +261,7 @@ func editDatabaseOptions(id, content string, values map[string]string) (string, 
 			} else {
 				lines = append(lines, key+" = "+value)
 			}
-	case "redis":
+		case "redis":
 			lines = append(lines, key+" "+value)
 		case "memcached":
 			lines = append(lines, "-"+key+" "+value)

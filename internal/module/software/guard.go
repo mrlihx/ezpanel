@@ -3,6 +3,7 @@ package software
 import (
 	"context"
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"fmt"
@@ -48,7 +49,7 @@ func (m *Module) applicationGuard(c *gin.Context) {
 		}
 	}
 	if values["Restart"] == "" {
-		response.Fail(c, response.System, "无法读取 systemd 守护策略")
+		response.FailEvent(c, response.System, "api.could_not_read_systemd_daemon_policy")
 		return
 	}
 	restartSeconds := 5
@@ -67,7 +68,7 @@ func (m *Module) saveApplicationGuard(c *gin.Context) {
 		return
 	}
 	if in.RestartSeconds < 1 || in.RestartSeconds > 300 {
-		response.Fail(c, response.Invalid, "重启间隔须为 1–300 秒")
+		response.FailEvent(c, response.Invalid, "api.restart_must_be_1_to_300_seconds")
 		return
 	}
 	err := m.packages.ApplicationChange(c.Param("id"), func() error {
@@ -121,7 +122,7 @@ func (m *Module) saveApplicationGuard(c *gin.Context) {
 				restoreErr = os.Remove(path)
 			}
 			_, reloadErr := m.packages.Run(context.WithoutCancel(ctx), 15*time.Second, nil, bin, "daemon-reload")
-			return errors.Join(errors.New("systemd 重载失败，已尝试恢复原守护设置"), restoreErr, reloadErr)
+			return errors.Join(localize.Error("error.systemd_reload_failed_trying_to_restore_the"), restoreErr, reloadErr)
 		}
 		return nil
 	})
@@ -129,7 +130,7 @@ func (m *Module) saveApplicationGuard(c *gin.Context) {
 		if errors.Is(err, pkgmgr.ErrBusy) || errors.Is(err, pkgmgr.ErrUnsupported) {
 			fail(c, err)
 		} else {
-			response.Fail(c, response.System, response.Summary(err.Error()))
+			response.FailError(c, response.System, err)
 		}
 		return
 	}

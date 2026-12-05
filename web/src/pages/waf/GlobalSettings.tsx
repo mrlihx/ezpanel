@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -88,24 +89,26 @@ type ModalKey =
   | null;
 
 const MODAL_TITLES: Record<Exclude<ModalKey, null>, string> = {
-  cc: '设置CC防御',
-  autoBan: '设置攻击次数拦截',
-  attackAlert: '设置攻击告警',
-  singleURLCC: '设置单URL CC防御',
-  urlEnhanced: '设置URL增强模式',
-  challengeWhitelist: '设置人机验证白名单',
-  httpFilter: '设置HTTP请求过滤',
-  urlTypeBlock: '设置URL请求类型拦截',
-  apiProtect: '设置API接口防御',
-  spiderPool: '设置蜘蛛池',
-  sqli: '设置SQL注入防御',
-  xss: '设置XSS防御',
-  upload: '设置恶意文件上传防御',
-  scanner: '设置恶意扫描器防御',
-  dirScan: '设置目录扫描防御',
-  sensitiveReplace: '设置敏感文字替换',
-  urlKeywords: '设置URL关键词拦截',
-  forbiddenWords: '设置违禁词拦截',
+  cc: translate('ui.set_up_the_cc_defense'),
+  autoBan: translate('ui.set_up_a_strike_intercept'),
+  attackAlert: translate('ui.set_up_an_assault_alarm'),
+  singleURLCC: translate('ui.setup_single_url_cc_defense'),
+  urlEnhanced: translate('ui.set_url_enhancement_mode'),
+  challengeWhitelist: translate(
+    'ui.create_a_white_list_for_machine_authentication',
+  ),
+  httpFilter: translate('ui.setup_http_request_filter'),
+  urlTypeBlock: translate('ui.set_url_request_type_interception'),
+  apiProtect: translate('ui.set_up_api_interface_defense'),
+  spiderPool: translate('ui.set_spider_pool'),
+  sqli: translate('ui.set_up_the_sql_defense'),
+  xss: translate('ui.set_up_xss_defense'),
+  upload: translate('ui.set_up_a_malicious_document_for_upload_defense'),
+  scanner: translate('ui.set_up_a_malicious_scanner_defense'),
+  dirScan: translate('ui.set_directory_scan_defense'),
+  sensitiveReplace: translate('ui.set_sensitive_text_replace'),
+  urlKeywords: translate('ui.set_url_keyword_interception'),
+  forbiddenWords: translate('ui.set_a_forbidden_word_to_intercept'),
 };
 
 const ALL_HTTP_METHODS = [
@@ -127,13 +130,13 @@ const ALL_HTTP_METHODS = [
 ];
 
 const RESPONSE_STATUS_OPTIONS = [
-  { value: 200, label: '200 正常访问' },
-  { value: 403, label: '403 禁止访问' },
-  { value: 404, label: '404 文件不存在' },
-  { value: 444, label: '444 关闭连接' },
-  { value: 500, label: '500 服务器内部错误' },
-  { value: 502, label: '502 错误网关' },
-  { value: 503, label: '503 服务不可用' },
+  { value: 200, label: translate('ui.200_regular_visits') },
+  { value: 403, label: translate('ui.403_prohibition_of_access') },
+  { value: 404, label: translate('ui.404_file_does_not_exist') },
+  { value: 444, label: translate('ui.444_closed_connection') },
+  { value: 500, label: translate('ui.500_internal_server_error') },
+  { value: 502, label: translate('ui.502_error_gateway') },
+  { value: 503, label: translate('ui.503_services_not_available') },
 ];
 
 function splitLines(text: string): string[] {
@@ -144,9 +147,9 @@ function splitLines(text: string): string[] {
 }
 
 const VERIFY_LABELS: Record<string, string> = {
-  js: '跳转验证',
-  browser: '浏览器验证',
-  human: '人机验证',
+  js: translate('ui.jump_authentication'),
+  browser: translate('ui.browser_authentication'),
+  human: translate('ui.human_machine_validation'),
 };
 
 export default function GlobalSettings({
@@ -245,7 +248,11 @@ export default function GlobalSettings({
         : saveWAFConfig(nextCfg),
     onSuccess: () => {
       message.success(
-        isSiteMode ? '站点防护配置已保存并热更新' : 'WAF 配置已保存并热更新',
+        isSiteMode
+          ? translate(
+              'ui.site_protection_configuration_saved_and_hotly_updated',
+            )
+          : translate('ui.waf_configuration_saved_and_hot_up'),
       );
       void queryClient.invalidateQueries({
         queryKey: isSiteMode ? ['waf-site-config', siteId] : ['waf-config'],
@@ -258,7 +265,9 @@ export default function GlobalSettings({
   const siteStatusMutation = useMutation({
     mutationFn: (enabled: boolean) => saveWAFSiteStatus(siteId!, enabled),
     onSuccess: async () => {
-      message.success('网站防护状态已更新');
+      message.success(
+        translate('ui.the_site_protection_status_has_been_updated'),
+      );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['waf-sites'] }),
         queryClient.invalidateQueries({
@@ -282,7 +291,9 @@ export default function GlobalSettings({
     },
     onSuccess: () => {
       message.success(
-        isSiteMode ? '已恢复与全局设置一致' : '已恢复默认 WAF 配置',
+        isSiteMode
+          ? translate('ui.reconforming_to_global_settings')
+          : translate('ui.default_waf_configuration_restored'),
       );
       void queryClient.invalidateQueries({
         queryKey: isSiteMode ? ['waf-site-config', siteId] : ['waf-config'],
@@ -306,7 +317,7 @@ export default function GlobalSettings({
             },
           },
       );
-      void message.success('站点 CDN 防护设置已保存');
+      void message.success(translate('ui.site_cdn_protection_settings_saved'));
       void queryClient.invalidateQueries({ queryKey: ['waf-sites'] });
       void queryClient.invalidateQueries({
         queryKey: ['waf-site-config', siteId],
@@ -324,14 +335,20 @@ export default function GlobalSettings({
   const syncGeoMutation = useMutation({
     mutationFn: syncWAFGeoIP,
     onSuccess: () => {
-      message.success('IP 归属地库同步成功');
+      message.success(
+        translate('ui.ip_attribution_library_synchronization_successful'),
+      );
     },
   });
 
   const importMutation = useMutation({
     mutationFn: (cfg: WAFGlobalConfig) => importWAFConfig(cfg),
     onSuccess: () => {
-      message.success('WAF 配置导入成功并已热更新');
+      message.success(
+        translate(
+          'ui.waf_configuration_import_has_been_successfully_and_hotly',
+        ),
+      );
       setImportOpen(false);
       setImportText('');
       void queryClient.invalidateQueries({ queryKey: ['waf-config'] });
@@ -644,7 +661,7 @@ export default function GlobalSettings({
     a.download = `ezpanel-waf-config-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    message.success('WAF 配置已导出');
+    message.success(translate('ui.waf_configuration_exported'));
   }
 
   function handleImportSubmit() {
@@ -652,7 +669,9 @@ export default function GlobalSettings({
       const parsed = JSON.parse(importText) as WAFGlobalConfig;
       importMutation.mutate(parsed);
     } catch {
-      message.error('JSON 格式无效，请检查导入内容');
+      message.error(
+        translate('ui.json_format_is_invalid_check_import_contents'),
+      );
     }
   }
 
@@ -708,7 +727,7 @@ export default function GlobalSettings({
                   icon={<Settings size={13} />}
                   onClick={() => openSettingModal(row.modalKey!)}
                 >
-                  设置
+                  {translate('ui.settings_2')}
                 </Button>
               )}
             </Space>
@@ -725,7 +744,7 @@ export default function GlobalSettings({
       loading={syncGeoMutation.isPending}
       onClick={() => syncGeoMutation.mutate()}
     >
-      同步IP库
+      {translate('ui.sync_ip_library')}
     </Button>
   );
 
@@ -733,8 +752,13 @@ export default function GlobalSettings({
     {
       key: 'cc',
       modalKey: 'cc',
-      title: 'CC 防御',
-      desc: `${cfg.ccWindowSeconds} 秒内最多 ${cfg.ccMaxRequests} 次，触发封锁 ${cfg.ccBlockSeconds || 7200} 秒（444 关闭连接）`,
+      title: translate('ui.cc_defence'),
+      desc: translate(
+        'ui.maximum_in_seconds_once_trigger_the_blockade_sec',
+        cfg.ccWindowSeconds,
+        cfg.ccMaxRequests,
+        cfg.ccBlockSeconds || 7200,
+      ),
       checked: cfg.ccEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -744,8 +768,13 @@ export default function GlobalSettings({
     {
       key: 'autoBan',
       modalKey: 'autoBan',
-      title: '攻击次数拦截',
-      desc: `${cfg.autoBanWindow} 秒内命中 ${cfg.autoBanThreshold} 次自动封禁 ${cfg.autoBanDuration ?? 86400} 秒（444 关闭连接）`,
+      title: translate('ui.number_of_attacks_intercepted'),
+      desc: translate(
+        'ui.hit_in_seconds_auto_enhancement_sec_444_closed',
+        cfg.autoBanWindow,
+        cfg.autoBanThreshold,
+        cfg.autoBanDuration ?? 86400,
+      ),
       checked: cfg.autoBanEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -755,8 +784,12 @@ export default function GlobalSettings({
     {
       key: 'attackAlert',
       modalKey: 'attackAlert',
-      title: '攻击告警',
-      desc: `与面板告警通道联动（${cfg.attackAlert.windowSeconds} 秒内达 ${cfg.attackAlert.threshold} 次触发通知）`,
+      title: translate('ui.attack_alert'),
+      desc: translate(
+        'ui.connect_to_panel_alarm_channel_within_seconds_sub',
+        cfg.attackAlert.windowSeconds,
+        cfg.attackAlert.threshold,
+      ),
       checked: cfg.attackAlert.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -765,8 +798,8 @@ export default function GlobalSettings({
     },
     {
       key: 'staticProtect',
-      title: '静态文件防护',
-      desc: '开启后静态文件也将计入 CC 防御统计，默认不计入统计',
+      title: translate('ui.static_file_protection'),
+      desc: translate('ui.the_static_file_after_opening_will_also_be'),
       checked: cfg.staticProtect.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -776,8 +809,11 @@ export default function GlobalSettings({
     {
       key: 'singleURLCC',
       modalKey: 'singleURLCC',
-      title: '单 URL CC 防御',
-      desc: `已配置 ${cfg.singleURLCC.rules?.length ?? 0} 条独立 URL 限频规则`,
+      title: translate('ui.single_url_cc_defence'),
+      desc: translate(
+        'ui.configured_a_separate_url_frequency_limit_rule',
+        cfg.singleURLCC.rules?.length ?? 0,
+      ),
       checked: cfg.singleURLCC.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -787,8 +823,11 @@ export default function GlobalSettings({
     {
       key: 'urlEnhanced',
       modalKey: 'urlEnhanced',
-      title: 'URL 增强模式',
-      desc: `已配置 ${cfg.urlEnhanced.rules?.length ?? 0} 条 URL / 正则增强验证规则`,
+      title: translate('ui.url_enhancement_mode'),
+      desc: translate(
+        'ui.configured_url_regularly_enhance_certification_rules',
+        cfg.urlEnhanced.rules?.length ?? 0,
+      ),
       checked: cfg.urlEnhanced.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -798,8 +837,11 @@ export default function GlobalSettings({
     {
       key: 'challengeWhitelist',
       modalKey: 'challengeWhitelist',
-      title: '人机验证白名单',
-      desc: `已配置 ${cfg.challengeWhitelist.paths?.length ?? 0} 条免校验 URL 地址`,
+      title: translate('ui.white_list_for_machine_authentication'),
+      desc: translate(
+        'ui.configured_unverified_url_address',
+        cfg.challengeWhitelist.paths?.length ?? 0,
+      ),
       checked: cfg.challengeWhitelist.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -811,8 +853,10 @@ export default function GlobalSettings({
   const accessFeatures: FeatureRow[] = [
     {
       key: 'nonBrowser',
-      title: '非浏览器拦截',
-      desc: '内置真实浏览器特征校验（自动放行 Google/百度/必应等主流搜索引擎爬虫）',
+      title: translate('ui.non_browser_intercept'),
+      desc: translate(
+        'ui.internal_real_browser_characterization_auto_leave_google_100',
+      ),
       checked: cfg.nonBrowser.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -822,8 +866,8 @@ export default function GlobalSettings({
     {
       key: 'httpFilter',
       modalKey: 'httpFilter',
-      title: 'HTTP 请求过滤',
-      desc: '校验请求类型、请求头长度限制与请求内容/参数数量上限',
+      title: translate('ui.http_request_filter'),
+      desc: translate('ui.verify_the_type_of_request_limit_on_the'),
       checked: cfg.httpFilter.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -832,8 +876,8 @@ export default function GlobalSettings({
     },
     {
       key: 'geoBlockForeign',
-      title: '禁止国外访问',
-      desc: '按面板 IP 归属地库识别境外 IPv4 和 IPv6，归属地未知时跳过地域判断',
+      title: translate('ui.prohibition_of_visits_abroad'),
+      desc: translate('ui.identification_of_external_ipv4_and_ipv6_by_panel'),
       checked: cfg.geoBlockForeign.enabled,
       extraButton: syncGeoBtn,
       onToggle: (v) =>
@@ -844,8 +888,10 @@ export default function GlobalSettings({
     },
     {
       key: 'geoBlockDomestic',
-      title: '禁止国内访问',
-      desc: '按面板 IP 归属地库识别中国大陆 IPv4 和 IPv6，归属地未知时跳过地域判断',
+      title: translate('ui.prohibition_of_in_country_visits'),
+      desc: translate(
+        'ui.identification_of_mainland_china_by_panel_ip_belongs',
+      ),
       checked: cfg.geoBlockDomestic.enabled,
       extraButton: syncGeoBtn,
       onToggle: (v) =>
@@ -857,8 +903,11 @@ export default function GlobalSettings({
     {
       key: 'urlTypeBlock',
       modalKey: 'urlTypeBlock',
-      title: 'URL 请求类型拦截',
-      desc: `按 URL 规则拦截或只放行指定 HTTP 方法（${cfg.urlTypeBlock.rules?.length ?? 0} 条）`,
+      title: translate('ui.url_request_type_interception'),
+      desc: translate(
+        'ui.intercept_or_release_specified_http_methods_according_to',
+        cfg.urlTypeBlock.rules?.length ?? 0,
+      ),
       checked: cfg.urlTypeBlock.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -868,8 +917,8 @@ export default function GlobalSettings({
     {
       key: 'apiProtect',
       modalKey: 'apiProtect',
-      title: 'API 接口防御',
-      desc: '针对 /api/ 路径执行独立限流、JSON 校验、Body 大小与请求头限制',
+      title: translate('ui.api_interface_defence'),
+      desc: translate('ui.perform_independent_flow_limits_for_api_path_json'),
       checked: cfg.apiProtect.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -879,8 +928,8 @@ export default function GlobalSettings({
     {
       key: 'spiderPool',
       modalKey: 'spiderPool',
-      title: '蜘蛛池',
-      desc: '放行主流搜索引擎蜘蛛，拦截恶意 SEO 采集爬虫',
+      title: translate('ui.spider_pool'),
+      desc: translate('ui.let_the_main_search_engine_spiders_stop_the'),
       checked: cfg.spiderPool.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -893,8 +942,10 @@ export default function GlobalSettings({
     {
       key: 'sqli',
       modalKey: 'sqli',
-      title: 'SQL 注入防御',
-      desc: '检测 URL 参数与 POST 请求体中的 SQL 注入特征',
+      title: translate('ui.sql_intrusion_defense'),
+      desc: translate(
+        'ui.detecting_url_parameters_and_sql_injecting_characters_in',
+      ),
       checked: cfg.vulnDefense.sqliEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -904,8 +955,8 @@ export default function GlobalSettings({
     {
       key: 'xss',
       modalKey: 'xss',
-      title: 'XSS 防御',
-      desc: '检测跨站脚本标签、事件处理器及危险伪协议',
+      title: translate('ui.xss_defence'),
+      desc: translate('ui.test_cross_site_script_labels_event_handlers_and'),
       checked: cfg.vulnDefense.xssEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -914,8 +965,10 @@ export default function GlobalSettings({
     },
     {
       key: 'rce',
-      title: '命令执行拦截',
-      desc: '拦截 Shell 命令拼接、PHP 危险函数及 JNDI 注入',
+      title: translate('ui.command_to_intercept'),
+      desc: translate(
+        'ui.intercept_shell_command_collage_php_hazard_function_and',
+      ),
       checked: cfg.vulnDefense.rceEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -924,8 +977,8 @@ export default function GlobalSettings({
     },
     {
       key: 'sensitive',
-      title: '敏感信息检测',
-      desc: '拦截敏感文件泄露及响应体中的 SQL/PHP/堆栈报错与手机号信息',
+      title: translate('ui.sensitive_information_detection'),
+      desc: translate('ui.intercepting_sql_php_stacking_error_and_cell_phone'),
       checked: cfg.vulnDefense.sensitiveEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -935,8 +988,10 @@ export default function GlobalSettings({
     {
       key: 'upload',
       modalKey: 'upload',
-      title: '恶意文件上传防御',
-      desc: '拦截上传表单与静态目录中的高危动态脚本扩展名',
+      title: translate('ui.the_malicious_documents_are_uploaded_to_defense'),
+      desc: translate(
+        'ui.intercept_high_risk_dynamic_script_extensions_in_upload',
+      ),
       checked: cfg.vulnDefense.uploadEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -945,8 +1000,8 @@ export default function GlobalSettings({
     },
     {
       key: 'customRules',
-      title: '自定义规则拦截',
-      desc: '启用「防护规则」页面中配置的用户自定义规则',
+      title: translate('ui.custom_rule_interdiction'),
+      desc: translate('ui.enable_custom_rules_from_the_protection_rules_page'),
       checked: cfg.vulnDefense.customRulesEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -956,8 +1011,8 @@ export default function GlobalSettings({
     {
       key: 'scanner',
       modalKey: 'scanner',
-      title: '恶意扫描器防御',
-      desc: '基于 Header / Cookie / Args 正则拦截漏洞扫描器探测',
+      title: translate('ui.malicious_scanner_defense'),
+      desc: translate('ui.header_cookie_args'),
       checked: cfg.vulnDefense.scannerEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -967,8 +1022,12 @@ export default function GlobalSettings({
     {
       key: 'dirScan',
       modalKey: 'dirScan',
-      title: '目录扫描防御',
-      desc: `单 IP ${cfg.vulnDefense.dirScanWindow} 秒内 404 达 ${cfg.vulnDefense.dirScanThreshold} 次触发目录扫描告警`,
+      title: translate('ui.directory_scan_defense'),
+      desc: translate(
+        'ui.single_ip_404_in_seconds_sub_trigger_catalog',
+        cfg.vulnDefense.dirScanWindow,
+        cfg.vulnDefense.dirScanThreshold,
+      ),
       checked: cfg.vulnDefense.dirScanEnabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -981,8 +1040,11 @@ export default function GlobalSettings({
     {
       key: 'sensitiveReplace',
       modalKey: 'sensitiveReplace',
-      title: '敏感文字替换',
-      desc: `在响应正文自动替换敏感词（已配置 ${cfg.sensitiveReplace.rules?.length ?? 0} 条规则）`,
+      title: translate('ui.sensitive_text_replacements'),
+      desc: translate(
+        'ui.automatically_replace_sensitive_words_in_response_body_configured',
+        cfg.sensitiveReplace.rules?.length ?? 0,
+      ),
       checked: cfg.sensitiveReplace.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -992,8 +1054,11 @@ export default function GlobalSettings({
     {
       key: 'urlKeywords',
       modalKey: 'urlKeywords',
-      title: 'URL 关键词拦截',
-      desc: `拦截包含指定关键词的 URL 请求（${cfg.urlKeywords.keywords?.length ?? 0} 条）`,
+      title: translate('ui.url_keyword_interdiction'),
+      desc: translate(
+        'ui.intercept_url_request_containing_specified_keywords_articles',
+        cfg.urlKeywords.keywords?.length ?? 0,
+      ),
       checked: cfg.urlKeywords.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -1003,8 +1068,11 @@ export default function GlobalSettings({
     {
       key: 'forbiddenWords',
       modalKey: 'forbiddenWords',
-      title: '违禁词拦截',
-      desc: `拦截 URL 与 POST 表单中的违禁词（${cfg.forbiddenWords.keywords?.length ?? 0} 条）`,
+      title: translate('ui.interdiction_of_prohibited_terms'),
+      desc: translate(
+        'ui.intercept_prohibited_words_in_url_and_post_forms',
+        cfg.forbiddenWords.keywords?.length ?? 0,
+      ),
       checked: cfg.forbiddenWords.enabled,
       onToggle: (v) =>
         patchAndSave((d) => {
@@ -1049,11 +1117,16 @@ export default function GlobalSettings({
               />
               <Typography.Text strong style={{ fontSize: 15 }}>
                 {isSiteMode
-                  ? `${siteName || '站点'} 防护开关`
-                  : 'WAF 防火墙总开关'}
+                  ? translate(
+                      'ui.protection_switch',
+                      siteName || translate('ui.site'),
+                    )
+                  : translate('ui.waf_firewall_switches')}
               </Typography.Text>
               {isSiteMode && configQuery.data.inheritGlobal && (
-                <Tag color="blue">配置跟随全局</Tag>
+                <Tag color="blue">
+                  {translate('ui.configure_following_global')}
+                </Tag>
               )}
               <Switch
                 checked={cfg.enabled}
@@ -1079,20 +1152,26 @@ export default function GlobalSettings({
                 })
               }
               options={[
-                { value: 'block', label: '拦截模式' },
-                { value: 'observe', label: '仅观察模式' },
+                { value: 'block', label: translate('ui.blocking_mode') },
+                { value: 'observe', label: translate('ui.monitoring_only') },
               ]}
             />
             <Tag color={engine.engineMounted ? 'success' : 'default'}>
-              {engine.engineMounted ? '引擎已挂载' : '未挂载'}
+              {engine.engineMounted
+                ? translate('ui.engine_mounted')
+                : translate('ui.unmounted_2')}
             </Tag>
             {isSiteMode && (
-              <Tooltip title="开启后使用 WAF 全局的可信代理和访客 IP 请求头">
+              <Tooltip
+                title={translate(
+                  'ui.use_waf_global_trusted_proxy_and_visitor_ip',
+                )}
+              >
                 <Space size={8}>
-                  CDN 防护
+                  {translate('ui.cdn_protection')}
                   <Switch
                     size="small"
-                    aria-label="CDN 防护"
+                    aria-label={translate('ui.cdn_protection')}
                     checked={cfg.realIP.enabled}
                     disabled={!isAdmin}
                     loading={saveCDNMutation.isPending}
@@ -1111,7 +1190,7 @@ export default function GlobalSettings({
                     icon={<Globe size={14} />}
                     onClick={() => setTrustedProxiesOpen(true)}
                   >
-                    可信代理
+                    {translate('ui.trusted_proxies')}
                   </Button>
                 )}
                 <Button
@@ -1119,37 +1198,47 @@ export default function GlobalSettings({
                   loading={simulateMutation.isPending}
                   onClick={() => simulateMutation.mutate()}
                 >
-                  模拟攻击
+                  {translate('ui.simulation_attack')}
                 </Button>
                 <Button
                   icon={<Download size={14} />}
                   onClick={() => void handleExport()}
                 >
-                  导出配置
+                  {translate('ui.export_configuration')}
                 </Button>
                 <Button
                   icon={<Upload size={14} />}
                   onClick={() => setImportOpen(true)}
                 >
-                  导入配置
+                  {translate('ui.import_configuration')}
                 </Button>
               </>
             )}
             <Popconfirm
               title={
                 isSiteMode
-                  ? '确认恢复与全局 WAF 配置一致？'
-                  : '确认恢复默认 WAF 配置？'
+                  ? translate(
+                      'ui.confirm_recovery_is_consistent_with_global_waf_configuration',
+                    )
+                  : translate(
+                      'ui.confirm_to_restore_the_default_waf_configuration',
+                    )
               }
               description={
                 isSiteMode
-                  ? '将清空该站点独立覆盖配置并继承全局设置。'
-                  : '当前全局开关、CC、过滤与敏感词设置将被重置。'
+                  ? translate(
+                      'ui.the_site_will_be_emptied_for_independent_coverage',
+                    )
+                  : translate(
+                      'ui.this_resets_the_global_switch_rate_limiting_filters',
+                    )
               }
               onConfirm={() => resetMutation.mutate()}
             >
               <Button danger icon={<RotateCcw size={14} />}>
-                {isSiteMode ? '恢复与全局一致' : '恢复默认配置'}
+                {isSiteMode
+                  ? translate('ui.reconciling_with_global')
+                  : translate('ui.restore_default_configuration')}
               </Button>
             </Popconfirm>
           </Space>
@@ -1164,7 +1253,7 @@ export default function GlobalSettings({
             title={
               <Space size={8}>
                 <Zap size={16} color={token.colorWarning} />
-                <span>防 CC 攻击</span>
+                <span>{translate('ui.c_protection_against_cc_attacks')}</span>
               </Space>
             }
           >
@@ -1177,7 +1266,7 @@ export default function GlobalSettings({
             title={
               <Space size={8}>
                 <Globe size={16} color={token.colorPrimary} />
-                <span>访问过滤</span>
+                <span>{translate('ui.access_filter')}</span>
               </Space>
             }
           >
@@ -1190,7 +1279,7 @@ export default function GlobalSettings({
             title={
               <Space size={8}>
                 <ShieldAlert size={16} color={token.colorError} />
-                <span>网站漏洞防御</span>
+                <span>{translate('ui.web_site_breach_defense')}</span>
               </Space>
             }
           >
@@ -1203,7 +1292,7 @@ export default function GlobalSettings({
             title={
               <Space size={8}>
                 <FileWarning size={16} color={token.colorWarning} />
-                <span>敏感词</span>
+                <span>{translate('ui.sensitive_words')}</span>
               </Space>
             }
           >
@@ -1219,8 +1308,12 @@ export default function GlobalSettings({
       {/* 各功能设置模态框 */}
       <Modal
         open={!!activeModal}
-        title={activeModal ? MODAL_TITLES[activeModal] : '规则设置'}
-        okText="保存设置"
+        title={
+          activeModal
+            ? MODAL_TITLES[activeModal]
+            : translate('ui.rule_settings')
+        }
+        okText={translate('ui.save_settings')}
         confirmLoading={saveMutation.isPending}
         onOk={() => void handleSaveModal()}
         onCancel={() => setActiveModal(null)}
@@ -1230,7 +1323,9 @@ export default function GlobalSettings({
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Flex justify="space-between" align="center">
               <Typography.Text type="secondary">
-                针对指定 URL 路径单独设置访问频控，超出阈值直接 444 关闭连接。
+                {translate(
+                  'ui.separate_access_controls_for_specified_url_paths_which',
+                )}
               </Typography.Text>
               <Button
                 type="primary"
@@ -1244,7 +1339,7 @@ export default function GlobalSettings({
                   setSingleAddOpen(true);
                 }}
               >
-                添加
+                {translate('ui.add_2')}
               </Button>
             </Flex>
             <Table
@@ -1262,15 +1357,19 @@ export default function GlobalSettings({
                     </Typography.Text>
                   ),
                 },
-                { title: '访问次数', dataIndex: 'maxRequests', width: 100 },
                 {
-                  title: '访问时间',
-                  dataIndex: 'windowSeconds',
+                  title: translate('ui.number_of_visits_2'),
+                  dataIndex: 'maxRequests',
                   width: 100,
-                  render: (v: number) => `${v} 秒`,
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.visits_2'),
+                  dataIndex: 'windowSeconds',
+                  width: 100,
+                  render: (v: number) => translate('ui.sec_2', v),
+                },
+                {
+                  title: translate('ui.actions_2'),
                   width: 80,
                   render: (_, __, idx) => (
                     <Button
@@ -1283,7 +1382,7 @@ export default function GlobalSettings({
                         )
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   ),
                 },
@@ -1294,7 +1393,9 @@ export default function GlobalSettings({
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Flex justify="space-between" align="center">
               <Typography.Text type="secondary">
-                对指定 URL 或正则匹配的请求执行增强人机/浏览器/跳转验证。
+                {translate(
+                  'ui.execute_enhanced_person_browser_jump_validation_for_specified',
+                )}
               </Typography.Text>
               <Button
                 type="primary"
@@ -1308,7 +1409,7 @@ export default function GlobalSettings({
                   setUrlEnhAddOpen(true);
                 }}
               >
-                添加
+                {translate('ui.add_2')}
               </Button>
             </Flex>
             <Table
@@ -1327,26 +1428,32 @@ export default function GlobalSettings({
                   ),
                 },
                 {
-                  title: '参数值',
+                  title: translate('ui.parameter_value'),
                   dataIndex: 'params',
                   render: (ps: string[]) =>
-                    ps?.length ? ps.join(', ') : <Tag>空参数</Tag>,
+                    ps?.length ? (
+                      ps.join(', ')
+                    ) : (
+                      <Tag>{translate('ui.empty_parameter')}</Tag>
+                    ),
                 },
                 {
-                  title: '匹配方式',
+                  title: translate('ui.match_type'),
                   dataIndex: 'matchType',
                   width: 100,
                   render: (v: string) =>
-                    v === 'regex' ? '正则匹配' : 'URL 匹配',
+                    v === 'regex'
+                      ? translate('ui.regex_match')
+                      : translate('ui.url_match'),
                 },
                 {
-                  title: '验证方式',
+                  title: translate('ui.authentication_method'),
                   dataIndex: 'verifyMode',
                   width: 110,
                   render: (v: string) => VERIFY_LABELS[v] ?? v,
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   width: 80,
                   render: (_, __, idx) => (
                     <Button
@@ -1359,7 +1466,7 @@ export default function GlobalSettings({
                         )
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   ),
                 },
@@ -1370,18 +1477,22 @@ export default function GlobalSettings({
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Flex gap={SPACING.sm} align="center">
               <Typography.Text style={{ flexShrink: 0 }}>
-                URL地址
+                {translate('ui.url_address')}
               </Typography.Text>
               <Input
                 value={newWhitelistURL}
                 onChange={(e) => setNewWhitelistURL(e.target.value)}
-                placeholder="请输入免校验的 URL 地址，如 /api/public"
+                placeholder={translate(
+                  'ui.enter_an_unverified_url_address_e_g_api',
+                )}
                 style={{ fontFamily: MONO_FONT, flex: 1 }}
                 onPressEnter={() => {
                   const val = newWhitelistURL.trim();
                   if (!val) return;
                   if (!val.startsWith('/')) {
-                    message.warning('URL 地址须以 / 开头');
+                    message.warning(
+                      translate('ui.the_url_path_must_start_with'),
+                    );
                     return;
                   }
                   if (!whitelistPaths.includes(val)) {
@@ -1396,7 +1507,9 @@ export default function GlobalSettings({
                   const val = newWhitelistURL.trim();
                   if (!val) return;
                   if (!val.startsWith('/')) {
-                    message.warning('URL 地址须以 / 开头');
+                    message.warning(
+                      translate('ui.the_url_path_must_start_with'),
+                    );
                     return;
                   }
                   if (!whitelistPaths.includes(val)) {
@@ -1405,7 +1518,7 @@ export default function GlobalSettings({
                   setNewWhitelistURL('');
                 }}
               >
-                添加
+                {translate('ui.add_2')}
               </Button>
             </Flex>
             <Table
@@ -1423,7 +1536,7 @@ export default function GlobalSettings({
                   ),
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   width: 90,
                   align: 'right',
                   render: (_, record: string) => (
@@ -1437,7 +1550,7 @@ export default function GlobalSettings({
                         )
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   ),
                 },
@@ -1449,7 +1562,7 @@ export default function GlobalSettings({
             items={[
               {
                 key: 'methods',
-                label: '请求类型过滤',
+                label: translate('ui.request_type_filter'),
                 children: (
                   <Table
                     size="small"
@@ -1459,7 +1572,7 @@ export default function GlobalSettings({
                     dataSource={ALL_HTTP_METHODS}
                     columns={[
                       {
-                        title: '请求类型',
+                        title: translate('ui.type_of_request'),
                         render: (_, m: string) => (
                           <Typography.Text
                             strong
@@ -1470,7 +1583,7 @@ export default function GlobalSettings({
                         ),
                       },
                       {
-                        title: '状态',
+                        title: translate('ui.status_3'),
                         width: 100,
                         align: 'right',
                         render: (_, m: string) => (
@@ -1493,7 +1606,7 @@ export default function GlobalSettings({
               },
               {
                 key: 'headers',
-                label: '请求头过滤',
+                label: translate('ui.request_header_filter'),
                 children: (
                   <Space
                     direction="vertical"
@@ -1504,7 +1617,7 @@ export default function GlobalSettings({
                       <Input
                         value={newHeaderName}
                         onChange={(e) => setNewHeaderName(e.target.value)}
-                        placeholder="Header 名称，如 user-agent"
+                        placeholder={translate('ui.header_name_e_g_user_agent')}
                         style={{ fontFamily: MONO_FONT, flex: 1 }}
                       />
                       <InputNumber
@@ -1512,8 +1625,8 @@ export default function GlobalSettings({
                         max={1048576}
                         value={newHeaderLen}
                         onChange={(v) => setNewHeaderLen(v ?? 500)}
-                        placeholder="长度"
-                        addonAfter="字节"
+                        placeholder={translate('ui.length')}
+                        addonAfter={translate('ui.bytes_2')}
                         style={{ width: 160 }}
                       />
                       <Button
@@ -1552,7 +1665,9 @@ export default function GlobalSettings({
                           setNewHeaderLen(500);
                         }}
                       >
-                        {editingHeaderIdx !== null ? '保存' : '添加'}
+                        {editingHeaderIdx !== null
+                          ? translate('ui.save_2')
+                          : translate('ui.add_2')}
                       </Button>
                     </Flex>
                     <Table
@@ -1563,7 +1678,7 @@ export default function GlobalSettings({
                       dataSource={headerLimits}
                       columns={[
                         {
-                          title: 'Header',
+                          title: translate('ui.waf_request_header'),
                           dataIndex: 'name',
                           render: (v: string) => (
                             <Typography.Text style={{ fontFamily: MONO_FONT }}>
@@ -1571,9 +1686,13 @@ export default function GlobalSettings({
                             </Typography.Text>
                           ),
                         },
-                        { title: '长度', dataIndex: 'maxLength', width: 110 },
                         {
-                          title: '操作',
+                          title: translate('ui.length'),
+                          dataIndex: 'maxLength',
+                          width: 110,
+                        },
+                        {
+                          title: translate('ui.actions_2'),
                           width: 120,
                           render: (_, r, idx) => (
                             <Space size={4}>
@@ -1586,7 +1705,7 @@ export default function GlobalSettings({
                                   setNewHeaderLen(r.maxLength);
                                 }}
                               >
-                                编辑
+                                {translate('ui.edit_3')}
                               </Button>
                               <Button
                                 size="small"
@@ -1598,7 +1717,7 @@ export default function GlobalSettings({
                                   )
                                 }
                               >
-                                删除
+                                {translate('ui.delete_3')}
                               </Button>
                             </Space>
                           ),
@@ -1610,7 +1729,7 @@ export default function GlobalSettings({
               },
               {
                 key: 'limits',
-                label: '请求数量过滤',
+                label: translate('ui.request_number_filter'),
                 children: (
                   <Form
                     layout="horizontal"
@@ -1618,39 +1737,41 @@ export default function GlobalSettings({
                     wrapperCol={{ flex: 1 }}
                     colon={false}
                   >
-                    <Form.Item label="解析base64加密字符串">
+                    <Form.Item
+                      label={translate('ui.parsing_base64_encryption_string')}
+                    >
                       <Switch
                         checked={httpDecodeBase64}
                         onChange={setHttpDecodeBase64}
                       />
                     </Form.Item>
-                    <Form.Item label="最长内容">
+                    <Form.Item label={translate('ui.maximum_content')}>
                       <InputNumber
                         min={1024}
                         max={104857600}
                         value={httpMaxContentLength}
                         onChange={(v) => setHttpMaxContentLength(v ?? 800000)}
-                        addonAfter="字节"
+                        addonAfter={translate('ui.bytes_2')}
                         style={{ width: '100%' }}
                       />
                     </Form.Item>
-                    <Form.Item label="Post最大参数">
+                    <Form.Item label={translate('ui.post_maximum_arguments')}>
                       <InputNumber
                         min={1}
                         max={100000}
                         value={httpMaxPostParams}
                         onChange={(v) => setHttpMaxPostParams(v ?? 8000)}
-                        addonAfter="个"
+                        addonAfter={translate('ui.one')}
                         style={{ width: '100%' }}
                       />
                     </Form.Item>
-                    <Form.Item label="Get最大参数">
+                    <Form.Item label={translate('ui.get_maximum_parameters')}>
                       <InputNumber
                         min={1}
                         max={100000}
                         value={httpMaxGetParams}
                         onChange={(v) => setHttpMaxGetParams(v ?? 1000)}
-                        addonAfter="个"
+                        addonAfter={translate('ui.one')}
                         style={{ width: '100%' }}
                       />
                     </Form.Item>
@@ -1663,7 +1784,7 @@ export default function GlobalSettings({
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Flex justify="space-between" align="center">
               <Typography.Text type="secondary">
-                配置指定 URL 允许或拦截的 HTTP 请求类型。
+                {translate('ui.configures_the_type_of_http_request_that_is')}
               </Typography.Text>
               <Button
                 type="primary"
@@ -1677,7 +1798,7 @@ export default function GlobalSettings({
                   setUrlMethodAddOpen(true);
                 }}
               >
-                添加
+                {translate('ui.add_2')}
               </Button>
             </Flex>
             <Table
@@ -1696,23 +1817,23 @@ export default function GlobalSettings({
                   ),
                 },
                 {
-                  title: '类型',
+                  title: translate('ui.type'),
                   dataIndex: 'mode',
                   width: 90,
                   render: (v: string) =>
                     v === 'allow_only' ? (
-                      <Tag color="blue">只放行</Tag>
+                      <Tag color="blue">{translate('ui.release_only')}</Tag>
                     ) : (
-                      <Tag color="red">拦截</Tag>
+                      <Tag color="red">{translate('ui.blocked_2')}</Tag>
                     ),
                 },
                 {
-                  title: '请求类型',
+                  title: translate('ui.type_of_request'),
                   dataIndex: 'methods',
                   render: (ms: string[]) => ms.join(', '),
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   width: 80,
                   render: (_, __, idx) => (
                     <Button
@@ -1725,7 +1846,7 @@ export default function GlobalSettings({
                         )
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   ),
                 },
@@ -1738,13 +1859,13 @@ export default function GlobalSettings({
               <Input
                 value={newFind}
                 onChange={(e) => setNewFind(e.target.value)}
-                placeholder="敏感文字"
+                placeholder={translate('ui.sensitive_text')}
                 style={{ flex: 1 }}
               />
               <Input
                 value={newReplace}
                 onChange={(e) => setNewReplace(e.target.value)}
-                placeholder="替换文字（默认 ***）"
+                placeholder={translate('ui.replace_text_default')}
                 style={{ flex: 1 }}
               />
               <Button
@@ -1760,7 +1881,7 @@ export default function GlobalSettings({
                   setNewReplace('');
                 }}
               >
-                添加
+                {translate('ui.add_2')}
               </Button>
             </Flex>
             <Table
@@ -1769,10 +1890,10 @@ export default function GlobalSettings({
               pagination={false}
               dataSource={replaceRules}
               columns={[
-                { title: '敏感文字', dataIndex: 'find' },
-                { title: '替换文字', dataIndex: 'replace' },
+                { title: translate('ui.sensitive_text'), dataIndex: 'find' },
+                { title: translate('ui.replace_text'), dataIndex: 'replace' },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   width: 80,
                   render: (_, __, idx) => (
                     <Button
@@ -1785,7 +1906,7 @@ export default function GlobalSettings({
                         )
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   ),
                 },
@@ -1798,7 +1919,7 @@ export default function GlobalSettings({
               <Input
                 value={newUrlKeyword}
                 onChange={(e) => setNewUrlKeyword(e.target.value)}
-                placeholder="请输入 URL 关键词"
+                placeholder={translate('ui.enter_url_keyword')}
                 style={{ fontFamily: MONO_FONT, flex: 1 }}
                 onPressEnter={() => {
                   const kw = newUrlKeyword.trim();
@@ -1826,7 +1947,7 @@ export default function GlobalSettings({
                   setNewUrlKeyword('');
                 }}
               >
-                添加
+                {translate('ui.add_2')}
               </Button>
             </Flex>
             <Table
@@ -1844,7 +1965,7 @@ export default function GlobalSettings({
                   ),
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   width: 90,
                   align: 'right',
                   render: (_, record: string) => (
@@ -1858,7 +1979,7 @@ export default function GlobalSettings({
                         )
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   ),
                 },
@@ -1877,52 +1998,54 @@ export default function GlobalSettings({
               <>
                 <Form.Item
                   name="ccWindowSeconds"
-                  label="访问时间"
+                  label={translate('ui.visits_2')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
                     max={3600}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="ccMaxRequests"
-                  label="访问次数"
+                  label={translate('ui.number_of_visits_2')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
                     max={100000}
-                    addonAfter="次"
+                    addonAfter={translate('ui.numbers_2')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="ccBlockSeconds"
-                  label="封锁时间"
+                  label={translate('ui.block_time')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
                     max={31536000}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="ccURLLevel"
-                  label="URL级防御"
+                  label={translate('ui.url_class_defence')}
                   valuePropName="checked"
                 >
                   <Switch />
                 </Form.Item>
                 <Form.Item
                   name="ccSingleIPEnabled"
-                  label="单IP防御"
+                  label={translate('ui.one_ip_defense')}
                   valuePropName="checked"
-                  extra="统计每个 IP 今日访问次数与流量，以先到达者为准直接 444 拦截"
+                  extra={translate(
+                    'ui.count_the_number_and_traffic_of_each_ip',
+                  )}
                 >
                   <Switch />
                 </Form.Item>
@@ -1930,26 +2053,28 @@ export default function GlobalSettings({
                   <>
                     <Form.Item
                       name="ccDailyMaxRequests"
-                      label="今日最大访问次数"
+                      label={translate('ui.maximum_number_of_visits_today')}
                       rules={[
                         { required: true },
                         {
                           type: 'number',
                           min: 5000,
-                          message: '默认最大访问次数不能设置低于 5000 次',
+                          message: translate(
+                            'ui.the_default_maximum_access_cannot_be_set_below',
+                          ),
                         },
                       ]}
                     >
                       <InputNumber
                         min={5000}
                         max={10000000}
-                        addonAfter="次"
+                        addonAfter={translate('ui.numbers_2')}
                         style={{ width: '100%' }}
                       />
                     </Form.Item>
                     <Form.Item
                       name="ccDailyMaxTrafficMB"
-                      label="今日最大流量"
+                      label={translate('ui.the_biggest_traffic_today')}
                       rules={[{ required: true }]}
                     >
                       <InputNumber
@@ -1963,15 +2088,26 @@ export default function GlobalSettings({
                 )}
                 <Form.Item
                   name="ccVerifyMode"
-                  label="访问验证方式"
-                  extra="开启后即使未触发频率规则也会主动执行增强验证（默认关闭）"
+                  label={translate('ui.access_authentication')}
+                  extra={translate(
+                    'ui.upon_opening_the_enhanced_authentication_will_be_implemented',
+                  )}
                 >
                   <Select
                     options={[
-                      { value: 'off', label: '关闭' },
-                      { value: 'browser', label: '浏览器验证' },
-                      { value: 'human', label: '人机验证' },
-                      { value: 'js', label: 'JS跳转验证' },
+                      { value: 'off', label: translate('ui.close_2') },
+                      {
+                        value: 'browser',
+                        label: translate('ui.browser_authentication'),
+                      },
+                      {
+                        value: 'human',
+                        label: translate('ui.human_machine_validation'),
+                      },
+                      {
+                        value: 'js',
+                        label: translate('ui.js_jump_authentication'),
+                      },
                     ]}
                   />
                 </Form.Item>
@@ -1982,43 +2118,43 @@ export default function GlobalSettings({
               <>
                 <Form.Item
                   name="autoBanWindow"
-                  label="访问时间"
+                  label={translate('ui.visits_2')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={10}
                     max={86400}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="autoBanThreshold"
-                  label="攻击次数"
+                  label={translate('ui.number_of_attacks')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
                     max={10000}
-                    addonAfter="次"
+                    addonAfter={translate('ui.numbers_2')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="autoBanDuration"
-                  label="封禁时间"
+                  label={translate('ui.ban_time')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={0}
                     max={31536000}
-                    addonAfter="秒（0为永久）"
+                    addonAfter={translate('ui.sec_0_is_permanent')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="syncFirewall"
-                  label="联动系统防火墙"
+                  label={translate('ui.commencing_system_firewall')}
                   valuePropName="checked"
                 >
                   <Switch />
@@ -2030,96 +2166,119 @@ export default function GlobalSettings({
               <>
                 <Form.Item
                   name="windowSeconds"
-                  label="统计窗口"
+                  label={translate('ui.statistical_window')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={10}
                     max={86400}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="threshold"
-                  label="拦截次数阈值"
+                  label={translate('ui.number_of_interception_thresholds')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
                     max={100000}
-                    addonAfter="次"
+                    addonAfter={translate('ui.numbers_2')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
                 <Form.Item
                   name="cooldownSeconds"
-                  label="冷却时间"
+                  label={translate('ui.cool_time')}
                   rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={30}
                     max={86400}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
-                <Form.Item name="channelIds" label="通知渠道">
+                <Form.Item
+                  name="channelIds"
+                  label={translate('ui.channel_of_notification')}
+                >
                   <Select
                     mode="multiple"
                     allowClear
                     loading={channelsQuery.isLoading}
-                    placeholder="留空则发送至全部已启用渠道"
+                    placeholder={translate(
+                      'ui.empty_send_to_all_enabled_channels',
+                    )}
                     options={(channelsQuery.data?.list ?? []).map((ch) => ({
                       value: ch.id,
-                      label: `${ch.name} (${ch.kind})${ch.enabled ? '' : ' [已禁用]'}`,
+                      label: `${ch.name} (${ch.kind})${ch.enabled ? '' : translate('ui.disabled')}`,
                     }))}
                   />
                 </Form.Item>
                 <Divider orientation="left" plain>
-                  定期攻击摘要报告
+                  {translate('ui.summary_report_on_regular_attacks')}
                 </Divider>
                 <Form.Item
                   name="digestEnabled"
-                  label="启用定期摘要"
+                  label={translate('ui.enable_periodic_summary')}
                   valuePropName="checked"
                 >
                   <Switch />
                 </Form.Item>
-                <Form.Item name="digestFrequency" label="发送周期">
+                <Form.Item
+                  name="digestFrequency"
+                  label={translate('ui.sending_cycle')}
+                >
                   <Select
                     options={[
-                      { label: '每日日报（近 24 小时）', value: 'daily' },
-                      { label: '每周周报（近 7 天）', value: 'weekly' },
+                      {
+                        label: translate('ui.daily_newspaper_nearly_24_hours'),
+                        value: 'daily',
+                      },
+                      {
+                        label: translate('ui.weekly_newspaper_nearly_7_days'),
+                        value: 'weekly',
+                      },
                     ]}
                   />
                 </Form.Item>
-                <Form.Item name="digestChannelIds" label="摘要通知渠道">
+                <Form.Item
+                  name="digestChannelIds"
+                  label={translate('ui.summary_channels_of_notification')}
+                >
                   <Select
                     mode="multiple"
                     allowClear
                     loading={channelsQuery.isLoading}
-                    placeholder="留空则复用上方告警通知渠道"
+                    placeholder={translate(
+                      'ui.leave_the_blanks_and_return_to_the_top',
+                    )}
                     options={(channelsQuery.data?.list ?? []).map((ch) => ({
                       value: ch.id,
-                      label: `${ch.name} (${ch.kind})${ch.enabled ? '' : ' [已禁用]'}`,
+                      label: `${ch.name} (${ch.kind})${ch.enabled ? '' : translate('ui.disabled')}`,
                     }))}
                   />
                 </Form.Item>
-                <Form.Item label="立即测试">
+                <Form.Item label={translate('ui.test_now')}>
                   <Button
                     onClick={async () => {
                       try {
                         const res = await testWAFDigest();
-                        message.success(`测试摘要已发送：${res.title}`);
+                        message.success(
+                          translate('ui.test_summary_sent', res.title),
+                        );
                       } catch (e) {
                         message.error(
-                          e instanceof Error ? e.message : '发送测试摘要失败',
+                          e instanceof Error
+                            ? e.message
+                            : translate('ui.could_not_send_the_test_summary'),
                         );
                       }
                     }}
                   >
-                    立即发送测试摘要
+                    {translate('ui.send_test_summary_immediately')}
                   </Button>
                 </Form.Item>
               </>
@@ -2127,29 +2286,41 @@ export default function GlobalSettings({
 
             {activeModal === 'apiProtect' && (
               <>
-                <Form.Item name="responseStatus" label="响应状态">
+                <Form.Item
+                  name="responseStatus"
+                  label={translate('ui.response_status')}
+                >
                   <Select options={RESPONSE_STATUS_OPTIONS} />
                 </Form.Item>
-                <Form.Item name="pathsText" label="API 路径前缀">
+                <Form.Item
+                  name="pathsText"
+                  label={translate('ui.api_path_prefix')}
+                >
                   <Input.TextArea rows={3} style={{ fontFamily: MONO_FONT }} />
                 </Form.Item>
-                <Form.Item name="windowSeconds" label="限流窗口">
+                <Form.Item
+                  name="windowSeconds"
+                  label={translate('ui.limited_window')}
+                >
                   <InputNumber
                     min={1}
                     max={3600}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
-                <Form.Item name="maxRequests" label="最大请求数">
+                <Form.Item
+                  name="maxRequests"
+                  label={translate('ui.maximum_number_of_requests')}
+                >
                   <InputNumber
                     min={1}
                     max={100000}
-                    addonAfter="次"
+                    addonAfter={translate('ui.numbers_2')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
-                <Form.Item name="maxBodyKB" label="最大请求体">
+                <Form.Item name="maxBodyKB" label={translate('ui.max_request')}>
                   <InputNumber
                     min={1}
                     max={102400}
@@ -2159,12 +2330,15 @@ export default function GlobalSettings({
                 </Form.Item>
                 <Form.Item
                   name="requireJSON"
-                  label="强制 JSON"
+                  label={translate('ui.force_json')}
                   valuePropName="checked"
                 >
                   <Switch />
                 </Form.Item>
-                <Form.Item name="requiredHeader" label="必需请求头">
+                <Form.Item
+                  name="requiredHeader"
+                  label={translate('ui.required_header')}
+                >
                   <Input style={{ fontFamily: MONO_FONT }} />
                 </Form.Item>
               </>
@@ -2172,20 +2346,29 @@ export default function GlobalSettings({
 
             {activeModal === 'spiderPool' && (
               <>
-                <Form.Item name="responseStatus" label="响应状态">
+                <Form.Item
+                  name="responseStatus"
+                  label={translate('ui.response_status')}
+                >
                   <Select options={RESPONSE_STATUS_OPTIONS} />
                 </Form.Item>
                 <Form.Item
                   name="allowSearchBots"
-                  label="放行搜索蜘蛛"
+                  label={translate('ui.let_s_search_for_spiders')}
                   valuePropName="checked"
                 >
                   <Switch />
                 </Form.Item>
-                <Form.Item name="allowedBotsText" label="允许的蜘蛛">
+                <Form.Item
+                  name="allowedBotsText"
+                  label={translate('ui.allowed_spiders')}
+                >
                   <Input.TextArea rows={4} style={{ fontFamily: MONO_FONT }} />
                 </Form.Item>
-                <Form.Item name="blockedBotsText" label="拦截的蜘蛛">
+                <Form.Item
+                  name="blockedBotsText"
+                  label={translate('ui.the_intercepted_spider')}
+                >
                   <Input.TextArea rows={4} style={{ fontFamily: MONO_FONT }} />
                 </Form.Item>
               </>
@@ -2195,13 +2378,21 @@ export default function GlobalSettings({
               activeModal === 'xss' ||
               activeModal === 'upload') && (
               <>
-                <Form.Item name="responseStatus" label="响应状态">
+                <Form.Item
+                  name="responseStatus"
+                  label={translate('ui.response_status')}
+                >
                   <Select options={RESPONSE_STATUS_OPTIONS} />
                 </Form.Item>
-                <Form.Item name="responseHtml" label="响应内容 (HTML)">
+                <Form.Item
+                  name="responseHtml"
+                  label={translate('ui.response_to_content_html')}
+                >
                   <Input.TextArea
                     rows={12}
-                    placeholder="留空则使用默认安全拦截页面 HTML"
+                    placeholder={translate(
+                      'ui.leave_empty_and_use_the_default_security_intercept',
+                    )}
                     style={{ fontFamily: MONO_FONT }}
                   />
                 </Form.Item>
@@ -2210,7 +2401,10 @@ export default function GlobalSettings({
 
             {activeModal === 'scanner' && (
               <>
-                <Form.Item name="responseStatus" label="响应状态">
+                <Form.Item
+                  name="responseStatus"
+                  label={translate('ui.response_status')}
+                >
                   <Select options={RESPONSE_STATUS_OPTIONS} />
                 </Form.Item>
                 <Form.Item name="scannerHeaderRegex" label="Header">
@@ -2227,22 +2421,31 @@ export default function GlobalSettings({
 
             {activeModal === 'dirScan' && (
               <>
-                <Form.Item name="responseStatus" label="响应状态">
+                <Form.Item
+                  name="responseStatus"
+                  label={translate('ui.response_status')}
+                >
                   <Select options={RESPONSE_STATUS_OPTIONS} />
                 </Form.Item>
-                <Form.Item name="dirScanWindow" label="404 统计窗口">
+                <Form.Item
+                  name="dirScanWindow"
+                  label={translate('ui.404_statistical_windows')}
+                >
                   <InputNumber
                     min={5}
                     max={3600}
-                    addonAfter="秒"
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
-                <Form.Item name="dirScanThreshold" label="404 触发阈值">
+                <Form.Item
+                  name="dirScanThreshold"
+                  label={translate('ui.404_trigger_threshold')}
+                >
                   <InputNumber
                     min={3}
                     max={10000}
-                    addonAfter="次"
+                    addonAfter={translate('ui.numbers_2')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
@@ -2251,24 +2454,30 @@ export default function GlobalSettings({
 
             {activeModal === 'forbiddenWords' && (
               <>
-                <Form.Item name="responseStatus" label="响应状态">
+                <Form.Item
+                  name="responseStatus"
+                  label={translate('ui.response_status')}
+                >
                   <Select options={RESPONSE_STATUS_OPTIONS} />
                 </Form.Item>
                 <Form.Item
                   name="isRegex"
-                  label="正则匹配"
+                  label={translate('ui.regex_match')}
                   valuePropName="checked"
                 >
                   <Switch />
                 </Form.Item>
                 <Form.Item
                   name="checkBody"
-                  label="检测请求体"
+                  label={translate('ui.test_request')}
                   valuePropName="checked"
                 >
                   <Switch />
                 </Form.Item>
-                <Form.Item name="keywordsText" label="违禁词列表">
+                <Form.Item
+                  name="keywordsText"
+                  label={translate('ui.list_of_forbidden_words')}
+                >
                   <Input.TextArea rows={5} style={{ fontFamily: MONO_FONT }} />
                 </Form.Item>
               </>
@@ -2280,9 +2489,9 @@ export default function GlobalSettings({
       {/* 单 URL CC 添加规则子弹窗 */}
       <Modal
         open={singleAddOpen}
-        title="添加单URL规则"
-        okText="添加"
-        cancelText="取消"
+        title={translate('ui.add_a_unit_url_rule')}
+        okText={translate('ui.add_2')}
+        cancelText={translate('ui.cancel_2')}
         onOk={async () => {
           const v = await singleAddForm.validateFields();
           setSingleURLRules((prev) => [
@@ -2309,33 +2518,33 @@ export default function GlobalSettings({
             name="path"
             label="URL"
             rules={[
-              { required: true, message: '请输入 URL 路径' },
-              { pattern: /^\//, message: 'URL 须以 / 开头' },
+              { required: true, message: translate('ui.enter_url_path') },
+              { pattern: /^\//, message: translate('ui.url_shall_start_with') },
             ]}
           >
             <Input placeholder="/api/login" style={{ fontFamily: MONO_FONT }} />
           </Form.Item>
           <Form.Item
             name="maxRequests"
-            label="访问次数"
+            label={translate('ui.number_of_visits_2')}
             rules={[{ required: true }]}
           >
             <InputNumber
               min={1}
               max={100000}
-              addonAfter="次"
+              addonAfter={translate('ui.numbers_2')}
               style={{ width: '100%' }}
             />
           </Form.Item>
           <Form.Item
             name="windowSeconds"
-            label="访问时间"
+            label={translate('ui.visits_2')}
             rules={[{ required: true }]}
           >
             <InputNumber
               min={1}
               max={3600}
-              addonAfter="秒"
+              addonAfter={translate('ui.sec_3')}
               style={{ width: '100%' }}
             />
           </Form.Item>
@@ -2345,9 +2554,9 @@ export default function GlobalSettings({
       {/* URL 增强模式添加规则子弹窗 */}
       <Modal
         open={urlEnhAddOpen}
-        title="添加URL规则"
-        okText="添加"
-        cancelText="取消"
+        title={translate('ui.add_url_rule')}
+        okText={translate('ui.add_2')}
+        cancelText={translate('ui.cancel_2')}
         onOk={async () => {
           const v = await urlEnhAddForm.validateFields();
           setUrlEnhRules((prev) => [
@@ -2371,21 +2580,30 @@ export default function GlobalSettings({
           wrapperCol={{ flex: 1 }}
           colon={false}
         >
-          <Form.Item label="类型" required style={{ marginBottom: 16 }}>
+          <Form.Item
+            label={translate('ui.type')}
+            required
+            style={{ marginBottom: 16 }}
+          >
             <Flex gap={8}>
               <Form.Item name="matchType" noStyle rules={[{ required: true }]}>
                 <Select
                   style={{ width: 132, flexShrink: 0 }}
                   options={[
-                    { value: 'url', label: 'URL 匹配' },
-                    { value: 'regex', label: '正则匹配' },
+                    { value: 'url', label: translate('ui.url_match') },
+                    { value: 'regex', label: translate('ui.regex_match') },
                   ]}
                 />
               </Form.Item>
               <Form.Item
                 name="url"
                 noStyle
-                rules={[{ required: true, message: '请输入 URL 或正则' }]}
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_a_url_or_regular'),
+                  },
+                ]}
               >
                 <Input
                   placeholder="URL"
@@ -2394,24 +2612,32 @@ export default function GlobalSettings({
               </Form.Item>
             </Flex>
           </Form.Item>
-          <Form.Item name="paramsText" label="参数值">
+          <Form.Item name="paramsText" label={translate('ui.parameter_value')}>
             <Input.TextArea
               rows={5}
-              placeholder="默认为空参数,如需要填写多个参数一行一个"
+              placeholder={translate(
+                'ui.default_is_empty_if_multiple_arguments_need_to',
+              )}
               style={{ fontFamily: MONO_FONT }}
             />
           </Form.Item>
           <Form.Item
             name="verifyMode"
-            label="验证方式"
+            label={translate('ui.authentication_method')}
             rules={[{ required: true }]}
           >
             <Select
               style={{ width: 160 }}
               options={[
-                { value: 'js', label: '跳转验证' },
-                { value: 'browser', label: '浏览器验证' },
-                { value: 'human', label: '人机验证' },
+                { value: 'js', label: translate('ui.jump_authentication') },
+                {
+                  value: 'browser',
+                  label: translate('ui.browser_authentication'),
+                },
+                {
+                  value: 'human',
+                  label: translate('ui.human_machine_validation'),
+                },
               ]}
             />
           </Form.Item>
@@ -2421,9 +2647,9 @@ export default function GlobalSettings({
       {/* URL 请求类型拦截添加规则子弹窗 */}
       <Modal
         open={urlMethodAddOpen}
-        title="添加URL请求类型规则"
-        okText="添加"
-        cancelText="取消"
+        title={translate('ui.add_url_type_rule')}
+        okText={translate('ui.add_2')}
+        cancelText={translate('ui.cancel_2')}
         onOk={async () => {
           const v = await urlMethodAddForm.validateFields();
           setUrlMethodRules((prev) => [
@@ -2446,21 +2672,33 @@ export default function GlobalSettings({
           wrapperCol={{ flex: 1 }}
           colon={false}
         >
-          <Form.Item label="类型" required style={{ marginBottom: 16 }}>
+          <Form.Item
+            label={translate('ui.type')}
+            required
+            style={{ marginBottom: 16 }}
+          >
             <Flex gap={8}>
               <Form.Item name="mode" noStyle rules={[{ required: true }]}>
                 <Select
                   style={{ width: 120, flexShrink: 0 }}
                   options={[
-                    { value: 'block', label: '拦截' },
-                    { value: 'allow_only', label: '只放行' },
+                    { value: 'block', label: translate('ui.blocked_2') },
+                    {
+                      value: 'allow_only',
+                      label: translate('ui.release_only'),
+                    },
                   ]}
                 />
               </Form.Item>
               <Form.Item
                 name="url"
                 noStyle
-                rules={[{ required: true, message: '请输入 URL，如 /uptime' }]}
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.enter_url_e_g_uptime'),
+                  },
+                ]}
               >
                 <Input
                   placeholder="/uptime"
@@ -2471,8 +2709,15 @@ export default function GlobalSettings({
           </Form.Item>
           <Form.Item
             name="methods"
-            label="请求类型"
-            rules={[{ required: true, message: '请选择至少一个请求类型' }]}
+            label={translate('ui.type_of_request')}
+            rules={[
+              {
+                required: true,
+                message: translate(
+                  'ui.please_select_at_least_one_type_of_request',
+                ),
+              },
+            ]}
             extra={
               <Space size={8} style={{ marginTop: 6 }}>
                 <Button
@@ -2481,13 +2726,13 @@ export default function GlobalSettings({
                     urlMethodAddForm.setFieldValue('methods', ALL_HTTP_METHODS)
                   }
                 >
-                  全选
+                  {translate('ui.select_all')}
                 </Button>
                 <Button
                   size="small"
                   onClick={() => urlMethodAddForm.setFieldValue('methods', [])}
                 >
-                  清空
+                  {translate('ui.clear_3')}
                 </Button>
               </Space>
             }
@@ -2500,8 +2745,12 @@ export default function GlobalSettings({
       {/* 模拟攻击结果弹窗 */}
       <Modal
         open={!!simResult}
-        title="WAF 模拟攻击自检结果"
-        footer={<Button onClick={() => setSimResult(null)}>关闭</Button>}
+        title={translate('ui.waf_simulated_self_inspection_of_attack')}
+        footer={
+          <Button onClick={() => setSimResult(null)}>
+            {translate('ui.close_2')}
+          </Button>
+        }
         onCancel={() => setSimResult(null)}
         width={720}
       >
@@ -2516,8 +2765,15 @@ export default function GlobalSettings({
               showIcon
               message={
                 simResult.wafEnabled
-                  ? `当前防火墙已开启（${simResult.mode === 'observe' ? '仅观察模式' : '拦截模式'}），以下为内置攻击样本检测结果：`
-                  : '当前 WAF 防火墙总开关处于关闭状态，所有攻击样本均不会被拦截。'
+                  ? translate(
+                      'ui.the_firewall_is_on_in_mode_results_for',
+                      simResult.mode === 'observe'
+                        ? translate('ui.monitoring_only')
+                        : translate('ui.blocking_mode'),
+                    )
+                  : translate(
+                      'ui.currently_the_waf_firewall_switch_is_closed_and',
+                    )
               }
             />
             <Table
@@ -2526,9 +2782,13 @@ export default function GlobalSettings({
               pagination={false}
               dataSource={simResult.results}
               columns={[
-                { title: '测试项目', dataIndex: 'name', width: 150 },
                 {
-                  title: '模拟载荷',
+                  title: translate('ui.test_project'),
+                  dataIndex: 'name',
+                  width: 150,
+                },
+                {
+                  title: translate('ui.simulation_load'),
                   dataIndex: 'payload',
                   render: (v: string) => (
                     <Typography.Text
@@ -2539,15 +2799,17 @@ export default function GlobalSettings({
                   ),
                 },
                 {
-                  title: '检测结果',
+                  title: translate('ui.test_results'),
                   width: 110,
                   render: (_, r) =>
                     r.hit ? (
                       <Tag color={r.effective ? 'success' : 'warning'}>
-                        {r.effective ? '已拦截' : '仅观察'}
+                        {r.effective
+                          ? translate('ui.intercepted')
+                          : translate('ui.observe_only')}
                       </Tag>
                     ) : (
-                      <Tag color="error">未拦截</Tag>
+                      <Tag color="error">{translate('ui.allowed')}</Tag>
                     ),
                 },
               ]}
@@ -2559,8 +2821,8 @@ export default function GlobalSettings({
       {/* 导入配置弹窗 */}
       <Modal
         open={importOpen}
-        title="导入 WAF 全局配置 (JSON)"
-        okText="导入并应用"
+        title={translate('ui.import_waf_global_configuration_json')}
+        okText={translate('ui.import_and_apply')}
         confirmLoading={importMutation.isPending}
         onOk={handleImportSubmit}
         onCancel={() => setImportOpen(false)}
@@ -2580,7 +2842,9 @@ export default function GlobalSettings({
             rows={12}
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
-            placeholder="粘贴导出的 WAF 配置 JSON 或上方选择 .json 文件"
+            placeholder={translate(
+              'ui.paste_exported_waf_configuration_json_or_top_select',
+            )}
             style={{ fontFamily: MONO_FONT }}
           />
         </Space>
@@ -2603,7 +2867,7 @@ export function SiteWAFConfigModal({
   return (
     <Modal
       open={open && !!siteId}
-      title={`网站防护设置 · ${siteName || ''}`}
+      title={translate('ui.website_protection_settings', siteName || '')}
       width={1140}
       footer={null}
       onCancel={onClose}

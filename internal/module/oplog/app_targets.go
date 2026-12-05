@@ -20,7 +20,7 @@ func (m *Module) appLogTargets(c *gin.Context) {
 	if pkgmgr.IsDatabaseContainer(app) {
 		rows, err := m.packages.DatabaseInstances(ctx, app)
 		if err != nil {
-			response.Fail(c, response.System, "数据库实例读取失败")
+			response.FailEvent(c, response.System, "api.database_instance_reading_failed")
 			return
 		}
 		for _, row := range rows {

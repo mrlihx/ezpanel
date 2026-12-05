@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -43,23 +44,11 @@ import {
   type DockerAppEnvField,
   type DockerAppItem,
 } from '../../api/docker';
+import { subscribeTaskChanges } from '../../api/task';
 import { useMessageBox } from '../../stores/messageBox';
+import { BASE_CATEGORIES, categoryLabel } from '../../i18n/dockerCatalog';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import DockerAppStoreSourceModal from './DockerAppStoreSourceModal';
-
-const BASE_CATEGORIES = [
-  '全部',
-  '已安装',
-  'AI/大模型',
-  '建站/博客',
-  '网盘/文件',
-  '开发/运维',
-  '效率/工具',
-  '中间件',
-  'DevOps',
-  '邮局',
-  '监控/安全',
-];
 
 const CATEGORY_COLORS: Record<string, string> = {
   'AI/大模型': 'magenta',
@@ -89,13 +78,13 @@ const DATABASE_LABELS = {
   redis: 'Redis',
 };
 const DEPLOYMENT_LABELS = {
-  running: { status: 'success', text: '运行中' },
-  starting: { status: 'processing', text: '启动中' },
-  deploying: { status: 'processing', text: '部署中' },
-  partial: { status: 'warning', text: '部分运行' },
-  error: { status: 'error', text: '启动失败' },
-  stopped: { status: 'default', text: '已停止' },
-  unknown: { status: 'default', text: '状态未知' },
+  running: { status: 'success', text: translate('ui.running_2') },
+  starting: { status: 'processing', text: translate('ui.starting') },
+  deploying: { status: 'processing', text: translate('ui.deploying') },
+  partial: { status: 'warning', text: translate('ui.partially_running') },
+  error: { status: 'error', text: translate('ui.failed_to_start') },
+  stopped: { status: 'default', text: translate('ui.stopped') },
+  unknown: { status: 'default', text: translate('ui.unknown_2') },
 } as const;
 
 function randomPassword(format?: DockerAppEnvField['secretFormat']) {
@@ -158,13 +147,30 @@ export default function DockerAppStore() {
   const query = useQuery({
     queryKey: ['docker-appstore'],
     queryFn: ({ signal }) => dockerAppStore(signal),
-    refetchInterval: 10000,
+    refetchInterval: ({ state }) =>
+      state.data?.list.some(
+        (app) => app.status === 'starting' || app.status === 'deploying',
+      )
+        ? 5000
+        : false,
   });
+  useEffect(() => {
+    let connected = false;
+    return subscribeTaskChanges('docker', () => {
+      if (connected) {
+        void client.invalidateQueries({ queryKey: ['docker-appstore'] });
+      }
+      connected = true;
+    });
+  }, [client]);
   const refresh = useMutation({
     mutationFn: refreshDockerAppStore,
     onSuccess: async () => {
       const result = await query.refetch();
-      if (result.isSuccess) void message.success('应用列表和部署配置已更新');
+      if (result.isSuccess)
+        void message.success(
+          translate('ui.application_list_and_deployment_configuration_updated'),
+        );
     },
     onError: () => {
       void query.refetch();
@@ -222,7 +228,7 @@ export default function DockerAppStore() {
       )
         return false;
       if (!term) return true;
-      return `${item.name} ${item.id} ${item.description} ${item.image} ${item.category}`
+      return `${item.name} ${item.id} ${item.description} ${item.image} ${categoryLabel(item.category)}`
         .toLowerCase()
         .includes(term);
     });
@@ -278,7 +284,9 @@ export default function DockerAppStore() {
         env: values.env ?? {},
       });
       useMessageBox.getState().show(result.taskId);
-      message.success(`已提交 ${selectedApp.name} 一键部署任务`);
+      message.success(
+        translate('ui.submitted_one_click_deployment_task', selectedApp.name),
+      );
       setSelectedApp(undefined);
       void client.invalidateQueries({ queryKey: ['docker-appstore'] });
       void client.invalidateQueries({ queryKey: ['compose-projects'] });
@@ -316,15 +324,20 @@ export default function DockerAppStore() {
           <Segmented
             value={category}
             onChange={(val) => setCategory(String(val))}
-            options={categories}
+            options={categories.map((value) => ({
+              value,
+              label: categoryLabel(value),
+            }))}
           />
         </div>
         <Space wrap>
           <Input
             allowClear
             prefix={<Search size={15} strokeWidth={1.9} />}
-            aria-label="搜索 Docker 应用"
-            placeholder="搜索应用名称、镜像或描述"
+            aria-label={translate('ui.search_docker_applications')}
+            placeholder={translate(
+              'ui.search_for_application_name_image_or_description',
+            )}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
@@ -332,15 +345,15 @@ export default function DockerAppStore() {
           <Button
             icon={<Settings size={16} strokeWidth={1.9} />}
             onClick={() => setSourceSettingsOpen(true)}
-            aria-label="应用商店设置"
-            title="应用商店设置"
+            aria-label={translate('ui.application_shop_settings')}
+            title={translate('ui.application_shop_settings')}
           />
           <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
             loading={refresh.isPending || query.isFetching}
             onClick={() => refresh.mutate()}
-            aria-label="刷新 Docker 应用商店"
-            title="刷新"
+            aria-label={translate('ui.refresh_docker_appliance_shop')}
+            title={translate('ui.refresh_2')}
           />
         </Space>
       </Flex>
@@ -357,9 +370,13 @@ export default function DockerAppStore() {
           type="error"
           showIcon
           style={{ marginBottom: SPACING.lg }}
-          message="Docker 应用目录加载失败"
+          message={translate('ui.docker_application_directory_loaded_failed')}
           description={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void query.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
 
@@ -377,8 +394,12 @@ export default function DockerAppStore() {
         <Empty
           description={
             query.data?.catalogReady === false
-              ? '应用目录暂未同步，请刷新重试'
-              : '暂无符合条件的 Docker 应用'
+              ? translate(
+                  'ui.application_directory_is_not_synchronized_please_refresh_and',
+                )
+              : translate(
+                  'ui.docker_application_not_eligible_for_the_time_being',
+                )
           }
         />
       ) : (
@@ -435,7 +456,7 @@ export default function DockerAppStore() {
                       color={CATEGORY_COLORS[app.category] ?? 'default'}
                       style={{ marginInlineEnd: 0, flexShrink: 0 }}
                     >
-                      {app.category}
+                      {categoryLabel(app.category)}
                     </Tag>
                   </Flex>
 
@@ -463,7 +484,11 @@ export default function DockerAppStore() {
                         ] ?? DEPLOYMENT_LABELS.unknown)}
                       />
                     )}
-                    {app.unavailable && <Tag color="warning">暂停新装</Tag>}
+                    {app.unavailable && (
+                      <Tag color="warning">
+                        {translate('ui.pause_new_loads')}
+                      </Tag>
+                    )}
                   </Flex>
                   {app.unavailable && (
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -477,7 +502,8 @@ export default function DockerAppStore() {
                       type="secondary"
                       style={{ display: 'block', fontSize: 12 }}
                     >
-                      项目目录 {app.dataDir}
+                      {translate('ui.catalogue_of_items_2')}
+                      {app.dataDir}
                     </Typography.Text>
                   )}
                 </div>
@@ -493,7 +519,8 @@ export default function DockerAppStore() {
                   }}
                 >
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {app.defaultPort > 0 && `默认端口：${app.defaultPort}`}
+                    {app.defaultPort > 0 &&
+                      translate('ui.default_port', app.defaultPort)}
                   </Typography.Text>
                   <Space size={8}>
                     {app.installed && app.projectName && (
@@ -506,7 +533,7 @@ export default function DockerAppStore() {
                           )
                         }
                       >
-                        管理
+                        {translate('ui.management_2')}
                       </Button>
                     )}
                     {app.canRetry && (
@@ -515,7 +542,7 @@ export default function DockerAppStore() {
                         loading={retrying === app.id}
                         onClick={() => void handleRetry(app)}
                       >
-                        重试
+                        {translate('ui.retry')}
                       </Button>
                     )}
                     {!app.unavailable && (
@@ -530,7 +557,9 @@ export default function DockerAppStore() {
                         disabled={loadConfig.isPending}
                         onClick={() => loadConfig.mutate(app)}
                       >
-                        {app.installed ? '新建实例' : '一键部署'}
+                        {app.installed
+                          ? translate('ui.new_instance')
+                          : translate('ui.deploy')}
                       </Button>
                     )}
                   </Space>
@@ -543,10 +572,14 @@ export default function DockerAppStore() {
 
       <Modal
         open={!!selectedApp}
-        title={selectedApp ? `部署 ${selectedApp.name}` : '部署应用'}
+        title={
+          selectedApp
+            ? translate('ui.deployment_2', selectedApp.name)
+            : translate('ui.deployment_applications')
+        }
         width={600}
-        okText="开始部署"
-        cancelText="取消"
+        okText={translate('ui.commence_deployment')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={submitting}
         okButtonProps={{ disabled: !canDeploy }}
         destroyOnHidden
@@ -578,25 +611,33 @@ export default function DockerAppStore() {
                 style={{ marginBottom: SPACING.md }}
               />
             )}
-            <Form.Item label="镜像">
+            <Form.Item label={translate('ui.image')}>
               <Typography.Text code>
                 {selectedApp.imageRepository || selectedApp.image}
               </Typography.Text>
             </Form.Item>
             {selectedApp.imageRepository && (
               <Form.Item
-                label="镜像版本"
+                label={translate('ui.image_version_2')}
                 name="imageTag"
                 extra={
                   selectedApp.latestImage && (
-                    <>默认拉取 {selectedApp.latestImage}</>
+                    <>
+                      {translate('ui.default_pull')}
+                      {selectedApp.latestImage}
+                    </>
                   )
                 }
                 rules={[
-                  { required: true, message: '请输入镜像版本' },
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_a_image_version'),
+                  },
                   {
                     pattern: /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,
-                    message: '请输入有效的 Docker 镜像标签',
+                    message: translate(
+                      'ui.please_enter_a_valid_docker_image_tab',
+                    ),
                   },
                 ]}
               >
@@ -604,30 +645,42 @@ export default function DockerAppStore() {
               </Form.Item>
             )}
             <Form.Item
-              label="项目名称"
+              label={translate('ui.project_name')}
               name="projectName"
               rules={[
-                { required: true, message: '请输入项目名称' },
+                {
+                  required: true,
+                  message: translate('ui.please_enter_the_name_of_the_item'),
+                },
                 {
                   pattern: /^[a-z0-9][a-z0-9_-]{0,62}$/,
-                  message: '须以小写字母或数字开头，可含 - 和 _',
+                  message: translate(
+                    'ui.to_start_with_lowercase_letters_or_numbers_which',
+                  ),
                 },
               ]}
             >
               <Input placeholder={`ezapp-${selectedApp.id}`} />
             </Form.Item>
             <Form.Item
-              label="映射端口"
+              label={translate('ui.map_port')}
               name="port"
-              rules={[{ required: true, message: '请输入映射端口' }]}
+              rules={[
+                {
+                  required: true,
+                  message: translate('ui.please_enter_a_map_port'),
+                },
+              ]}
             >
               <InputNumber min={1} max={65535} style={{ width: '100%' }} />
             </Form.Item>
             {selectedApp.publicUrlKey && (
               <Form.Item
-                label="外部访问地址"
+                label={translate('ui.external_access_addresses')}
                 name="domain"
-                extra="留空使用面板当前主机名与应用端口。填写 HTTPS 地址前，请配置对应的反向代理和证书。"
+                extra={translate(
+                  'ui.leave_empty_the_current_hostname_and_application_port',
+                )}
               >
                 <Input placeholder="https://app.example.com" />
               </Form.Item>
@@ -639,7 +692,7 @@ export default function DockerAppStore() {
                 message={instances.error.message}
                 action={
                   <Button size="small" onClick={() => void instances.refetch()}>
-                    重试
+                    {translate('ui.retry')}
                   </Button>
                 }
                 style={{ marginBottom: SPACING.md }}
@@ -651,26 +704,42 @@ export default function DockerAppStore() {
               return (
                 <Form.Item
                   key={engine}
-                  label={`${label} 实例`}
+                  label={translate('ui.instance', label)}
                   name={['databaseInstances', engine]}
-                  rules={[{ required: true, message: `请选择 ${label} 实例` }]}
+                  rules={[
+                    {
+                      required: true,
+                      message: translate('ui.choose_instance', label),
+                    },
+                  ]}
                   extra={
                     instances.isSuccess && !options.length ? (
                       <>
-                        请先在<Link to="/apps/database">应用商店</Link>
-                        安装或启动 {label}。
+                        {translate('ui.please_be_there_first')}
+                        <Link to="/apps/database">
+                          {translate('ui.app_store')}
+                        </Link>
+                        {translate('ui.install_or_start')}
+                        {label}。
                       </>
                     ) : engine === 'redis' && instances.isSuccess ? (
                       canManageDatabase ? (
-                        '复用面板保存的 Redis 密码。请为应用选择空闲逻辑库。'
+                        translate(
+                          'ui.redis_password_saved_in_the_reuse_panel_select',
+                        )
                       ) : (
-                        '复用面板 Redis 需要数据库管理权限。'
+                        translate(
+                          'ui.redis_needs_database_administration_permissions_for_the_reuse',
+                        )
                       )
                     ) : undefined
                   }
                 >
                   <Select
-                    placeholder={`选择面板管理的 ${label} 实例`}
+                    placeholder={translate(
+                      'ui.select_panel_management_instance',
+                      label,
+                    )}
                     loading={instances.isFetching}
                     disabled={!options.length}
                     options={options.map(({ id, name, version }) => ({
@@ -688,21 +757,33 @@ export default function DockerAppStore() {
                 style={{ marginBottom: SPACING.md }}
                 message={
                   selectedApp.id === 'immich'
-                    ? '可安装面板 PostgreSQL 16-pgvector 实例，在专用库启用 vector 后填写应用账号。'
-                    : '可安装面板 PostgreSQL 16-pgvector 实例。准备主库和独立插件库，在主库启用 vector，并使用可访问两库的专用账号。'
+                    ? translate(
+                        'ui.an_instance_of_a_postgresql_16_pgvector_can',
+                      )
+                    : translate(
+                        'ui.the_panel_postgresql_16_pgvector_instance_can_be',
+                      )
                 }
               />
             )}
             {databaseEngines.includes('mysql') && canManageDatabase && (
               <Form.Item
-                label="数据库配置"
+                label={translate('ui.database_configuration')}
                 name="createDatabase"
-                extra="卸载应用后会保留数据库及账号。"
+                extra={translate(
+                  'ui.the_database_and_account_number_will_be_maintained',
+                )}
               >
                 <Radio.Group
                   options={[
-                    { label: '使用已有数据库', value: false },
-                    { label: '新建数据库及账号', value: true },
+                    {
+                      label: translate('ui.use_existing_database'),
+                      value: false,
+                    },
+                    {
+                      label: translate('ui.new_database_and_account'),
+                      value: true,
+                    },
                   ]}
                 />
               </Form.Item>
@@ -713,7 +794,10 @@ export default function DockerAppStore() {
                 label={field.label}
                 name={['env', field.key]}
                 rules={[
-                  { required: field.required, message: `请输入${field.label}` },
+                  {
+                    required: field.required,
+                    message: translate('ui.please_enter', field.label),
+                  },
                   {
                     type: 'string',
                     min: field.minLength,
@@ -723,13 +807,16 @@ export default function DockerAppStore() {
               >
                 {field.secret ? (
                   <Input.Password
-                    placeholder={`请输入${field.label}`}
+                    placeholder={translate('ui.please_enter', field.label)}
                     addonAfter={
                       !field.externalSecret && (
                         <Button
                           type="text"
                           size="small"
-                          aria-label={`随机生成${field.label}`}
+                          aria-label={translate(
+                            'ui.random_generate_2',
+                            field.label,
+                          )}
                           onClick={() =>
                             form.setFieldValue(
                               ['env', field.key],
@@ -737,14 +824,17 @@ export default function DockerAppStore() {
                             )
                           }
                         >
-                          随机
+                          {translate('ui.random')}
                         </Button>
                       )
                     }
                   />
                 ) : (
                   <Input
-                    placeholder={field.defaultValue || `请输入${field.label}`}
+                    placeholder={
+                      field.defaultValue ||
+                      translate('ui.please_enter', field.label)
+                    }
                   />
                 )}
               </Form.Item>

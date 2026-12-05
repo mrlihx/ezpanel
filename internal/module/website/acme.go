@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
 )
@@ -38,7 +39,7 @@ func (m *Module) PrepareACME(ctx context.Context, id string, domains []string) (
 		return "", nil, err
 	}
 	if !site.Enabled {
-		return "", nil, errors.New("HTTP验证需要已启用的网站")
+		return "", nil, localize.Error("error.http_validation_needs_an_active_site")
 	}
 	bound := map[string]bool{}
 	for _, server := range siteServers(site) {
@@ -50,11 +51,11 @@ func (m *Module) PrepareACME(ctx context.Context, id string, domains []string) (
 	}
 	for _, domain := range domains {
 		if !bound[domain] {
-			return "", nil, fmt.Errorf("域名%s未在所选网站监听80端口，请先绑定或使用DNS验证", domain)
+			return "", nil, localize.Error("error.domain_namedo_not_tap_80_ports_on", fmt.Sprintf("%s", domain))
 		}
 	}
 	if site.RedirectEnabled {
-		return "", nil, errors.New("所选网站配置了整站重定向，请临时关闭或使用DNS验证")
+		return "", nil, localize.Error("error.the_selected_site_is_configured_to_re")
 	}
 	acmeRoot := m.acmeRoot()
 	for _, dir := range []string{acmeRoot, filepath.Join(acmeRoot, ".well-known"), filepath.Join(acmeRoot, ".well-known", "acme-challenge")} {
@@ -74,7 +75,7 @@ func (m *Module) PrepareACME(ctx context.Context, id string, domains []string) (
 			return pkgmgr.ErrUnsupported
 		}
 		if state.Running == nil || !*state.Running {
-			return errors.New("HTTP验证需要OpenResty正在运行")
+			return localize.Error("error.http_validation_requires_openretty_running")
 		}
 		path := m.confPath(site.ID, true)
 		previous, e := os.ReadFile(path)
@@ -86,7 +87,7 @@ func (m *Module) PrepareACME(ctx context.Context, id string, domains []string) (
 		}
 		servers := nginxServerBlockPattern
 		if !servers.Match(previous) {
-			return errors.New("站点配置未找到server块，请使用DNS验证")
+			return localize.Error("error.site_configuration_is_not_found_use_dns")
 		}
 		next := servers.ReplaceAllStringFunc(string(previous), func(string) string {
 			return "server {\n" + m.acmeLocation()
@@ -114,7 +115,7 @@ func (m *Module) PrepareACME(ctx context.Context, id string, domains []string) (
 
 func (m *Module) prepareTempACME(ctx context.Context, domains []string) (string, func(), error) {
 	if len(domains) == 0 {
-		return "", nil, errors.New("HTTP验证需要至少一个域名")
+		return "", nil, localize.Error("error.http_authentication_requires_at_least_one_domain")
 	}
 	acmeRoot := m.acmeRoot()
 	for _, dir := range []string{acmeRoot, filepath.Join(acmeRoot, ".well-known"), filepath.Join(acmeRoot, ".well-known", "acme-challenge")} {
@@ -136,7 +137,7 @@ func (m *Module) prepareTempACME(ctx context.Context, domains []string) (string,
 			return pkgmgr.ErrUnsupported
 		}
 		if state.Running == nil || !*state.Running {
-			return errors.New("HTTP验证需要OpenResty正在运行")
+			return localize.Error("error.http_validation_requires_openretty_running")
 		}
 		if e = atomicWrite(tempPath, []byte(content), 0644); e != nil {
 			return e
@@ -160,7 +161,7 @@ func (m *Module) prepareTempACME(ctx context.Context, domains []string) (string,
 	}
 	cleanup := func() {
 		if err := os.Remove(tempPath); err != nil && !os.IsNotExist(err) {
-			slog.Warn("清理 ACME 临时站点失败", "error", err)
+			slog.Warn("runtime.failed_to_clear_acme_temporary_site", "error", err)
 			return
 		}
 		reloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -171,13 +172,13 @@ func (m *Module) prepareTempACME(ctx context.Context, domains []string) (string,
 			err := m.packages.ApplicationChange("openresty", func() error { return m.reload(reloadCtx) })
 			if !errors.Is(err, pkgmgr.ErrBusy) {
 				if err != nil {
-					slog.Warn("ACME 临时配置已删除，重载 OpenResty 失败", "error", err)
+					slog.Warn("runtime.acme_temporary_configuration_deleted_reloading_openretty_failed", "error", err)
 				}
 				return
 			}
 			select {
 			case <-reloadCtx.Done():
-				slog.Warn("ACME 临时配置已删除，等待 OpenResty 操作结束超时")
+				slog.Warn("runtime.acme_temporary_configuration_removed_waiting_for_openretty")
 				return
 			case <-ticker.C:
 			}

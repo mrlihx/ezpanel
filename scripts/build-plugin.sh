@@ -89,6 +89,9 @@ if [[ -z $out_path ]]; then
   out_path="$src/$plugin_id-$plugin_ver.zip"
 fi
 
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+
 # 1. 按需构建前端
 if [[ -f "$src/frontend/package.json" ]]; then
   printf '==> 构建前端 (%s/frontend)\n' "$src"
@@ -99,13 +102,11 @@ if [[ -f "$src/frontend/package.json" ]]; then
       npm --prefix "$src/frontend" install
     fi
   fi
+  touch "$stage/.frontend-build-started"
   npm --prefix "$src/frontend" run build
 fi
 
 # 2. 准备临时组装目录
-stage=$(mktemp -d)
-trap 'rm -rf -- "$stage"' EXIT
-
 cp "$manifest" "$stage/plugin.yaml"
 if [[ -f "$src/README.md" ]]; then
   cp "$src/README.md" "$stage/README.md"
@@ -113,11 +114,15 @@ fi
 
 web_src=""
 for candidate in "$src/package/web" "$src/web" "$src/frontend/dist"; do
-  if [[ -d $candidate ]]; then
-    web_src=$candidate
-    break
+  [[ -d $candidate ]] || continue
+  if [[ -f $stage/.frontend-build-started ]] &&
+    [[ -z $(find "$candidate" -type f -newer "$stage/.frontend-build-started" -print -quit) ]]; then
+    continue
   fi
+  web_src=$candidate
+  break
 done
+rm -f "$stage/.frontend-build-started"
 [[ -n $web_src ]] || { printf '未找到前端产物目录（已检查 package/web、web、frontend/dist）\n' >&2; exit 1; }
 mkdir -p "$stage/web"
 cp -R "$web_src/." "$stage/web/"

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState, type Key } from 'react';
 import { App, Button, Flex, Select } from 'antd';
 import { useDatabaseRowSelection } from './useDatabaseRowSelection';
@@ -40,17 +41,21 @@ export function useDatabaseBatchActions<Row extends object>({
 
   function confirm() {
     if (targets.length > 100) {
-      void message.warning('每批最多操作 100 个数据库');
+      void message.warning(translate('ui.maximum_100_databases_per_batch'));
       return;
     }
     const deleting = action === 'delete';
-    const title = deleting ? '删除' : '备份';
+    const title = deleting
+      ? translate('ui.delete_3')
+      : translate('ui.backup_2');
     modal.confirm({
-      title: `${title}选中的 ${targets.length} 个数据库？`,
+      title: translate('ui.selected_a_database', title, targets.length),
       content: (
         <>
           <div>
-            {deleting ? deleteNotice : '备份将依次保存到各数据库的备份列表。'}
+            {deleting
+              ? deleteNotice
+              : translate('ui.backup_is_saved_in_turn_to_the_backup')}
           </div>
           <ul
             style={{
@@ -80,7 +85,10 @@ export function useDatabaseBatchActions<Row extends object>({
               failed.push({
                 key: rowKey(row),
                 label: describe(row),
-                reason: error instanceof Error ? error.message : '操作失败',
+                reason:
+                  error instanceof Error
+                    ? error.message
+                    : translate('ui.operation_failed'),
               });
             }
           }
@@ -88,7 +96,12 @@ export function useDatabaseBatchActions<Row extends object>({
           onChanged(action, completed);
           if (failed.length) {
             modal.warning({
-              title: `批量${title}完成，成功 ${targets.length - failed.length} 项，失败 ${failed.length} 项`,
+              title: translate(
+                'ui.batch_done_success_item_failed_item',
+                title,
+                targets.length - failed.length,
+                failed.length,
+              ),
               content: (
                 <ul
                   style={{
@@ -106,7 +119,9 @@ export function useDatabaseBatchActions<Row extends object>({
               ),
             });
           } else {
-            void message.success(`已${title} ${targets.length} 个数据库`);
+            void message.success(
+              translate('ui.already_databases', title, targets.length),
+            );
           }
         } finally {
           setBusy(false);
@@ -136,18 +151,20 @@ export function useDatabaseBatchActions<Row extends object>({
           disabled={busy}
         />
         <Select
-          aria-label="批量操作类型"
+          aria-label={translate('ui.batch_operations_type')}
           style={{ width: 144 }}
           value={action}
           disabled={busy}
           onChange={setAction}
           options={[
-            { value: 'backup', label: '备份数据库' },
-            { value: 'delete', label: '删除数据库' },
+            { value: 'backup', label: translate('ui.backup_database') },
+            { value: 'delete', label: translate('ui.delete_database') },
           ]}
         />
         <Button disabled={!targets.length || busy} onClick={confirm}>
-          批量操作（已选{targets.length}项）
+          {translate('ui.batch_operations_selected')}
+          {targets.length}
+          {translate('ui.item_4')}
         </Button>
       </Flex>
     ),

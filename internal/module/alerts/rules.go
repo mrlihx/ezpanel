@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"slices"
@@ -50,26 +51,26 @@ func (ruleChannel) TableName() string { return "alert_rule_channels" }
 func (in *RuleInput) Validate() error {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 64 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
-		return errors.New("请输入 1 至 64 个字符的单行标题")
+		return localize.Error("error.please_enter_a_single_line_title_for")
 	}
 	if !slices.Contains([]string{"service", "project", "certificate", "plugin"}, in.Kind) || in.Target == "" || len(in.Target) > 128 {
-		return errors.New("请选择有效的告警对象")
+		return localize.Error("error.please_select_a_valid_informant")
 	}
 	if in.IntervalSeconds < 60 || in.IntervalSeconds > 86400 {
-		return errors.New("检测间隔须在 60 至 86400 秒之间")
+		return localize.Error("error.the_detection_interval_must_be_between_60")
 	}
 	if in.MaxDaily < 1 || in.MaxDaily > 100 {
-		return errors.New("每日通知次数须在 1 至 100 次之间")
+		return localize.Error("error.number_of_daily_notifications_must_be_between")
 	}
 	if in.Kind == "certificate" {
 		if in.Days < 1 || in.Days > 365 {
-			return errors.New("证书提前提醒时间须在 1 至 365 天之间")
+			return localize.Error("error.certificate_alert_must_be_between_1_and")
 		}
 	} else {
 		in.Days = 0
 	}
 	if len(in.ChannelIDs) == 0 {
-		return errors.New("至少选择一个告警通道")
+		return localize.Error("error.at_least_choose_a_channel_for_the")
 	}
 	slices.Sort(in.ChannelIDs)
 	in.ChannelIDs = slices.Compact(in.ChannelIDs)
@@ -90,19 +91,19 @@ func (m *Module) listRules(c *gin.Context) {
 	if kind := c.Query("kind"); kind != "" {
 		query = query.Where("kind = ?", kind)
 	}
+	if state := c.Query("state"); state == "disabled" {
+		query = query.Where("enabled = ?", false)
+	} else if state != "" {
+		query = query.Where("enabled = ? AND state = ?", true, state)
+	}
+	if word := strings.ToLower(strings.TrimSpace(c.Query("keyword"))); word != "" {
+		query = query.Where("(instr(lower(title), ?) > 0 OR instr(lower(target_name), ?) > 0)", word, word)
+	}
 	var total int64
 	if response.PageRequested(c) {
 		page, size, ok := response.Page(c, 100, 10)
 		if !ok {
 			return
-		}
-		if state := c.Query("state"); state == "disabled" {
-			query = query.Where("enabled = ?", false)
-		} else if state != "" {
-			query = query.Where("enabled = ? AND state = ?", true, state)
-		}
-		if word := strings.ToLower(strings.TrimSpace(c.Query("keyword"))); word != "" {
-			query = query.Where("(instr(lower(title), ?) > 0 OR instr(lower(target_name), ?) > 0)", word, word)
 		}
 		if query.Count(&total).Error != nil {
 			response.Fail(c, response.Internal, "")
@@ -132,7 +133,7 @@ func (m *Module) listRules(c *gin.Context) {
 	response.OK(c, gin.H{"list": rows, "total": max(total, int64(len(rows)))})
 }
 
-var errRuleChannel = errors.New("某个告警通道已不存在")
+var errRuleChannel = localize.Error("error.there_s_no_way_out_of_this")
 
 func (m *Module) saveRule(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -141,12 +142,12 @@ func (m *Module) saveRule(c *gin.Context) {
 		return
 	}
 	if err := in.Validate(); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	name, _, err := m.checkTarget(ctx, in, time.Now())
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	row := rule{RuleInput: in, ID: c.Param("id"), TargetName: name, State: "pending", NextCheckAt: time.Now().UTC()}
@@ -187,9 +188,9 @@ func (m *Module) saveRule(c *gin.Context) {
 	})
 	switch {
 	case errors.Is(err, errRuleChannel):
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "告警任务不存在")
+		response.FailEvent(c, response.NotFound, "api.the_alarm_mission_doesn_t_exist")
 	case err != nil:
 		response.Fail(c, response.Internal, "")
 	default:
@@ -205,7 +206,7 @@ func (m *Module) setRuleEnabled(c *gin.Context) {
 		return
 	}
 	if in.Enabled == nil {
-		response.Fail(c, response.Invalid, "请选择启用状态")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_active_status")
 		return
 	}
 	changed := m.db.WithContext(c.Request.Context()).Model(&rule{}).Where("id = ?", c.Param("id")).Updates(map[string]any{
@@ -214,7 +215,7 @@ func (m *Module) setRuleEnabled(c *gin.Context) {
 	if changed.Error != nil {
 		response.Fail(c, response.Internal, "")
 	} else if changed.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "告警任务不存在")
+		response.FailEvent(c, response.NotFound, "api.the_alarm_mission_doesn_t_exist")
 	} else {
 		response.OK(c, nil)
 	}
@@ -225,8 +226,21 @@ func (m *Module) removeRule(c *gin.Context) {
 	if result.Error != nil {
 		response.Fail(c, response.Internal, "")
 	} else if result.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "告警任务不存在")
+		response.FailEvent(c, response.NotFound, "api.the_alarm_mission_doesn_t_exist")
 	} else {
 		response.OK(c, nil)
 	}
+}
+
+// RemoveCertificateAlerts 清理证书夹告警、渠道关联及未投递的通知。
+func (m *Module) RemoveCertificateAlerts(tx *gorm.DB, certificateID string) error {
+	rules := tx.Model(&rule{}).Where("kind = ? AND target = ?", "certificate", "folder:"+certificateID)
+	ids := rules.Session(&gorm.Session{}).Select("id")
+	if err := tx.Where("rule_id IN (?)", ids).Delete(&pendingDelivery{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("rule_id IN (?)", ids).Delete(&ruleChannel{}).Error; err != nil {
+		return err
+	}
+	return rules.Delete(&rule{}).Error
 }

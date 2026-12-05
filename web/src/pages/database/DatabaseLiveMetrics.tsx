@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Card, Col, Row, Statistic, Typography, theme } from 'antd';
 import { formatSize } from '../../utils/format';
@@ -81,7 +82,9 @@ export default function DatabaseLiveMetrics({
   const extra = mysql
     ? current.transactions
     : number(sample.values, 'evicted_keys');
-  const label = mysql ? '每秒查询' : '每秒命令';
+  const label = mysql
+    ? translate('ui.query_per_second')
+    : translate('ui.command_per_second');
 
   return (
     <Row gutter={[8, 8]}>
@@ -93,7 +96,13 @@ export default function DatabaseLiveMetrics({
           />
           <div
             role="img"
-            aria-label={`最近采样${label}，峰值 ${opsHistory.length ? Math.max(...opsHistory).toFixed(2) : '暂无'}`}
+            aria-label={translate(
+              'ui.recent_samples_peak',
+              label,
+              opsHistory.length
+                ? Math.max(...opsHistory).toFixed(2)
+                : translate('ui.not_yet'),
+            )}
             style={{
               display: 'flex',
               alignItems: 'end',
@@ -117,7 +126,9 @@ export default function DatabaseLiveMetrics({
               />
             ))}
             {!opsHistory.length && (
-              <Typography.Text type="secondary">等待采样</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.waiting_for_sampling')}
+              </Typography.Text>
             )}
           </div>
         </Card>
@@ -125,7 +136,11 @@ export default function DatabaseLiveMetrics({
       <Col xs={12} md={6}>
         <Card size="small" style={{ height: '100%' }}>
           <Statistic
-            title={mysql ? '当前连接' : '当前客户端'}
+            title={
+              mysql
+                ? translate('ui.current_connection')
+                : translate('ui.current_client')
+            }
             value={active ?? '—'}
           />
         </Card>
@@ -133,7 +148,11 @@ export default function DatabaseLiveMetrics({
       <Col xs={12} md={6}>
         <Card size="small" style={{ height: '100%' }}>
           <Statistic
-            title={mysql ? '缓冲池数据' : '已用内存'}
+            title={
+              mysql
+                ? translate('ui.buffer_pool_data')
+                : translate('ui.used_memory')
+            }
             value={memory === undefined ? '—' : formatSize(memory)}
           />
         </Card>
@@ -141,7 +160,11 @@ export default function DatabaseLiveMetrics({
       <Col xs={12} md={6}>
         <Card size="small" style={{ height: '100%' }}>
           <Statistic
-            title={mysql ? '每秒显式提交与回滚' : '累计键淘汰'}
+            title={
+              mysql
+                ? translate('ui.hand_over_and_roll_back')
+                : translate('ui.cumulative_key_phaseout')
+            }
             value={extra === undefined ? '—' : mysql ? extra.toFixed(2) : extra}
           />
         </Card>

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import type { CSSProperties } from 'react';
 import {
   Navigate,
@@ -22,10 +23,10 @@ import './logs.css';
 import { MONO_FONT, TERMINAL_COLORS } from '../../styles/tokens';
 
 const panelTabs = [
-  { key: 'operation', label: '操作日志' },
-  { key: 'login', label: '登录日志' },
-  { key: 'runtime', label: '运行日志' },
-  { key: 'cron', label: '计划任务日志' },
+  { key: 'operation', label: translate('ui.audit_logs_2') },
+  { key: 'login', label: translate('ui.login_login') },
+  { key: 'runtime', label: translate('ui.runtime_logs') },
+  { key: 'cron', label: translate('ui.planned_task_log') },
 ];
 const logSources = [
   'access',
@@ -134,10 +135,10 @@ export default function OpLogPage() {
           if (target && key !== section) go(target);
         }}
         items={[
-          { key: 'panel', label: '面板日志' },
-          { key: 'website', label: '网站日志' },
-          { key: 'ssh', label: 'SSH登录日志' },
-          { key: 'apps', label: '应用日志' },
+          { key: 'panel', label: translate('ui.panel_log') },
+          { key: 'website', label: translate('ui.website_logs') },
+          { key: 'ssh', label: translate('ui.ssh_login') },
+          { key: 'apps', label: translate('ui.apply_log') },
         ]}
       />
       <Card className="logs-card">

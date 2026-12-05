@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Button,
@@ -11,7 +12,11 @@ import {
 } from 'antd';
 import { Plus } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { saveToolbox, type SavedCommand } from '../../api/toolbox';
+import {
+  commandDisplayName,
+  saveToolbox,
+  type SavedCommand,
+} from '../../api/toolbox';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { LAYOUT } from '../../styles/tokens';
 
@@ -47,7 +52,7 @@ export default function Commands({
           disabled={loading || save.isPending || commands.length >= 100}
           onClick={() => startEditing(commands.length)}
         >
-          添加命令
+          {translate('ui.add_command_2')}
         </Button>
         <ContentSizedTable
           rowKey="index"
@@ -55,11 +60,15 @@ export default function Commands({
           dataSource={commands.map((command, index) => ({ ...command, index }))}
           loading={loading}
           pagination={false}
-          locale={{ emptyText: '暂无常用命令' }}
+          locale={{ emptyText: translate('ui.no_commonly_used_commands') }}
           columns={[
-            { title: '名称', dataIndex: 'name' },
             {
-              title: '命令',
+              title: translate('ui.name'),
+              dataIndex: 'name',
+              render: commandDisplayName,
+            },
+            {
+              title: translate('ui.command'),
               dataIndex: 'command',
               render: (command: string) => (
                 <Typography.Text
@@ -72,7 +81,7 @@ export default function Commands({
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               render: (_, row) => (
                 <Space>
                   <Button
@@ -80,13 +89,13 @@ export default function Commands({
                     disabled={save.isPending}
                     onClick={() => startEditing(row.index)}
                   >
-                    编辑
+                    {translate('ui.edit_3')}
                   </Button>
                   <Popconfirm
-                    title="删除常用命令？"
-                    description={row.name}
-                    okText="删除"
-                    cancelText="取消"
+                    title={translate('ui.remove_common_commands')}
+                    description={commandDisplayName(row.name)}
+                    okText={translate('ui.delete_3')}
+                    cancelText={translate('ui.cancel_2')}
                     onConfirm={() =>
                       save.mutateAsync(
                         commands.filter((_, index) => index !== row.index),
@@ -94,7 +103,7 @@ export default function Commands({
                     }
                   >
                     <Button type="link" danger disabled={save.isPending}>
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -105,13 +114,17 @@ export default function Commands({
       </Space>
       <Modal
         open={editing !== undefined}
-        title={editing === commands.length ? '添加命令' : '编辑命令'}
+        title={
+          editing === commands.length
+            ? translate('ui.add_command_2')
+            : translate('ui.edit_command')
+        }
         confirmLoading={save.isPending}
         cancelButtonProps={{ disabled: save.isPending }}
         closable={!save.isPending}
         maskClosable={false}
-        okText="保存"
-        cancelText="取消"
+        okText={translate('ui.save_2')}
+        cancelText={translate('ui.cancel_2')}
         onOk={() => form.submit()}
         onCancel={() => {
           if (!save.isPending) setEditing(undefined);
@@ -131,14 +144,14 @@ export default function Commands({
           }}
         >
           <Form.Item
-            label="名称"
+            label={translate('ui.name')}
             name="name"
             rules={[{ required: true, whitespace: true }]}
           >
             <Input maxLength={64} />
           </Form.Item>
           <Form.Item
-            label="命令"
+            label={translate('ui.command')}
             name="command"
             rules={[{ required: true, whitespace: true }]}
           >

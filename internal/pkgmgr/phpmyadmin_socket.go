@@ -3,12 +3,13 @@ package pkgmgr
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+
+	"ezpanel/internal/localize"
 )
 
 // phpMyAdmin 通过短时套接字访问实例内的 localhost 账号。
@@ -22,7 +23,7 @@ func (m *Manager) PHPMyAdminInstanceSocket(ctx context.Context, instance Databas
 		}
 	}
 	if target == "" {
-		return "", nil, errors.New("所选 MySQL 实例的本地套接字不可用")
+		return "", nil, localize.Error("error.local_patches_for_selected_mysql_instances_are")
 	}
 	dir := filepath.Dir(m.MySQLSocket())
 	if err := os.MkdirAll(dir, 0710); err != nil {

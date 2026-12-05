@@ -5,13 +5,12 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
-	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
-	"fmt"
 	"github.com/gin-gonic/gin"
 	securezip "github.com/yeka/zip"
 	"io"
@@ -47,7 +46,7 @@ func archiveWrite(ctx context.Context, w io.Writer, paths []string, format, pass
 				return e
 			}
 			if !info.Mode().IsRegular() && !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-				return errors.New("不支持特殊文件")
+				return localize.Error("error.unsupported_special_files")
 			}
 			name, e := filepath.Rel(filepath.Dir(source), p)
 			if e != nil {
@@ -153,26 +152,26 @@ func (m *Module) compress(c *gin.Context) {
 		return
 	}
 	if r.Format != "zip" && r.Format != "tar.gz" && r.Format != "7z" {
-		response.Fail(c, response.Invalid, "仅支持tar.gz、zip和7z")
+		response.FailEvent(c, response.Invalid, "api.only_tar_gz_zip_and_7z")
 		return
 	}
 	if !strings.HasSuffix(strings.ToLower(r.Dest), "."+r.Format) {
-		response.Fail(c, response.Invalid, "保存文件名扩展名与压缩类型不一致")
+		response.FailEvent(c, response.Invalid, "api.save_file_name_extensions_inconsistent_with_compression")
 		return
 	}
 	if len(r.Password) > 1024 || strings.ContainsRune(r.Password, 0) {
-		response.Fail(c, response.Invalid, "压缩密码无效")
+		response.FailEvent(c, response.Invalid, "api.the_compression_password_is_invalid")
 		return
 	}
 	if r.Format == "tar.gz" && r.Password != "" {
-		response.Fail(c, response.Invalid, "tar.gz不支持设置压缩密码，请留空")
+		response.FailEvent(c, response.Invalid, "api.tar_gz_does_not_support_setting_compression")
 		return
 	}
 	var sevenZip string
 	if r.Format == "7z" {
 		sevenZip = findSevenZip()
 		if sevenZip == "" {
-			response.Fail(c, response.Invalid, "7z压缩需要安装服务器的7zip软件包")
+			response.FailEvent(c, response.Invalid, "api.7z_compression_7zip_packages_for_server_installation")
 			return
 		}
 	}
@@ -194,7 +193,7 @@ func (m *Module) compress(c *gin.Context) {
 			return
 		}
 		if pathsafe.Contains(p, dst) || names[filepath.Base(p)] {
-			response.Fail(c, response.Invalid, "输出不能位于输入中，输入名称不能重复")
+			response.FailEvent(c, response.Invalid, "api.the_output_cannot_be_located_in_the")
 			return
 		}
 		names[filepath.Base(p)] = true
@@ -203,7 +202,7 @@ func (m *Module) compress(c *gin.Context) {
 		fail(c, errConflict)
 		return
 	}
-	setAudit(c, "compress", fmt.Sprintf("压缩文件 %s 到 %s", summarizePaths(paths), dst))
+	setAudit(c, "compress", "audit.file.compressed", summarizePaths(paths), dst)
 	m.submit(c, "compress", []string{dst}, func(ctx context.Context, _ string) error {
 		for _, p := range paths {
 			if e := m.policy.CheckTree(p); e != nil {
@@ -224,7 +223,7 @@ func (m *Module) compress(c *gin.Context) {
 						return err
 					}
 					if !info.Mode().IsRegular() && !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-						return errors.New("不支持特殊文件")
+						return localize.Error("error.unsupported_special_files")
 					}
 					return ctx.Err()
 				}); e != nil {
@@ -285,9 +284,9 @@ func (m *Module) download(c *gin.Context) {
 			if success {
 				code = 0
 			}
-			target := "/api/files/download"
+			target := localize.EncodeRaw("/api/files/download")
 			if downloadTarget != "" {
-				target = fmt.Sprintf("下载文件 %s", downloadTarget)
+				target = localize.EncodeAudit("audit.download_file", response.Summary(downloadTarget))
 			}
 			m.db.Create(&store.OpLog{Username: &name, IP: m.auth.ClientIP(c), Module: "file", Action: "download", Target: target, Phase: "completed", Success: success, ErrorCode: code, CreatedAt: time.Now().UTC()})
 		}()
@@ -305,7 +304,7 @@ func (m *Module) download(c *gin.Context) {
 		return
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		response.Fail(c, response.Forbidden, "不支持特殊文件下载")
+		response.FailEvent(c, response.Forbidden, "api.downloading_special_files_is_not_supported")
 		return
 	}
 	name := info.Name()

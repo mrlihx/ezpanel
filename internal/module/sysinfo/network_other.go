@@ -4,9 +4,10 @@ package sysinfo
 
 import (
 	"context"
-	"errors"
+
+	"ezpanel/internal/localize"
 )
 
 func collectNetwork(context.Context, networkSnapshot) (networkSnapshot, error) {
-	return networkSnapshot{}, errors.New("进程网络详情仅支持 Linux 的 inet_diag 与 /proc 接口")
+	return networkSnapshot{}, localize.Error("error.process_network_details_only_support_linux_inet")
 }

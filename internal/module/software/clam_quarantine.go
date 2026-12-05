@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -29,7 +30,7 @@ type quarantinedFile struct {
 func (m *Module) quarantineFile(source, root string) error {
 	real, err := filepath.EvalSymlinks(source)
 	if err != nil || real != source || !pathsafe.Contains(root, real) {
-		return errors.New("感染文件路径已变化或指向目录之外")
+		return localize.Error("error.the_path_of_the_infected_file_has")
 	}
 	row := quarantinedFile{ID: store.ID(), Path: source, Source: root, Time: time.Now().UTC()}
 	dir := filepath.Join(m.cfg.DataDir(), "clamav-quarantine", row.ID)
@@ -54,7 +55,7 @@ func moveQuarantined(src, dst string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return errors.New("隔离操作仅支持普通文件")
+		return localize.Error("error.the_isolation_operation_only_supports_normal_files")
 	}
 	if err = os.Link(src, dst); errors.Is(err, syscall.EXDEV) {
 		input, openErr := os.Open(src)
@@ -112,8 +113,7 @@ func (m *Module) clamQuarantine(c *gin.Context) {
 		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Time.After(list[j].Time) })
-	start := min(len(list), (page-1)*size)
-	response.OK(c, gin.H{"list": list[start:min(len(list), start+size)], "total": len(list)})
+	response.OK(c, gin.H{"list": response.PageSlice(list, page, size), "total": len(list)})
 }
 
 func (m *Module) clamQuarantineAction(c *gin.Context) {
@@ -125,12 +125,12 @@ func (m *Module) clamQuarantineAction(c *gin.Context) {
 		return
 	}
 	if len(in.IDs) == 0 || len(in.IDs) > 100 || (in.Action != "delete" && in.Action != "restore") {
-		response.Fail(c, response.Invalid, "隔离文件操作无效")
+		response.FailEvent(c, response.Invalid, "api.the_file_segregation_operation_is_invalid")
 		return
 	}
 	for _, id := range in.IDs {
 		if !clamID.MatchString(id) {
-			response.Fail(c, response.Invalid, "隔离文件标识无效")
+			response.FailEvent(c, response.Invalid, "api.isolation_document_is_invalid")
 			return
 		}
 	}
@@ -140,6 +140,7 @@ func (m *Module) clamQuarantineAction(c *gin.Context) {
 		return
 	}
 	defer release()
+	locale := localize.FromRequest(c.Request)
 	failed := map[string]string{}
 	for _, id := range in.IDs {
 		dir := filepath.Join(m.cfg.DataDir(), "clamav-quarantine", id)
@@ -147,17 +148,17 @@ func (m *Module) clamQuarantineAction(c *gin.Context) {
 			var row quarantinedFile
 			data, err := os.ReadFile(filepath.Join(dir, "record.json"))
 			if err != nil || json.Unmarshal(data, &row) != nil {
-				failed[id] = "无法读取原始文件路径"
+				failed[id] = locale.Render(localize.New("software.clam.cannot_read_origin"))
 				continue
 			}
 			root, err := m.scanDirectory(row.Source)
 			if err != nil || !pathsafe.Contains(root, row.Path) {
-				failed[id] = "原始目录不可用"
+				failed[id] = locale.Render(localize.New("software.clam.origin_unavailable"))
 				continue
 			}
 			parent, err := filepath.EvalSymlinks(filepath.Dir(row.Path))
 			if err != nil || parent != filepath.Dir(row.Path) {
-				failed[id] = "原始目录已变化"
+				failed[id] = locale.Render(localize.New("software.clam.origin_changed"))
 				continue
 			}
 			if err = moveQuarantined(filepath.Join(dir, "payload"), row.Path); err != nil {

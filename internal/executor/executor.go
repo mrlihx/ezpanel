@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 type Result struct {
@@ -188,7 +190,7 @@ type PTY struct {
 
 func StartPTY(ctx context.Context, shell, cwd string, cols, rows uint16) (*PTY, error) {
 	if cols == 0 || rows == 0 {
-		return nil, errors.New("终端尺寸无效")
+		return nil, localize.Error("error.terminal_size_invalid")
 	}
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = cwd

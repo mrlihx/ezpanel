@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Button, Form, InputNumber, Modal, Select, Space, Switch } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -64,7 +65,11 @@ export default function SiteCertificateReminder({
       });
       setOpen(false);
     } catch (error) {
-      onError(error instanceof Error ? error.message : '提醒保存失败');
+      onError(
+        error instanceof Error
+          ? error.message
+          : translate('ui.failed_to_save_the_reminder'),
+      );
     } finally {
       setSaving(false);
     }
@@ -73,7 +78,7 @@ export default function SiteCertificateReminder({
   return (
     <Space size="small" wrap>
       <Switch
-        aria-label="到期提醒"
+        aria-label={translate('ui.synchronising_folder_2')}
         checked={!!rule?.enabled}
         disabled={
           disabled || !target || !canManage || rules.isPending || rules.isError
@@ -105,12 +110,12 @@ export default function SiteCertificateReminder({
         }
         onClick={configure}
       >
-        设置提醒
+        {translate('ui.set_reminder')}
       </Button>
       <Modal
-        title="证书到期提醒"
+        title={translate('ui.certificate_expiration_reminder')}
         open={open}
-        okText="保存并启用"
+        okText={translate('ui.save_and_enable')}
         okButtonProps={{ disabled: channels.isPending || channels.isError }}
         confirmLoading={saving}
         onOk={() => form.submit()}
@@ -125,7 +130,7 @@ export default function SiteCertificateReminder({
             if (!target) return;
             void update(() =>
               saveAlertRule(rule?.id, {
-                title: rule?.title ?? 'SSL 证书到期',
+                title: rule?.title ?? translate('ui.ssl_certificate_expire'),
                 enabled: true,
                 kind: 'certificate',
                 target,
@@ -139,21 +144,40 @@ export default function SiteCertificateReminder({
         >
           <Form.Item
             name="days"
-            label="提前天数"
-            rules={[{ required: true, message: '请填写提前天数' }]}
+            label={translate('ui.days_in_advance')}
+            rules={[
+              {
+                required: true,
+                message: translate(
+                  'ui.please_fill_in_the_number_of_days_ahead',
+                ),
+              },
+            ]}
           >
-            <InputNumber min={1} max={365} precision={0} addonAfter="天" />
+            <InputNumber
+              min={1}
+              max={365}
+              precision={0}
+              addonAfter={translate('ui.days_3')}
+            />
           </Form.Item>
           <Form.Item
             name="channelIds"
-            label="通知渠道"
-            rules={[{ required: true, message: '请选择通知渠道' }]}
+            label={translate('ui.channel_of_notification')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.select_the_channel_for_notification'),
+              },
+            ]}
           >
             <Select
               mode="multiple"
               loading={channels.isFetching}
               placeholder={
-                channels.isError ? '通知渠道读取失败' : '选择通知渠道'
+                channels.isError
+                  ? translate('ui.notifier_channel_reading_failed')
+                  : translate('ui.selection_of_channels_for_notification')
               }
               options={channels.data?.list
                 .filter(

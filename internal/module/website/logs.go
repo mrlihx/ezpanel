@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ezpanel/internal/eventstream"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -40,7 +41,7 @@ func (m *Module) logPath(c *gin.Context) (string, bool) {
 	}
 	kind := c.DefaultQuery("type", "access")
 	if kind != "access" && kind != "error" {
-		response.Fail(c, response.Invalid, "日志类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_log_type")
 		return "", false
 	}
 	return siteLogPath(siteLogDirectory(row), kind), true
@@ -61,7 +62,7 @@ func openLogFile(path string, write bool) (*os.File, os.FileInfo, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		f.Close()
-		return nil, nil, errors.New("日志不是可读取的普通文件")
+		return nil, nil, localize.Error("error.log_is_not_a_readable_normal_file")
 	}
 	return f, info, nil
 }
@@ -81,7 +82,7 @@ func (m *Module) serveLogTail(c *gin.Context, streaming bool) {
 	}
 	lines, err := strconv.Atoi(c.DefaultQuery("lines", "200"))
 	if err != nil || lines < 1 || lines > 1000 {
-		response.Fail(c, response.Invalid, "日志行数需要1至1000")
+		response.FailEvent(c, response.Invalid, "api.log_lines_require_1_to_1000")
 		return
 	}
 	path, ok := m.logPath(c)
@@ -126,7 +127,7 @@ func (m *Module) serveLogTail(c *gin.Context, streaming bool) {
 			}
 		}
 	}()
-	eventstream.Serve(c, m.auth, m.tasks.Done(), changes, func(stream eventstream.Stream) bool {
+	eventstream.ServeModule(c, m.auth, m.Name(), m.tasks.Done(), changes, func(stream eventstream.Stream) bool {
 		result, err := readLogTail(path, lines, match)
 		if err != nil {
 			stream.Send("stream-error", "", response.Summary(err.Error()))
@@ -179,7 +180,7 @@ func (m *Module) clearLog(c *gin.Context) {
 	if !ok {
 		return
 	}
-	auditSite(c, "", path)
+	auditSite(c, "", localize.New("audit.website.log_path", path))
 	if f != nil {
 		defer f.Close()
 		// 截断原文件，保留Nginx已打开的文件句柄和所有者。
@@ -206,11 +207,11 @@ func (m *Module) downloadLog(c *gin.Context) {
 		return
 	}
 	if f == nil {
-		response.Fail(c, response.NotFound, "日志尚未生成")
+		response.FailEvent(c, response.NotFound, "api.log_not_generated")
 		return
 	}
 	defer f.Close()
-	auditSite(c, "", path)
+	auditSite(c, "", localize.New("audit.website.log_path", path))
 	name := path[strings.LastIndex(path, "/")+1:]
 	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	c.Header("Content-Type", "text/plain; charset=utf-8")
@@ -242,14 +243,14 @@ func (m *Module) logFilter(c *gin.Context) (func(string) bool, bool) {
 		if raw := c.Query(field.name); raw != "" {
 			value, err := time.Parse(time.RFC3339, raw)
 			if err != nil {
-				response.Fail(c, response.Invalid, "时间须为RFC3339")
+				response.FailEvent(c, response.Invalid, "api.the_time_must_be_rfc_3339")
 				return nil, false
 			}
 			*field.dst = value
 		}
 	}
 	if !start.IsZero() && !end.IsZero() && start.After(end) {
-		response.Fail(c, response.Invalid, "开始时间不能晚于结束时间")
+		response.FailEvent(c, response.Invalid, "api.the_beginning_must_not_be_later_than")
 		return nil, false
 	}
 	keyword := c.Query("keyword")

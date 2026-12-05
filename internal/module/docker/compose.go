@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -54,7 +55,7 @@ func (m *Module) composeTemplates(c *gin.Context) {
 	for _, row := range rows {
 		var item composeTemplate
 		if err := json.Unmarshal([]byte(row.Value), &item); err != nil {
-			fail(c, errors.New("无法读取 Compose 模板"))
+			fail(c, localize.Error("error.could_not_read_compose_template"))
 			return
 		}
 		if item.Category == "" {
@@ -73,7 +74,7 @@ func (m *Module) loadComposeTemplate(id string) (composeTemplate, error) {
 		return item, err
 	}
 	if err := json.Unmarshal([]byte(row.Value), &item); err != nil {
-		return item, errors.New("无法读取 Compose 模板")
+		return item, localize.Error("error.could_not_read_compose_template")
 	}
 	if item.Category == "" {
 		item.Category = "custom"
@@ -90,7 +91,7 @@ func (m *Module) readComposeTemplate(c *gin.Context) (composeTemplate, bool) {
 	}
 	item, err := m.loadComposeTemplate(id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "Compose 模板不存在")
+		response.FailEvent(c, response.NotFound, "api.compose_template_does_not_exist")
 	} else if err != nil {
 		fail(c, err)
 	}
@@ -162,7 +163,7 @@ func (m *Module) persistComposeTemplate(c *gin.Context, id string, in composeTem
 	in.Name = strings.TrimSpace(in.Name)
 	in.Remark = strings.TrimSpace(in.Remark)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 || utf8.RuneCountInString(in.Remark) > 512 {
-		response.Fail(c, response.Invalid, "模板名称须为 1–64 个字符，备注最多 512 个字符")
+		response.FailEvent(c, response.Invalid, "api.template_name_must_be_1_to_64")
 		return
 	}
 	switch in.Category {
@@ -170,16 +171,16 @@ func (m *Module) persistComposeTemplate(c *gin.Context, id string, in composeTem
 		in.Category = "custom"
 	case "database", "website", "ai", "tool", "custom":
 	default:
-		response.Fail(c, response.Invalid, "模板分类无效")
+		response.FailEvent(c, response.Invalid, "api.template_classification_invalid")
 		return
 	}
 	if err := validateComposeText(&in.YAML, nil); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	for _, key := range in.EnvKeys {
 		if !composeEnvName.MatchString(key) {
-			response.Fail(c, response.Invalid, "模板环境变量只能包含有效的变量名")
+			response.FailEvent(c, response.Invalid, "api.template_environment_variable_can_only_contain_valid")
 			return
 		}
 	}
@@ -207,7 +208,7 @@ func (m *Module) persistComposeTemplate(c *gin.Context, id string, in composeTem
 			return
 		}
 		if result.RowsAffected == 0 {
-			response.Fail(c, response.NotFound, "Compose 模板不存在")
+			response.FailEvent(c, response.NotFound, "api.compose_template_does_not_exist")
 			return
 		}
 	} else if err := m.db.Create(&row).Error; err != nil {
@@ -226,7 +227,7 @@ func (m *Module) deleteComposeTemplate(c *gin.Context) {
 			return
 		}
 		if res.RowsAffected == 0 {
-			response.Fail(c, response.NotFound, "编排模板不存在")
+			response.FailEvent(c, response.NotFound, "api.no_layout_template_exists")
 			return
 		}
 		response.OK(c, nil)
@@ -243,17 +244,17 @@ func (m *Module) importComposeTemplate(c *gin.Context) {
 		return
 	}
 	if request.Format != "json" && request.Format != "yaml" {
-		response.Fail(c, response.Invalid, "请选择 JSON 或 YAML 模板文件")
+		response.FailEvent(c, response.Invalid, "api.please_select_json_or_yaml_template_files")
 		return
 	}
 	content := []byte(strings.TrimPrefix(request.Content, "\ufeff"))
 	if request.Format == "json" && !json.Valid(content) {
-		response.Fail(c, response.Invalid, "模板 JSON 格式无效")
+		response.FailEvent(c, response.Invalid, "api.template_json_format_invalid")
 		return
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(content, &root); err != nil || len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
-		response.Fail(c, response.Invalid, "模板文件须包含 Compose 配置")
+		response.FailEvent(c, response.Invalid, "api.template_file_must_contain_compose_configuration")
 		return
 	}
 	var in composeTemplateInput
@@ -261,7 +262,7 @@ func (m *Module) importComposeTemplate(c *gin.Context) {
 	for i := 0; i < len(config.Content); i += 2 {
 		if config.Content[i].Value == "yaml" {
 			if err := config.Decode(&in); err != nil {
-				response.Fail(c, response.Invalid, "模板内容格式无效")
+				response.FailEvent(c, response.Invalid, "api.template_content_format_invalid")
 				return
 			}
 			m.persistComposeTemplate(c, "", in)
@@ -274,7 +275,7 @@ func (m *Module) importComposeTemplate(c *gin.Context) {
 			return
 		}
 	}
-	response.Fail(c, response.Invalid, "模板文件须包含 Compose 配置")
+	response.FailEvent(c, response.Invalid, "api.template_file_must_contain_compose_configuration")
 }
 
 func (m *Module) exportComposeTemplate(c *gin.Context) {
@@ -291,7 +292,7 @@ func (m *Module) exportComposeTemplate(c *gin.Context) {
 	case "yaml":
 		content, err = yaml.Marshal(item.composeTemplateInput)
 	default:
-		response.Fail(c, response.Invalid, "导出格式须为 JSON 或 YAML")
+		response.FailEvent(c, response.Invalid, "api.export_format_to_be_json_or_yaml")
 		return
 	}
 	if err != nil {
@@ -313,12 +314,12 @@ func (m *Module) saveComposeProjectTemplate(c *gin.Context) {
 		return
 	}
 	if !validExistingComposeName(in.ProjectName) {
-		response.Fail(c, response.Invalid, "Compose 项目名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_compose_project_name")
 		return
 	}
 	project, err := m.getComposeProject(c.Request.Context(), in.ProjectName)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "Compose 项目不存在")
+		response.FailEvent(c, response.NotFound, "api.compose_project_does_not_exist")
 		return
 	}
 	if err != nil {
@@ -326,7 +327,7 @@ func (m *Module) saveComposeProjectTemplate(c *gin.Context) {
 		return
 	}
 	if len(project.ComposeFiles) > 1 {
-		response.Fail(c, response.Invalid, "模板支持单个 Compose 文件，含多个配置文件的项目暂不能另存为模板")
+		response.FailEvent(c, response.Invalid, "api.templates_support_individual_compose_files_and_items")
 		return
 	}
 	content, env, err := m.readComposeProjectFiles(project)
@@ -353,7 +354,7 @@ func (m *Module) deployComposeTemplate(c *gin.Context) {
 		return
 	}
 	if !composeProjectName.MatchString(in.Project) {
-		response.Fail(c, response.Invalid, "项目名须以小写字母或数字开头，最多 63 个字符，可包含 - 和 _")
+		response.FailEvent(c, response.Invalid, "api.item_names_shall_start_with_lowercase_letters")
 		return
 	}
 	item, ok := m.readComposeTemplate(c)

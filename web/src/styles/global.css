@@ -1056,6 +1056,26 @@ textarea[readonly],
   line-height: 1.45;
 }
 
+/* 英文标签在列内换行，沿用各表单的控件起点和移动端布局。 */
+:root:lang(en) .ant-form-horizontal .ant-form-item-row > .ant-form-item-label {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:root:lang(en) .ant-form-horizontal .ant-form-item-label > label {
+  height: auto;
+  min-height: var(--ant-control-height, 36px);
+  text-align: inherit;
+}
+
+:root:lang(en)
+  .ant-form-horizontal
+  .ant-form-item-row
+  > .ant-form-item-control {
+  min-inline-size: 0;
+}
+
 /* ============ 模态框与抽屉内部多行文本框 / 日志框独立上下滚动锁定（防止移动端上下滑动带动底层网页） ============ */
 body:has(.ant-modal-wrap:not([style*='display: none'])),
 body:has(.ant-drawer-open),

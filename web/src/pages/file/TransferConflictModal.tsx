@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Form, Input, Modal, Radio, Typography } from 'antd';
 import {
@@ -40,14 +41,14 @@ export default function TransferConflictModal({
       open
       title={
         conflicts.length > 1
-          ? `重复文件提示 · ${index + 1}/${conflicts.length}`
-          : '重复文件提示'
+          ? translate('ui.duplicate_file_hints', index + 1, conflicts.length)
+          : translate('ui.duplicate_file_hint')
       }
       width={LAYOUT.shellWidth}
       maskClosable={false}
       onCancel={onClose}
       confirmLoading={busy}
-      okText="确认"
+      okText={translate('ui.confirm_2')}
       onOk={async () => {
         const values = await form.validateFields();
         const next = {
@@ -92,7 +93,9 @@ export default function TransferConflictModal({
       }}
     >
       <Typography.Paragraph type="secondary">
-        目标目录中已有「{current.entry.name}」，请选择处理方式。
+        {translate('ui.there_are_already_in_the_destination_directory')}
+        {current.entry.name}
+        {translate('ui.please_choose_how_to_handle_it')}
       </Typography.Paragraph>
       <Form
         form={form}
@@ -102,7 +105,7 @@ export default function TransferConflictModal({
         colon={false}
         initialValues={{ action: 'rename', name: current.suggestedName }}
       >
-        <Form.Item name="action" label="操作类型">
+        <Form.Item name="action" label={translate('ui.operation_type')}>
           <Radio.Group
             onChange={(event) =>
               form.setFieldValue(
@@ -114,22 +117,25 @@ export default function TransferConflictModal({
             }
             options={[
               {
-                label: '覆盖文件',
+                label: translate('ui.overwrite_file'),
                 value: 'overwrite',
                 disabled: !current.canOverwrite,
               },
-              { label: '重命名文件', value: 'rename' },
+              { label: translate('ui.rename_file'), value: 'rename' },
             ]}
           />
         </Form.Item>
         <Form.Item
           name="name"
-          label="文件名"
+          label={translate('ui.file_name')}
           rules={
             action === 'overwrite'
               ? []
               : [
-                  { required: true, message: '请输入文件名' },
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_a_filename'),
+                  },
                   {
                     validator: (_, value: string) =>
                       !value ||
@@ -137,7 +143,9 @@ export default function TransferConflictModal({
                       value.includes('/') ||
                       value.includes('\\') ||
                       value.includes(String.fromCharCode(0))
-                        ? Promise.reject(new Error('请输入单个有效文件名'))
+                        ? Promise.reject(
+                            new Error(translate('ui.enter_one_valid_filename')),
+                          )
                         : Promise.resolve(),
                   },
                 ]
@@ -145,27 +153,31 @@ export default function TransferConflictModal({
         >
           <Input disabled={action === 'overwrite'} />
         </Form.Item>
-        <Form.Item label="大小">
+        <Form.Item label={translate('ui.size')}>
           <Typography.Text>
             {current.entry.size === null
-              ? '文件夹'
+              ? translate('ui.folders')
               : formatSize(current.entry.size)}
           </Typography.Text>
         </Form.Item>
-        <Form.Item label="最后修改时间">
+        <Form.Item label={translate('ui.last_modified_time')}>
           <Typography.Text>{formatTime(current.entry.modTime)}</Typography.Text>
         </Form.Item>
       </Form>
       {!current.canOverwrite && (
         <Alert
           type="info"
-          message="文件夹、链接和源文件自身不直接覆盖，请重命名后粘贴。"
+          message={translate(
+            'ui.folders_links_and_source_files_are_not_directly',
+          )}
         />
       )}
       {action === 'overwrite' && (
         <Alert
           type="warning"
-          message="确认后将覆盖目标文件，原文件内容不可恢复。"
+          message={translate(
+            'ui.this_will_overwrite_the_target_file_its_current',
+          )}
         />
       )}
     </Modal>

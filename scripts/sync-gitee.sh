@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+case "${1:-}" in
+  source|catalog) [[ $# -eq 1 ]] || exit 2 ;;
+  release) [[ $# -eq 3 && -d $3 ]] || { echo '用法：sync-gitee.sh release <tag> <dir>' >&2; exit 2; } ;;
+  *) echo '用法：sync-gitee.sh source|catalog|release <tag> <dir>' >&2; exit 2 ;;
+esac
 : "${GITEE_TOKEN:?缺少 GITEE_TOKEN}"
 repo=https://gitee.com/mrlihx/ezpanel.git
 api=https://gitee.com/api/v5/repos/mrlihx/ezpanel/releases
@@ -26,11 +31,16 @@ case "$1" in
     if [[ -z $id ]]; then
       prerelease=false
       if [[ $tag == v0.* ]]; then prerelease=true; fi
+      title="EzPanel ${tag#v}"
+      if [[ $tag == *-r* ]]; then
+        version=${tag%%-r*}
+        title="EzPanel ${version#v}（发布修订 ${tag##*-r}）"
+      fi
       id=$(curl -fsS --max-time 30 \
         --data-urlencode "access_token=$GITEE_TOKEN" \
         --data-urlencode "tag_name=$tag" \
         --data-urlencode "target_commitish=$(git rev-list -n 1 "$tag")" \
-        --data-urlencode "name=EzPanel ${tag#v}" \
+        --data-urlencode "name=$title" \
         --data-urlencode "body=同版本发行说明：https://github.com/mrlihx/ezpanel/releases/tag/$tag" \
         --data-urlencode "prerelease=$prerelease" "$api" | jq -er '.id')
     fi

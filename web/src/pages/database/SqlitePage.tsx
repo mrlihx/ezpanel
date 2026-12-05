@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import ResourceActions, {
@@ -111,7 +112,7 @@ function SQLiteExplorerModal({
       rowForm.resetFields();
       void rowsQuery.refetch();
       void tablesQuery.refetch();
-      void message.success('已新增记录');
+      void message.success(translate('ui.new_record'));
     },
   });
 
@@ -122,7 +123,7 @@ function SQLiteExplorerModal({
       setEditingRow(null);
       rowForm.resetFields();
       void rowsQuery.refetch();
-      void message.success('记录已更新');
+      void message.success(translate('ui.records_updated'));
     },
   });
 
@@ -157,7 +158,7 @@ function SQLiteExplorerModal({
       open
       centered
       width="min(1080px, calc(100vw - 24px))"
-      title={`SQLite 管理 · ${file.name}`}
+      title={translate('ui.sqlite_management', file.name)}
       footer={null}
       onCancel={onClose}
     >
@@ -176,7 +177,7 @@ function SQLiteExplorerModal({
         items={[
           {
             key: 'data',
-            label: '数据浏览',
+            label: translate('ui.data_browse'),
             children: (
               <Flex
                 vertical={!isDesktop}
@@ -199,7 +200,9 @@ function SQLiteExplorerModal({
                       align="center"
                       style={{ marginBottom: 8 }}
                     >
-                      <Typography.Text strong>数据表</Typography.Text>
+                      <Typography.Text strong>
+                        {translate('ui.data_tables')}
+                      </Typography.Text>
                       <Button
                         size="small"
                         type="text"
@@ -212,7 +215,7 @@ function SQLiteExplorerModal({
                     ) : !tables.length ? (
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description="暂无数据表"
+                        description={translate('ui.data_sheet_not_available')}
                       />
                     ) : (
                       <Space
@@ -263,7 +266,7 @@ function SQLiteExplorerModal({
                   <Flex gap={8} align="center">
                     <Select
                       style={{ flex: 1 }}
-                      placeholder="选择数据表"
+                      placeholder={translate('ui.select_data_sheet')}
                       value={activeTable?.name}
                       options={tables.map((t) => ({
                         value: t.name,
@@ -305,14 +308,14 @@ function SQLiteExplorerModal({
                               icon={<Plus size={13} />}
                               onClick={openInsert}
                             >
-                              新增行
+                              {translate('ui.new_row')}
                             </Button>
                           )}
                           <Button
                             size="small"
                             onClick={() => void rowsQuery.refetch()}
                           >
-                            刷新
+                            {translate('ui.refresh_2')}
                           </Button>
                         </Space>
                       </Flex>
@@ -353,7 +356,7 @@ function SQLiteExplorerModal({
                           ...(activeTable.type === 'table'
                             ? [
                                 {
-                                  title: '操作',
+                                  title: translate('ui.actions_2'),
                                   fixed: 'right' as const,
                                   width: 110,
                                   render: (_: unknown, row: SQLiteRow) => (
@@ -365,7 +368,7 @@ function SQLiteExplorerModal({
                                         disabled={!row.key}
                                         onClick={() => openEdit(row)}
                                       >
-                                        编辑
+                                        {translate('ui.edit_3')}
                                       </Button>
                                       <Button
                                         type="link"
@@ -375,7 +378,9 @@ function SQLiteExplorerModal({
                                         disabled={!row.key}
                                         onClick={() =>
                                           modal.confirm({
-                                            title: '删除该行记录？',
+                                            title: translate(
+                                              'ui.delete_the_line_record',
+                                            ),
                                             okButtonProps: { danger: true },
                                             onOk: async () => {
                                               await sqliteDeleteRow(
@@ -386,13 +391,13 @@ function SQLiteExplorerModal({
                                               await rowsQuery.refetch();
                                               await tablesQuery.refetch();
                                               void message.success(
-                                                '记录已删除',
+                                                translate('ui.record_deleted'),
                                               );
                                             },
                                           })
                                         }
                                       >
-                                        删除
+                                        {translate('ui.delete_3')}
                                       </Button>
                                     </Space>
                                   ),
@@ -412,7 +417,7 @@ function SQLiteExplorerModal({
                   ) : (
                     <Empty
                       image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description="请选择左侧数据表"
+                      description={translate('ui.select_the_left_data_table')}
                     />
                   )}
                 </div>
@@ -421,7 +426,7 @@ function SQLiteExplorerModal({
           },
           {
             key: 'schema',
-            label: '表结构',
+            label: translate('ui.table_structure'),
             children: activeTable ? (
               <Space
                 direction="vertical"
@@ -434,23 +439,28 @@ function SQLiteExplorerModal({
                   pagination={false}
                   dataSource={columns}
                   columns={[
-                    { title: '字段名', dataIndex: 'name' },
-                    { title: '类型', dataIndex: 'type', width: 140 },
+                    { title: translate('ui.field_name'), dataIndex: 'name' },
                     {
-                      title: '主键',
+                      title: translate('ui.type'),
+                      dataIndex: 'type',
+                      width: 140,
+                    },
+                    {
+                      title: translate('ui.primary_key'),
                       dataIndex: 'primaryKey',
                       width: 80,
                       render: (v: boolean) =>
                         v ? <Tag color="gold">PK</Tag> : '—',
                     },
                     {
-                      title: '非空',
+                      title: translate('ui.non_empty'),
                       dataIndex: 'notNull',
                       width: 80,
-                      render: (v: boolean) => (v ? '是' : '否'),
+                      render: (v: boolean) =>
+                        v ? translate('ui.yes') : translate('ui.no'),
                     },
                     {
-                      title: '默认值',
+                      title: translate('ui.default_value'),
                       dataIndex: 'defaultValue',
                       render: (v: string) => v || '—',
                     },
@@ -474,13 +484,13 @@ function SQLiteExplorerModal({
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="请先选择数据表"
+                description={translate('ui.select_the_data_sheet_first')}
               />
             ),
           },
           {
             key: 'sql',
-            label: 'SQL 查询',
+            label: translate('ui.sql_query'),
             children: (
               <Space
                 direction="vertical"
@@ -491,7 +501,7 @@ function SQLiteExplorerModal({
                   rows={5}
                   value={sqlText}
                   onChange={(e) => setSqlText(e.target.value)}
-                  placeholder="输入 SQLite SQL 语句..."
+                  placeholder={translate('ui.enter_sqlite_sql_statement')}
                   style={{ fontFamily: 'monospace' }}
                 />
                 <Flex justify="space-between" align="center">
@@ -500,7 +510,7 @@ function SQLiteExplorerModal({
                     loading={runSQL.isPending}
                     onClick={() => runSQL.mutate(sqlText)}
                   >
-                    执行 SQL
+                    {translate('ui.execute_sql')}
                   </Button>
                   {queryResult?.message && (
                     <Typography.Text type="secondary">
@@ -539,8 +549,8 @@ function SQLiteExplorerModal({
         width="min(560px, calc(100vw - 24px))"
         title={
           insertOpen
-            ? `新增行 · ${activeTable?.name}`
-            : `编辑行 · ${activeTable?.name}`
+            ? translate('ui.add_rows', activeTable?.name)
+            : translate('ui.edit_line', activeTable?.name)
         }
         onCancel={() => {
           setInsertOpen(false);
@@ -580,7 +590,9 @@ function SQLiteExplorerModal({
               name={col.name}
               label={`${col.name}${col.type ? ` (${col.type})` : ''}`}
             >
-              <Input placeholder={col.defaultValue || '留空'} />
+              <Input
+                placeholder={col.defaultValue || translate('ui.leave_space')}
+              />
             </Form.Item>
           ))}
         </Form>
@@ -616,7 +628,7 @@ export default function SqlitePage() {
       setAddOpen(false);
       form.resetFields();
       void client.invalidateQueries({ queryKey: ['sqlite-files'] });
-      void message.success('SQLite 数据库已添加');
+      void message.success(translate('ui.sqlite_database_added'));
     },
   });
 
@@ -643,7 +655,7 @@ export default function SqlitePage() {
     },
     rowKey: (row) => row.id,
     describe: (row) => `${row.name}（${row.path}）`,
-    deleteNotice: '从面板列表移除记录，保留服务器上的数据库文件和已有备份。',
+    deleteNotice: translate('ui.removes_the_records_from_the_panel_list_keeps'),
     operate: (row, action) =>
       action === 'backup'
         ? sqliteCreateBackup(row.id, true)
@@ -666,22 +678,22 @@ export default function SqlitePage() {
         <Flex justify="space-between" align="center" gap={SPACING.md} wrap>
           <Space wrap>
             <Button type="primary" onClick={() => setAddOpen(true)}>
-              添加数据库文件
+              {translate('ui.add_database_file')}
             </Button>
           </Space>
           <Space wrap>
             <Input.Search
               allowClear
-              placeholder="请输入数据库名或路径"
+              placeholder={translate('ui.enter_a_database_name_or_path')}
               onSearch={(value) => {
                 setKeyword(value);
                 batch.reset();
               }}
               style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
             />
-            <Tooltip title="刷新">
+            <Tooltip title={translate('ui.refresh_2')}>
               <Button
-                aria-label="刷新"
+                aria-label={translate('ui.refresh_2')}
                 icon={<RotateCw size={16} strokeWidth={1.9} />}
                 onClick={() => void listQuery.refetch()}
               />
@@ -695,10 +707,13 @@ export default function SqlitePage() {
           <Alert
             type="error"
             showIcon
-            message={listQuery.error?.message || '读取 SQLite 列表失败'}
+            message={
+              listQuery.error?.message ||
+              translate('ui.failed_to_read_sqlite_list')
+            }
             action={
               <Button size="small" onClick={() => void listQuery.refetch()}>
-                重试
+                {translate('ui.retry')}
               </Button>
             }
           />
@@ -715,13 +730,15 @@ export default function SqlitePage() {
               emptyText: (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="尚未添加本地 SQLite 数据库文件"
+                  description={translate(
+                    'ui.local_sqlite_database_file_has_not_been_added',
+                  )}
                 />
               ),
             }}
             columns={[
               {
-                title: '名称',
+                title: translate('ui.name'),
                 dataIndex: 'name',
                 minWidth: 164,
                 width: 180,
@@ -733,7 +750,7 @@ export default function SqlitePage() {
                 ),
               },
               {
-                title: '路径',
+                title: translate('ui.path'),
                 dataIndex: 'path',
                 minWidth: 240,
                 ellipsis: true,
@@ -752,7 +769,7 @@ export default function SqlitePage() {
                 ),
               },
               {
-                title: '备份',
+                title: translate('ui.backup_2'),
                 dataIndex: 'backupCount',
                 minWidth: 105,
                 width: 120,
@@ -762,30 +779,36 @@ export default function SqlitePage() {
                     style={{ padding: 0 }}
                     onClick={() => setBackupTarget(row)}
                   >
-                    {v && v > 0 ? `${v}份备份` : '无备份'}
+                    {v && v > 0
+                      ? translate('ui.backup', v)
+                      : translate('ui.no_backup')}
                   </Button>
                 ),
               },
               {
-                title: '状态',
+                title: translate('ui.status_3'),
                 minWidth: 90,
                 width: 90,
                 render: (_, row) => (
                   <Badge
                     status={row.exists ? 'success' : 'error'}
-                    text={row.exists ? '正常' : '缺失'}
+                    text={
+                      row.exists
+                        ? translate('ui.normal')
+                        : translate('ui.missing')
+                    }
                   />
                 ),
               },
               {
-                title: '大小',
+                title: translate('ui.size'),
                 dataIndex: 'size',
                 minWidth: 100,
                 width: 105,
                 render: (v: number, row) => (row.exists ? formatSize(v) : '—'),
               },
               {
-                title: '操作',
+                title: translate('ui.actions_2'),
                 minWidth: 120,
                 width: 130,
                 render: (_, row) => (
@@ -796,7 +819,7 @@ export default function SqlitePage() {
                       disabled={!row.exists}
                       onClick={() => setExplorer(row)}
                     >
-                      管理
+                      {translate('ui.management_2')}
                     </Button>
                     <Button
                       type="link"
@@ -804,9 +827,10 @@ export default function SqlitePage() {
                       style={{ padding: 0 }}
                       onClick={() =>
                         modal.confirm({
-                          title: `移除 ${row.name}？`,
-                          content:
-                            '仅从面板列表中移除记录，不会删除服务器上的数据库文件。',
+                          title: translate('ui.remove_2', row.name),
+                          content: translate(
+                            'ui.removes_only_the_records_from_the_panel_list',
+                          ),
                           onOk: async () => {
                             await sqliteRemoveFile(row.id);
                             await removeCachedRows<SQLiteFile>(
@@ -814,12 +838,14 @@ export default function SqlitePage() {
                               ['sqlite-files'],
                               (item) => item.id === row.id,
                             );
-                            void message.success('已从列表移除');
+                            void message.success(
+                              translate('ui.removed_from_the_list'),
+                            );
                           },
                         })
                       }
                     >
-                      移除
+                      {translate('ui.remove')}
                     </Button>
                     <ResourceActions
                       items={pluginActions(row.id, row.name, 'sqlite')}
@@ -841,10 +867,12 @@ export default function SqlitePage() {
 
       {backupTarget && (
         <LocalBackupsModal
-          title={`[${backupTarget.name}] 数据库备份`}
+          title={translate('ui.database_backup', backupTarget.name)}
           queryKey={['sqlite-backups', backupTarget.id]}
           allowCreate={backupTarget.exists}
-          createDisabledReason="本地数据库文件不存在，无法备份"
+          createDisabledReason={translate(
+            'ui.the_database_file_is_missing_and_cannot_be',
+          )}
           fetchList={(page, size, signal) =>
             sqliteBackups(backupTarget.id, page, size, signal)
           }
@@ -884,7 +912,7 @@ export default function SqlitePage() {
       <Modal
         open={addOpen}
         centered
-        title="添加SQLite数据库"
+        title={translate('ui.add_sqlite_database')}
         onCancel={() => setAddOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={addMutation.isPending}
@@ -898,9 +926,11 @@ export default function SqlitePage() {
           onFinish={(v) => addMutation.mutate(v)}
         >
           <Form.Item
-            label="路径"
+            label={translate('ui.path')}
             required
-            extra="仅支持服务器本地已存在的 SQLite 3 数据库文件（受保护系统目录除外）。"
+            extra={translate(
+              'ui.only_sqlite_3_database_files_except_protected_system',
+            )}
           >
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
@@ -909,28 +939,36 @@ export default function SqlitePage() {
                 rules={[
                   {
                     required: true,
-                    message: '请选择或输入本地 SQLite 文件路径',
+                    message: translate(
+                      'ui.please_select_or_enter_a_local_sqlite_file',
+                    ),
                   },
                 ]}
               >
-                <Input placeholder="请选择或输入本地 SQLite 文件路径" />
+                <Input
+                  placeholder={translate(
+                    'ui.please_select_or_enter_a_local_sqlite_file',
+                  )}
+                />
               </Form.Item>
               <Button
-                aria-label="选择文件"
+                aria-label={translate('ui.select_file')}
                 icon={<FolderOpenOutlined />}
                 onClick={() => setPickingFile(true)}
               />
             </Space.Compact>
           </Form.Item>
-          <Form.Item name="name" label="名称">
-            <Input placeholder="留空默认使用文件名" />
+          <Form.Item name="name" label={translate('ui.name')}>
+            <Input
+              placeholder={translate('ui.leave_empty_default_file_name')}
+            />
           </Form.Item>
         </Form>
       </Modal>
 
       {pickingFile && (
         <FilePicker
-          title="选择 SQLite 数据库文件"
+          title={translate('ui.select_sqlite_database_file')}
           initialPath={pickerInitialDir()}
           onSelect={(selectedPath) => {
             form.setFieldValue('path', selectedPath);

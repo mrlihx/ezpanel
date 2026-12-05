@@ -2,13 +2,13 @@ package database
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -21,7 +21,7 @@ func (m *Module) rootPassword(c *gin.Context) {
 		return
 	}
 	if row.Username != "root" {
-		response.Fail(c, response.Invalid, "当前连接未使用root账号，无法读取root密码")
+		response.FailEvent(c, response.Invalid, "api.the_connection_is_currently_not_using_root")
 		return
 	}
 	password := ""
@@ -42,7 +42,7 @@ func (m *Module) setRootPassword(c *gin.Context) {
 		return
 	}
 	if row.Username != "root" {
-		response.Fail(c, response.Invalid, "请使用root连接修改该账号密码")
+		response.FailEvent(c, response.Invalid, "api.use_root_connection_to_change_the_account")
 		return
 	}
 	var in struct {
@@ -52,7 +52,7 @@ func (m *Module) setRootPassword(c *gin.Context) {
 		return
 	}
 	if in.Password == "" || len(in.Password) > 1024 || strings.ContainsRune(in.Password, 0) {
-		response.Fail(c, response.Invalid, "请输入密码，最多1024字节且不能含空字符")
+		response.FailEvent(c, response.Invalid, "api.enter_the_password_maximum_1024_bytes_and")
 		return
 	}
 	encrypted, err := store.Encrypt(m.cfg.AESKey, in.Password)
@@ -75,11 +75,11 @@ func (m *Module) setRootPassword(c *gin.Context) {
 	}
 	defer db.Close()
 	if _, err = db.ExecContext(ctx, "ALTER USER CURRENT_USER() IDENTIFIED BY ?", in.Password); err != nil {
-		failure(c, errors.New("修改ROOT密码失败，请检查密码策略与权限"))
+		failure(c, localize.Error("error.failed_to_change_the_root_password_check"))
 		return
 	}
 	if err = m.db.Model(&row).Update("password_enc", encrypted).Error; err != nil {
-		failure(c, errors.New("ROOT密码已修改，但面板凭据更新失败，请维护面板连接凭据后重试"))
+		failure(c, localize.Error("error.the_root_password_has_been_modified_but"))
 		return
 	}
 	if row.IsLocal && row.InstanceID == "" {
@@ -102,7 +102,7 @@ func (m *Module) setRootPassword(c *gin.Context) {
 				}
 			}
 			if err != nil {
-				failure(c, errors.New("ROOT及面板密码已更新，但初始化凭据文件更新失败"))
+				failure(c, localize.Error("error.the_root_and_panel_password_were_updated"))
 				return
 			}
 		}
@@ -116,7 +116,7 @@ func (m *Module) resetRootPassword(c *gin.Context) {
 		return
 	}
 	if !row.IsLocal || row.Type != "mysql" || row.InstanceID != "" {
-		response.Fail(c, response.Invalid, "强制恢复仅支持默认本机 MySQL；其他实例需使用其管理员连接修改密码")
+		response.FailEvent(c, response.Invalid, "api.force_recovery_only_supports_default_homeline_mysql")
 		return
 	}
 	var in struct {
@@ -126,8 +126,8 @@ func (m *Module) resetRootPassword(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	if in.Confirmation != "确认重置ROOT密码" || in.Password == "" || len(in.Password) > 1024 || strings.ContainsAny(in.Password, "\x00\r\n") {
-		response.Fail(c, response.Invalid, "请输入确认文案和有效的新密码，密码不能包含换行或空字符")
+	if !localize.ValidConfirmation(in.Confirmation, "confirm.rootPassword") || in.Password == "" || len(in.Password) > 1024 || strings.ContainsAny(in.Password, "\x00\r\n") {
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_new_password_to_confirm")
 		return
 	}
 	encrypted, err := store.Encrypt(m.cfg.AESKey, in.Password)
@@ -135,18 +135,18 @@ func (m *Module) resetRootPassword(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	id, err := m.tasks.Submit(task.Meta{Module: "database", Action: "reset_root", Target: "本机MySQL ROOT", ResourceID: row.ID, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(row.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
+	id, err := m.tasks.Submit(task.Meta{Module: "database", Action: "reset_root", TargetEvent: localize.New("task.target.local_mysql_root"), ResourceID: row.ID, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(row.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
 		log.Secrets(in.Password)
 		row.Username = "root"
 		row.PasswordEnc = encrypted
 		err := m.packages.ResetMySQLRoot(ctx, in.Password, func(ctx context.Context) error {
 			db, err := m.connect(ctx, row, false)
 			if err != nil {
-				return errors.New("无法使用新密码连接ROOT账号")
+				return localize.Error("error.could_not_connect_to_the_root_account")
 			}
 			db.Close()
 			if err = m.db.Model(&row).Select("username", "password_enc").Updates(&row).Error; err != nil {
-				return errors.New("ROOT已更新，但面板凭据同步失败")
+				return localize.Error("error.root_has_been_updated_but_panel_proofs")
 			}
 			state, err := m.packages.Status(ctx, "mysql")
 			if err != nil {
@@ -154,7 +154,7 @@ func (m *Module) resetRootPassword(c *gin.Context) {
 			}
 			if state.InitialPasswordPath != "" {
 				if err = os.WriteFile(state.InitialPasswordPath, []byte(in.Password), 0600); err != nil {
-					return errors.New("ROOT与面板密码已更新，私有凭据文件同步失败")
+					return localize.Error("error.root_and_panel_password_updated_and_synchronisation")
 				}
 			}
 			return nil

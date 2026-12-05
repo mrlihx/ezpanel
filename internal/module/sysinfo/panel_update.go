@@ -26,6 +26,7 @@ import (
 
 	"ezpanel/internal/executor"
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/version"
@@ -261,15 +262,20 @@ func releasePreferred(candidate, current githubRelease) bool {
 	return isNewerPanelRelease(current.TagName, candidate.TagName)
 }
 
-func releaseComplete(assets []releaseAsset) bool {
+func releaseComplete(assets []releaseAsset, additional ...string) bool {
 	available := make(map[string]bool, len(assets))
 	for _, asset := range assets {
 		available[asset.Name] = asset.Size > 0 && (asset.State == "" || asset.State == "uploaded")
 	}
+	for _, name := range additional {
+		if !available[name] {
+			return false
+		}
+	}
 	return available["ezpanel-linux-"+runtime.GOARCH] && available["SHA256SUMS"] && available["SHA256SUMS.sig"]
 }
 
-func fetchLatestRelease(ctx context.Context, releaseAPI string) (githubRelease, error) {
+func fetchLatestRelease(ctx context.Context, releaseAPI string, additional ...string) (githubRelease, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	client := &http.Client{}
@@ -286,7 +292,7 @@ func fetchLatestRelease(ctx context.Context, releaseAPI string) (githubRelease, 
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("发布源 API 返回异常状态 (%d)", resp.StatusCode)
+			return localize.Error("error.release_source_api_returns_abnormal_state", fmt.Sprintf("%d", resp.StatusCode))
 		}
 		return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(result)
 	}
@@ -306,7 +312,7 @@ func fetchLatestRelease(ctx context.Context, releaseAPI string) (githubRelease, 
 				continue
 			}
 		}
-		if releaseComplete(assets) {
+		if releaseComplete(assets, additional...) {
 			if releaseAPI == giteeReleaseAPI {
 				rel.HTMLURL = giteeRepoURL + "/releases/tag/" + rel.TagName
 				rel.PublishedAt = rel.CreatedAt
@@ -315,7 +321,7 @@ func fetchLatestRelease(ctx context.Context, releaseAPI string) (githubRelease, 
 		}
 	}
 	if latest.TagName == "" {
-		return latest, errors.New("没有找到含完整签名附件的发行版")
+		return latest, localize.Error("error.no_distribution_with_full_signature_attachments_found")
 	}
 	return latest, nil
 }
@@ -354,11 +360,11 @@ func releaseDownloadBase(api string) string {
 	return panelReleaseDown
 }
 
-func latestFromSources(ctx context.Context, apis [2]string) (githubRelease, error) {
+func latestFromSources(ctx context.Context, apis [2]string, additional ...string) (githubRelease, error) {
 	var releases [2]githubRelease
 	var wg sync.WaitGroup
 	for i, api := range apis {
-		wg.Go(func() { releases[i], _ = fetchLatestRelease(ctx, api) })
+		wg.Go(func() { releases[i], _ = fetchLatestRelease(ctx, api, additional...) })
 	}
 	wg.Wait()
 	if releases[1].TagName != "" && releasePreferred(releases[1], releases[0]) {
@@ -367,7 +373,7 @@ func latestFromSources(ctx context.Context, apis [2]string) (githubRelease, erro
 	if releases[0].TagName != "" {
 		return releases[0], nil
 	}
-	return githubRelease{}, errors.New("GitHub 和 Gitee 均未找到含完整签名附件的发行版")
+	return githubRelease{}, localize.Error("error.neither_github_nor_gitee_found_a_release")
 }
 
 func (m *Module) saveReleaseSource(c *gin.Context) {
@@ -380,7 +386,7 @@ func (m *Module) saveReleaseSource(c *gin.Context) {
 	switch in.Source {
 	case "auto", "github", "gitee":
 	default:
-		response.Fail(c, response.Invalid, "请选择自动、GitHub 或 Gitee")
+		response.FailEvent(c, response.Invalid, "api.select_auto_github_or_gite")
 		return
 	}
 	dir := filepath.Dir(m.panelUpdateErrorFile())
@@ -394,11 +400,11 @@ func (m *Module) saveReleaseSource(c *gin.Context) {
 		}
 	}
 	if err != nil {
-		response.Fail(c, response.System, "保存更新源失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_update_source")
 		return
 	}
-	c.Set("panel.auditAction", "修改面板更新源")
-	response.OK(c, m.panelStatusSnapshot())
+	c.Set("panel.auditAction", "audit.change_update_source")
+	response.OK(c, m.panelStatusSnapshot().presentation(localize.FromRequest(c.Request)))
 }
 
 func (m *Module) checkPanelUpdate(ctx context.Context) (PanelStatus, error) {
@@ -413,8 +419,8 @@ func (m *Module) checkPanelUpdate(ctx context.Context) (PanelStatus, error) {
 	}
 	hasUpdate := isNewerPanelRelease(current, rel.TagName)
 	notes := strings.TrimSpace(rel.Body)
-	if len(notes) > 2000 {
-		notes = notes[:2000] + "\n..."
+	if chars := []rune(notes); len(chars) > 2000 {
+		notes = string(chars[:2000]) + "\n..."
 	}
 	m.panelMeta.mu.Lock()
 	m.panelMeta.latestTag = rel.TagName
@@ -452,6 +458,11 @@ func (m *Module) panelStatusSnapshot() PanelStatus {
 	}
 }
 
+func (s PanelStatus) presentation(locale localize.Locale) PanelStatus {
+	s.LastUpdateError = locale.Label(s.LastUpdateError, locale.ReadLog(s.LastUpdateError))
+	return s
+}
+
 func (m *Module) panelStatus(c *gin.Context) {
 	m.panelMeta.mu.RLock()
 	needIP := m.panelMeta.publicIP == "" && !m.panelMeta.refreshingIP
@@ -475,16 +486,16 @@ func (m *Module) panelStatus(c *gin.Context) {
 		}
 		m.panelMeta.mu.Unlock()
 	}
-	response.OK(c, m.panelStatusSnapshot())
+	response.OK(c, m.panelStatusSnapshot().presentation(localize.FromRequest(c.Request)))
 }
 
 func (m *Module) panelUpdateCheck(c *gin.Context) {
 	status, err := m.checkPanelUpdate(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
-	response.OK(c, status)
+	response.OK(c, status.presentation(localize.FromRequest(c.Request)))
 }
 
 func (m *Module) dismissPanelUpdateError(c *gin.Context) {
@@ -495,19 +506,19 @@ func (m *Module) dismissPanelUpdateError(c *gin.Context) {
 func verifyReleaseSignature(sumsData, sigData []byte) error {
 	block, _ := pem.Decode([]byte(version.ReleasePublicKeyPEM))
 	if block == nil {
-		return errors.New("内置发布公钥格式无效")
+		return localize.Error("error.internalally_published_public_key_format_invalid")
 	}
 	pubAny, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
-		return errors.New("内置发布公钥解析失败")
+		return localize.Error("error.internalally_release_public_key_resolution_failed")
 	}
 	pub, ok := pubAny.(*rsa.PublicKey)
 	if !ok {
-		return errors.New("内置发布公钥类型无效")
+		return localize.Error("error.inline_release_public_key_type_invalid")
 	}
 	digest := sha256.Sum256(sumsData)
 	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sigData); err != nil {
-		return errors.New("官方发布签名验证失败，已中止更新")
+		return localize.Error("error.official_signature_authentication_failed_update_aborted")
 	}
 	return nil
 }
@@ -518,17 +529,17 @@ func extractExpectedSHA256(sumsData []byte, filename string) (string, error) {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[1] == filename {
 			if found != "" {
-				return "", errors.New("SHA256SUMS 中存在重复条目")
+				return "", localize.Error("error.there_are_duplicate_entries_in_sha256sums")
 			}
 			h := strings.ToLower(fields[0])
 			if len(h) != 64 {
-				return "", errors.New("SHA256SUMS 校验和格式无效")
+				return "", localize.Error("error.the_sha256sums_verification_and_format_is_invalid")
 			}
 			found = h
 		}
 	}
 	if found == "" {
-		return "", errors.New("SHA256SUMS 中未找到当前架构的发布包")
+		return "", localize.Error("error.no_release_package_found_for_current_architecture")
 	}
 	return found, nil
 }
@@ -542,11 +553,11 @@ func downloadToFile(ctx context.Context, url, dst string, maxBytes int64) (strin
 	req.Header.Set("User-Agent", "ezpanel/"+version.Version)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("下载失败：%w", err)
+		return "", localize.Wrap("error.download_failed", 0, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载失败，远端返回状态码 %d", resp.StatusCode)
+		return "", localize.Error("error.download_failed_remote_return_status_code", fmt.Sprintf("%d", resp.StatusCode))
 	}
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0700)
 	if err != nil {
@@ -556,15 +567,65 @@ func downloadToFile(ctx context.Context, url, dst string, maxBytes int64) (strin
 	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxBytes+1))
 	closeErr := f.Close()
 	if copyErr != nil {
-		return "", fmt.Errorf("写入下载文件失败：%w", copyErr)
+		return "", localize.Wrap("error.writing_to_download_file_failed", 0, copyErr)
 	}
 	if closeErr != nil {
 		return "", closeErr
 	}
 	if n > maxBytes {
-		return "", errors.New("下载文件超出大小限制")
+		return "", localize.Error("error.download_file_exceeding_size_limit")
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// DownloadVerifiedInstaller 复用面板更新的公钥和发行源，只返回签名清单覆盖的脚本。
+func DownloadVerifiedInstaller(ctx context.Context, preferredSource, work string) (string, error) {
+	const installer = "install.sh"
+	apis := [2]string{panelReleaseAPI, giteeReleaseAPI}
+	if preferredSource == "gitee" {
+		apis[0], apis[1] = apis[1], apis[0]
+	}
+	release, err := latestFromSources(ctx, apis, installer)
+	if err != nil {
+		return "", err
+	}
+	if current := version.ReleaseTag; releaseTagPattern.MatchString(current) &&
+		isNewerPanelRelease(release.TagName, current) {
+		return "", localize.Error("error.release_installer_older_than_current", release.TagName, current)
+	}
+	sumsPath := filepath.Join(work, "SHA256SUMS")
+	sigPath := filepath.Join(work, "SHA256SUMS.sig")
+	for _, api := range apis {
+		base := releaseDownloadBase(api) + "/" + release.TagName + "/"
+		if _, err = downloadToFile(ctx, base+"SHA256SUMS", sumsPath, 1<<20); err != nil {
+			continue
+		}
+		if _, err = downloadToFile(ctx, base+"SHA256SUMS.sig", sigPath, 1<<20); err != nil {
+			continue
+		}
+		sums, sumsErr := os.ReadFile(sumsPath)
+		sig, sigErr := os.ReadFile(sigPath)
+		if err := errors.Join(sumsErr, sigErr); err != nil {
+			return "", err
+		}
+		if err := verifyReleaseSignature(sums, sig); err != nil {
+			return "", err
+		}
+		expected, hashErr := extractExpectedSHA256(sums, installer)
+		if hashErr != nil {
+			return "", hashErr
+		}
+		actual, downloadErr := downloadToFile(ctx, base+installer, filepath.Join(work, installer), 4<<20)
+		if downloadErr != nil {
+			err = downloadErr
+			continue
+		}
+		if actual != expected {
+			return "", localize.Error("api.download_file_sha_256_not_matched_updated")
+		}
+		return release.TagName, nil
+	}
+	return "", err
 }
 
 func (m *Module) panelUpdateApply(c *gin.Context) {
@@ -576,38 +637,38 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 	}
 
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
-		response.Fail(c, response.Invalid, "在线更新仅支持 Linux amd64/arm64 环境")
+		response.FailEvent(c, response.Invalid, "api.online_updates_only_support_linux_amd64_environment")
 		return
 	}
 	ctx := c.Request.Context()
 	var running int64
 	if m.db == nil || m.db.WithContext(ctx).Model(&store.Task{}).Where("status = ?", "running").Count(&running).Error != nil {
-		response.Fail(c, response.System, "无法读取面板任务状态")
+		response.FailEvent(c, response.System, "api.could_not_read_panel_task_state")
 		return
 	}
 	if running > 0 {
-		response.Fail(c, response.Conflict, "当前有正在执行的后台任务，请等待任务完成后再更新面板")
+		response.FailEvent(c, response.Conflict, "api.there_are_ongoing_back_office_tasks_please")
 		return
 	}
 	systemctl, err := executor.LookPath("systemctl")
 	if err != nil {
-		response.Fail(c, response.Invalid, "此环境不支持 systemd，无法执行在线更新")
+		response.FailEvent(c, response.Invalid, "api.this_environment_does_not_support_ssystemd_cannot")
 		return
 	}
 	systemdRun, err := executor.LookPath("systemd-run")
 	if err != nil {
-		response.Fail(c, response.Invalid, "此环境缺少 systemd-run，无法执行安全在线更新")
+		response.FailEvent(c, response.Invalid, "api.this_environment_is_not_stymd_run_and")
 		return
 	}
 	const unit = "ezpanel.service"
 	pidRes, err := executor.Run(ctx, 5*time.Second, systemctl, "show", "--property=MainPID", "--value", unit)
 	if err != nil || strings.TrimSpace(pidRes.Stdout) != strconv.Itoa(os.Getpid()) {
-		response.Fail(c, response.Invalid, "当前面板未由 ezpanel.service 托管，请使用命令行脚本更新")
+		response.FailEvent(c, response.Invalid, "api.use_the_command_line_script_to_update")
 		return
 	}
 	exePath, err := os.Executable()
 	if err != nil {
-		response.Fail(c, response.System, "无法确定当前面板程序路径")
+		response.FailEvent(c, response.System, "api.could_not_determine_the_current_panel_program")
 		return
 	}
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
@@ -618,33 +679,37 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 	m.panelMeta.mu.Lock()
 	if m.panelMeta.updating {
 		m.panelMeta.mu.Unlock()
-		response.Fail(c, response.Conflict, "面板更新已在执行中，请勿重复操作")
+		response.FailEvent(c, response.Conflict, "api.panel_update_is_in_progress_do_not")
 		return
 	}
 	m.panelMeta.updating = true
 	m.panelMeta.mu.Unlock()
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			m.panelMeta.mu.Lock()
-			m.panelMeta.updating = false
-			m.panelMeta.mu.Unlock()
+	updateDispatched := false
+	defer func() {
+		if updateDispatched {
+			return
 		}
+		m.panelMeta.mu.Lock()
+		m.panelMeta.updating = false
+		m.panelMeta.mu.Unlock()
+	}()
+	const updateUnit = "ezpanel-self-update"
+	if _, err := executor.Run(ctx, 5*time.Second, systemctl, "is-active", "--quiet", updateUnit+".timer", updateUnit+".service"); err == nil {
+		response.FailEvent(c, response.Conflict, "api.panel_update_is_in_progress_do_not")
+		return
 	}
-	defer release()
 
 	tag := strings.TrimSpace(in.Tag)
 	if tag == "" {
 		rel, err := latestFromSources(ctx, m.releaseAPIs(ctx))
 		if err != nil {
-			response.Fail(c, response.System, response.Summary(err.Error()))
+			response.FailError(c, response.System, err)
 			return
 		}
 		tag = rel.TagName
 	}
 	if !releaseTagPattern.MatchString(tag) {
-		response.Fail(c, response.Invalid, "发布标签格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_publishing_tab_format")
 		return
 	}
 	targetVer := stripReleaseVersion(tag)
@@ -652,7 +717,7 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 
 	workDir, err := os.MkdirTemp("", "ezpanel-self-update-*")
 	if err != nil {
-		response.Fail(c, response.System, "创建临时更新目录失败")
+		response.FailEvent(c, response.System, "api.failed_to_create_temporary_update_directory")
 		return
 	}
 	keepWorkDir := false
@@ -678,16 +743,16 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 		sumsData, sumsErr := os.ReadFile(sumsPath)
 		sigData, sigErr := os.ReadFile(sigPath)
 		if sumsErr != nil || sigErr != nil {
-			response.Fail(c, response.System, "读取发布校验文件失败")
+			response.FailEvent(c, response.System, "api.failed_to_read_release_verification_file")
 			return
 		}
 		if err := verifyReleaseSignature(sumsData, sigData); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		expectedHash, err := extractExpectedSHA256(sumsData, artifact)
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		var actualHash string
@@ -696,27 +761,27 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 			continue
 		}
 		if actualHash != expectedHash {
-			response.Fail(c, response.Invalid, "下载文件 SHA-256 校验不匹配，已中止更新")
+			response.FailEvent(c, response.Invalid, "api.download_file_sha_256_not_matched_updated")
 			return
 		}
 		break
 	}
 	if downloadErr != nil {
-		response.Fail(c, response.System, "两个官方源均无法下载该版本："+response.Summary(downloadErr.Error()))
+		response.FailEvent(c, response.System, "api.both_official_sources_were_unable_to_download", response.Summary(downloadErr.Error()))
 		return
 	}
 	if err := os.Chmod(newBinPath, 0755); err != nil {
-		response.Fail(c, response.System, "设置新版本执行权限失败")
+		response.FailEvent(c, response.System, "api.failed_to_set_new_version_execution_permissions")
 		return
 	}
 	verRes, err := executor.Run(ctx, 10*time.Second, newBinPath, "version")
 	if err != nil || strings.TrimSpace(verRes.Stdout) != targetVer {
-		response.Fail(c, response.Invalid, "新版本程序自检失败（版本号不匹配或无法执行），已中止更新")
+		response.FailEvent(c, response.Invalid, "api.new_version_self_checking_failed_version_number")
 		return
 	}
 	tagRes, err := executor.Run(ctx, 10*time.Second, newBinPath, "version", "--tag")
 	if builtTag := strings.TrimSpace(tagRes.Stdout); err == nil && builtTag != "" && builtTag != tag {
-		response.Fail(c, response.Invalid, "新版本程序的发布标签不匹配，已中止更新")
+		response.FailEvent(c, response.Invalid, "api.the_release_label_of_the_new_version")
 		return
 	}
 
@@ -724,16 +789,17 @@ func (m *Module) panelUpdateApply(c *gin.Context) {
 	_ = os.Remove(errFile)
 	scriptPath := filepath.Join(workDir, "apply.sh")
 	if err := os.WriteFile(scriptPath, panelUpdateScript, 0700); err != nil {
-		response.Fail(c, response.System, "写入更新执行脚本失败")
+		response.FailEvent(c, response.System, "api.writing_to_update_execution_script_failed")
 		return
 	}
-	job := []string{"--quiet", "--collect", "--unit=ezpanel-self-update", "--on-active=2s", "--timer-property=AccuracySec=1s",
+	job := []string{"--quiet", "--collect", "--unit=" + updateUnit, "--on-active=2s", "--timer-property=AccuracySec=1s",
 		"/bin/bash", scriptPath, exePath, installDir, workDir}
 	if _, err := executor.Run(ctx, 10*time.Second, systemdRun, job...); err != nil {
-		response.Fail(c, response.System, "调度更新任务失败，请检查 systemd 状态")
+		response.FailEvent(c, response.System, "api.schedule_update_failed_check_systemmd_status")
 		return
 	}
 
 	keepWorkDir = true
+	updateDispatched = true
 	response.OK(c, gin.H{"updating": true, "targetVersion": targetVer, "targetTag": tag})
 }

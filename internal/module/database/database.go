@@ -17,6 +17,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -119,11 +120,11 @@ func protectedUser(s string) bool {
 func failure(c *gin.Context, e error) {
 	switch {
 	case errors.Is(e, task.ErrBusy):
-		response.Fail(c, response.Conflict, "数据库操作正在运行，请稍后重试")
+		response.FailEvent(c, response.Conflict, "api.database_operation_is_running_please_try_again")
 	case errors.Is(e, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "记录不存在")
+		response.FailEvent(c, response.NotFound, "api.record_does_not_exist")
 	default:
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 	}
 }
 func (m *Module) server(sid string) (store.DBServer, error) {
@@ -162,7 +163,7 @@ func (m *Module) parse(c *gin.Context, old store.DBServer) (store.DBServer, *str
 		return old, nil, false
 	}
 	if p.Name == "" || len([]rune(p.Name)) > 64 || (p.Type != "mysql" && p.Type != "mariadb") || (p.Network != "tcp" && p.Network != "unix") || p.Username == "" || len(p.Username) > 128 || strings.ContainsRune(p.Username, 0) {
-		response.Fail(c, response.Invalid, "服务器名称、类型、连接方式或账号无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_server_name_type_connection_or_account")
 		return old, nil, false
 	}
 	if p.Network == "tcp" {
@@ -173,28 +174,28 @@ func (m *Module) parse(c *gin.Context, old store.DBServer) (store.DBServer, *str
 			p.Port = 3306
 		}
 		if p.Port < 1 || p.Port > 65535 || (!hostname.MatchString(p.Host) && net.ParseIP(p.Host) == nil) {
-			response.Fail(c, response.Invalid, "地址或端口无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_address_or_port")
 			return old, nil, false
 		}
 		if p.TLS.Mode == "" {
 			p.TLS.Mode = "verify"
 		}
 		if p.TLS.Mode != "verify" && p.TLS.Mode != "disabled" {
-			response.Fail(c, response.Invalid, "TLS模式无效")
+			response.FailEvent(c, response.Invalid, "api.tls_mode_invalid")
 			return old, nil, false
 		}
 		if p.TLS.ServerName != "" && !hostname.MatchString(p.TLS.ServerName) && net.ParseIP(p.TLS.ServerName) == nil {
-			response.Fail(c, response.Invalid, "TLS服务器名称无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_name_of_tls_server")
 			return old, nil, false
 		}
 	} else {
 		if !filepath.IsAbs(p.SocketPath) {
-			response.Fail(c, response.Invalid, "socket须为绝对路径")
+			response.FailEvent(c, response.Invalid, "api.socket_must_be_absolute_path")
 			return old, nil, false
 		}
 		st, e := os.Stat(p.SocketPath)
 		if e != nil || st.Mode()&os.ModeSocket == 0 {
-			response.Fail(c, response.Invalid, "本机socket不存在")
+			response.FailEvent(c, response.Invalid, "api.this_machine_socket_does_not_exist")
 			return old, nil, false
 		}
 		p.Host = ""
@@ -224,7 +225,7 @@ func (m *Module) parse(c *gin.Context, old store.DBServer) (store.DBServer, *str
 	}
 	if p.Password != nil {
 		if len(*p.Password) > 1024 || strings.ContainsRune(*p.Password, 0) {
-			response.Fail(c, response.Invalid, "密码长度或格式无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_password_length_or_format")
 			return old, nil, false
 		}
 		old.PasswordEnc = ""
@@ -240,7 +241,7 @@ func (m *Module) parse(c *gin.Context, old store.DBServer) (store.DBServer, *str
 	if p.TLS.CACert != nil && *p.TLS.CACert != "" {
 		roots := x509.NewCertPool()
 		if len(*p.TLS.CACert) > 1<<20 || !roots.AppendCertsFromPEM([]byte(*p.TLS.CACert)) {
-			response.Fail(c, response.Invalid, "CA证书PEM无效")
+			response.FailEvent(c, response.Invalid, "api.ca_certificate_pem_invalid")
 			return old, nil, false
 		}
 	}
@@ -279,14 +280,14 @@ func (m *Module) connect(ctx context.Context, s store.DBServer, interpolate bool
 			if s.TLSCAPath != "" {
 				b, e := os.ReadFile(s.TLSCAPath)
 				if e != nil {
-					return nil, errors.New("CA文件无法读取")
+					return nil, localize.Error("error.ca_file_not_read")
 				}
 				roots, e := x509.SystemCertPool()
 				if e != nil {
 					roots = x509.NewCertPool()
 				}
 				if !roots.AppendCertsFromPEM(b) {
-					return nil, errors.New("CA文件无效")
+					return nil, localize.Error("error.the_ca_file_is_invalid")
 				}
 				tc.RootCAs = roots
 			}
@@ -295,13 +296,13 @@ func (m *Module) connect(ctx context.Context, s store.DBServer, interpolate bool
 	}
 	connector, e := mysql.NewConnector(cfg)
 	if e != nil {
-		return nil, errors.New("数据库连接配置无效")
+		return nil, localize.Error("error.database_connection_configuration_invalid")
 	}
 	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(1)
 	if e = db.PingContext(ctx); e != nil {
 		db.Close()
-		return nil, errors.New("数据库连接失败，请检查地址、认证、权限与TLS配置")
+		return nil, localize.Error("error.database_connection_failed_check_address_authentication_permissions")
 	}
 	return db, nil
 }
@@ -353,7 +354,7 @@ func (m *Module) save(c *gin.Context) {
 			return
 		}
 		if old.IsLocal {
-			response.Fail(c, response.Invalid, "本机连接自动管理，请使用本机凭据设置")
+			response.FailEvent(c, response.Invalid, "api.automanage_on_line_please_use_your_own")
 			return
 		}
 		var e error
@@ -369,7 +370,7 @@ func (m *Module) save(c *gin.Context) {
 		return
 	}
 	if s.Network != "tcp" {
-		response.Fail(c, response.Invalid, "本机实例自动识别，新增服务器仅用于远程TCP连接")
+		response.FailEvent(c, response.Invalid, "api.auto_identify_this_instance_adding_a_new")
 		return
 	}
 	cleanup, e := m.ca(&s, ca)
@@ -382,7 +383,7 @@ func (m *Module) save(c *gin.Context) {
 	}
 	if e = m.db.Save(&s).Error; e != nil {
 		cleanup()
-		failure(c, errors.New("连接记录保存失败"))
+		failure(c, localize.Error("error.connection_record_keeping_failed"))
 		return
 	}
 	if ca != nil && old.TLSCAPath != "" {
@@ -411,7 +412,7 @@ func (m *Module) test(c *gin.Context) {
 	defer db.Close()
 	var version string
 	if e = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); e != nil {
-		failure(c, errors.New("版本查询失败"))
+		failure(c, localize.Error("error.version_query_failed"))
 		return
 	}
 	response.OK(c, gin.H{"version": version})
@@ -422,7 +423,7 @@ func (m *Module) deleteServer(c *gin.Context) {
 		return
 	}
 	if s.IsLocal {
-		response.Fail(c, response.Invalid, "本机数据库自动管理，不能删除连接记录")
+		response.FailEvent(c, response.Invalid, "api.automanage_of_this_machine_database_cannot_delete")
 		return
 	}
 	release, e := m.tasks.Acquire(LockKey(s.ID))
@@ -441,7 +442,7 @@ func (m *Module) deleteServer(c *gin.Context) {
 		return tx.Delete(&s).Error
 	})
 	if e != nil {
-		failure(c, errors.New("服务器记录删除失败"))
+		failure(c, localize.Error("error.deleting_server_log_failed"))
 		return
 	}
 	if s.TLSCAPath != "" {

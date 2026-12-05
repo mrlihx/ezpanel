@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"ezpanel/internal/localize"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -54,40 +56,49 @@ type dashboardNetwork struct {
 }
 
 type dashboardFrame struct {
-	Point     *Point               `json:"point,omitempty"`
-	Overview  *Overview            `json:"overview,omitempty"`
-	Top       map[string][]Process `json:"top,omitempty"`
-	Processes *dashboardProcesses  `json:"processes,omitempty"`
-	Network   *dashboardNetwork    `json:"network,omitempty"`
+	Point        *Point               `json:"point,omitempty"`
+	Overview     *Overview            `json:"overview,omitempty"`
+	Top          map[string][]Process `json:"top,omitempty"`
+	Processes    *dashboardProcesses  `json:"processes,omitempty"`
+	ProcessError bool                 `json:"processError,omitempty"`
+	Network      *dashboardNetwork    `json:"network,omitempty"`
 }
 
-func (m *Module) populateDashboard(frame *dashboardFrame, filter *dashboardProcessFilter) {
+func (m *Module) populateDashboard(ctx context.Context, frame *dashboardFrame, filter *dashboardProcessFilter, locale localize.Locale) {
 	m.mu.RLock()
-	overview, rows := m.overview, m.processes
+	overview := m.overview
 	m.mu.RUnlock()
 	frame.Overview = &overview
-	frame.Top = map[string][]Process{"cpu": filterProcesses(rows["cpu"], "", 5), "mem": filterProcesses(rows["mem"], "", 5)}
+	rows, err := m.sampleProcesses(ctx)
+	frame.ProcessError = err != nil
+	if rows == nil {
+		return
+	}
+	frame.Top = map[string][]Process{
+		"cpu": processLabels(filterProcesses(rows["cpu"], "", 5), locale),
+		"mem": processLabels(filterProcesses(rows["mem"], "", 5), locale),
+	}
 	if filter != nil {
-		frame.Processes = &dashboardProcesses{Filter: *filter, List: filterProcesses(rows[filter.Sort], filter.Keyword, 100)}
+		frame.Processes = &dashboardProcesses{Filter: *filter, List: processLabels(filterProcesses(rows[filter.Sort], filter.Keyword, 100), locale)}
 	}
 }
 
-func (m *Module) dashboardNetwork(ctx context.Context, filter dashboardNetworkFilter, allowDetail bool) dashboardNetwork {
+func (m *Module) dashboardNetwork(ctx context.Context, filter dashboardNetworkFilter, allowDetail bool, locale localize.Locale) dashboardNetwork {
 	payload := dashboardNetwork{Filter: filter}
 	snapshot, err := m.networkSnapshot(ctx)
 	if err != nil {
-		payload.Error = err.Error()
+		payload.Error = locale.RenderError(err)
 		return payload
 	}
-	payload.List = networkRows(snapshot, filter.Keyword, filter.Page, filter.PageSize)
+	payload.List = networkRows(snapshot, filter.Keyword, filter.Page, filter.PageSize, locale)
 	if filter.PID > 0 {
 		if !allowDetail {
-			payload.DetailError = "仅管理员可以查看进程网络详情"
+			payload.DetailError = locale.Render(localize.New("network.only_administrators_can_view_process_network_details"))
 			return payload
 		}
-		payload.Detail, err = networkConnectionRows(ctx, snapshot, filter.PID, filter.Started, filter.DetailPage, filter.DetailPageSize)
+		payload.Detail, err = networkConnectionRows(ctx, snapshot, filter.PID, filter.Started, filter.DetailPage, filter.DetailPageSize, locale)
 		if err != nil {
-			payload.DetailError = err.Error()
+			payload.DetailError = locale.RenderError(err)
 		}
 	}
 	return payload

@@ -15,7 +15,7 @@ func (m *Module) rsyncVisual(c *gin.Context) {
 		m.rsyncMu.Lock()
 		defer m.rsyncMu.Unlock()
 		if err := m.packages.SaveRsyncVisual(c.Request.Context(), in); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
@@ -30,7 +30,7 @@ func (m *Module) rsyncVisual(c *gin.Context) {
 func (m *Module) rsyncReceiverPassword(c *gin.Context) {
 	password, err := m.packages.RsyncReceiverPassword(c.Request.Context(), c.Param("name"))
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")

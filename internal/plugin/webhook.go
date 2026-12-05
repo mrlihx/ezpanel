@@ -62,23 +62,23 @@ func (m *Module) webhook(c *gin.Context) {
 	}
 	var in struct{ Params map[string]string }
 	if err := json.Unmarshal(raw, &in); err != nil {
-		response.Fail(c, response.Invalid, "Webhook 请求参数无效")
+		response.FailEvent(c, response.Invalid, "api.webhok_request_parameter_invalid")
 		return
 	}
 	receipt := hex.EncodeToString(signature)
 	result := db.Exec("INSERT INTO plugin_webhook_receipts (signature, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING", receipt, when+300)
 	if result.Error != nil {
-		response.Fail(c, response.System, "无法记录 Webhook 请求")
+		response.FailEvent(c, response.System, "api.cannot_record_webbook_request")
 		return
 	}
 	if result.RowsAffected == 0 {
-		response.Fail(c, response.Conflict, "Webhook 请求已处理")
+		response.FailEvent(c, response.Conflict, "api.webhook_request_processed")
 		return
 	}
 	taskID, err := m.submitJob(id, job, "webhook:"+id, m.auth.ClientIP(c), "", "webhook", in.Params)
 	if err != nil {
 		_ = db.Exec("DELETE FROM plugin_webhook_receipts WHERE signature = ?", receipt).Error
-		response.Fail(c, response.Conflict, err.Error())
+		response.FailError(c, response.Conflict, err)
 		return
 	}
 	response.OK(c, gin.H{"taskId": taskID})

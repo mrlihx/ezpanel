@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import {
   Alert,
@@ -45,14 +46,15 @@ export default function SupervisorProgramEditor({
       void client.invalidateQueries({
         queryKey: ['application-log-sources', 'supervisor'],
       });
-      message.success('进程配置已保存并应用');
+      message.success(translate('ui.process_configuration_saved_and_applied'));
       onClose();
     },
   });
   const dirty = raw ? content !== program?.content : touched;
   const close = () => {
     if (save.isPending) return;
-    if (dirty) modal.confirm({ title: '放弃尚未保存的修改？', onOk: onClose });
+    if (dirty)
+      modal.confirm({ title: translate('ui.unsaved_changes'), onOk: onClose });
     else onClose();
   };
   const submit = (values?: SupervisorValues & { name: string }) => {
@@ -68,8 +70,10 @@ export default function SupervisorProgramEditor({
       )
     ) {
       modal.confirm({
-        title: '保存并应用进程配置？',
-        content: '配置发生变化时，将重启当前进程组。',
+        title: translate('ui.save_and_apply_process_configurations'),
+        content: translate(
+          'ui.when_the_configuration_changes_the_current_process_group',
+        ),
         onOk: apply,
       });
     } else void apply();
@@ -80,17 +84,17 @@ export default function SupervisorProgramEditor({
       centered
       title={
         raw
-          ? `配置文件 · ${program!.name}`
+          ? translate('ui.profile_2', program!.name)
           : program
-            ? `修改进程 · ${program.name}`
-            : '添加守护进程'
+            ? translate('ui.amendment_process', program.name)
+            : translate('ui.add_daemon')
       }
       width={raw ? 900 : 720}
       onCancel={close}
       maskClosable={false}
       destroyOnHidden
       confirmLoading={save.isPending}
-      okText="保存并应用"
+      okText={translate('ui.save_and_apply')}
       cancelButtonProps={{ disabled: save.isPending }}
       okButtonProps={{ disabled: raw && !dirty }}
       onOk={() => (raw ? submit() : form.submit())}
@@ -103,7 +107,9 @@ export default function SupervisorProgramEditor({
           <Alert
             type="info"
             showIcon
-            message="编辑当前进程的配置段，保存后自动应用。"
+            message={translate(
+              'ui.edits_the_configuration_section_of_the_current_process',
+            )}
             style={{ marginBottom: 12 }}
           />
           <div style={{ height: 'min(54dvh, 480px)', minHeight: 280 }}>
@@ -137,18 +143,27 @@ export default function SupervisorProgramEditor({
         >
           <Form.Item
             name="name"
-            label="名称"
+            label={translate('ui.name')}
             rules={[
               { required: true },
               {
                 pattern: /^[A-Za-z0-9_-]{1,80}$/,
-                message: '请输入字母、数字、下划线或短横线，最多 80 位',
+                message: translate(
+                  'ui.enter_letters_numbers_underlineds_or_short_lines_up',
+                ),
               },
             ]}
           >
-            <Input disabled={!!program} placeholder="例如 worker" />
+            <Input
+              disabled={!!program}
+              placeholder={translate('ui.like_what')}
+            />
           </Form.Item>
-          <Form.Item name="user" label="启动用户" rules={[{ required: true }]}>
+          <Form.Item
+            name="user"
+            label={translate('ui.start_user')}
+            rules={[{ required: true }]}
+          >
             <Select
               showSearch
               options={users.map((value) => ({ value, label: value }))}
@@ -156,50 +171,60 @@ export default function SupervisorProgramEditor({
           </Form.Item>
           <Form.Item
             name="directory"
-            label="运行目录"
+            label={translate('ui.run_directory')}
             rules={[{ required: true }]}
           >
             <HostToolDirectory />
           </Form.Item>
           <Form.Item
             name="command"
-            label="启动命令"
+            label={translate('ui.start_command')}
             rules={[{ required: true, whitespace: true }]}
-            extra="进程需以前台方式运行，命令中的文件请使用绝对路径。"
+            extra={translate('ui.run_the_process_in_the_foreground_and_use')}
           >
             <Input placeholder="/usr/bin/python3 /www/worker/main.py" />
           </Form.Item>
           <Form.Item
             name="numprocs"
-            label="进程数量"
+            label={translate('ui.number_of_processes')}
             rules={[{ required: true }]}
           >
             <InputNumber min={1} max={100} precision={0} />
           </Form.Item>
           <Form.Item
             name="priority"
-            label="优先级"
+            label={translate('ui.priority')}
             rules={[{ required: true }]}
           >
             <InputNumber min={0} max={9999} precision={0} />
           </Form.Item>
-          <Form.Item name="autostart" label="自动启动" valuePropName="checked">
+          <Form.Item
+            name="autostart"
+            label={translate('ui.autostart')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
           <Form.Item
             name="autorestart"
-            label="自动重启"
+            label={translate('ui.autostart_2')}
             rules={[{ required: true }]}
           >
             <Select
               options={[
-                { value: 'unexpected', label: '异常退出时重启' },
-                { value: 'true', label: '退出后始终重启' },
-                { value: 'false', label: '关闭' },
+                {
+                  value: 'unexpected',
+                  label: translate('ui.restart_on_abnormal_exit'),
+                },
+                {
+                  value: 'true',
+                  label: translate('ui.restart_always_after_exit'),
+                },
+                { value: 'false', label: translate('ui.close_2') },
               ]}
             />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={translate('ui.notes')}>
             <Input maxLength={500} />
           </Form.Item>
         </ApplicationSettingsForm>

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -37,11 +37,11 @@ type composeLogFilters struct {
 func parseComposeLogFilters(c *gin.Context) (composeLogFilters, error) {
 	tail, err := strconv.Atoi(c.DefaultQuery("tail", "100"))
 	if err != nil || tail < 1 || tail > 1000 {
-		return composeLogFilters{}, errors.New("日志行数须为 1–1000")
+		return composeLogFilters{}, localize.Error("error.log_line_count_must_be_1_1000")
 	}
 	since, service, keyword := c.Query("since"), c.Query("service"), c.Query("keyword")
 	if (service != "" && (len(service) > 128 || !composeServiceName.MatchString(service))) || len(keyword) > 256 || len(since) > 64 {
-		return composeLogFilters{}, errors.New("日志筛选条件无效")
+		return composeLogFilters{}, localize.Error("error.log_filter_condition_invalid")
 	}
 	params := url.Values{"stdout": {"true"}, "stderr": {"true"}, "timestamps": {"true"}, "tail": {strconv.Itoa(tail)}}
 	if since != "" {
@@ -83,7 +83,7 @@ func (m *Module) composeProjectLogs(c *gin.Context) {
 	}
 	filters, err := parseComposeLogFilters(c)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 40*time.Second)
@@ -105,15 +105,16 @@ func (m *Module) composeProjectLogs(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	if download {
+		locale := localize.FromRequest(c.Request)
 		filename := name
 		if filters.service != "" {
 			filename += "-" + filters.service
 		}
 		if truncated {
-			lines += "\n[日志达到导出大小上限，已截断]"
+			lines += "\n" + locale.Render(localize.New("docker.compose_logs.truncated"))
 		}
 		if unavailable > 0 {
-			lines += "\n[有 " + strconv.Itoa(unavailable) + " 个容器的日志无法读取]"
+			lines += "\n" + locale.Render(localize.New("docker.compose_logs.unavailable", unavailable))
 		}
 		c.Header("Content-Disposition", `attachment; filename="`+filename+`.log"`)
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(lines))
@@ -134,7 +135,7 @@ func composeLogSince(value string) (string, error) {
 			return strconv.FormatInt(unix, 10), nil
 		}
 	}
-	return "", errors.New("日志时间范围无效")
+	return "", localize.Error("error.log_time_range_invalid")
 }
 
 func (m *Module) readComposeProjectLogs(ctx context.Context, containers []composeContainer, query, keyword string, timestamps bool, limit int) (string, bool, int, error) {

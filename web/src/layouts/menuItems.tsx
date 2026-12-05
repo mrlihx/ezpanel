@@ -1,3 +1,5 @@
+import { t as translate } from '../i18n';
+import { t } from '../i18n';
 import type { ReactNode } from 'react';
 import {
   Activity,
@@ -32,6 +34,20 @@ export type SidebarPageItem = {
 export const lockedMenuKeys = new Set(['/', '/apps', '/settings', 'logout']);
 export const pinnedMenuKeys = new Set(['/', 'logout']);
 export const EXTENSIONS_GROUP_ID = 'extensions';
+const defaultExtensionsTitle = '扩展应用';
+
+export function menuGroupTitle(group: Pick<MenuGroup, 'id' | 'title'>): string {
+  if (group.id === EXTENSIONS_GROUP_ID) {
+    switch (group.title) {
+      case '扩展应用':
+      case 'Extension application':
+      case 'Extensions':
+        return t('ui.extensions_2');
+    }
+  }
+  return group.title;
+}
+
 export const EXTENSIONS_GROUP_KEY = 'group:extensions';
 export const menuGroupKey = (id: string) => `group:${id}`;
 
@@ -42,62 +58,62 @@ export const menuGroupIconOptions: Array<{
 }> = [
   {
     value: 'folder',
-    label: '文件夹',
+    label: translate('ui.folders'),
     icon: <Folder size={17} strokeWidth={1.85} />,
   },
   {
     value: 'blocks',
-    label: '扩展模块',
+    label: translate('ui.extension_module'),
     icon: <Blocks size={17} strokeWidth={1.85} />,
   },
   {
     value: 'layers',
-    label: '多层分组',
+    label: translate('ui.multi_layer_group'),
     icon: <Layers size={17} strokeWidth={1.85} />,
   },
   {
     value: 'server',
-    label: '服务器',
+    label: translate('ui.servers'),
     icon: <Server size={17} strokeWidth={1.85} />,
   },
   {
     value: 'globe',
-    label: '网络站点',
+    label: translate('ui.network_sites'),
     icon: <Globe size={17} strokeWidth={1.85} />,
   },
   {
     value: 'shield',
-    label: '安全防护',
+    label: translate('ui.safety'),
     icon: <Shield size={17} strokeWidth={1.85} />,
   },
   {
     value: 'wrench',
-    label: '运维工具',
+    label: translate('ui.portability_tool'),
     icon: <Wrench size={17} strokeWidth={1.85} />,
   },
   {
     value: 'database',
-    label: '数据库',
+    label: translate('ui.databases_2'),
     icon: <Database size={17} strokeWidth={1.85} />,
   },
   {
     value: 'terminal',
-    label: '终端命令',
+    label: translate('ui.terminal_command'),
     icon: <TerminalSquare size={17} strokeWidth={1.85} />,
   },
   {
     value: 'settings',
-    label: '系统设置',
+    label: translate('ui.system_settings'),
     icon: <Settings size={17} strokeWidth={1.85} />,
   },
   {
     value: 'layout-grid',
-    label: '应用集合',
+    label: translate('ui.apply_a_set'),
     icon: <LayoutGrid size={17} strokeWidth={1.85} />,
   },
   {
     value: 'file-text',
-    label: '文档日志',
+    label: translate('ui.document_log'),
     icon: <FileText size={17} strokeWidth={1.85} />,
   },
 ];
@@ -115,17 +131,17 @@ export function renderMenuGroupIcon(icon?: string): ReactNode {
 export const pages: SidebarPageItem[] = [
   {
     key: '/',
-    label: '概览',
+    label: translate('ui.overview_2'),
     icon: <LayoutDashboard size={17} strokeWidth={1.85} />,
   },
   {
     key: '/websites',
-    label: '网站',
+    label: translate('ui.websites'),
     icon: <Globe size={17} strokeWidth={1.85} />,
   },
   {
     key: '/databases',
-    label: '数据库',
+    label: translate('ui.databases_2'),
     icon: <Database size={17} strokeWidth={1.85} />,
   },
   {
@@ -135,7 +151,7 @@ export const pages: SidebarPageItem[] = [
   },
   {
     key: '/security',
-    label: '安全',
+    label: translate('ui.security'),
     icon: <Shield size={17} strokeWidth={1.85} />,
   },
   {
@@ -145,49 +161,49 @@ export const pages: SidebarPageItem[] = [
   },
   {
     key: '/site-monitor',
-    label: '网站监控',
+    label: translate('ui.website_monitoring'),
     icon: <Activity size={17} strokeWidth={1.85} />,
   },
   {
     key: '/files',
-    label: '文件',
+    label: translate('ui.files'),
     icon: <FolderOpen size={17} strokeWidth={1.85} />,
   },
   {
     key: '/crons',
-    label: '计划任务',
+    label: translate('ui.scheduled_tasks'),
     icon: <Clock size={17} strokeWidth={1.85} />,
   },
   {
     key: '/terminal',
-    label: '终端',
+    label: translate('ui.terminal'),
     icon: <TerminalSquare size={17} strokeWidth={1.85} />,
   },
   {
     key: '/oplogs',
-    label: '审计日志',
+    label: translate('ui.audit_logs'),
     icon: <ScrollText size={17} strokeWidth={1.85} />,
   },
   {
     key: '/apps',
-    label: '应用商店',
+    label: translate('ui.app_store'),
     icon: <LayoutGrid size={17} strokeWidth={1.85} />,
   },
   {
     key: '/tools',
-    label: '工具',
+    label: translate('ui.tools'),
     icon: <Wrench size={17} strokeWidth={1.85} />,
   },
   {
     key: '/settings',
-    label: '设置',
+    label: translate('ui.settings_2'),
     icon: <Settings size={17} strokeWidth={1.85} />,
   },
 ];
 
 export const logoutMenuItem: SidebarPageItem = {
   key: 'logout',
-  label: '退出',
+  label: translate('ui.sign_out'),
   icon: <LogOut size={17} strokeWidth={1.85} />,
 };
 
@@ -268,7 +284,7 @@ export function buildMenuLayout<T extends { key: string }>({
     } else {
       normalizedGroups.push({
         id: EXTENSIONS_GROUP_ID,
-        title: '扩展应用',
+        title: defaultExtensionsTitle,
         icon: 'blocks',
         items: pluginKeys,
       });

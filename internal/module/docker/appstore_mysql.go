@@ -2,7 +2,6 @@ package docker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/database"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
@@ -80,21 +80,21 @@ func (app DockerAppSpec) deployFields() []AppEnvField {
 		case "mysql":
 			if app.ID != "wordpress" {
 				fields = append(fields,
-					AppEnvField{Label: "MySQL 库名", Key: "MYSQL_DATABASE", DefaultValue: dbName, Required: true},
-					AppEnvField{Label: "MySQL 用户", Key: "MYSQL_USER", DefaultValue: dbName, Required: true},
-					AppEnvField{Label: "MySQL 密码", Key: "MYSQL_PASSWORD", Secret: true, Required: true})
+					AppEnvField{LabelCode: "catalog.database.MYSQL_DATABASE", Key: "MYSQL_DATABASE", DefaultValue: dbName, Required: true},
+					AppEnvField{LabelCode: "catalog.database.MYSQL_USER", Key: "MYSQL_USER", DefaultValue: dbName, Required: true},
+					AppEnvField{LabelCode: "catalog.database.MYSQL_PASSWORD", Key: "MYSQL_PASSWORD", Secret: true, Required: true})
 			}
 		case "postgresql":
 			fields = append(fields,
-				AppEnvField{Label: "PostgreSQL 库名", Key: "PG_DATABASE", DefaultValue: dbName, Required: true},
-				AppEnvField{Label: "PostgreSQL 用户", Key: "PG_USER", DefaultValue: dbName, Required: true},
-				AppEnvField{Label: "PostgreSQL 密码", Key: "PG_PASSWORD", Secret: true, Required: true})
+				AppEnvField{LabelCode: "catalog.database.PG_DATABASE", Key: "PG_DATABASE", DefaultValue: dbName, Required: true},
+				AppEnvField{LabelCode: "catalog.database.PG_USER", Key: "PG_USER", DefaultValue: dbName, Required: true},
+				AppEnvField{LabelCode: "catalog.database.PG_PASSWORD", Key: "PG_PASSWORD", Secret: true, Required: true})
 		case "redis":
 			index := map[string]string{"dify": "3", "immich": "5", "paperless-ngx": "6", "cloudreve": "7"}[app.ID]
 			if index == "" {
 				index = "0"
 			}
-			fields = append(fields, AppEnvField{Label: "Redis 逻辑库编号", Key: "REDIS_DB", DefaultValue: index, Required: true})
+			fields = append(fields, AppEnvField{LabelCode: "catalog.database.REDIS_DB", Key: "REDIS_DB", DefaultValue: index, Required: true})
 		}
 	}
 	return fields
@@ -106,24 +106,24 @@ func (m *Module) prepareStoreDatabases(ctx context.Context, app DockerAppSpec, i
 		id := strings.TrimSpace(ids[engine])
 		label := appDatabaseLabels[engine]
 		if id == "" {
-			return nil, fmt.Errorf("请选择面板管理的 %s 实例", label)
+			return nil, localize.Error("error.select_panel_management_instance", fmt.Sprintf("%s", label))
 		}
 		if m.packages == nil {
-			return nil, errors.New("面板数据库服务未就绪")
+			return nil, localize.Error("error.panel_database_service_not_ready")
 		}
 		row, err := m.packages.DatabaseInstance(ctx, engine, id)
 		if err != nil || !row.Running || !row.NetworkReady {
-			return nil, fmt.Errorf("请选择已运行且连接面板容器网络的 %s 实例", label)
+			return nil, localize.Error("error.select_the_network_of_active_and_connected", fmt.Sprintf("%s", label))
 		}
 		port := strconv.Itoa(row.ContainerPort)
 		address := net.JoinHostPort(row.ContainerHost, port)
 		switch engine {
 		case "mysql":
 			if (app.ID == "halo" || app.ID == "nextcloud" || app.ID == "maxkey" || app.ID == "apollo") && strings.HasPrefix(row.Version, "5.") {
-				return nil, fmt.Errorf("%s 需要 MySQL 8.0 或更高版本", app.Name)
+				return nil, localize.Error("error.mysql_8_0_or_higher_version_required", fmt.Sprintf("%s", app.Name))
 			}
 			if createMySQL && m.createAppDatabase == nil {
-				return nil, errors.New("面板 MySQL 服务未就绪")
+				return nil, localize.Error("error.panel_mysql_service_not_ready")
 			}
 			env["WORDPRESS_DB_HOST"], env["MYSQL_HOST"] = address, address
 			env["MYSQL_HOSTNAME"], env["MYSQL_PORT"] = row.ContainerHost, port
@@ -131,7 +131,7 @@ func (m *Module) prepareStoreDatabases(ctx context.Context, app DockerAppSpec, i
 			if app.ID == "apollo" {
 				if strings.TrimSpace(env["MYSQL_DATABASE"]) == strings.TrimSpace(env["MYSQL_PORTAL_DATABASE"]) ||
 					strings.TrimSpace(env["MYSQL_USER"]) == strings.TrimSpace(env["MYSQL_PORTAL_USER"]) {
-					return nil, errors.New("Apollo 配置库与 Portal 库须分别使用独立数据库和账号")
+					return nil, localize.Error("error.apollo_configuration_library_and_portal_library_must")
 				}
 				prefixes = append(prefixes, "MYSQL_PORTAL_")
 			}
@@ -148,7 +148,7 @@ func (m *Module) prepareStoreDatabases(ctx context.Context, app DockerAppSpec, i
 					} else if !createMySQL {
 						return err
 					}
-					log.Line("正在面板 MySQL 中创建应用专用数据库和账号")
+					log.Event(localize.New("task.creating_application_specific_databases_and_accounts_in"))
 					return m.createAppDatabase(ctx, id, name, user, password)
 				})
 			}
@@ -156,7 +156,7 @@ func (m *Module) prepareStoreDatabases(ctx context.Context, app DockerAppSpec, i
 			name, user, password := strings.TrimSpace(env["PG_DATABASE"]), strings.TrimSpace(env["PG_USER"]), env["PG_PASSWORD"]
 			pluginDB := strings.TrimSpace(env["DB_PLUGIN_DATABASE"])
 			if app.ID == "dify" && name == pluginDB {
-				return nil, errors.New("Dify 主库和插件库须使用不同的数据库")
+				return nil, localize.Error("error.diffy_main_library_and_plugin_library_need")
 			}
 			if app.ID == "dify" {
 				env["DB_PLUGIN_DATABASE"] = pluginDB
@@ -178,11 +178,11 @@ func (m *Module) prepareStoreDatabases(ctx context.Context, app DockerAppSpec, i
 		case "redis":
 			index, err := strconv.Atoi(env["REDIS_DB"])
 			if err != nil || index < 0 || index > 65534 {
-				return nil, errors.New("Redis 逻辑库编号须为 0 至 65534 的整数")
+				return nil, localize.Error("error.redis_logical_library_numbers_must_be_integers")
 			}
 			password, err := m.packages.DatabaseInstancePassword(engine, id)
 			if err != nil || password == "" {
-				return nil, errors.New("无法读取面板管理的 Redis 密码，请在数据库管理中检查所选实例")
+				return nil, localize.Error("error.could_not_read_redis_password_for_panel")
 			}
 			redisURL := url.URL{Scheme: "redis", Host: address, User: url.UserPassword("", password), Path: "/" + strconv.Itoa(index)}
 			env["REDIS_HOST"], env["REDIS_PORT"], env["REDIS_PASSWORD"] = row.ContainerHost, port, password

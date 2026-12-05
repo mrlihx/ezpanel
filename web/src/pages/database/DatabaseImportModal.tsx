@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -26,10 +27,10 @@ import { formatSize, formatTime } from '../../utils/format';
 
 const pageSize = 10;
 const taskStatus = {
-  running: { color: 'processing', label: '执行中' },
-  success: { color: 'success', label: '成功' },
-  failed: { color: 'error', label: '失败' },
-  interrupted: { color: 'warning', label: '已中断' },
+  running: { color: 'processing', label: translate('ui.in_progress') },
+  success: { color: 'success', label: translate('ui.success') },
+  failed: { color: 'error', label: translate('ui.failed') },
+  interrupted: { color: 'warning', label: translate('ui.interrupted') },
 };
 
 export default function DatabaseImportModal({
@@ -98,7 +99,7 @@ export default function DatabaseImportModal({
       setPage(1);
       setSearch('');
       setKeyword('');
-      void message.success('备份文件已添加');
+      void message.success(translate('ui.backup_file_added'));
       return client.invalidateQueries({
         queryKey: ['database-import-files', path],
       });
@@ -130,7 +131,7 @@ export default function DatabaseImportModal({
     <>
       <Modal
         open
-        title="导入本地备份"
+        title={translate('ui.import_local_backup')}
         width={LAYOUT.trashModalWidth}
         footer={null}
         maskClosable={false}
@@ -140,7 +141,8 @@ export default function DatabaseImportModal({
       >
         <Flex vertical gap={SPACING.lg}>
           <Typography.Text type="secondary">
-            目标数据库：{serverName} / {database}
+            {translate('ui.target_database_2')}
+            {serverName} / {database}
           </Typography.Text>
           <Flex align="center" justify="space-between" gap={SPACING.sm} wrap>
             <Space wrap>
@@ -162,28 +164,30 @@ export default function DatabaseImportModal({
                 disabled={stage.isPending}
                 onClick={() => fileInput.current?.click()}
               >
-                从本地上传
+                {translate('ui.upload_from_local')}
               </Button>
               <Button
                 icon={<FolderOpenOutlined />}
                 disabled={stage.isPending}
                 onClick={() => setLocalPath('')}
               >
-                从本机导入
+                {translate('ui.import_from_home')}
               </Button>
               <Button
                 icon={<FileTextOutlined />}
                 onClick={() => setShowLogs(!showLogs)}
               >
-                {showLogs ? '返回备份文件' : '显示日志'}
+                {showLogs
+                  ? translate('ui.return_backup_file')
+                  : translate('ui.show_log')}
               </Button>
             </Space>
             {!showLogs && (
               <Input.Search
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="搜索文件名"
-                aria-label="搜索文件名"
+                placeholder={translate('ui.search_filename')}
+                aria-label={translate('ui.search_filename')}
                 allowClear
                 style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
                 onSearch={(value) => {
@@ -201,7 +205,9 @@ export default function DatabaseImportModal({
               size="small"
               loading={logs.isLoading}
               dataSource={logs.data?.list}
-              locale={{ emptyText: '暂无导入记录' }}
+              locale={{
+                emptyText: translate('ui.import_record_not_available'),
+              }}
               pagination={{
                 current: logPage,
                 pageSize,
@@ -211,12 +217,12 @@ export default function DatabaseImportModal({
               }}
               columns={[
                 {
-                  title: '开始时间',
+                  title: translate('ui.start_time_2'),
                   dataIndex: 'startedAt',
                   render: formatTime,
                 },
                 {
-                  title: '状态',
+                  title: translate('ui.status_3'),
                   render: (_, task) => (
                     <Tag color={taskStatus[task.status].color}>
                       {taskStatus[task.status].label}
@@ -224,7 +230,7 @@ export default function DatabaseImportModal({
                   ),
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   align: 'right',
                   render: (_, task) => (
                     <Button
@@ -232,7 +238,7 @@ export default function DatabaseImportModal({
                       size="small"
                       onClick={() => onTask(task.taskId)}
                     >
-                      查看日志
+                      {translate('ui.view_log')}
                     </Button>
                   ),
                 },
@@ -249,7 +255,11 @@ export default function DatabaseImportModal({
               size="small"
               loading={files.isLoading}
               dataSource={files.data?.list}
-              locale={{ emptyText: keyword ? '无匹配文件' : '暂无备份文件' }}
+              locale={{
+                emptyText: keyword
+                  ? translate('ui.no_matching_file')
+                  : translate('ui.no_backup_file_available'),
+              }}
               pagination={{
                 current: page,
                 pageSize,
@@ -258,26 +268,32 @@ export default function DatabaseImportModal({
                 onChange: setPage,
               }}
               columns={[
-                { title: '文件名', dataIndex: 'name', ellipsis: true },
                 {
-                  title: '来源',
-                  render: (_, file) =>
-                    file.backupId ? '本机备份' : '暂存文件',
+                  title: translate('ui.file_name'),
+                  dataIndex: 'name',
+                  ellipsis: true,
                 },
                 {
-                  title: '修改时间',
+                  title: translate('ui.source'),
+                  render: (_, file) =>
+                    file.backupId
+                      ? translate('ui.local_backup_2')
+                      : translate('ui.staged_file'),
+                },
+                {
+                  title: translate('ui.modified'),
                   dataIndex: 'modTime',
                   width: 185,
                   render: formatTime,
                 },
                 {
-                  title: '大小',
+                  title: translate('ui.size'),
                   dataIndex: 'size',
                   align: 'right',
                   render: formatSize,
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   align: 'right',
                   render: (_, file) => (
                     <Space size={SPACING.xs}>
@@ -289,7 +305,7 @@ export default function DatabaseImportModal({
                           setFileToRun(file);
                         }}
                       >
-                        导入
+                        {translate('ui.import_2')}
                       </Button>
                       {!file.backupId && (
                         <Button
@@ -298,7 +314,7 @@ export default function DatabaseImportModal({
                           danger
                           onClick={() =>
                             modal.confirm({
-                              title: '删除暂存备份？',
+                              title: translate('ui.remove_suspense_backup'),
                               content: file.name,
                               okButtonProps: { danger: true },
                               onOk: async () => {
@@ -315,7 +331,7 @@ export default function DatabaseImportModal({
                             })
                           }
                         >
-                          删除
+                          {translate('ui.delete_3')}
                         </Button>
                       )}
                     </Space>
@@ -326,15 +342,15 @@ export default function DatabaseImportModal({
           )}
           <Flex vertical gap={SPACING.xs}>
             <Typography.Text type="secondary">
-              支持 .sql、.zip、.sql.gz、.tar.gz、.gz、.tgz。ZIP 和 TAR
-              压缩包须包含一个 SQL 文件。
+              {translate('ui.supports_sql_zip_sql_gz_tar_gz_gz')}
             </Typography.Text>
             {files.data?.directory && (
               <Typography.Text
                 type="secondary"
                 style={{ overflowWrap: 'anywhere' }}
               >
-                暂存目录：{files.data.directory}
+                {translate('ui.staging_directory')}
+                {files.data.directory}
               </Typography.Text>
             )}
           </Flex>
@@ -342,20 +358,20 @@ export default function DatabaseImportModal({
       </Modal>
       <Modal
         open={localPath !== undefined}
-        title="从本机导入"
+        title={translate('ui.import_from_home')}
         onCancel={() => setLocalPath(undefined)}
         confirmLoading={stage.isPending}
         closable={!stage.isPending}
         keyboard={!stage.isPending}
         maskClosable={false}
-        okText="添加文件"
+        okText={translate('ui.add_file')}
         cancelButtonProps={{ disabled: stage.isPending }}
         okButtonProps={{ disabled: !localPath?.trim() }}
         onOk={() => stage.mutate(localPath!.trim())}
       >
         <Form layout="horizontal" colon={false}>
           <Form.Item
-            label="服务器文件路径"
+            label={translate('ui.server_file_path')}
             htmlFor="database-import-local-path"
           >
             <Input
@@ -368,34 +384,37 @@ export default function DatabaseImportModal({
           </Form.Item>
         </Form>
         <Typography.Text type="secondary">
-          输入面板服务器上的文件绝对路径，添加后可在列表中执行导入。
+          {translate('ui.enter_the_absolute_path_of_the_file_on')}
         </Typography.Text>
       </Modal>
       <Modal
         open={fileToRun !== undefined}
-        title="确认导入备份"
+        title={translate('ui.confirm_import_backup')}
         onCancel={() => setFileToRun(undefined)}
         confirmLoading={start.isPending}
         closable={!start.isPending}
         keyboard={!start.isPending}
         maskClosable={false}
-        okText="开始导入"
+        okText={translate('ui.start_import')}
         cancelButtonProps={{ disabled: start.isPending }}
         okButtonProps={{ danger: true, disabled: confirmation !== database }}
         onOk={() => start.mutate(fileToRun!)}
       >
         <Flex vertical gap={SPACING.md}>
           <Typography.Text style={{ overflowWrap: 'anywhere' }}>
-            将 {fileToRun?.name} 导入 {serverName} / {database}
+            {translate('ui.will')}
+            {fileToRun?.name}
+            {translate('ui.import')}
+            {serverName} / {database}
           </Typography.Text>
           <Alert
             type="warning"
             showIcon
-            message="请使用可信的单库备份。SQL 可能覆盖已有数据，也可能通过 USE 或带库名的语句修改其他库。导入失败后已执行的语句可能已生效。"
+            message={translate('ui.use_a_trusted_backup_for_a_single_database')}
           />
           <Form layout="horizontal" colon={false}>
             <Form.Item
-              label="确认数据库名"
+              label={translate('ui.confirm_database_name')}
               htmlFor="database-import-confirmation"
               style={{ marginBottom: 0 }}
             >

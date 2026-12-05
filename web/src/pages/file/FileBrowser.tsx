@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useRef, useState, type CSSProperties } from 'react';
 import {
   Alert,
@@ -72,11 +73,13 @@ import { usePluginList } from '../../api/plugin';
 import FilePreview from './FilePreview';
 import FileBatchToolbar from './FileBatchToolbar';
 import DiskUsageModal from './DiskUsageModal';
+import WebDAVModal from './WebDAVModal';
 import FileDiffModal from './FileDiffModal';
 import FileShareModal from './FileShareModal';
 import FileOpLogsModal from './FileOpLogsModal';
 import FavoriteDirsModal, {
   normalizeFavoritePath,
+  favoriteDirLabel,
   useFavoriteDirs,
 } from './FavoriteDirsModal';
 import './file.css';
@@ -84,12 +87,12 @@ import { isMac, modifierKey } from '../../utils/platform';
 export type Clipboard = { type: 'copy' | 'move'; paths: string[] } | null;
 type Operation = 'file' | 'dir' | 'rename' | 'copy' | 'move' | 'compress';
 const labels: Record<Operation, string> = {
-  file: '新建文件',
-  dir: '新建文件夹',
-  rename: '重命名',
-  copy: '复制',
-  move: '移动',
-  compress: '压缩',
+  file: translate('ui.new_file'),
+  dir: translate('ui.new_folder'),
+  rename: translate('ui.rename'),
+  copy: translate('ui.copy_2'),
+  move: translate('ui.move'),
+  compress: translate('ui.compression'),
 };
 export default function FileBrowser({
   initialPath,
@@ -110,7 +113,7 @@ export default function FileBrowser({
   onPathChange: (path: string) => void;
   onNewTab: (path: string) => void;
   onEditFile: (path: string, line?: number) => void;
-  onTerminal: (path: string) => void;
+  onTerminal?: (path: string) => void;
 }) {
   const { modal, message } = App.useApp();
   const navigate = useNavigate();
@@ -177,11 +180,12 @@ export default function FileBrowser({
   } | null>(null);
   const [shareModal, setShareModal] = useState<{
     open: boolean;
-    mode: 'list' | 'create';
+    mode: 'list' | 'create' | 'detail';
     path?: string;
     name?: string;
   }>({ open: false, mode: 'list' });
   const [opLogsOpen, setOpLogsOpen] = useState(false);
+  const [webDAVOpen, setWebDAVOpen] = useState(false);
   const [favoriteDirsOpen, setFavoriteDirsOpen] = useState(false);
   const {
     dirs: favoriteDirs,
@@ -302,7 +306,9 @@ export default function FileBrowser({
       return;
     }
     if (type === 'compress' && paths.length > 100) {
-      void message.info('单次最多操作100项，请减少选择');
+      void message.info(
+        translate('ui.a_maximum_of_100_items_operated_once_please'),
+      );
       return;
     }
     let filename = '';
@@ -389,28 +395,32 @@ export default function FileBrowser({
   }
   function remove(paths: string[]) {
     if (paths.length > 100) {
-      void message.info('单次最多操作100项，请减少选择');
+      void message.info(
+        translate('ui.a_maximum_of_100_items_operated_once_please'),
+      );
       return;
     }
     if (!trash.data) {
-      void message.info('尚未获取回收站状态，请刷新后再删除');
+      void message.info(
+        translate('ui.refresh_to_check_the_trash_status_before_deleting'),
+      );
       return;
     }
     let permanent = !trash.data.enabled;
     modal.confirm({
       title: trash.data?.enabled
-        ? `确定将选中的 ${paths.length} 个项目移入回收站吗？`
-        : `彻底删除 ${paths.length} 项，不可恢复`,
+        ? translate('ui.move_the_selected_items_to_the_trash', paths.length)
+        : translate('ui.delete_completely_item_unrecoverable', paths.length),
       content: trash.data?.enabled ? (
         <Checkbox
           onChange={(e) => {
             permanent = e.target.checked;
           }}
         >
-          彻底删除（不经过回收站）
+          {translate('ui.delete_permanently_2')}
         </Checkbox>
       ) : (
-        '删除后无法恢复。'
+        translate('ui.this_deletion_cannot_be_undone_2')
       ),
       okButtonProps: { danger: true },
       onOk: async () => {
@@ -501,7 +511,10 @@ export default function FileBrowser({
           result.results.push(...batch.results);
         } catch (error) {
           result.failedCount += group.entries.length;
-          const msg = error instanceof Error ? error.message : '上传请求失败';
+          const msg =
+            error instanceof Error
+              ? error.message
+              : translate('ui.upload_request_failed');
           result.results.push(
             ...group.entries.map((entry) => ({
               target: entry.path,
@@ -522,19 +535,27 @@ export default function FileBrowser({
   function submitPath() {
     const next = pathInput.trim();
     if (!next.startsWith('/')) {
-      void message.info('请输入以 / 开头的绝对路径');
+      void message.info(
+        translate('ui.please_enter_an_absolute_path_starting_with'),
+      );
       return;
     }
     go(next.replace(/\/+/g, '/').replace(/\/$/, '') || '/');
   }
   function stageClipboard(type: 'copy' | 'move', paths: string[]) {
     if (paths.length > 100) {
-      void message.info('单次最多操作100项，请减少选择');
+      void message.info(
+        translate('ui.a_maximum_of_100_items_operated_once_please'),
+      );
       return;
     }
     setClipboard({ type, paths });
     void message.success(
-      `已${type === 'copy' ? '复制' : '剪切'} ${paths.length} 项，请进入目标目录后粘贴`,
+      translate(
+        'ui.already_entry_paste_after_the_target_directory',
+        type === 'copy' ? translate('ui.copy_2') : translate('ui.cut'),
+        paths.length,
+      ),
     );
   }
   function paste() {
@@ -558,7 +579,7 @@ export default function FileBrowser({
     else if (action === 'share' || action === 'manage-share')
       setShareModal({
         open: true,
-        mode: action === 'share' ? 'create' : 'list',
+        mode: action === 'share' ? 'create' : 'detail',
         path: entry.path,
         name: entry.name,
       });
@@ -567,10 +588,12 @@ export default function FileBrowser({
     else if (action === 'favorite') {
       if (favoritePaths.has(normalizeFavoritePath(entry.path))) {
         removeFavoriteDir(entry.path);
-        void message.success(`已取消收藏目录「${entry.name}」`);
+        void message.success(
+          translate('ui.canceled_collection_directory', entry.name),
+        );
       } else {
         addFavoriteDir(entry.name, entry.path);
-        void message.success(`已收藏目录「${entry.name}」`);
+        void message.success(translate('ui.collection_directory', entry.name));
       }
     } else if (action === 'locate')
       go(entry.path.slice(0, entry.path.lastIndexOf('/')) || '/');
@@ -630,7 +653,7 @@ export default function FileBrowser({
     <>
       <section
         className="file-workspace"
-        aria-label="文件管理"
+        aria-label={translate('ui.file_manager')}
         tabIndex={0}
         style={workspaceStyle}
         onMouseDown={(event) => {
@@ -714,7 +737,10 @@ export default function FileBrowser({
                   setImporting('upload');
                 }
               },
-              () => void message.error('有项目无法读取，请重新选择后再上传。'),
+              () =>
+                void message.error(
+                  translate('ui.if_there_are_items_that_cannot_be_read'),
+                ),
             )
             .finally(() => {
               readingUpload.current = false;
@@ -723,25 +749,25 @@ export default function FileBrowser({
       >
         <div className="file-location-bar">
           <Space.Compact>
-            <Tooltip title="后退">
+            <Tooltip title={translate('ui.back')}>
               <Button
-                aria-label="后退"
+                aria-label={translate('ui.back')}
                 icon={<ArrowLeft size={16} strokeWidth={1.9} />}
                 disabled={cursor === 0}
                 onClick={() => historyMove(cursor - 1)}
               />
             </Tooltip>
-            <Tooltip title="前进">
+            <Tooltip title={translate('ui.forward')}>
               <Button
-                aria-label="前进"
+                aria-label={translate('ui.forward')}
                 icon={<ArrowRight size={16} strokeWidth={1.9} />}
                 disabled={cursor === history.length - 1}
                 onClick={() => historyMove(cursor + 1)}
               />
             </Tooltip>
-            <Tooltip title="返回上级目录">
+            <Tooltip title={translate('ui.return_to_parent_directory')}>
               <Button
-                aria-label="上级目录"
+                aria-label={translate('ui.alternative_directory')}
                 icon={<ArrowUp size={16} strokeWidth={1.9} />}
                 disabled={path === '/'}
                 onClick={() => go(path.slice(0, path.lastIndexOf('/')) || '/')}
@@ -752,7 +778,7 @@ export default function FileBrowser({
             {editingPath ? (
               <Input
                 autoFocus
-                aria-label="目录绝对路径"
+                aria-label={translate('ui.absolute_directory_path')}
                 value={pathInput}
                 onChange={(event) => setPathInput(event.target.value)}
                 onFocus={(event) => event.target.select()}
@@ -762,7 +788,9 @@ export default function FileBrowser({
                 }}
                 onBlur={() => setEditingPath(false)}
                 suffix={
-                  <Typography.Text type="secondary">Enter 跳转</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {translate('ui.enter_jump')}
+                  </Typography.Text>
                 }
               />
             ) : (
@@ -772,7 +800,7 @@ export default function FileBrowser({
                   setPathInput(path);
                   setEditingPath(true);
                 }}
-                title="点击空白处输入路径"
+                title={translate('ui.enter_a_path_by_clicking_on_a_space')}
               >
                 <Breadcrumb
                   items={[
@@ -785,7 +813,7 @@ export default function FileBrowser({
                             go('/');
                           }}
                         >
-                          根目录
+                          {translate('ui.root_directory')}
                         </button>
                       ),
                     },
@@ -807,7 +835,7 @@ export default function FileBrowser({
                 <Button
                   type="text"
                   size="small"
-                  aria-label="输入目录路径"
+                  aria-label={translate('ui.enter_directory_path')}
                   icon={<Pencil size={14} strokeWidth={1.9} />}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -818,9 +846,9 @@ export default function FileBrowser({
               </div>
             )}
           </div>
-          <Tooltip title="刷新目录">
+          <Tooltip title={translate('ui.refresh_directory')}>
             <Button
-              aria-label="刷新目录"
+              aria-label={translate('ui.refresh_directory')}
               icon={<RotateCw size={16} strokeWidth={1.9} />}
               loading={list.isFetching}
               onClick={refresh}
@@ -828,12 +856,12 @@ export default function FileBrowser({
           </Tooltip>
           <Space.Compact className="file-search">
             <Select
-              aria-label="搜索范围"
+              aria-label={translate('ui.search_range')}
               value={searchMode}
               options={[
-                { value: 'name', label: '文件名' },
-                { value: 'content', label: '目录内容' },
-                { value: 'global', label: '全局内容' },
+                { value: 'name', label: translate('ui.file_name') },
+                { value: 'content', label: translate('ui.contents_3') },
+                { value: 'global', label: translate('ui.global_content') },
               ]}
               onChange={(value) => {
                 setSearchMode(value);
@@ -844,12 +872,14 @@ export default function FileBrowser({
             />
             <Input.Search
               aria-label={
-                searchMode === 'name' ? '递归搜索文件名' : '搜索文件内容'
+                searchMode === 'name'
+                  ? translate('ui.recursive_search_filenames')
+                  : translate('ui.search_for_file_contents')
               }
               placeholder={
                 searchMode === 'name'
-                  ? '搜索文件 / 目录'
-                  : '搜索内容（区分大小写）'
+                  ? translate('ui.search_file_directory')
+                  : translate('ui.search_for_content_case_sensitive')
               }
               value={keyword}
               onChange={(event) => {
@@ -875,10 +905,13 @@ export default function FileBrowser({
               disabled={uploading}
               menu={{
                 items: [
-                  { key: 'upload', label: '上传文件/文件夹' },
+                  {
+                    key: 'upload',
+                    label: translate('ui.uploading_files_folders'),
+                  },
                   { type: 'divider' },
-                  { key: 'download', label: 'URL链接下载' },
-                  { key: 'git', label: 'git仓库克隆' },
+                  { key: 'download', label: translate('ui.url_link_download') },
+                  { key: 'git', label: translate('ui.gent_repository_clones') },
                 ],
                 onClick: ({ key }) =>
                   setImporting(key as 'upload' | 'download' | 'git'),
@@ -889,7 +922,8 @@ export default function FileBrowser({
                 icon={<Upload size={15} strokeWidth={2} />}
                 loading={uploading}
               >
-                上传/下载 <ChevronDown size={14} strokeWidth={2} />
+                {translate('ui.upload_download_2')}
+                <ChevronDown size={14} strokeWidth={2} />
               </Button>
             </Dropdown>
             <Dropdown
@@ -899,19 +933,20 @@ export default function FileBrowser({
                   {
                     key: 'file',
                     icon: <FileText size={15} strokeWidth={1.85} />,
-                    label: '新建文件',
+                    label: translate('ui.new_file'),
                   },
                   {
                     key: 'dir',
                     icon: <Folder size={15} strokeWidth={1.85} />,
-                    label: '新建文件夹',
+                    label: translate('ui.new_folder'),
                   },
                 ],
                 onClick: ({ key }) => showOperation(key as Operation, []),
               }}
             >
               <Button icon={<Plus size={15} strokeWidth={2} />}>
-                新建 <ChevronDown size={14} strokeWidth={2} />
+                {translate('ui.new')}
+                <ChevronDown size={14} strokeWidth={2} />
               </Button>
             </Dropdown>
             <Dropdown
@@ -922,7 +957,7 @@ export default function FileBrowser({
                       key: dir.path,
                       label: (
                         <Space size="small">
-                          <span>{dir.name}</span>
+                          <span>{favoriteDirLabel(dir)}</span>
                           <Typography.Text type="secondary">
                             {dir.path}
                           </Typography.Text>
@@ -932,7 +967,9 @@ export default function FileBrowser({
                   : [
                       {
                         key: '__empty__',
-                        label: '暂无常用目录，点击按钮管理',
+                        label: translate(
+                          'ui.there_is_no_common_directory_click_on_button',
+                        ),
                         disabled: true,
                       },
                     ],
@@ -945,15 +982,18 @@ export default function FileBrowser({
                 icon={<FolderOpen size={15} strokeWidth={1.9} />}
                 onClick={() => setFavoriteDirsOpen(true)}
               >
-                常用目录 <ChevronDown size={14} strokeWidth={2} />
+                {translate('ui.common_directory')}
+                <ChevronDown size={14} strokeWidth={2} />
               </Button>
             </Dropdown>
-            <Button
-              icon={<TerminalSquare size={15} strokeWidth={1.9} />}
-              onClick={() => onTerminal(path)}
-            >
-              终端
-            </Button>
+            {onTerminal && (
+              <Button
+                icon={<TerminalSquare size={15} strokeWidth={1.9} />}
+                onClick={() => onTerminal(path)}
+              >
+                {translate('ui.terminal')}
+              </Button>
+            )}
             <Dropdown
               trigger={['click']}
               menu={{
@@ -961,27 +1001,34 @@ export default function FileBrowser({
                   {
                     key: 'shares',
                     icon: <Share2 size={15} strokeWidth={1.85} />,
-                    label: '分享列表',
+                    label: translate('ui.share_list'),
+                  },
+                  {
+                    key: 'webdav',
+                    icon: <FolderOpen size={15} strokeWidth={1.85} />,
+                    label: 'WebDAV',
                   },
                   {
                     key: 'diff',
                     icon: <GitCompare size={15} strokeWidth={1.85} />,
-                    label: '文件对比',
+                    label: translate('ui.file_comparison'),
                   },
                   {
                     key: 'disk-usage',
                     icon: <HardDrive size={15} strokeWidth={1.85} />,
-                    label: '空间分析',
+                    label: translate('ui.space_analysis'),
                   },
                   {
                     key: 'oplogs',
                     icon: <History size={15} strokeWidth={1.85} />,
-                    label: '文件操作记录',
+                    label: translate('ui.file_operations_records'),
                   },
                 ],
                 onClick: ({ key }) => {
                   if (key === 'shares') {
                     setShareModal({ open: true, mode: 'list' });
+                  } else if (key === 'webdav') {
+                    setWebDAVOpen(true);
                   } else if (key === 'diff') {
                     const textFiles = selectedEntries.filter(
                       (entry) => !entry.isDir && !entry.linkIsDir,
@@ -999,8 +1046,8 @@ export default function FileBrowser({
               }}
             >
               <Button
-                aria-label="更多"
-                title="更多"
+                aria-label={translate('ui.more')}
+                title={translate('ui.more')}
                 icon={<MoreHorizontal size={15} strokeWidth={1.9} />}
               />
             </Dropdown>
@@ -1015,16 +1062,22 @@ export default function FileBrowser({
                 mobileSelect ? clearSelection() : setMobileSelect(true)
               }
             >
-              {mobileSelect ? '退出多选' : '多选'}
+              {mobileSelect
+                ? translate('ui.quit_multiple_selection')
+                : translate('ui.multiple_selections')}
             </Button>
             <div className="file-toolbar-context">
               <Space size="small">
                 <Tooltip
-                  title={`选中文件后使用 ${modifierKey} + C 复制、X 剪切、V 粘贴；${isMac ? 'Fn + Delete' : 'Delete'} 删除、F2 重命名，Esc 清除选择和剪贴板`}
+                  title={translate(
+                    'ui.use_after_selected_file_c_copy_x_cut',
+                    modifierKey,
+                    isMac ? 'Fn + Delete' : translate('ui.delete_2'),
+                  )}
                 >
                   <Button
                     type="text"
-                    aria-label="文件快捷键说明"
+                    aria-label={translate('ui.file_shortcut_description')}
                     icon={<HelpCircle size={16} strokeWidth={1.85} />}
                   />
                 </Tooltip>
@@ -1034,7 +1087,7 @@ export default function FileBrowser({
                     icon={<ListTodo size={15} strokeWidth={1.9} />}
                     onClick={() => setTaskOpen(true)}
                   >
-                    操作任务
+                    {translate('ui.operating_tasks')}
                   </Button>
                 )}
               </Space>
@@ -1083,14 +1136,17 @@ export default function FileBrowser({
                 icon={<Trash2 size={15} strokeWidth={1.9} />}
                 onClick={() => setTrashOpen(true)}
               >
-                回收站
+                {translate('ui.trash')}
               </Button>
             </Badge>
           </div>
         </div>
         {uploading && (
           <div className="file-upload-progress">
-            <Typography.Text>正在上传到 {uploadTarget}</Typography.Text>
+            <Typography.Text>
+              {translate('ui.uploading_to')}
+              {uploadTarget}
+            </Typography.Text>
             <Progress percent={uploadProgress} size="small" />
           </div>
         )}
@@ -1099,7 +1155,11 @@ export default function FileBrowser({
             type="error"
             showIcon
             message={list.error.message}
-            action={<Button onClick={() => void list.refetch()}>重试</Button>}
+            action={
+              <Button onClick={() => void list.refetch()}>
+                {translate('ui.retry')}
+              </Button>
+            }
           />
         )}
         {list.data?.truncated && (
@@ -1107,8 +1167,8 @@ export default function FileBrowser({
             type="warning"
             message={
               searchMode === 'name'
-                ? '搜索达到500条或10秒限制，结果已截断'
-                : '搜索达到扫描范围、500条结果或10秒上限，请缩小目录范围'
+                ? translate('ui.the_search_reached_500_or_10_seconds_and')
+                : translate('ui.the_search_has_a_scanning_range_500_results')
             }
             showIcon
           />
@@ -1117,12 +1177,20 @@ export default function FileBrowser({
           <div className="file-search-summary">
             <Space wrap>
               <Typography.Text>
-                “{search}” 的搜索结果 · {list.data?.total ?? 0} 项
+                “{search}
+                {translate('ui.the_result_of_the_search')}
+                {list.data?.total ?? 0}
+                {translate('ui.item')}
               </Typography.Text>
               <Typography.Text type="secondary">
                 {searchMode === 'name'
-                  ? '包含子目录'
-                  : `${searchMode === 'global' ? '从根目录搜索' : '包含子目录'} · UTF-8 文本，单文件不超过 2 MiB`}
+                  ? translate('ui.include_subdirectories_2')
+                  : translate(
+                      'ui.utf_8_text_not_exceeding_2_mib',
+                      searchMode === 'global'
+                        ? translate('ui.search_from_root_directory')
+                        : translate('ui.include_subdirectories_2'),
+                    )}
               </Typography.Text>
               <Button
                 type="link"
@@ -1133,7 +1201,7 @@ export default function FileBrowser({
                   setSelection([]);
                 }}
               >
-                返回当前目录
+                {translate('ui.returns_the_current_directory')}
               </Button>
             </Space>
           </div>
@@ -1167,7 +1235,7 @@ export default function FileBrowser({
           pluginActions={pluginActions}
           onPlugin={openFilePlugin}
           onUpload={() => setImporting('upload')}
-          onTerminal={() => onTerminal(path)}
+          onTerminal={onTerminal && (() => onTerminal(path))}
           onPaste={paste}
           canPaste={Boolean(clipboard)}
           onCreate={(type) => showOperation(type, [])}
@@ -1177,19 +1245,27 @@ export default function FileBrowser({
         <div className="file-status-bar">
           <Typography.Text type="secondary">
             <span className="file-path-label">
-              {search ? '搜索结果' : '当前目录'}
+              {search
+                ? translate('ui.search_results')
+                : translate('ui.current_directory')}
             </span>
-            ：{entries.filter((entry) => entry.isDir).length} 个目录，
-            {entries.filter((entry) => !entry.isDir).length} 个文件
+            ：{entries.filter((entry) => entry.isDir).length}
+            {translate('ui.a_directory')}
+            {entries.filter((entry) => !entry.isDir).length}
+            {translate('ui.file')}
           </Typography.Text>
           <Typography.Text type="secondary">
-            支持拖拽上传 · 右键查看更多操作
+            {translate('ui.support_drag_and_drag_upload_right_click_to')}
           </Typography.Text>
         </div>
         {dragging && (
           <div className="file-drop-overlay">
             <Upload size={28} strokeWidth={1.85} />
-            <Typography.Text>松开文件，上传到当前目录</Typography.Text>
+            <Typography.Text>
+              {translate(
+                'ui.release_files_and_upload_to_the_current_directory',
+              )}
+            </Typography.Text>
             <Typography.Text type="secondary">{path}</Typography.Text>
           </div>
         )}
@@ -1218,12 +1294,16 @@ export default function FileBrowser({
         onClose={() => setDiffTarget(null)}
       />
       <FileShareModal
+        key={JSON.stringify([shareModal.mode, shareModal.path])}
         open={shareModal.open}
         mode={shareModal.mode}
         targetPath={shareModal.path}
         targetName={shareModal.name}
         onClose={() => setShareModal((prev) => ({ ...prev, open: false }))}
       />
+      {webDAVOpen && (
+        <WebDAVModal directory={path} onClose={() => setWebDAVOpen(false)} />
+      )}
       <FileOpLogsModal open={opLogsOpen} onClose={() => setOpLogsOpen(false)} />
       <FavoriteDirsModal
         open={favoriteDirsOpen}
@@ -1238,7 +1318,13 @@ export default function FileBrowser({
         title={
           operation
             ? operation.fromClipboard
-              ? `粘贴 · ${operation.type === 'copy' ? '复制' : '移动'} ${operation.paths.length} 项`
+              ? translate(
+                  'ui.paste_item',
+                  operation.type === 'copy'
+                    ? translate('ui.copy_2')
+                    : translate('ui.move'),
+                  operation.paths.length,
+                )
               : labels[operation.type]
             : ''
         }
@@ -1254,7 +1340,7 @@ export default function FileBrowser({
             <Typography.Paragraph type="secondary">
               {operation.paths.length === 1
                 ? operation.paths[0]
-                : `已选 ${operation.paths.length} 项`}
+                : translate('ui.selected_item', operation.paths.length)}
             </Typography.Paragraph>
           )}
         <Form
@@ -1265,7 +1351,7 @@ export default function FileBrowser({
           colon={false}
         >
           {operation?.type === 'compress' && (
-            <Form.Item name="format" label="压缩类型">
+            <Form.Item name="format" label={translate('ui.compression_type')}>
               <Select
                 onChange={(format: string) => {
                   const filename = form.getFieldValue('filename');
@@ -1290,11 +1376,14 @@ export default function FileBrowser({
             name="value"
             label={
               operation && ['file', 'dir', 'rename'].includes(operation.type)
-                ? '名称'
-                : '目标绝对路径'
+                ? translate('ui.name')
+                : translate('ui.target_absolute_path')
             }
             rules={[
-              { required: true, message: '请填写此项' },
+              {
+                required: true,
+                message: translate('ui.please_fill_in_this_box'),
+              },
               {
                 validator: (_, value: string) =>
                   operation &&
@@ -1304,12 +1393,14 @@ export default function FileBrowser({
                     value.includes('/') ||
                     value.includes('\\') ||
                     value.includes(String.fromCharCode(0)))
-                    ? Promise.reject(new Error('请输入单个名称'))
+                    ? Promise.reject(new Error(translate('ui.enter_one_name')))
                     : value &&
                         operation &&
                         !['file', 'dir', 'rename'].includes(operation.type) &&
                         !value.startsWith('/')
-                      ? Promise.reject(new Error('请输入绝对路径'))
+                      ? Promise.reject(
+                          new Error(translate('ui.enter_an_absolute_path')),
+                        )
                       : Promise.resolve(),
               },
             ]}
@@ -1322,7 +1413,9 @@ export default function FileBrowser({
                     type="text"
                     size="small"
                     icon={<FolderOpen size={15} strokeWidth={1.85} />}
-                    aria-label="选择压缩保存目录"
+                    aria-label={translate(
+                      'ui.select_compressed_save_directory',
+                    )}
                     onClick={() => setChoosingDirectory(true)}
                   />
                 ) : undefined
@@ -1333,9 +1426,12 @@ export default function FileBrowser({
             <>
               <Form.Item
                 name="filename"
-                label="保存文件名"
+                label={translate('ui.save_file_name')}
                 rules={[
-                  { required: true, message: '请输入保存文件名' },
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_the_saving_file_name'),
+                  },
                   {
                     validator: (_, value: string) =>
                       value &&
@@ -1348,7 +1444,11 @@ export default function FileBrowser({
                         .endsWith('.' + form.getFieldValue('format'))
                         ? Promise.resolve()
                         : Promise.reject(
-                            new Error('请输入与压缩类型匹配的单个文件名'),
+                            new Error(
+                              translate(
+                                'ui.enter_one_filename_with_an_extension_matching_the',
+                              ),
+                            ),
                           ),
                   },
                 ]}
@@ -1357,11 +1457,13 @@ export default function FileBrowser({
               </Form.Item>
               <Form.Item
                 name="password"
-                label="压缩密码"
+                label={translate('ui.compress_password')}
                 extra={
                   compressFormat === 'tar.gz'
-                    ? 'tar.gz 不支持压缩密码，如需加密请选择 zip 或 7z。'
-                    : '可选，留空则不加密。'
+                    ? translate(
+                        'ui.tar_gz_does_not_support_compressed_password_choose',
+                      )
+                    : translate('ui.optional_leave_empty_and_not_encrypt')
                 }
               >
                 <Input.Password
@@ -1369,8 +1471,10 @@ export default function FileBrowser({
                   disabled={compressFormat === 'tar.gz'}
                   placeholder={
                     compressFormat === 'tar.gz'
-                      ? 'tar.gz 不支持压缩密码'
-                      : '无密码则留空'
+                      ? translate(
+                          'ui.tar_gz_does_not_support_compression_password',
+                        )
+                      : translate('ui.leave_empty_without_password')
                   }
                 />
               </Form.Item>
@@ -1380,7 +1484,11 @@ export default function FileBrowser({
             !operation.fromClipboard &&
             ['copy', 'move'].includes(operation.type) && (
               <Form.Item name="overwrite" valuePropName="checked">
-                <Checkbox>覆盖同名普通文件（目录不合并）</Checkbox>
+                <Checkbox>
+                  {translate(
+                    'ui.overwrite_normal_files_with_the_same_name_dirs',
+                  )}
+                </Checkbox>
               </Form.Item>
             )}
         </Form>
@@ -1459,7 +1567,7 @@ export default function FileBrowser({
       />
       <TaskDrawer
         taskId={task}
-        title="文件操作"
+        title={translate('ui.file_operations')}
         open={taskOpen}
         watchWhenClosed
         onClose={() => setTaskOpen(false)}

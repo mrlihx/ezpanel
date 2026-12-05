@@ -6,8 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
+
+	"ezpanel/internal/localize"
 )
 
 type contextReader struct {
@@ -58,13 +59,13 @@ func (m *Module) VerifySiteBackup(ctx context.Context, siteID, id string) (strin
 		seen = true
 	}
 	if !seen {
-		return "", errors.New("备份不包含网站归档条目")
+		return "", localize.Error("error.backup_does_not_contain_web_archive_entries")
 	}
 	if _, err = io.Copy(io.Discard, contextReader{ctx, reader}); err != nil {
 		return "", err
 	}
 	if limit != nil && limit.N != 1 {
-		return "", errors.New("备份大小与登记记录不一致")
+		return "", localize.Error("error.backup_size_does_not_match_registration_records")
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }

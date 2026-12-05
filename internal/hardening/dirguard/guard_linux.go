@@ -21,6 +21,8 @@ import (
 	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
+
+	"ezpanel/internal/localize"
 )
 
 //go:embed bpf/guard.o
@@ -47,25 +49,25 @@ func New(stateDir string) (*Guard, error) {
 	guard := &Guard{stateDir: absolute, pin: fmt.Sprintf("/sys/fs/bpf/ezpanel_hardening_%x", sum[:12])}
 	raw, err := os.ReadFile("/sys/kernel/security/lsm")
 	if err != nil || !strings.Contains(","+strings.TrimSpace(string(raw))+",", ",bpf,") {
-		guard.notice = "内核未启用 BPF LSM，无法提供目录实时保护"
+		guard.notice = localize.Encode(localize.New("hardening.dirguard.no_bpf_lsm"))
 		return guard, nil
 	}
 	spec, err := btf.LoadKernelSpec()
 	if err != nil {
-		guard.notice = "内核缺少可读取的 BTF 信息"
+		guard.notice = localize.Encode(localize.New("hardening.dirguard.no_btf"))
 		return guard, nil
 	}
 	var function *btf.Func
 	if err = spec.TypeByName("bpf_path_d_path", &function); err != nil {
-		guard.notice = "内核缺少目录保护所需的 bpf_path_d_path 接口"
+		guard.notice = localize.Encode(localize.New("hardening.dirguard.no_d_path"))
 		return guard, nil
 	}
 	guard.supported = true
-	guard.notice = "目录使用 BPF LSM 实时保护，通配符排除同时适用于未来路径"
+	guard.notice = localize.Encode(localize.New("hardening.dirguard.enabled"))
 	if _, err = os.Stat(filepath.Join(guard.pin, "policies_active")); err == nil {
 		guard.active, err = ebpf.LoadPinnedMap(filepath.Join(guard.pin, "policies_active"), nil)
 		if err != nil {
-			return nil, fmt.Errorf("读取已有目录保护策略：%w", err)
+			return nil, localize.Wrap("error.read_the_existing_directory_protection_policy", 0, err)
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -80,7 +82,7 @@ func (g *Guard) attach() error {
 	}
 	collection, err := ebpf.NewCollection(spec)
 	if err != nil {
-		return fmt.Errorf("加载目录保护内核程序：%w", err)
+		return localize.Wrap("error.load_directory_protection_kernel_program", 0, err)
 	}
 	defer collection.Close()
 	if err = os.MkdirAll(g.pin, 0700); err != nil {
@@ -104,7 +106,7 @@ func (g *Guard) attach() error {
 		l, e := link.AttachLSM(link.LSMOptions{Program: collection.Programs[name]})
 		if e != nil {
 			cleanup()
-			return fmt.Errorf("挂接目录保护 %s：%w", name, e)
+			return localize.Wrap("error.attach_directory_protection", 1, fmt.Sprintf("%s", name), e)
 		}
 		if e = l.Pin(filepath.Join(g.pin, name)); e != nil {
 			l.Close()
@@ -116,7 +118,7 @@ func (g *Guard) attach() error {
 	active := collection.Maps["policies_active"]
 	if active == nil {
 		cleanup()
-		return errors.New("目录保护策略映射缺失")
+		return localize.Error("error.directory_protection_policy_map_missing")
 	}
 	if err = active.Pin(filepath.Join(g.pin, "policies_active")); err != nil {
 		cleanup()
@@ -135,7 +137,7 @@ func (g *Guard) Sync(policies []Policy) error {
 	if len(policies) == 0 {
 		if g.active != nil {
 			if err := g.active.Delete(uint32(0)); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
-				return fmt.Errorf("清除目录保护策略：%w", err)
+				return localize.Wrap("error.clear_directory_protection_policy", 0, err)
 			}
 		}
 		g.applied = nil
@@ -166,7 +168,7 @@ func (g *Guard) Sync(policies []Policy) error {
 		return errors.New(g.notice)
 	}
 	if len(policies) > MaxPolicies {
-		return fmt.Errorf("目录实时保护最多支持 %d 条规则", MaxPolicies)
+		return localize.Error("error.the_directory_protects_most_supported_in_real", fmt.Sprintf("%d", MaxPolicies))
 	}
 	rows := map[uint32]record{}
 	matchers := make(map[string]*Matcher, len(policies))
@@ -181,14 +183,14 @@ func (g *Guard) Sync(policies []Policy) error {
 			return err
 		}
 		if !filepath.IsAbs(canonical) || canonical == "/" || len(canonical) >= MaxRootPath {
-			return errors.New("保护目录必须是 1 至 1023 字节的非根绝对路径")
+			return localize.Error("error.the_protected_directory_must_be_a_non")
 		}
 		info, err := os.Stat(canonical)
 		if err != nil {
 			return err
 		}
 		if !info.IsDir() {
-			return errors.New("实时目录保护对象不是目录")
+			return localize.Error("error.real_time_directory_protected_objects_are_not")
 		}
 		key := strings.Join(policy.Exclusions, "\x00")
 		matcher := matchers[key]
@@ -203,12 +205,12 @@ func (g *Guard) Sync(policies []Policy) error {
 		}
 		matchers[key] = matcher
 		if g.stateDir == canonical || strings.HasPrefix(g.stateDir, canonical+string(os.PathSeparator)) {
-			return errors.New("不能保护加固状态目录或其上级目录")
+			return localize.Error("error.cannot_protect_the_enhanced_status_directory_or")
 		}
 		start := uint32(MaxPolicies + 1 + n*MaxStates)
 		for _, anchor := range mountAnchors(string(mountData), canonical) {
 			if rootCount >= MaxPolicies {
-				return errors.New("保护目录及其挂载点合计不能超过 32 个")
+				return localize.Error("error.protect_directories_and_their_mount_points_cannot")
 			}
 			info, err := os.Stat(anchor)
 			if err != nil {
@@ -254,7 +256,7 @@ func (g *Guard) Sync(policies []Policy) error {
 		}
 	}
 	if err = g.active.Put(uint32(0), next); err != nil {
-		return fmt.Errorf("切换目录保护策略：%w", err)
+		return localize.Wrap("error.toggle_directory_protection_policy", 0, err)
 	}
 	g.applied = rows
 	return nil

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { language } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,18 +41,18 @@ const MODULE_LABEL_MAP = new Map(
 );
 
 const EXPIRY_OPTIONS = [
-  { value: 0, label: '永不过期' },
-  { value: 7, label: '7 天' },
-  { value: 30, label: '30 天' },
-  { value: 90, label: '90 天' },
-  { value: 365, label: '365 天' },
+  { value: 0, label: translate('ui.never_expiry') },
+  { value: 7, label: translate('ui.7_days') },
+  { value: 30, label: translate('ui.30_days') },
+  { value: 90, label: translate('ui.90_days') },
+  { value: 365, label: translate('ui.365_days') },
 ];
 
 function formatDateTime(raw: string | null) {
   if (!raw) return '-';
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleString('zh-CN', { hour12: false });
+  return d.toLocaleString(language, { hour12: false });
 }
 
 export default function ApiTokensModal({
@@ -90,7 +92,9 @@ export default function ApiTokensModal({
       const scopes =
         values.scopeMode === 'all' ? '*' : (values.modules ?? []).join(',');
       if (values.scopeMode === 'custom' && !scopes) {
-        message.warning('请至少选择一个权限模块');
+        message.warning(
+          translate('ui.please_select_at_least_one_permission_module'),
+        );
         return;
       }
       const res = await createAPIToken({
@@ -102,7 +106,7 @@ export default function ApiTokensModal({
       setCreateOpen(false);
       form.resetFields();
       setCreatedToken(res.token);
-      message.success('API 令牌已创建');
+      message.success(translate('ui.api_token_created'));
     } finally {
       setCreating(false);
     }
@@ -115,14 +119,14 @@ export default function ApiTokensModal({
       ['panel-api-tokens'],
       (row) => row.id === id,
     );
-    message.success('API 令牌已吊销');
+    message.success(translate('ui.api_token_revoked'));
   }
 
   return (
     <>
       <Modal
         open={open}
-        title="API 令牌管理"
+        title={translate('ui.api_token_management')}
         width={800}
         onCancel={onClose}
         footer={null}
@@ -134,11 +138,11 @@ export default function ApiTokensModal({
           style={{ marginBottom: 16 }}
         >
           <Typography.Text type="secondary">
-            通过请求头{' '}
+            {translate('ui.pass_the_header')}{' '}
             <Typography.Text code>
               Authorization: Bearer ezp_...
             </Typography.Text>{' '}
-            调用面板 OpenAPI。
+            {translate('ui.call_panel_openapi')}
           </Typography.Text>
           <Button
             type="primary"
@@ -153,7 +157,7 @@ export default function ApiTokensModal({
               setCreateOpen(true);
             }}
           >
-            创建令牌
+            {translate('ui.create_token')}
           </Button>
         </Flex>
 
@@ -164,7 +168,9 @@ export default function ApiTokensModal({
             closable
             onClose={() => setCreatedToken(null)}
             style={{ marginBottom: 16 }}
-            message="令牌已生成（仅展示一次，请立即复制保存）"
+            message={translate(
+              'ui.the_token_has_been_generated_show_only_once',
+            )}
             description={
               <Typography.Paragraph
                 copyable={{ text: createdToken }}
@@ -183,10 +189,12 @@ export default function ApiTokensModal({
           loading={tokensQuery.isPending}
           dataSource={tokensQuery.data ?? []}
           pagination={false}
-          locale={{ emptyText: '暂无 API 令牌' }}
+          locale={{
+            emptyText: translate('ui.no_api_token_for_the_time_being'),
+          }}
           columns={[
             {
-              title: '名称',
+              title: translate('ui.name'),
               dataIndex: 'name',
               key: 'name',
               render: (name: string, record) => (
@@ -194,14 +202,15 @@ export default function ApiTokensModal({
                   <span>{name}</span>
                   {record.username && (
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      所属账号：{record.username}
+                      {translate('ui.account_number_to_which')}
+                      {record.username}
                     </Typography.Text>
                   )}
                 </Space>
               ),
             },
             {
-              title: '前缀',
+              title: translate('ui.prefix'),
               dataIndex: 'tokenPrefix',
               key: 'tokenPrefix',
               width: 140,
@@ -210,12 +219,12 @@ export default function ApiTokensModal({
               ),
             },
             {
-              title: '权限范围',
+              title: translate('ui.scope_of_competence'),
               dataIndex: 'scopes',
               key: 'scopes',
               render: (scopes: string) => {
                 if (!scopes || scopes === '*') {
-                  return <Tag color="blue">全部模块</Tag>;
+                  return <Tag color="blue">{translate('ui.all_modules')}</Tag>;
                 }
                 const list = scopes.split(',').filter(Boolean);
                 return (
@@ -229,36 +238,45 @@ export default function ApiTokensModal({
               },
             },
             {
-              title: '过期时间',
+              title: translate('ui.expiry_time'),
               dataIndex: 'expiresAt',
               key: 'expiresAt',
               width: 160,
               render: (val: string | null) =>
-                val ? formatDateTime(val) : <Tag>永不过期</Tag>,
+                val ? (
+                  formatDateTime(val)
+                ) : (
+                  <Tag>{translate('ui.never_expiry')}</Tag>
+                ),
             },
             {
-              title: '最后使用',
+              title: translate('ui.last_used'),
               dataIndex: 'lastUsedAt',
               key: 'lastUsedAt',
               width: 160,
               render: (val: string | null) =>
-                val ? formatDateTime(val) : '从未使用',
+                val ? formatDateTime(val) : translate('ui.never_used'),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               key: 'actions',
               width: 80,
               render: (_, record) => (
                 <Popconfirm
-                  title={`确定吊销令牌「${record.name}」？`}
-                  description="吊销后使用该令牌的接口请求将立即失效。"
-                  okText="吊销"
+                  title={translate(
+                    'ui.make_sure_you_cancel_the_token',
+                    record.name,
+                  )}
+                  description={translate(
+                    'ui.the_request_for_an_interface_to_use_the',
+                  )}
+                  okText={translate('ui.cancel_3')}
                   okButtonProps={{ danger: true }}
-                  cancelText="取消"
+                  cancelText={translate('ui.cancel_2')}
                   onConfirm={() => void handleRevoke(record.id)}
                 >
                   <Button type="link" size="small" danger>
-                    吊销
+                    {translate('ui.cancel_3')}
                   </Button>
                 </Popconfirm>
               ),
@@ -269,11 +287,11 @@ export default function ApiTokensModal({
 
       <Modal
         open={createOpen}
-        title="创建 API 令牌"
+        title={translate('ui.create_api_tokens')}
         width={540}
         maskClosable={false}
         confirmLoading={creating}
-        okText="生成"
+        okText={translate('ui.generate')}
         onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()}
         destroyOnClose
@@ -285,33 +303,49 @@ export default function ApiTokensModal({
           onFinish={(v) => void handleCreate(v)}
         >
           <Form.Item
-            label="令牌名称"
+            label={translate('ui.assign_name')}
             name="name"
             rules={[
-              { required: true, message: '请输入令牌名称' },
-              { max: 64, message: '最多 64 个字符' },
+              {
+                required: true,
+                message: translate('ui.please_enter_the_token_name'),
+              },
+              { max: 64, message: translate('ui.maximum_64_characters') },
             ]}
           >
-            <Input placeholder="例如：CI/CD 自动部署" maxLength={64} />
+            <Input
+              placeholder={translate(
+                'ui.for_example_ci_cd_automatic_deployment',
+              )}
+              maxLength={64}
+            />
           </Form.Item>
           <Form.Item
-            label="有效期"
+            label={translate('ui.valid_period')}
             name="expiresInDays"
             rules={[{ required: true }]}
           >
             <Select options={EXPIRY_OPTIONS} />
           </Form.Item>
-          <Form.Item label="权限范围" name="scopeMode">
+          <Form.Item
+            label={translate('ui.scope_of_competence')}
+            name="scopeMode"
+          >
             <Radio.Group>
-              <Radio value="all">全部模块</Radio>
-              <Radio value="custom">指定模块</Radio>
+              <Radio value="all">{translate('ui.all_modules')}</Radio>
+              <Radio value="custom">{translate('ui.specify_modules')}</Radio>
             </Radio.Group>
           </Form.Item>
           {scopeMode === 'custom' && (
             <Form.Item
-              label="允许模块"
+              label={translate('ui.allow_modules')}
               name="modules"
-              rules={[{ required: true, message: '请至少选择一个模块' }]}
+              rules={[
+                {
+                  required: true,
+                  message: translate('ui.please_select_at_least_one_module'),
+                },
+              ]}
             >
               <Checkbox.Group style={{ width: '100%' }}>
                 <Flex wrap="wrap" gap={8}>

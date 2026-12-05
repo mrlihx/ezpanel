@@ -5,9 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
-	"fmt"
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -41,7 +41,7 @@ func (m *Module) noSQLRoutes(r *gin.RouterGroup) {
 	n := r.Group("/nosql/:engine")
 	n.Use(func(c *gin.Context) {
 		if c.Param("engine") != "mongodb" && c.Param("engine") != "redis" {
-			response.Fail(c, response.Invalid, "数据库类型无效")
+			response.FailEvent(c, response.Invalid, "api.database_type_invalid")
 			c.Abort()
 			return
 		}
@@ -127,7 +127,7 @@ func (m *Module) saveNoSQLConnection(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(in.Name) == "" || len([]rune(in.Name)) > 64 || in.Host == "" || strings.ContainsAny(in.Host, "/\r\n\t") || in.Port < 1 || in.Port > 65535 {
-		response.Fail(c, response.Invalid, "连接名称、地址或端口无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_connection_name_address_or_port")
 		return
 	}
 	v := noSQLConnection{ID: in.ID, Name: in.Name, Host: in.Host, Port: in.Port, Username: in.Username, TLS: in.TLS, AuthSource: in.AuthSource}
@@ -157,11 +157,11 @@ func (m *Module) saveNoSQLConnection(c *gin.Context) {
 	}
 	if engine == "redis" && v.IsLocal {
 		if v.Username != "" && v.Username != "default" {
-			response.Fail(c, response.Invalid, "本机 Redis 仅支持默认用户，用户名请留空或填写 default")
+			response.FailEvent(c, response.Invalid, "api.this_redis_only_supports_default_users_leave")
 			return
 		}
 		if in.Password != nil && strings.ContainsAny(*in.Password, "\x00\r\n") {
-			response.Fail(c, response.Invalid, "本机 Redis 密码不能含空字符或换行")
+			response.FailEvent(c, response.Invalid, "api.the_r_dis_password_does_not_contain")
 			return
 		}
 	}
@@ -215,7 +215,7 @@ func (m *Module) revealNoSQLConnectionPassword(c *gin.Context) {
 		var err error
 		password, err = store.Decrypt(m.cfg.AESKey, v.PasswordEnc)
 		if err != nil {
-			failure(c, errors.New("无法读取连接密码"))
+			failure(c, localize.Error("error.unable_to_read_connection_password"))
 			return
 		}
 	}
@@ -230,19 +230,19 @@ func (m *Module) syncLocalRedisPassword(ctx context.Context, current noSQLConnec
 	}
 	instance, err := m.packages.DatabaseInstance(ctx, "redis", instanceID)
 	if err != nil {
-		return fmt.Errorf("读取 Redis 实例状态失败：%w", err)
+		return localize.Wrap("error.reading_redis_instance_failed", 0, err)
 	}
 	if instance.ContainerID == "" {
-		return errors.New("Redis 实例不存在")
+		return localize.Error("error.the_redis_instance_does_not_exist")
 	}
 	switch instance.Status {
 	case "running", "created", "exited":
 	default:
-		return errors.New("Redis 实例状态暂不支持改密，请稍后重试")
+		return localize.Error("error.redis_instance_status_does_not_support_reclassification")
 	}
 	diskPassword, err := m.packages.DatabaseInstancePassword("redis", instanceID)
 	if err != nil {
-		return fmt.Errorf("读取 Redis 启动密码文件失败：%w", err)
+		return localize.Wrap("error.failed_to_read_the_redis_startup_password", 0, err)
 	}
 	writePassword := func(password string) error {
 		return m.packages.SetDatabaseInstancePassword("redis", instanceID, password)
@@ -251,7 +251,7 @@ func (m *Module) syncLocalRedisPassword(ctx context.Context, current noSQLConnec
 		return saveRedisPassword(newPassword, diskPassword, writePassword, save)
 	}
 	if instance.Port == 0 {
-		return errors.New("Redis 实例没有本机连接端口")
+		return localize.Error("error.redis_instance_does_not_have_a_local")
 	}
 	target := noSQLConnection{Host: "127.0.0.1", Port: instance.Port}
 	candidates := []string{diskPassword}
@@ -273,11 +273,11 @@ func (m *Module) syncLocalRedisPassword(ctx context.Context, current noSQLConnec
 			}
 			values, ok := value.([]any)
 			if !ok || len(values) != 2 {
-				return errors.New("Redis 未返回当前密码配置")
+				return localize.Error("error.redis_did_not_return_the_current_password")
 			}
 			oldPassword, ok = values[1].(string)
 			if !ok {
-				return errors.New("Redis 当前密码配置无效")
+				return localize.Error("error.redis_current_password_configuration_is_invalid")
 			}
 			attempted = true
 			_, err = r.cmd("CONFIG", "SET", "requirepass", newPassword)
@@ -294,9 +294,9 @@ func (m *Module) syncLocalRedisPassword(ctx context.Context, current noSQLConnec
 		} else {
 			var reply redisReplyError
 			if errors.As(err, &reply) {
-				return errors.New("Redis 拒绝更新密码配置")
+				return localize.Error("error.redis_refused_to_update_password_configuration")
 			}
-			err = errors.New("未能确认 Redis 密码更新结果")
+			err = localize.Error("error.could_not_verify_the_redis_password_update")
 		}
 		// 请求已断开时也要完成回滚。先用新密码连接，再尝试修改前的凭据。
 		restore := func(credential string) error {
@@ -306,25 +306,25 @@ func (m *Module) syncLocalRedisPassword(ctx context.Context, current noSQLConnec
 			})
 		}
 		if restore(newPassword) != nil && (newPassword == password || restore(password) != nil) {
-			err = errors.Join(err, errors.New("恢复 Redis 运行密码失败，请核对实例凭据"))
+			err = errors.Join(err, localize.Error("error.failed_to_restore_redis_running_password_check"))
 		}
 		return err
 	}
-	return errors.New("无法验证 Redis 当前密码或读取密码配置")
+	return localize.Error("error.could_not_verify_redis_current_password_or")
 }
 
 // 启动密码文件必须保留 bind mount 的 inode，因此写入失败也要恢复旧内容。
 func saveRedisPassword(newPassword, oldPassword string, write func(string) error, save func() error) error {
 	err := write(newPassword)
 	if err != nil {
-		err = fmt.Errorf("保存 Redis 启动密码文件失败：%w", err)
+		err = localize.Wrap("error.failed_to_save_the_redis_startup_password", 0, err)
 	} else if err = save(); err != nil {
-		err = fmt.Errorf("保存 Redis 面板凭据失败：%w", err)
+		err = localize.Wrap("error.save_redis_panel_proof_failed", 0, err)
 	} else {
 		return nil
 	}
 	if restoreErr := write(oldPassword); restoreErr != nil {
-		return errors.Join(err, fmt.Errorf("恢复 Redis 启动密码文件失败：%w", restoreErr))
+		return errors.Join(err, localize.Wrap("error.failed_to_restore_the_redis_startup_password", 0, restoreErr))
 	}
 	return err
 }
@@ -335,7 +335,7 @@ func (m *Module) deleteNoSQLConnection(c *gin.Context) {
 		return
 	}
 	if v.IsLocal {
-		response.Fail(c, response.Invalid, "本机连接自动管理，不能删除")
+		response.FailEvent(c, response.Invalid, "api.auto_manage_on_line_connection_cannot_delete")
 		return
 	}
 	engine := c.Param("engine")
@@ -394,7 +394,7 @@ func (m *Module) readNoSQLConnection(ctx context.Context, engine, connection str
 }
 func (m *Module) withMongo(c *gin.Context, fn func(context.Context, *mongo.Client) error) {
 	if c.Param("engine") != "mongodb" {
-		response.Fail(c, response.Invalid, "仅用于MongoDB")
+		response.FailEvent(c, response.Invalid, "api.for_mongodb_only")
 		return
 	}
 	v, password, err := m.noSQLConnection(c)
@@ -411,7 +411,7 @@ func (m *Module) withMongo(c *gin.Context, fn func(context.Context, *mongo.Clien
 	}
 	defer client.Disconnect(context.WithoutCancel(ctx))
 	if err = fn(ctx, client); err != nil {
-		failure(c, errors.New("MongoDB操作失败："+response.Summary(err.Error(), password)))
+		failure(c, localize.Error("error.mongodb_operation_failed", response.Summary(err.Error(), password)))
 		return
 	}
 }
@@ -520,7 +520,7 @@ func (m *Module) mongoDatabaseRows(ctx context.Context, client *mongo.Client, id
 
 func (m *Module) createNoSQLDatabase(c *gin.Context) {
 	if c.Param("engine") != "mongodb" {
-		response.Fail(c, response.Invalid, "Redis逻辑库由服务配置确定")
+		response.FailEvent(c, response.Invalid, "api.redis_logic_library_is_determined_by_service")
 		return
 	}
 	var in struct {
@@ -537,7 +537,7 @@ func (m *Module) createNoSQLDatabase(c *gin.Context) {
 		in.Collection = "init"
 	}
 	if !mongoDatabaseName.MatchString(in.Name) || !mongoCollectionName.MatchString(in.Collection) || in.Name == "admin" || in.Name == "local" || in.Name == "config" {
-		response.Fail(c, response.Invalid, "数据库或初始集合名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_or_initial_pool_name")
 		return
 	}
 	if autoUser {
@@ -545,7 +545,7 @@ func (m *Module) createNoSQLDatabase(c *gin.Context) {
 		in.Password = rand.Text()
 	}
 	if (in.Username == "") != (in.Password == "") || len(in.Username) > 128 || strings.ContainsRune(in.Username, 0) || len(in.Password) > 4096 || strings.ContainsRune(in.Password, 0) {
-		response.Fail(c, response.Invalid, "专属用户名和密码需同时填写，用户名最多128字节")
+		response.FailEvent(c, response.Invalid, "api.the_exclusive_username_and_password_must_be")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey("mongodb:" + c.Param("connection")))
@@ -560,7 +560,7 @@ func (m *Module) createNoSQLDatabase(c *gin.Context) {
 			return err
 		}
 		if len(existing) > 0 {
-			return errors.New("数据库已存在，请直接管理其集合")
+			return localize.Error("error.database_already_exists_please_manage_its_collections")
 		}
 
 		if err := client.Database(in.Name).CreateCollection(ctx, in.Collection); err != nil {
@@ -568,12 +568,12 @@ func (m *Module) createNoSQLDatabase(c *gin.Context) {
 		}
 		if in.Username != "" {
 			if err := m.mongoCreateAccount(ctx, client, c.Param("connection"), in.Name, in.Username, in.Password); err != nil {
-				return fmt.Errorf("数据库已创建，%w；可在数据库列表补建账号", err)
+				return localize.Wrap("error.the_database_has_been_created_account_numbers", 0, err)
 			}
 		}
 		record := databaseRecord{Engine: "mongodb", ServerID: c.Param("connection"), Name: in.Name, CreatedAt: time.Now().UTC()}
 		if err := m.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&record).Error; err != nil {
-			return errors.New("数据库已创建，但创建时间保存失败，请刷新列表")
+			return localize.Error("error.database_created_but_creation_time_saved_failed")
 		}
 		response.OK(c, nil)
 		return nil
@@ -588,12 +588,12 @@ func (m *Module) dropNoSQLDatabase(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	if in.Confirmation != "删除数据库" || in.ConfirmName != name || !mongoDatabaseName.MatchString(name) || name == "admin" || name == "local" || name == "config" {
-		response.Fail(c, response.Invalid, "请确认可删除的数据库名称")
+	if !localize.ValidConfirmation(in.Confirmation, "confirm.database") || in.ConfirmName != name || !mongoDatabaseName.MatchString(name) || name == "admin" || name == "local" || name == "config" {
+		response.FailEvent(c, response.Invalid, "api.please_confirm_the_name_of_the_database")
 		return
 	}
 	if c.Param("engine") == "redis" {
-		response.Fail(c, response.Invalid, "Redis不支持删除逻辑库")
+		response.FailEvent(c, response.Invalid, "api.redis_does_not_support_the_deletion_of")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey("mongodb:" + c.Param("connection")))
@@ -607,10 +607,10 @@ func (m *Module) dropNoSQLDatabase(c *gin.Context) {
 			return err
 		}
 		if err := m.db.Where("engine = ? AND server_id = ? AND name = ?", "mongodb", c.Param("connection"), name).Delete(&databaseRecord{}).Error; err != nil {
-			return errors.New("数据库已删除，但面板记录更新失败")
+			return localize.Error("error.database_deleted_but_panel_record_update_failed")
 		}
 		if err := m.db.Where("connection_id = ? AND name = ?", c.Param("connection"), name).Delete(&store.MongoMetadata{}).Error; err != nil {
-			return errors.New("数据库已删除，但面板备注清理失败")
+			return localize.Error("error.database_deleted_but_panel_comment_cleanup_failed")
 		}
 		response.OK(c, nil)
 		return nil
@@ -619,7 +619,7 @@ func (m *Module) dropNoSQLDatabase(c *gin.Context) {
 func mongoTarget(c *gin.Context) (string, string, bool) {
 	db, collection := c.Query("database"), c.Query("collection")
 	if !mongoDatabaseName.MatchString(db) || (collection != "" && !mongoCollectionName.MatchString(collection)) {
-		response.Fail(c, response.Invalid, "数据库或集合名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_database_or_pool_name")
 		return "", "", false
 	}
 	return db, collection, true
@@ -661,7 +661,7 @@ func (m *Module) mongoCollections(c *gin.Context) {
 				bson.D{{Key: "$project", Value: bson.D{{Key: "count", Value: "$storageStats.count"}, {Key: "size", Value: "$storageStats.size"}, {Key: "average", Value: "$storageStats.avgObjSize"}, {Key: "storage", Value: "$storageStats.storageSize"}, {Key: "indexes", Value: "$storageStats.nindexes"}, {Key: "indexSize", Value: "$storageStats.totalIndexSize"}}}},
 			})
 			if err != nil {
-				row.Notice = "统计不可用，请检查集合类型或统计权限"
+				row.Notice = localize.FromRequest(c.Request).Render(localize.New("mongodb.collection_stats_unavailable"))
 			} else {
 				// 分片集合可能返回多条统计，按文档数加权平均对象大小。
 				var count, indexes int64
@@ -688,7 +688,7 @@ func (m *Module) mongoCollections(c *gin.Context) {
 				}
 				cursor.Close(ctx)
 				if err != nil {
-					row.Notice = "集合统计读取失败"
+					row.Notice = localize.FromRequest(c.Request).Render(localize.New("mongodb.collection_stats_read_failed"))
 				} else {
 					average := float64(0)
 					if count > 0 {
@@ -721,12 +721,12 @@ func (m *Module) createMongoCollection(c *gin.Context) {
 		return
 	}
 	if db == "admin" || db == "local" || db == "config" || strings.HasPrefix(in.Name, "system.") || !mongoCollectionName.MatchString(in.Name) {
-		response.Fail(c, response.Invalid, "集合名称无效")
+		response.FailEvent(c, response.Invalid, "api.the_group_name_is_invalid")
 		return
 	}
 	var document bson.D
 	if len(in.Document) > 0 && bson.UnmarshalExtJSON(in.Document, false, &document) != nil {
-		response.Fail(c, response.Invalid, "初始文档须为合法Extended JSON对象")
+		response.FailEvent(c, response.Invalid, "api.the_initial_document_must_be_a_valid")
 		return
 	}
 	m.withMongo(c, func(ctx context.Context, client *mongo.Client) error {
@@ -736,9 +736,9 @@ func (m *Module) createMongoCollection(c *gin.Context) {
 		if len(in.Document) > 0 {
 			if _, err := client.Database(db).Collection(in.Name).InsertOne(ctx, document); err != nil {
 				if cleanup := client.Database(db).Collection(in.Name).Drop(ctx); cleanup != nil {
-					return errors.New("初始文档创建失败，新集合清理失败，请刷新后检查")
+					return localize.Error("error.initial_document_creation_failed_new_collection_cleanup")
 				}
-				return errors.New("初始文档创建失败，空集合已清理")
+				return localize.Error("error.initial_document_creation_failed_empty_collection_cleared")
 			}
 		}
 		response.OK(c, nil)
@@ -751,7 +751,7 @@ func (m *Module) mongoDocuments(c *gin.Context) {
 		return
 	}
 	if collection == "" {
-		response.Fail(c, response.Invalid, "请选择集合")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_collection")
 		return
 	}
 	page, size, ok := response.Page(c, 100, 10)
@@ -795,7 +795,7 @@ func (m *Module) insertMongoDocument(c *gin.Context) {
 		return
 	}
 	if collection == "" || strings.HasPrefix(collection, "system.") || db == "admin" || db == "local" || db == "config" {
-		response.Fail(c, response.Invalid, "请选择业务集合")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_business_pool")
 		return
 	}
 	var in struct {
@@ -806,7 +806,7 @@ func (m *Module) insertMongoDocument(c *gin.Context) {
 	}
 	var document bson.D
 	if err := bson.UnmarshalExtJSON(in.Document, false, &document); err != nil {
-		response.Fail(c, response.Invalid, "文档须为合法MongoDB Extended JSON对象")
+		response.FailEvent(c, response.Invalid, "api.document_must_be_a_valid_mongodb_extended")
 		return
 	}
 	m.withMongo(c, func(ctx context.Context, client *mongo.Client) error {
@@ -821,7 +821,7 @@ func (m *Module) insertMongoDocument(c *gin.Context) {
 
 func (m *Module) mongoRootPassword(c *gin.Context) {
 	if c.Param("engine") != "mongodb" {
-		response.Fail(c, response.Invalid, "仅用于MongoDB")
+		response.FailEvent(c, response.Invalid, "api.for_mongodb_only")
 		return
 	}
 	v, password, err := m.noSQLConnection(c)
@@ -844,7 +844,7 @@ func (m *Module) mongoRootPassword(c *gin.Context) {
 		return
 	}
 	if in.Password == "" || len(in.Password) > 1024 || strings.ContainsRune(in.Password, 0) {
-		response.Fail(c, response.Invalid, "请输入有效的新密码")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_new_password")
 		return
 	}
 	encrypted, err := store.Encrypt(m.cfg.AESKey, in.Password)
@@ -871,14 +871,14 @@ func (m *Module) mongoRootPassword(c *gin.Context) {
 			command = bson.D{{Key: "createUser", Value: "root"}, {Key: "pwd", Value: in.Password}, {Key: "roles", Value: bson.A{bson.D{{Key: "role", Value: "root"}, {Key: "db", Value: "admin"}}}}}
 		}
 		if err := admin.RunCommand(ctx, command).Err(); err != nil {
-			return errors.New("MongoDB管理员密码修改失败，请检查权限与认证设置")
+			return localize.Error("error.mogodb_administrator_password_change_failed_check_permissions")
 		}
 		v.Username = "root"
 		v.AuthSource = "admin"
 		v.PasswordEnc = encrypted
 		raw, _ := json.Marshal(v)
 		if err := m.db.Model(&store.Setting{}).Where("key = ?", "database.mongodb."+v.ID).Update("value", string(raw)).Error; err != nil {
-			return errors.New("MongoDB密码已更新，但面板凭据保存失败")
+			return localize.Error("error.the_mongodb_password_was_updated_but_the")
 		}
 		response.OK(c, nil)
 		return nil

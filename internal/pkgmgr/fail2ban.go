@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const fail2banConfig = "/etc/fail2ban/jail.d/zz-ezpanel.local"
@@ -95,16 +97,16 @@ func (m *Manager) Fail2banSettings(ctx context.Context) (Fail2banSettings, error
 func ValidateFail2banRule(rule *Fail2banRule) error {
 	if fail2banPorts[rule.Service] == 0 || rule.Port < 1 || rule.Port > 65535 ||
 		rule.MaxRetry < 1 || rule.MaxRetry > 999 || rule.FindTime < 1 || rule.BanTime < 1 {
-		return errors.New("保护服务、端口或时间参数无效")
+		return localize.Error("error.invalid_protection_service_port_or_time_parameter")
 	}
 	rule.LogPath = strings.TrimSpace(rule.LogPath)
 	if rule.Service == "mysql" && (rule.Enabled || rule.LogPath != "") {
 		if !mysqlAuthLogPath.MatchString(rule.LogPath) || filepath.Clean(rule.LogPath) != rule.LogPath {
-			return errors.New("请填写 MySQL 认证失败日志的绝对路径")
+			return localize.Error("error.please_fill_in_the_absolute_path_for")
 		}
 		if rule.Enabled {
 			if info, err := os.Stat(rule.LogPath); err != nil || !info.Mode().IsRegular() {
-				return errors.New("找不到 MySQL 日志文件，请先启用 MySQL 认证失败日志")
+				return localize.Error("error.mysql_log_file_not_found_please_enable")
 			}
 		}
 	}
@@ -124,7 +126,7 @@ func ParseFail2banIPs(value string) ([]string, error) {
 		} else if address, err := netip.ParseAddr(line); err == nil && address.Zone() == "" {
 			line = address.Unmap().String()
 		} else {
-			return nil, fmt.Errorf("无效的 IP 或网段：%s", line)
+			return nil, localize.Error("error.invalid_ip_or_segment", fmt.Sprintf("%s", line))
 		}
 		if !seen[line] {
 			rows = append(rows, line)
@@ -144,13 +146,13 @@ func (m *Manager) UpdateFail2ban(ctx context.Context, enable bool, update func(*
 		return err
 	}
 	if !settings.Installed {
-		return errors.New("请先在应用商店安装 Fail2ban")
+		return localize.Error("error.please_install_fail2ban_at_the_app_store")
 	}
 	// 白名单、静态封禁和 jail 配置通过同一入口更新。
 	update(&settings)
 	if settings.Rules["mysql"].Enabled {
 		if _, err := m.LookPath("nft"); err != nil {
-			return errors.New("MySQL 保护需要宿主机安装 nftables")
+			return localize.Error("error.mysql_protection_requires_host_installation_nftables")
 		}
 	}
 	if settings.Rules["sshd"].inherited {
@@ -225,7 +227,7 @@ func (m *Manager) applyFail2banBlacklist(ctx context.Context, settings Fail2banS
 	}
 	nft, err := m.LookPath("nft")
 	if err != nil {
-		return errors.New("IP 黑名单需要宿主机安装 nftables")
+		return localize.Error("error.ip_blacklist_requires_host_installation_nftables")
 	}
 	var rules strings.Builder
 	rules.WriteString("add table inet ezpanel_fail2ban\ndelete table inet ezpanel_fail2ban\n")
@@ -261,7 +263,7 @@ func (m *Manager) applyFail2banBlacklist(ctx context.Context, settings Fail2banS
 		args = args[1:]
 	}
 	if result, err := m.Run(ctx, 8*time.Second, nil, nft, args...); err != nil {
-		return fmt.Errorf("应用 IP 黑名单失败: %s", strings.TrimSpace(result.Stderr))
+		return localize.Error("error.applying_ip_blacklist_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr)))
 	}
 	if previous == nil {
 		return nil
@@ -303,7 +305,7 @@ func (m *Manager) fail2banClient(ctx context.Context, args ...string) (string, e
 	}
 	result, err := m.Run(ctx, 20*time.Second, nil, client, args...)
 	if err != nil {
-		return "", fmt.Errorf("Fail2ban 操作失败: %s", strings.TrimSpace(result.Stderr+" "+result.Stdout))
+		return "", localize.Error("error.fail2ban_operation_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+" "+result.Stdout)))
 	}
 	return result.Stdout, nil
 }
@@ -350,7 +352,7 @@ func (m *Manager) Fail2banLogs(ctx context.Context, service string) (Fail2banLog
 			}
 		}
 		if len(counters) != 0 {
-			return view, errors.New("无法读取 SSH 防护统计")
+			return view, localize.Error("error.could_not_read_ssh_protection_statistics")
 		}
 		view.Stats = &stats
 		return view, nil

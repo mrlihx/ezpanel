@@ -13,7 +13,7 @@ import (
 func (m *Module) identities(c *gin.Context) {
 	groupFile, err := os.Open("/etc/group")
 	if err != nil {
-		response.Fail(c, response.System, "无法读取系统用户组")
+		response.FailEvent(c, response.System, "api.could_not_read_system_user_group")
 		return
 	}
 	defer groupFile.Close()
@@ -29,12 +29,12 @@ func (m *Module) identities(c *gin.Context) {
 		groupNames[fields[2]] = fields[0]
 	}
 	if scanner.Err() != nil {
-		response.Fail(c, response.System, "无法读取系统用户组")
+		response.FailEvent(c, response.System, "api.could_not_read_system_user_group")
 		return
 	}
 	passwd, err := os.Open("/etc/passwd")
 	if err != nil {
-		response.Fail(c, response.System, "无法读取系统账号")
+		response.FailEvent(c, response.System, "api.cannot_read_system_account")
 		return
 	}
 	defer passwd.Close()
@@ -52,7 +52,7 @@ func (m *Module) identities(c *gin.Context) {
 		users = append(users, account{Name: fields[0], Group: groupNames[fields[3]]})
 	}
 	if scanner.Err() != nil {
-		response.Fail(c, response.System, "无法读取系统账号")
+		response.FailEvent(c, response.System, "api.cannot_read_system_account")
 		return
 	}
 	sort.Strings(groups)

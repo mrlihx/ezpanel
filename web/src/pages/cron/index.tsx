@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useEffect, useState, type Key } from 'react';
 import {
   Alert,
@@ -41,14 +43,14 @@ export default function CronPage() {
   const navigate = useNavigate();
   const { token } = theme.useToken();
   const columnOptions = [
-    { value: 'name', label: '任务名称' },
-    { value: 'type', label: '类型' },
-    { value: 'status', label: '状态' },
-    { value: 'backupTarget', label: '备份到' },
-    { value: 'backupPath', label: '备份路径' },
-    { value: 'schedule', label: '执行周期' },
-    { value: 'lastRun', label: '上次执行' },
-    { value: 'actions', label: '操作', disabled: true },
+    { value: 'name', label: translate('ui.task_name') },
+    { value: 'type', label: translate('ui.type') },
+    { value: 'status', label: translate('ui.status_3') },
+    { value: 'backupTarget', label: translate('ui.backup_to') },
+    { value: 'backupPath', label: translate('ui.backup_path') },
+    { value: 'schedule', label: translate('ui.implementation_cycle') },
+    { value: 'lastRun', label: translate('ui.last_executed') },
+    { value: 'actions', label: translate('ui.actions_2'), disabled: true },
   ];
   const columnsQuery = useQuery({
     queryKey: ['cron-columns'],
@@ -115,47 +117,61 @@ export default function CronPage() {
         successes++;
       } catch (e) {
         failures.push(
-          `${query.data?.list.find((r) => r.id === key)?.name ?? key}：${e instanceof Error ? e.message : '失败'}`,
+          `${query.data?.list.find((r) => r.id === key)?.name ?? key}：${e instanceof Error ? e.message : translate('ui.failed')}`,
         );
       }
     }
     setBusy(false);
     setSelected([]);
     modal.info({
-      title: `批量处理完成：成功 ${successes}，失败 ${failures.length}`,
+      title: translate(
+        'ui.batch_processing_complete_successful_failure',
+        successes,
+        failures.length,
+      ),
       content: failures.map((text) => <div key={text}>{text}</div>),
     });
     refresh();
   };
   const remove = (r: Cron) =>
     modal.confirm({
-      title: `删除计划「${r.name}」？`,
-      content: '删除关联执行记录与脚本，已生成备份保留；运行中不可删除。',
+      title: translate('ui.delete_schedule', r.name),
+      content: translate(
+        'ui.deletes_the_associated_execution_record_and_script_and',
+      ),
       onOk: () => action(r.id, 'delete'),
     });
   const toggle = (row: Cron) =>
     modal.confirm({
-      title: `${row.enabled ? '停用' : '启用'}计划「${row.name}」？`,
+      title: translate(
+        'ui.plan',
+        row.enabled ? translate('ui.disable_3') : translate('ui.enable'),
+        row.name,
+      ),
       content: row.enabled
-        ? '停用后不再自动调度，正在执行的任务不受影响。'
-        : '确认启用后，将按照执行周期自动运行。',
+        ? translate('ui.no_automated_movement_after_disablement_and_no_ongoing')
+        : translate('ui.confirms_that_when_enabled_it_will_run_automatically'),
       onOk: () => action(row.id, row.enabled ? 'disable' : 'enable'),
     });
   const duplicate = async (row: Cron) => {
     const source = await getCron(row.id);
-    setEditing({ ...source, id: '', name: `${source.name.slice(0, 61)}副本` });
+    setEditing({
+      ...source,
+      id: '',
+      name: t('ui.copy', source.name.slice(0, 61)),
+    });
   };
   const columns: TableColumnsType<Cron> = [
     {
       key: 'name',
-      title: '任务名称',
+      title: translate('ui.task_name'),
       dataIndex: 'name',
       width: 220,
       ellipsis: true,
     },
     {
       key: 'type',
-      title: '类型',
+      title: translate('ui.type'),
       width: 130,
       render: (_, r) => (
         <Tag>{cronTypes.find((t) => t.value === r.type)?.label ?? r.type}</Tag>
@@ -163,11 +179,17 @@ export default function CronPage() {
     },
     {
       key: 'status',
-      title: '状态',
+      title: translate('ui.status_3'),
       width: 100,
       render: (_, row) => (
         <Tooltip
-          title={row.disabledReason || `点击${row.enabled ? '停用' : '启用'}`}
+          title={
+            row.disabledReason ||
+            translate(
+              'ui.click',
+              row.enabled ? translate('ui.disable_3') : translate('ui.enable'),
+            )
+          }
         >
           <Button
             type="link"
@@ -185,20 +207,24 @@ export default function CronPage() {
               )
             }
           >
-            {row.scheduleInvalid ? '调度无效' : row.enabled ? '正常' : '停用'}
+            {row.scheduleInvalid
+              ? translate('ui.schedule_invalid')
+              : row.enabled
+                ? translate('ui.normal')
+                : translate('ui.disable_3')}
           </Button>
         </Tooltip>
       ),
     },
     {
       key: 'backupTarget',
-      title: '备份到',
+      title: translate('ui.backup_to'),
       dataIndex: 'backupTarget',
       render: (target: string) => target || '—',
     },
     {
       key: 'backupPath',
-      title: '备份路径',
+      title: translate('ui.backup_path'),
       dataIndex: 'backupPath',
       width: 240,
       ellipsis: true,
@@ -219,7 +245,7 @@ export default function CronPage() {
     },
     {
       key: 'schedule',
-      title: '执行周期',
+      title: translate('ui.implementation_cycle'),
       width: 180,
       render: (_, r) => (
         <Tooltip title={`${r.schedule} · ${r.timezone}`}>
@@ -229,11 +255,13 @@ export default function CronPage() {
     },
     {
       key: 'lastRun',
-      title: '上次执行',
+      title: translate('ui.last_executed'),
       width: 240,
       render: (_, r) => (
         <>
-          {r.lastRunAt ? formatTime(r.lastRunAt) : '尚未执行'}{' '}
+          {r.lastRunAt
+            ? formatTime(r.lastRunAt)
+            : translate('ui.not_implemented')}{' '}
           {r.lastStatus && (
             <Tag
               color={
@@ -245,10 +273,10 @@ export default function CronPage() {
               }
             >
               {{
-                success: '成功',
-                running: '执行中',
-                failed: '失败',
-                interrupted: '中断',
+                success: translate('ui.success'),
+                running: translate('ui.in_progress'),
+                failed: translate('ui.failed'),
+                interrupted: translate('ui.interrupt'),
               }[r.lastStatus] ?? r.lastStatus}
             </Tag>
           )}
@@ -257,7 +285,7 @@ export default function CronPage() {
     },
     {
       key: 'actions',
-      title: '操作',
+      title: translate('ui.actions_2'),
       width: 240,
       fixed: fixedActions,
       render: (_, row) => (
@@ -267,7 +295,7 @@ export default function CronPage() {
             disabled={row.lastStatus === 'running'}
             onClick={() => void action(row.id, 'run').catch(() => {})}
           >
-            执行
+            {translate('ui.implementation')}
           </Button>
           <Button
             type="link"
@@ -278,16 +306,16 @@ export default function CronPage() {
                 .catch(() => {})
             }
           >
-            编辑
+            {translate('ui.edit_3')}
           </Button>
           <Button type="link" onClick={() => setLogs(row.id)}>
-            日志
+            {translate('ui.logs')}
           </Button>
           <Button
             type="link"
             onClick={() => void duplicate(row).catch(() => {})}
           >
-            复制
+            {translate('ui.copy_2')}
           </Button>
           <Button
             type="link"
@@ -295,7 +323,7 @@ export default function CronPage() {
             disabled={row.lastStatus === 'running'}
             onClick={() => remove(row)}
           >
-            删除
+            {translate('ui.delete_3')}
           </Button>
         </Space>
       ),
@@ -303,7 +331,7 @@ export default function CronPage() {
   ];
   return (
     <>
-      <Card className="cron-list-card" title="任务列表">
+      <Card className="cron-list-card" title={translate('ui.tasks_2')}>
         <Flex
           className="cron-toolbar"
           justify="space-between"
@@ -313,22 +341,37 @@ export default function CronPage() {
         >
           <Space wrap>
             <Button type="primary" onClick={() => setCreating(true)}>
-              添加任务
+              {translate('ui.add_task')}
             </Button>
             <Dropdown
               disabled={!selected.length || busy}
               menu={{
                 items: [
-                  { key: 'enable', label: '启用选中任务' },
-                  { key: 'disable', label: '停用选中任务' },
-                  { key: 'run', label: '执行选中任务' },
-                  { key: 'delete', label: '删除选中任务', danger: true },
+                  {
+                    key: 'enable',
+                    label: translate('ui.enable_selected_tasks'),
+                  },
+                  {
+                    key: 'disable',
+                    label: translate('ui.disable_selected_tasks'),
+                  },
+                  { key: 'run', label: translate('ui.run_selected_tasks') },
+                  {
+                    key: 'delete',
+                    label: translate('ui.delete_selected_tasks'),
+                    danger: true,
+                  },
                 ],
                 onClick: ({ key }) => {
                   if (key === 'delete')
                     modal.confirm({
-                      title: `删除选中的 ${selected.length} 个任务？`,
-                      content: '备份文件保留，运行中的任务不会删除。',
+                      title: translate(
+                        'ui.delete_the_selected_a_mission',
+                        selected.length,
+                      ),
+                      content: translate(
+                        'ui.backup_files_are_kept_and_running_jobs_are',
+                      ),
                       onOk: () => batch(key),
                     });
                   else void batch(key);
@@ -336,14 +379,15 @@ export default function CronPage() {
               }}
             >
               <Button loading={busy} disabled={!selected.length}>
-                批量操作{selected.length ? ` (${selected.length})` : ''}
+                {translate('ui.batch_operations')}
+                {selected.length ? ` (${selected.length})` : ''}
               </Button>
             </Dropdown>
           </Space>
           <Space wrap>
             <Select
               allowClear
-              placeholder="全部类型"
+              placeholder={translate('ui.all_types')}
               style={{ width: 132, maxWidth: '100%' }}
               options={cronTypes}
               value={type}
@@ -354,12 +398,12 @@ export default function CronPage() {
             />
             <Select
               allowClear
-              placeholder="全部状态"
+              placeholder={translate('ui.all_status')}
               style={{ width: 120, maxWidth: '100%' }}
               options={[
-                { value: 'enabled', label: '已启用' },
-                { value: 'disabled', label: '已停用' },
-                { value: 'failed', label: '上次失败' },
+                { value: 'enabled', label: translate('ui.enabled_2') },
+                { value: 'disabled', label: translate('ui.disabled_2') },
+                { value: 'failed', label: translate('ui.last_failed') },
               ]}
               value={status}
               onChange={(value) => {
@@ -368,7 +412,7 @@ export default function CronPage() {
               }}
             />
             <Input.Search
-              placeholder="搜索任务名称"
+              placeholder={translate('ui.search_by_task_name')}
               allowClear
               value={keywordInput}
               onChange={(event) => {
@@ -383,9 +427,9 @@ export default function CronPage() {
                 setPage(1);
               }}
             />
-            <Tooltip title="刷新">
+            <Tooltip title={translate('ui.refresh_2')}>
               <Button
-                aria-label="刷新"
+                aria-label={translate('ui.refresh_2')}
                 icon={<RotateCw size={16} strokeWidth={1.9} />}
                 onClick={refresh}
               />
@@ -393,7 +437,7 @@ export default function CronPage() {
             <Popover
               trigger="click"
               placement="bottomRight"
-              title="显示列"
+              title={translate('ui.show_columns')}
               content={
                 <Space direction="vertical">
                   {columnsQuery.error && (
@@ -432,8 +476,8 @@ export default function CronPage() {
               }
             >
               <Button
-                aria-label="显示列"
-                title="显示列"
+                aria-label={translate('ui.show_columns')}
+                title={translate('ui.show_columns')}
                 icon={<Settings size={16} strokeWidth={1.9} />}
               />
             </Popover>
@@ -443,7 +487,9 @@ export default function CronPage() {
           <Alert
             type="error"
             message={
-              query.error instanceof Error ? query.error.message : '读取失败'
+              query.error instanceof Error
+                ? query.error.message
+                : translate('ui.could_not_read')
             }
           />
         )}
@@ -476,10 +522,10 @@ export default function CronPage() {
         open={creating || !!editing}
         title={
           editing?.id
-            ? '编辑计划任务'
+            ? translate('ui.edit_schedule_tasks')
             : editing
-              ? '复制计划任务'
-              : '添加计划任务'
+              ? translate('ui.copy_scheduled_tasks')
+              : translate('ui.add_scheduled_tasks')
         }
         width={LAYOUT.logDrawerWidth}
         centered
@@ -511,7 +557,11 @@ export default function CronPage() {
               setEditing(undefined);
               setCreating(false);
               refresh();
-              message.success(editing?.id ? '后续调度已更新' : '任务已添加');
+              message.success(
+                editing?.id
+                  ? translate('ui.future_runs_rescheduled')
+                  : translate('ui.task_added'),
+              );
             }}
           />
         )}

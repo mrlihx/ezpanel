@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Modal, Space, Typography } from 'antd';
@@ -43,17 +44,20 @@ export default function RuntimeEnvironments({
       const { list } = await fetchAppReleases(app.id, !fixedCatalog);
       if (fixedCatalog) {
         modal.info({
-          title: `${app.name} 版本目录`,
+          title: translate('ui.version_directory', app.name),
           content: (
             <Space
               direction="vertical"
               style={{ maxHeight: '55vh', overflowY: 'auto' }}
             >
               <Typography.Text>
-                已安装 {runtimeVersionLabel(app.id, version)}
+                {translate('ui.installed_2')}
+                {runtimeVersionLabel(app.id, version)}
               </Typography.Text>
               <Typography.Text type="secondary">
-                可安装版本来自面板内置目录，随面板发布更新。
+                {translate(
+                  'ui.installable_version_from_panel_built_in_directories_updated',
+                )}
               </Typography.Text>
               {list.map((release) => (
                 <Typography.Text key={release.version}>
@@ -71,10 +75,12 @@ export default function RuntimeEnvironments({
         environments.refetch(),
         client.invalidateQueries({ queryKey: ['software'] }),
       ]);
-      void message.success(`已检查 ${app.name} 可用更新`);
+      void message.success(translate('ui.checked_available_updates', app.name));
     } catch (error) {
       void message.error(
-        error instanceof Error ? error.message : '版本目录读取失败',
+        error instanceof Error
+          ? error.message
+          : translate('ui.version_directory_reading_failed'),
       );
     } finally {
       setCheckingVersion(false);
@@ -85,7 +91,7 @@ export default function RuntimeEnvironments({
       open
       centered
       width={LAYOUT.databaseModalWidth}
-      title={`${app.name} 环境管理`}
+      title={translate('ui.environmental_management', app.name)}
       footer={null}
       onCancel={onClose}
     >
@@ -95,14 +101,16 @@ export default function RuntimeEnvironments({
           disabled={!app.installable || busy}
           onClick={onInstall}
         >
-          新建环境
+          {translate('ui.new_environment')}
         </Button>
         {environments.error && (
           <Alert
             type="error"
             message={environments.error.message}
             action={
-              <Button onClick={() => void environments.refetch()}>重试</Button>
+              <Button onClick={() => void environments.refetch()}>
+                {translate('ui.retry')}
+              </Button>
             }
           />
         )}
@@ -111,7 +119,7 @@ export default function RuntimeEnvironments({
           rowKey="id"
           dataSource={environments.data?.list}
           loading={environments.isPending}
-          locale={{ emptyText: '暂无运行环境' }}
+          locale={{ emptyText: translate('ui.no_runtimes_available') }}
           pagination={{
             current: page,
             pageSize: size,
@@ -124,7 +132,7 @@ export default function RuntimeEnvironments({
           }}
           columns={[
             {
-              title: '已安装版本',
+              title: translate('ui.installed_version'),
               key: 'version',
               render: (_, row) => (
                 <Button
@@ -132,7 +140,11 @@ export default function RuntimeEnvironments({
                   size="small"
                   style={{ padding: 0 }}
                   loading={checkingVersion}
-                  title={fixedCatalog ? '查看版本目录' : '点击检查更新'}
+                  title={
+                    fixedCatalog
+                      ? translate('ui.view_version_directory')
+                      : translate('ui.click_to_check_for_updates')
+                  }
                   onClick={() => void checkVersion(row.version)}
                 >
                   {runtimeEnvironmentLabel(row, app.id)}
@@ -140,7 +152,7 @@ export default function RuntimeEnvironments({
               ),
             },
             {
-              title: '关联项目',
+              title: translate('ui.associated_items'),
               key: 'projects',
               render: (_, row) =>
                 row.projects.length ? (
@@ -154,7 +166,7 @@ export default function RuntimeEnvironments({
                 ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               render: (_, row) => (
                 <Button
                   type="link"
@@ -162,7 +174,7 @@ export default function RuntimeEnvironments({
                   disabled={busy || row.projects.length > 0}
                   onClick={() => onUninstall(row)}
                 >
-                  卸载
+                  {translate('ui.uninstall')}
                 </Button>
               ),
             },

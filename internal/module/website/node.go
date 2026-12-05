@@ -3,7 +3,6 @@ package website
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"regexp"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -44,7 +44,7 @@ func readNodeManifest(dir string) (nodeManifest, bool, error) {
 		return manifest, false, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return manifest, false, errors.New("package.json 无效或超过 1 MiB")
+		return manifest, false, localize.Error("error.package_json_is_invalid_or_more_than")
 	}
 	f, err := root.Open("package.json")
 	if err != nil {
@@ -52,7 +52,7 @@ func readNodeManifest(dir string) (nodeManifest, bool, error) {
 	}
 	defer f.Close()
 	if err := json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&manifest); err != nil {
-		return manifest, false, errors.New("package.json 格式无效")
+		return manifest, false, localize.Error("error.malformed_package_json")
 	}
 	if name, _, ok := strings.Cut(manifest.PackageManager, "@"); ok && (name == "npm" || name == "pnpm" || name == "yarn") {
 		manifest.PackageManager = name
@@ -77,7 +77,7 @@ func (in *input) nodeLaunch(old store.Website) error {
 		in.RuntimePackageManager = "npm"
 	}
 	if in.RuntimePackageManager != "npm" && in.RuntimePackageManager != "pnpm" && in.RuntimePackageManager != "yarn" {
-		return errors.New("请选择 npm、pnpm 或 Yarn")
+		return localize.Error("error.select_npm_pnpm_or_yarn")
 	}
 	setup, tool := pkgmgr.NodePackageTool(in.RuntimePackageManager)
 	install := tool + " install"
@@ -94,7 +94,7 @@ func (in *input) nodeLaunch(old store.Website) error {
 		in.RuntimeFile, in.RuntimeScript = "", ""
 	case "file":
 		if in.RuntimeFile == "" {
-			return errors.New("请选择 Node.js 入口文件")
+			return localize.Error("error.select_the_node_js_entry_file")
 		}
 		in.RuntimeScript = ""
 		launcher := "node"
@@ -104,12 +104,12 @@ func (in *input) nodeLaunch(old store.Website) error {
 		in.RuntimeCommand = dependencies + `exec ` + launcher + ` "$PROJECT_FILE"`
 	case "script":
 		if !nodeScriptName.MatchString(in.RuntimeScript) {
-			return errors.New("请选择有效的 package.json 启动脚本")
+			return localize.Error("error.please_select_a_valid_script_json_to")
 		}
 		in.RuntimeFile = ""
 		in.RuntimeCommand = dependencies + "exec " + tool + " run '" + in.RuntimeScript + "'"
 	default:
-		return errors.New("Node.js 启动方式无效")
+		return localize.Error("error.node_js_is_not_active")
 	}
 	return nil
 }
@@ -120,7 +120,7 @@ func (m *Module) nodePackages(c *gin.Context) {
 		return
 	}
 	if row.ProjectType != "nodejs" || row.RuntimeEnvironment == "" {
-		response.Fail(c, response.Invalid, "请先为 Node.js 项目选择运行环境")
+		response.FailEvent(c, response.Invalid, "api.select_a_runtime_for_the_node_js")
 		return
 	}
 	manifest, exists, err := readNodeManifest(row.Root)
@@ -151,17 +151,17 @@ func (m *Module) changeNodePackage(c *gin.Context) {
 	switch in.Action {
 	case "sync":
 		if in.Name != "" || in.Version != "" {
-			response.Fail(c, response.Invalid, "安装项目依赖时无需填写包名")
+			response.FailEvent(c, response.Invalid, "api.do_not_fill_in_the_package_name")
 			return
 		}
 	case "install", "update", "uninstall":
 		if !nodePackageName.MatchString(in.Name) || len(in.Name) > 214 ||
 			(in.Version != "" && (in.Action != "install" || !nodePackageVersion.MatchString(in.Version))) {
-			response.Fail(c, response.Invalid, "Node.js 依赖名称或版本无效")
+			response.FailEvent(c, response.Invalid, "api.node_js_relies_on_a_name_or")
 			return
 		}
 	default:
-		response.Fail(c, response.Invalid, "操作无效")
+		response.FailEvent(c, response.Invalid, "api.operation_invalid")
 		return
 	}
 	row, ok := m.row(c)
@@ -169,7 +169,7 @@ func (m *Module) changeNodePackage(c *gin.Context) {
 		return
 	}
 	if row.ProjectType != "nodejs" || row.RuntimeEnvironment == "" {
-		response.Fail(c, response.Invalid, "请先为 Node.js 项目选择运行环境")
+		response.FailEvent(c, response.Invalid, "api.select_a_runtime_for_the_node_js")
 		return
 	}
 	spec := in.Name
@@ -188,14 +188,14 @@ func (m *Module) changeNodePackage(c *gin.Context) {
 			return nil, err
 		}
 		if !exists {
-			return nil, errors.New("请先上传项目的 package.json")
+			return nil, localize.Error("error.please_upload_the_item_first")
 		}
 		dev := false
 		if in.Action == "update" {
 			_, production := manifest.Dependencies[in.Name]
 			_, development := manifest.DevDependencies[in.Name]
 			if !production && !development {
-				return nil, errors.New("该模块未在项目依赖中声明")
+				return nil, localize.Error("error.the_module_is_not_declared_in_project")
 			}
 			dev = !production && development
 		}

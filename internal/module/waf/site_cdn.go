@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -30,7 +31,7 @@ func (siteCDN) TableName() string { return "website_cdn" }
 func (cfg *siteCDN) validate() error {
 	cfg.Header = strings.TrimSpace(cfg.Header)
 	if (cfg.Enabled || cfg.Header != "") && (len(cfg.Header) > 64 || !validHeaderName.MatchString(cfg.Header)) {
-		return errors.New("请选择或输入有效的来源请求头")
+		return localize.Error("error.please_select_or_enter_a_valid_source")
 	}
 	trusted, err := normalizeIPOrCIDRList(cfg.TrustedProxies, 256)
 	if err != nil {
@@ -39,7 +40,7 @@ func (cfg *siteCDN) validate() error {
 	if cfg.Enabled {
 		for _, peer := range trusted {
 			if strings.HasSuffix(peer, "/0") || peer == "0.0.0.0-255.255.255.255" {
-				return errors.New("可信回源网段不能包含全部 IP")
+				return localize.Error("error.credible_back_source_session_cannot_contain_all")
 			}
 		}
 	}
@@ -56,9 +57,9 @@ func (m *Module) withCDNSite(c *gin.Context) {
 	if err := m.db.WithContext(c.Request.Context()).Select("id", "name").First(&site, "id = ?", c.Param("id")).Error; err != nil {
 		c.Abort()
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "站点不存在")
+			response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 		} else {
-			response.Fail(c, response.System, "读取站点失败")
+			response.FailEvent(c, response.System, "api.failed_to_read_site")
 		}
 		return
 	}
@@ -76,7 +77,7 @@ func (m *Module) getSiteCDN(c *gin.Context) {
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.System, "读取站点 CDN 设置失败")
+		response.FailEvent(c, response.System, "api.reading_site_cdn_settings_failed")
 		return
 	}
 	response.OK(c, gin.H{"config": siteCDNOptions{}, "inherited": true})
@@ -90,7 +91,7 @@ func (m *Module) saveSiteCDN(c *gin.Context) {
 	if !response.Bind(c, &options) {
 		return
 	}
-	c.Set("panel.auditAction", "修改网站 CDN 设置")
+	c.Set("panel.auditAction", "audit.change_website_cdn")
 	db, id := m.db.WithContext(c.Request.Context()), c.Param("id")
 	if options.Header == nil {
 		// 列表开关只修改启用状态，保留项目已经选好的请求头。
@@ -100,21 +101,21 @@ func (m *Module) saveSiteCDN(c *gin.Context) {
 		}
 		result := q.Update("enabled", options.Enabled)
 		if result.Error != nil {
-			response.Fail(c, response.System, "保存站点 CDN 设置失败")
+			response.FailEvent(c, response.System, "api.saving_site_cdn_settings_failed")
 			return
 		}
 		if result.RowsAffected == 0 && options.Enabled {
-			response.Fail(c, response.Invalid, "请先设置 CDN 来源请求头")
+			response.FailEvent(c, response.Invalid, "api.please_set_the_cdn_source_request_header")
 			return
 		}
 	} else {
 		cfg := siteCDN{SiteID: id, Enabled: options.Enabled, Header: *options.Header, TrustedProxies: []string{}}
 		if err := cfg.validate(); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		if err := db.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"enabled", "header"})}).Create(&cfg).Error; err != nil {
-			response.Fail(c, response.System, "保存站点 CDN 设置失败")
+			response.FailEvent(c, response.System, "api.saving_site_cdn_settings_failed")
 			return
 		}
 	}
@@ -122,9 +123,9 @@ func (m *Module) saveSiteCDN(c *gin.Context) {
 }
 
 func (m *Module) resetSiteCDN(c *gin.Context) {
-	c.Set("panel.auditAction", "恢复网站默认 CDN 设置")
+	c.Set("panel.auditAction", "audit.restore_website_cdn")
 	if err := m.db.WithContext(c.Request.Context()).Delete(&siteCDN{}, "site_id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.System, "恢复默认 CDN 设置失败")
+		response.FailEvent(c, response.System, "api.failed_to_restore_default_cdn_settings")
 		return
 	}
 	m.syncSiteCDN(c)
@@ -132,7 +133,7 @@ func (m *Module) resetSiteCDN(c *gin.Context) {
 
 func (m *Module) syncSiteCDN(c *gin.Context) {
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, "已保存设置，但同步 OpenResty 失败："+err.Error())
+		response.FailEvent(c, response.System, "api.saved_settings_but_sync_openretty_failed", err.Error())
 		return
 	}
 	response.OK(c, nil)

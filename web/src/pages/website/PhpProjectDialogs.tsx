@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Form, Modal } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import SiteForm, { type SiteFormValues } from './SiteForm';
@@ -18,7 +19,7 @@ export function PhpAddModal({
   const [form] = Form.useForm<SiteFormValues>();
   return (
     <Modal
-      title="添加PHP项目"
+      title={translate('ui.add_php_project')}
       open
       width={LAYOUT.databaseModalWidth}
       centered
@@ -27,7 +28,7 @@ export function PhpAddModal({
         if (!pending) onClose();
       }}
       onOk={() => form.submit()}
-      okText="创建站点"
+      okText={translate('ui.create_site')}
       confirmLoading={pending}
       closable={!pending}
       cancelButtonProps={{ disabled: pending }}
@@ -39,7 +40,7 @@ export function PhpAddModal({
 }
 
 export function PhpSettingsModal(props: ProjectSettingsProps) {
-  const dialog = useSettingsDialog(props, 'PHP项目设置');
+  const dialog = useSettingsDialog(props, translate('ui.php_project_settings'));
   const sections = [
     'domains',
     'directory',

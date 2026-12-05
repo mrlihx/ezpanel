@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -81,7 +81,7 @@ func (m *Module) getCDNOrigins(c *gin.Context) {
 	}
 	builtins, custom, err := m.loadCDNOrigins(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取可信代理设置失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_trusted_proxy_settings")
 		return
 	}
 	response.OK(c, gin.H{"builtins": builtins, "custom": custom})
@@ -97,22 +97,22 @@ func (m *Module) saveCDNOrigins(c *gin.Context) {
 	}
 	header := strings.TrimSpace(in.Header)
 	if len(header) > 64 || !validHeaderName.MatchString(header) {
-		response.Fail(c, response.Invalid, "请输入有效的访客 IP 请求头")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_visitor_ip_header")
 		return
 	}
 	ranges, err := normalizeIPOrCIDRList(in.Ranges, 256)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if slices.ContainsFunc(ranges, unrestrictedProxy) {
-		response.Fail(c, response.Invalid, "可信代理地址不能包含全部 IP")
+		response.FailEvent(c, response.Invalid, "api.the_trusted_proxies_cannot_include_all_ip")
 		return
 	}
 	raw, _ := json.Marshal(cdnOriginRule{Header: header, Ranges: ranges})
-	c.Set("panel.auditAction", "修改 WAF 可信代理")
+	c.Set("panel.auditAction", "audit.change_waf_trusted_proxies")
 	if err := m.db.WithContext(c.Request.Context()).Save(&store.Setting{Key: cdnOriginCustomKey, Value: string(raw)}).Error; err != nil {
-		response.Fail(c, response.System, "保存可信代理设置失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_trusted_proxy_settings")
 		return
 	}
 	m.syncSiteCDN(c)
@@ -139,16 +139,16 @@ func fetchCloudflareOrigins(ctx context.Context, client *http.Client) ([]string,
 		} `json:"result"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&data); err != nil || !data.Success {
-		return nil, errors.New("Cloudflare IP 接口响应无效")
+		return nil, localize.Error("error.failed_response_for_cloudflare_ip_interface")
 	}
 	ranges := append(data.Result.IPv4, data.Result.IPv6...)
 	if len(ranges) == 0 || len(ranges) > 4096 {
-		return nil, errors.New("官方回源网段列表条数异常")
+		return nil, localize.Error("error.the_number_of_official_return_message_list")
 	}
 	for i, raw := range ranges {
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil || prefix.Bits() == 0 || !prefix.Addr().IsGlobalUnicast() || prefix.Addr().IsPrivate() {
-			return nil, errors.New("官方回源网段列表含无效地址")
+			return nil, localize.Error("error.the_list_of_official_return_messages_contains")
 		}
 		ranges[i] = prefix.Masked().String()
 	}
@@ -166,12 +166,12 @@ func (m *Module) runCDNOriginRefresh(ctx context.Context) {
 		}
 		if err != nil {
 			if ctx.Err() == nil {
-				slog.Warn("WAF Cloudflare 网段同步失败", "error", err)
+				slog.Warn("runtime.waf_cloudflare_network_synchronization_failed", "error", err)
 			}
 			return
 		}
 		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-			slog.Warn("WAF Cloudflare 网段应用失败", "error", err)
+			slog.Warn("runtime.waf_cloudflare_network_application_failed", "error", err)
 		}
 	}
 	refresh()

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,7 +31,7 @@ export default function PluginCredentialSettings() {
       setEditing(undefined);
       form.resetFields();
       void refresh();
-      void message.success('凭据已保存');
+      void message.success(translate('ui.evidence_saved'));
     },
   });
   function open(row: PluginCredential | null) {
@@ -42,7 +43,7 @@ export default function PluginCredentialSettings() {
     <Flex vertical gap={SPACING.md}>
       <Flex justify="flex-start">
         <Button type="primary" onClick={() => open(null)}>
-          添加凭据
+          {translate('ui.add_credential')}
         </Button>
       </Flex>
       <ContentSizedTable<PluginCredential>
@@ -51,18 +52,22 @@ export default function PluginCredentialSettings() {
         loading={rows.isLoading}
         dataSource={rows.data}
         columns={[
-          { title: '名称', dataIndex: 'name' },
-          { title: '更新时间', dataIndex: 'updatedAt', render: formatTime },
+          { title: translate('ui.name'), dataIndex: 'name' },
           {
-            title: '操作',
+            title: translate('ui.update_time'),
+            dataIndex: 'updatedAt',
+            render: formatTime,
+          },
+          {
+            title: translate('ui.actions_2'),
             key: 'action',
             render: (_, row) => (
               <Space>
                 <Button type="link" onClick={() => open(row)}>
-                  修改
+                  {translate('ui.edit_2')}
                 </Button>
                 <Popconfirm
-                  title="删除这项凭据？"
+                  title={translate('ui.delete_this_credential')}
                   onConfirm={async () => {
                     await deletePluginCredential(row.id);
                     await removeCachedRows(
@@ -73,7 +78,7 @@ export default function PluginCredentialSettings() {
                   }}
                 >
                   <Button type="link" danger>
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Popconfirm>
               </Space>
@@ -82,13 +87,17 @@ export default function PluginCredentialSettings() {
         ]}
       />
       <Modal
-        title={editing ? '修改凭据' : '添加凭据'}
+        title={
+          editing
+            ? translate('ui.modification_of_evidence')
+            : translate('ui.add_credential')
+        }
         open={editing !== undefined}
         onCancel={() => {
           setEditing(undefined);
           form.resetFields();
         }}
-        okText="保存"
+        okText={translate('ui.save_2')}
         onOk={() => form.submit()}
         confirmLoading={save.isPending}
       >
@@ -100,20 +109,24 @@ export default function PluginCredentialSettings() {
         >
           <Form.Item
             name="name"
-            label="凭据名称"
+            label={translate('ui.document_name')}
             rules={[{ required: true, whitespace: true }]}
           >
             <Input maxLength={64} />
           </Form.Item>
           <Form.Item
             name="value"
-            label="凭据内容"
+            label={translate('ui.content_of_the_credential')}
             rules={[{ required: editing === null }]}
           >
             <Input.Password
               autoComplete="new-password"
               maxLength={8192}
-              placeholder={editing ? '留空保留现有凭据' : undefined}
+              placeholder={
+                editing
+                  ? translate('ui.leave_blank_to_keep_the_existing_credentials')
+                  : undefined
+              }
             />
           </Form.Item>
         </Form>

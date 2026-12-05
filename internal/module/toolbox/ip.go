@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 
 	"github.com/gin-gonic/gin"
@@ -60,7 +61,7 @@ func netplanCall[T string | bool](ctx context.Context, path, method string, args
 		Data []T `json:"data"`
 	}
 	if json.Unmarshal([]byte(out), &reply) != nil || len(reply.Data) != 1 || any(reply.Data[0]) == false {
-		return result, fmt.Errorf("Netplan %s 操作失败", method)
+		return result, localize.Error("error.netplan_operation_failed", fmt.Sprintf("%s", method))
 	}
 	return reply.Data[0], nil
 }
@@ -175,7 +176,7 @@ func (m *Module) tryIP(c *gin.Context) {
 	case 6:
 		bits = 128
 	default:
-		response.Fail(c, response.Invalid, "请选择 IPv4 或 IPv6")
+		response.FailEvent(c, response.Invalid, "api.select_ipv4_or_ipv6")
 		return
 	}
 	disableIPv6 := bits == 128 && in.Enabled != nil && !*in.Enabled
@@ -187,7 +188,7 @@ func (m *Module) tryIP(c *gin.Context) {
 		prefix, err := netip.ParsePrefix(strings.TrimSpace(value))
 		a := prefix.Addr()
 		if err != nil || a.BitLen() != bits || a.Is4In6() || a.IsLoopback() || a.IsUnspecified() || a.IsMulticast() {
-			response.Fail(c, response.Invalid, "请填写有效的 IP 地址及前缀长度，且与当前协议一致")
+			response.FailEvent(c, response.Invalid, "api.please_fill_in_a_valid_ip_address")
 			return
 		}
 		if p := prefix.String(); !slices.Contains(addresses, p) {
@@ -198,7 +199,7 @@ func (m *Module) tryIP(c *gin.Context) {
 	if in.Gateway != "" {
 		gateway, err := netip.ParseAddr(in.Gateway)
 		if err != nil || gateway.BitLen() != bits || gateway.Zone() != "" || gateway.Is4In6() || gateway.IsLoopback() || gateway.IsUnspecified() || gateway.IsMulticast() {
-			response.Fail(c, response.Invalid, "默认网关须为同一协议的有效 IP 地址")
+			response.FailEvent(c, response.Invalid, "api.the_default_gateway_must_be_a_valid")
 			return
 		}
 		in.Gateway = gateway.String()
@@ -206,7 +207,7 @@ func (m *Module) tryIP(c *gin.Context) {
 	m.ipMu.Lock()
 	defer m.ipMu.Unlock()
 	if m.ipTry != nil && time.Now().Before(m.ipTry.Deadline) {
-		response.Fail(c, response.Invalid, "请先确认或取消当前 IP 试用")
+		response.FailEvent(c, response.Invalid, "api.please_confirm_or_cancel_the_current_ip")
 		return
 	}
 	ctx := context.WithoutCancel(c.Request.Context())
@@ -237,7 +238,7 @@ func (m *Module) tryIP(c *gin.Context) {
 	}
 	nic, ok := config.Network.Ethernets[in.Interface]
 	if !ok {
-		response.Fail(c, response.Invalid, "请选择由 Netplan 管理的有线网卡")
+		response.FailEvent(c, response.Invalid, "api.select_a_cable_card_managed_by_netplan")
 		return
 	}
 	family := fmt.Sprint(in.Family)
@@ -332,14 +333,14 @@ func (m *Module) finishIP(c *gin.Context) {
 		method = "Apply"
 	case "cancel":
 	default:
-		response.Fail(c, response.NotFound, "操作不存在")
+		response.FailEvent(c, response.NotFound, "api.operation_does_not_exist")
 		return
 	}
 	m.ipMu.Lock()
 	defer m.ipMu.Unlock()
 	if m.ipTry == nil || time.Now().After(m.ipTry.Deadline) {
 		m.ipTry = nil
-		response.Fail(c, response.Invalid, "IP 设置试用已结束")
+		response.FailEvent(c, response.Invalid, "api.ip_setup_trial_has_been_completed")
 		return
 	}
 	if _, err := netplanCall[bool](context.WithoutCancel(c.Request.Context()), m.ipTry.path, method); err != nil {

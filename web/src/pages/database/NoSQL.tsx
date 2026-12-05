@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { databaseCatalog } from '../../api/database';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useEffect, useState } from 'react';
@@ -213,7 +215,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
     try {
       await job();
       refresh();
-      message.success('操作已完成');
+      message.success(translate('ui.operation_completed_2'));
     } finally {
       setBusy(false);
     }
@@ -244,7 +246,9 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
           install={engine}
           onDetect={refresh}
           extra={
-            <Button onClick={() => setRemoteOpen(true)}>添加远程数据库</Button>
+            <Button onClick={() => setRemoteOpen(true)}>
+              {translate('ui.add_remote_database')}
+            </Button>
           }
         />
       ) : (
@@ -258,7 +262,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                     disabled={!current || current.running === false}
                     onClick={() => open('key')}
                   >
-                    添加Key
+                    {translate('ui.add_key')}
                   </Button>
                 )}
                 {engine === 'mongodb' && (
@@ -267,7 +271,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                     disabled={!mongoCreateTarget}
                     onClick={() => open('database')}
                   >
-                    添加数据库
+                    {translate('ui.add_database')}
                   </Button>
                 )}
 
@@ -276,10 +280,12 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                     disabled={!current || current.running === false}
                     onClick={() => setRootOpen(true)}
                   >
-                    ROOT密码
+                    {translate('ui.root_password')}
                   </Button>
                 )}
-                <Button onClick={() => setRemoteOpen(true)}>远程数据库</Button>
+                <Button onClick={() => setRemoteOpen(true)}>
+                  {translate('ui.remote_database_2')}
+                </Button>
                 {isAllMongo &&
                 connections.data &&
                 connections.data.length > 1 ? (
@@ -335,15 +341,15 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                     width: LAYOUT.databaseSelectWidth,
                     maxWidth: '100%',
                   }}
-                  placeholder={`选择 ${label} 实例`}
+                  placeholder={translate('ui.selection_instance', label)}
                   value={isAllMongo ? '__all__' : current?.id}
                   options={[
                     ...(engine === 'mongodb'
-                      ? [{ value: '__all__', label: '全部' }]
+                      ? [{ value: '__all__', label: translate('ui.all_2') }]
                       : []),
                     ...(connections.data?.map((row) => ({
                       value: row.id,
-                      label: `${connLabel(row)}${row.running === false ? '（已停止）' : ''}`,
+                      label: `${connLabel(row)}${row.running === false ? translate('ui.stopped_2') : ''}`,
                     })) ?? []),
                   ]}
                   onChange={(v) => {
@@ -363,15 +369,17 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                   <>
                     <Input.Search
                       allowClear
-                      placeholder="请输入数据库名称"
+                      placeholder={translate(
+                        'ui.please_enter_a_database_name_2',
+                      )}
                       onSearch={(value) => {
                         setKeyword(value);
                         setMongoPage(1);
                       }}
                     />
                     <Button
-                      aria-label="刷新"
-                      title="刷新"
+                      aria-label={translate('ui.refresh_2')}
+                      title={translate('ui.refresh_2')}
                       icon={<RotateCw size={16} strokeWidth={1.9} />}
                       onClick={refresh}
                     />
@@ -393,9 +401,14 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
               />
             ))}
             {!isAllMongo && current?.running === false ? (
-              <Empty description="所选实例已停止" />
+              <Empty description={translate('ui.selected_instance_stopped')} />
             ) : !current && !isAllMongo ? (
-              <Empty description={`添加${label}连接后管理数据库`} />
+              <Empty
+                description={translate(
+                  'ui.add_manage_the_database_after_connecting',
+                  label,
+                )}
+              />
             ) : engine === 'mongodb' ? (
               <>
                 <MongoDatabaseList
@@ -476,8 +489,10 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
           }}
           onDelete={(row) =>
             modal.confirm({
-              title: `移除远程数据库 ${row.name}？`,
-              content: '只移除连接，保留服务器数据。',
+              title: translate('ui.remove_remote_database_2', row.name),
+              content: translate(
+                'ui.only_removes_connections_and_keeps_server_data',
+              ),
               onOk: () =>
                 run(async () => {
                   await request(`${base}/connections/${row.id}`, {
@@ -510,7 +525,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
               createdAt={targetRow?.createdAt}
               location={
                 targetConn?.local && !targetConn.instanceId
-                  ? '本地数据库'
+                  ? t('ui.local_database')
                   : `${targetConn?.name}（${targetConn?.host}:${targetConn?.port}）`
               }
               url={`${activeMongoPrefix}/databases/${encodeURIComponent(deleting)}`}
@@ -530,8 +545,12 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
         open={!!editing}
         title={
           editing?.local
-            ? `${label} · 本机认证`
-            : `${editing?.id ? '编辑' : '添加'}${label}远程数据库`
+            ? translate('ui.on_site_certification', label)
+            : translate(
+                'ui.remote_database',
+                editing?.id ? translate('ui.edit_3') : translate('ui.add_2'),
+                label,
+              )
         }
         width={LAYOUT.databaseModalWidth}
         onCancel={() => setEditing(undefined)}
@@ -581,46 +600,59 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
         >
           <Form.Item
             name="host"
-            label="服务器地址"
+            label={translate('ui.server_address')}
             rules={[{ required: true }]}
           >
             <Input disabled={editing?.local} />
           </Form.Item>
           <Form.Item
             name="port"
-            label="数据库端口"
+            label={translate('ui.database_port')}
             rules={[{ required: true }]}
           >
             <InputNumber min={1} max={65535} disabled={editing?.local} />
           </Form.Item>
           {engine !== 'redis' && (
-            <Form.Item name="username" label="管理员名称">
-              <Input placeholder="无需认证时留空" />
+            <Form.Item
+              name="username"
+              label={translate('ui.administrator_s_name')}
+            >
+              <Input
+                placeholder={translate('ui.leave_empty_without_authentication')}
+              />
             </Form.Item>
           )}
           <Form.Item
             name="password"
-            label={engine === 'redis' ? '密码' : '管理员密码'}
+            label={
+              engine === 'redis'
+                ? translate('ui.password')
+                : translate('ui.administrator_password')
+            }
           >
             <Input.Password
               disabled={passwordLoading}
               placeholder={
                 passwordLoading
-                  ? '正在读取当前密码…'
+                  ? translate('ui.reading_current_password')
                   : editing?.hasPassword && !passwordLoaded
-                    ? '留空保留原密码'
-                    : '无需认证时留空'
+                    ? translate('ui.leave_empty_for_original_password')
+                    : translate('ui.leave_empty_without_authentication')
               }
             />
           </Form.Item>
-          <Form.Item name="name" label="备注" rules={[{ max: 64 }]}>
+          <Form.Item
+            name="name"
+            label={translate('ui.notes')}
+            rules={[{ max: 64 }]}
+          >
             <Input disabled={editing?.local} />
           </Form.Item>
         </Form>
       </Modal>
       <Modal
         open={creating}
-        title="添加MongoDB数据库"
+        title={translate('ui.add_mongodb_database')}
         maskClosable={false}
         width={LAYOUT.databaseModalWidth}
         onCancel={() => setCreating(false)}
@@ -649,15 +681,17 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
         >
           <Form.Item
             name="name"
-            label="数据库名称"
+            label={translate('ui.database_name_2')}
             rules={[{ required: true, pattern: /^[a-zA-Z0-9_-]{1,63}$/ }]}
-            extra="自动创建同名账号，密码可在数据库列表查看。"
+            extra={translate(
+              'ui.automatically_creates_an_account_number_with_the_same',
+            )}
           >
             <Input />
           </Form.Item>
           <Form.Item
             name="serverId"
-            label="添加至"
+            label={translate('ui.add_to')}
             rules={[{ required: true }]}
           >
             <Select

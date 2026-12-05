@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Alert, App, Button, Form, Input } from 'antd';
 import { cloneWebsite } from '../../api/website';
@@ -29,7 +30,7 @@ export default function SiteClonePanel({
       .map((s) => s.trim())
       .filter(Boolean);
     if (!domains.length) {
-      setError('请至少填写一个新域名');
+      setError(translate('ui.please_fill_in_at_least_one_new_domain_2'));
       return;
     }
     setPending(true);
@@ -40,10 +41,10 @@ export default function SiteClonePanel({
         domains,
         root: values.root?.trim() ?? '',
       });
-      void message.success('站点已克隆');
+      void message.success(translate('ui.site_cloned'));
       onCloned();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '克隆失败');
+      setError(e instanceof Error ? e.message : translate('ui.cloning_failed'));
     } finally {
       setPending(false);
     }
@@ -74,25 +75,39 @@ export default function SiteClonePanel({
         onFinish={submit}
       >
         <Form.Item
-          label="新站点名称"
+          label={translate('ui.new_site_name')}
           name="name"
-          rules={[{ required: true, message: '请填写新站点名称' }]}
+          rules={[
+            {
+              required: true,
+              message: translate('ui.please_fill_in_the_name_of_the_new'),
+            },
+          ]}
         >
-          <Input placeholder="例如：my-site-staging" />
+          <Input placeholder={translate('ui.for_example_m_site_stagging')} />
         </Form.Item>
         <Form.Item
-          label="新域名"
+          label={translate('ui.new_domain_name')}
           name="domainsText"
-          rules={[{ required: true, message: '请填写至少一个新域名' }]}
-          extra="每行一个域名（可带端口，如 example.com:8080）"
+          rules={[
+            {
+              required: true,
+              message: translate('ui.please_fill_in_at_least_one_new_domain'),
+            },
+          ]}
+          extra={translate('ui.one_domain_name_per_row_with_port_e')}
         >
           <Input.TextArea
             rows={3}
             placeholder={'staging.example.com\nwww.staging.example.com'}
           />
         </Form.Item>
-        <Form.Item label="网站根目录" name="root">
-          <Input placeholder="留空则按新站点名称自动生成" />
+        <Form.Item label={translate('ui.web_roots_directory')} name="root">
+          <Input
+            placeholder={translate(
+              'ui.leave_empty_automatically_by_the_name_of_the',
+            )}
+          />
         </Form.Item>
         <Form.Item label=" ">
           <Button
@@ -101,7 +116,7 @@ export default function SiteClonePanel({
             loading={pending}
             disabled={!manageable}
           >
-            立即克隆
+            {translate('ui.cloning_now')}
           </Button>
         </Form.Item>
       </Form>

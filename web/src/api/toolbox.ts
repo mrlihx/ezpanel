@@ -1,4 +1,5 @@
 import { request } from './client';
+import { t } from '../i18n';
 import type { OpLog } from './oplog';
 export type DNSProvider = {
   id: string;
@@ -30,6 +31,10 @@ export type MirrorResult = {
   error: string;
 };
 export type SavedCommand = { name: string; command: string };
+export function commandDisplayName(name: string) {
+  return name === '面板一键安装脚本' ? t('ui.ezpanel_installer') : name;
+}
+
 export type IPFamilySettings = {
   enabled?: boolean;
   dhcp: boolean;

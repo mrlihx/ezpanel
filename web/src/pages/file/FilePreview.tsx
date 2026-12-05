@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Alert, Button, Modal, Segmented, Skeleton } from 'antd';
 import { useQuery } from '@tanstack/react-query';
@@ -342,7 +343,10 @@ export default function FilePreview({
     enabled: !isMd,
     queryFn: async ({ signal }) => {
       const response = await fetch(url, { method: 'HEAD', signal });
-      if (!response.ok) throw new Error('无法预览此文件，请下载查看');
+      if (!response.ok)
+        throw new Error(
+          translate('ui.could_not_preview_this_file_please_download_to'),
+        );
       return response.headers.get('Content-Type') ?? '';
     },
     retry: false,
@@ -371,8 +375,8 @@ export default function FilePreview({
               value={mdMode}
               onChange={(val) => setMdMode(val as 'preview' | 'source')}
               options={[
-                { label: '预览', value: 'preview' },
-                { label: '源码', value: 'source' },
+                { label: translate('ui.preview'), value: 'preview' },
+                { label: translate('ui.source_3'), value: 'source' },
               ]}
             />
           )}
@@ -390,22 +394,22 @@ export default function FilePreview({
                   onEdit(entry.path);
                 }}
               >
-                编辑
+                {translate('ui.edit_3')}
               </Button>,
             ]
           : []),
         ...(kind === 'application/pdf'
           ? [
               <Button key="open" href={url} target="_blank" rel="noopener">
-                在新标签页打开
+                {translate('ui.open_in_new_tab')}
               </Button>,
             ]
           : []),
         <Button key="download" onClick={() => void downloadFile(entry.path)}>
-          下载
+          {translate('ui.download_3')}
         </Button>,
         <Button key="close" type="primary" onClick={onClose}>
-          关闭
+          {translate('ui.close_2')}
         </Button>,
       ]}
     >
@@ -417,7 +421,10 @@ export default function FilePreview({
             <Alert
               type="warning"
               showIcon
-              message={mdContent.error.message || '无法读取 Markdown 文件'}
+              message={
+                mdContent.error.message ||
+                translate('ui.unable_to_read_markdown_file')
+              }
             />
           ) : mdMode === 'source' ? (
             <pre
@@ -457,7 +464,10 @@ export default function FilePreview({
           <Alert
             type="warning"
             showIcon
-            message={preview.error?.message ?? '当前浏览器无法播放此文件'}
+            message={
+              preview.error?.message ??
+              translate('ui.your_browser_cannot_play_this_file')
+            }
           />
         ) : kind.startsWith('image/') ? (
           <img src={url} alt={entry.name} onError={() => setMediaError(true)} />
@@ -482,7 +492,7 @@ export default function FilePreview({
           <Alert
             type="info"
             showIcon
-            message="暂不支持在线预览此文件类型，请点击下方下载查看。"
+            message={translate('ui.for_the_time_being_an_online_preview_of')}
           />
         )}
       </div>

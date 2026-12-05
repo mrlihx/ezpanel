@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Form, Modal } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import SiteForm, { type SiteFormValues } from './SiteForm';
@@ -18,7 +19,7 @@ export function ProxyAddModal({
   const [form] = Form.useForm<SiteFormValues>();
   return (
     <Modal
-      title="添加反向代理"
+      title={translate('ui.add_reverse_proxy')}
       open
       width={LAYOUT.databaseModalWidth}
       centered
@@ -27,7 +28,7 @@ export function ProxyAddModal({
         if (!pending) onClose();
       }}
       onOk={() => form.submit()}
-      okText="创建站点"
+      okText={translate('ui.create_site')}
       confirmLoading={pending}
       closable={!pending}
       cancelButtonProps={{ disabled: pending }}
@@ -39,7 +40,10 @@ export function ProxyAddModal({
 }
 
 export function ProxySettingsModal(props: ProjectSettingsProps) {
-  const dialog = useSettingsDialog(props, '反向代理设置');
+  const dialog = useSettingsDialog(
+    props,
+    translate('ui.reverse_proxy_settings'),
+  );
   const sections = [
     'domains',
     'directory',

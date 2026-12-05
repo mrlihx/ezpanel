@@ -3,11 +3,13 @@ package security
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
 
 	"ezpanel/internal/hardening"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -15,10 +17,15 @@ import (
 func (m *Module) ConfigureHardening(ctx context.Context) error {
 	manager, err := hardening.New(filepath.Join(m.cfg.DataDir(), "hardening"))
 	if err != nil {
-		return fmt.Errorf("加载系统加固配置：%w", err)
+		return localize.Wrap("error.loading_systems_to_strengthen_configuration", 0, err)
 	}
 	m.hardening = manager
-	go manager.Start(ctx)
+	go func() {
+		manager.Start(ctx)
+		if err := manager.Close(); err != nil {
+			slog.Warn("runtime.hardening_close_failed", "error", err)
+		}
+	}()
 	return nil
 }
 
@@ -34,18 +41,28 @@ func (m *Module) hardeningRoutes(r *gin.RouterGroup) {
 
 func (m *Module) hardeningState(c *gin.Context) {
 	if m.hardening == nil {
-		response.Fail(c, response.System, "系统加固尚未初始化")
+		response.FailEvent(c, response.System, "api.system_hardening_is_not_initialized")
 		return
+	}
+	state := m.hardening.State()
+	locale := localize.FromRequest(c.Request)
+	state.Notice = locale.Record(state.Notice)
+	state.DirectoryNotice = locale.Record(state.DirectoryNotice)
+	for i := range state.Rules {
+		state.Rules[i].Message = locale.Record(state.Rules[i].Message)
+	}
+	for i := range state.Events {
+		state.Events[i].Message = locale.Record(state.Events[i].Message)
 	}
 	response.OK(c, struct {
 		hardening.State
 		RecoveryCommand string `json:"recoveryCommand"`
-	}{m.hardening.State(), fmt.Sprintf("ezpanel hardening-recover --install-dir '%s'", strings.ReplaceAll(m.cfg.InstallDir, "'", "'\"'\"'"))})
+	}{state, fmt.Sprintf("ezpanel hardening-recover --install-dir '%s'", strings.ReplaceAll(m.cfg.InstallDir, "'", "'\"'\"'"))})
 }
 
 func (m *Module) hardeningSettings(c *gin.Context) {
 	if m.hardening == nil {
-		response.Fail(c, response.System, "系统加固模块未初始化")
+		response.FailEvent(c, response.System, "api.system_hardening_is_not_initialized_2")
 		return
 	}
 	var input struct {
@@ -55,7 +72,7 @@ func (m *Module) hardeningSettings(c *gin.Context) {
 		return
 	}
 	if input.Enabled == nil {
-		response.Fail(c, response.Invalid, "请选择系统加固开关状态")
+		response.FailEvent(c, response.Invalid, "api.select_the_system_to_strengthen_the_switch")
 		return
 	}
 	action := "disable"
@@ -64,7 +81,7 @@ func (m *Module) hardeningSettings(c *gin.Context) {
 	}
 	c.Set("panel.auditAction", action)
 	if err := m.hardening.SetEnabled(*input.Enabled); err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	m.hardeningState(c)
@@ -72,12 +89,12 @@ func (m *Module) hardeningSettings(c *gin.Context) {
 
 func (m *Module) hardeningScan(c *gin.Context) {
 	if m.hardening == nil {
-		response.Fail(c, response.System, "系统加固模块未初始化")
+		response.FailEvent(c, response.System, "api.system_hardening_is_not_initialized_2")
 		return
 	}
 	c.Set("panel.auditAction", "scan")
 	if err := m.hardening.Scan(); err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	m.hardeningState(c)
@@ -85,7 +102,7 @@ func (m *Module) hardeningScan(c *gin.Context) {
 
 func (m *Module) hardeningRule(c *gin.Context) {
 	if m.hardening == nil {
-		response.Fail(c, response.System, "系统加固模块未初始化")
+		response.FailEvent(c, response.System, "api.system_hardening_is_not_initialized_2")
 		return
 	}
 	id := c.Param("id")
@@ -97,7 +114,7 @@ func (m *Module) hardeningRule(c *gin.Context) {
 			}
 		}
 		if err := m.hardening.DeleteRule(id); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	} else {
@@ -107,7 +124,7 @@ func (m *Module) hardeningRule(c *gin.Context) {
 		}
 		c.Set("panel.auditName", input.Path)
 		if _, err := m.hardening.SaveRule(id, input); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
@@ -116,7 +133,7 @@ func (m *Module) hardeningRule(c *gin.Context) {
 
 func (m *Module) hardeningAction(c *gin.Context) {
 	if m.hardening == nil {
-		response.Fail(c, response.System, "系统加固模块未初始化")
+		response.FailEvent(c, response.System, "api.system_hardening_is_not_initialized_2")
 		return
 	}
 	var input struct {
@@ -134,7 +151,7 @@ func (m *Module) hardeningAction(c *gin.Context) {
 		}
 	}
 	if err := m.hardening.Action(c.Param("id"), input.Action, input.Minutes); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	m.hardeningState(c)

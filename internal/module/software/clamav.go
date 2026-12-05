@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -74,7 +75,7 @@ func (m *Module) clamVisual(c *gin.Context) {
 			return
 		}
 		if (in.Mode != "normal" && in.Mode != "quick") || in.Hour < 0 || in.Hour > 23 || in.Minute < 0 || in.Minute > 59 || len(in.Targets) > 100 {
-			response.Fail(c, response.Invalid, "扫描配置无效")
+			response.FailEvent(c, response.Invalid, "api.scan_configuration_invalid")
 			return
 		}
 		release, err := m.tasks.Acquire(clamAVLock)
@@ -89,19 +90,19 @@ func (m *Module) clamVisual(c *gin.Context) {
 			row.Name = strings.TrimSpace(row.Name)
 			if row.Name == "" || len(row.Name) > 256 || len(row.Remark) > 1024 ||
 				(row.Policy != "report" && row.Policy != "quarantine") {
-				response.Fail(c, response.Invalid, "检测目录名称或感染文件策略无效")
+				response.FailEvent(c, response.Invalid, "api.test_directory_name_or_infection_file_policy")
 				return
 			}
 			if row.ID == "" {
 				row.ID = store.ID()
 			}
 			if !clamID.MatchString(row.ID) || ids[row.ID] {
-				response.Fail(c, response.Invalid, "检测目录标识无效或重复")
+				response.FailEvent(c, response.Invalid, "api.check_catalog_not_valid_or_duplicated")
 				return
 			}
 			ids[row.ID] = true
 			if _, err := m.scanDirectory(row.Path); err != nil {
-				response.Fail(c, response.Invalid, err.Error())
+				response.FailError(c, response.Invalid, err)
 				return
 			}
 		}
@@ -115,7 +116,7 @@ func (m *Module) clamVisual(c *gin.Context) {
 				_, err = m.packages.Service(ctx, "clamav", action)
 			}
 			if err != nil {
-				response.Fail(c, response.System, response.Summary(err.Error()))
+				response.FailError(c, response.System, err)
 				return
 			}
 		}
@@ -136,10 +137,10 @@ func (m *Module) scanDirectory(raw string) (string, error) {
 	}
 	real, err := policy.Check(raw, false)
 	if err != nil || policy.CheckTree(real) != nil {
-		return "", errors.New("检测目录无效或受到保护")
+		return "", localize.Error("error.the_detector_directory_is_invalid_or_protected")
 	}
 	if info, err := os.Stat(real); err != nil || !info.IsDir() {
-		return "", errors.New("检测目录必须是已存在的目录")
+		return "", localize.Error("error.the_detector_directory_must_be_an_existing")
 	}
 	return real, nil
 }
@@ -160,7 +161,7 @@ func (m *Module) scanClamAV(c *gin.Context) {
 			}
 		}
 		if target.ID == "" {
-			response.Fail(c, response.NotFound, "检测目录不存在")
+			response.FailEvent(c, response.NotFound, "api.the_detector_directory_does_not_exist")
 			return
 		}
 	}
@@ -192,7 +193,7 @@ func (m *Module) submitClamScan(mode string, targets []clamTarget, user, ip stri
 
 func (m *Module) clamUpdate(c *gin.Context) {
 	session := auth.Current(c)
-	id, err := m.tasks.Submit(task.Meta{Module: "software", Action: "signatures", Target: "ClamAV 病毒库更新", ResourceID: "clamav", LockKey: clamAVLock, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
+	id, err := m.tasks.Submit(task.Meta{Module: "software", Action: "signatures", TargetEvent: localize.New("task.target.update_clamav"), ResourceID: "clamav", LockKey: clamAVLock, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
 		return nil, m.packages.UpdateClamAVSignatures(ctx, log.Line)
 	})
 	m.clamTaskResult(c, id, err)
@@ -216,12 +217,12 @@ func (m *Module) clamHistory(c *gin.Context) {
 	var rows []store.Task
 	var total int64
 	if query.Count(&total).Error != nil || query.Order("started_at DESC,id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-		response.Fail(c, response.System, "读取检测记录失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_test_log")
 		return
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		item := task.Summary(row)
+		item := task.Summary(row, localize.FromRequest(c.Request))
 		if row.Result != nil {
 			var result map[string]any
 			if json.Unmarshal([]byte(*row.Result), &result) == nil {
@@ -280,7 +281,7 @@ func (m *Module) runClamScan(ctx context.Context, mode string, target clamTarget
 	if err != nil {
 		return false, 0, err
 	}
-	log.Line("开始检测 " + target.Name + " " + root)
+	log.Event(localize.New("task.checking", target.Name, root))
 	var files []string
 	found, err := m.packages.ScanClamAVDirectory(ctx, root, mode == "quick", func(line string) {
 		log.Line(line)
@@ -296,13 +297,13 @@ func (m *Module) runClamScan(ctx context.Context, mode string, target clamTarget
 			return found, count, err
 		}
 		if moveErr := m.quarantineFile(file, root); moveErr != nil {
-			log.Line("隔离失败 " + file + " " + moveErr.Error())
+			log.Event(localize.New("task.could_not_quarantine", file, moveErr.Error()))
 			err = errors.Join(err, moveErr)
 		} else {
 			count++
-			log.Line("已隔离 " + file)
+			log.Event(localize.New("task.isolated", file))
 		}
 	}
-	log.Line(fmt.Sprintf("检测结束 %s，发现感染 %t，隔离 %d 个文件", target.Name, found, count))
+	log.Event(localize.New("task.test_is_complete_i_ve_got_an", fmt.Sprintf("%s", target.Name), fmt.Sprintf("%t", found), fmt.Sprintf("%d", count)))
 	return found, count, err
 }

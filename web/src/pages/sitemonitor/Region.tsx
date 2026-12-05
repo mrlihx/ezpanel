@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -28,6 +30,7 @@ import {
   SiteSelect,
   formatBytes,
   loadAndRegisterMap,
+  regionLabel,
   toMapCountry,
   toMapProvince,
 } from './shared';
@@ -101,15 +104,16 @@ export default function Region() {
   const mapOption = {
     tooltip: {
       trigger: 'item',
+      renderMode: 'richText',
       formatter: (p: { name: string; value?: number }) =>
-        `${p.name}: ${Number.isFinite(p.value) ? p.value : 0}`,
+        `${regionLabel(p.name)}: ${Number.isFinite(p.value) ? p.value : 0}`,
     },
     visualMap: {
       min: 0,
       max: maxVal,
       left: 10,
       bottom: 10,
-      text: ['高', '低'],
+      text: [translate('ui.high'), translate('ui.low')],
       calculable: false,
       inRange: {
         color: ['#e5e7eb', '#86efac', '#16a34a'],
@@ -118,13 +122,17 @@ export default function Region() {
     },
     series: [
       {
-        name: metric === 'ips' ? '请求IP数' : '请求次数',
+        name: metric === 'ips' ? t('ui.unique_ips_2') : t('ui.requests'),
         type: 'map',
         map: scope,
         roam: true,
         label: { show: false },
         emphasis: {
-          label: { show: true, color: '#14532d' },
+          label: {
+            show: true,
+            color: '#14532d',
+            formatter: ({ name }: { name: string }) => regionLabel(name),
+          },
           itemStyle: { areaColor: '#22c55e' },
         },
         data: mapData,
@@ -133,17 +141,22 @@ export default function Region() {
   };
 
   const geoColumns = [
-    { title: '名称', dataIndex: 'name', ellipsis: true },
     {
-      title: '请求数',
+      title: translate('ui.name'),
+      dataIndex: 'name',
+      render: regionLabel,
+      ellipsis: true,
+    },
+    {
+      title: translate('ui.number_requested'),
       dataIndex: 'requests',
       width: 90,
       sorter: (a: { requests: number }, b: { requests: number }) =>
         a.requests - b.requests,
     },
-    { title: 'IP数', dataIndex: 'ips', width: 70 },
+    { title: translate('ui.number_of_ip'), dataIndex: 'ips', width: 70 },
     {
-      title: '流量',
+      title: translate('ui.traffic'),
       dataIndex: 'traffic',
       width: 95,
       render: (v: number) => formatBytes(v),
@@ -185,16 +198,16 @@ export default function Region() {
                 value={scope}
                 onChange={(v) => setScope(v as 'china' | 'world')}
                 options={[
-                  { label: '世界', value: 'world' },
-                  { label: '中国', value: 'china' },
+                  { label: translate('ui.world'), value: 'world' },
+                  { label: translate('ui.china'), value: 'china' },
                 ]}
               />
               <Segmented
                 value={metric}
                 onChange={(v) => setMetric(v as 'requests' | 'ips')}
                 options={[
-                  { label: '请求次数', value: 'requests' },
-                  { label: '请求IP数', value: 'ips' },
+                  { label: translate('ui.requests'), value: 'requests' },
+                  { label: translate('ui.unique_ips_2'), value: 'ips' },
                 ]}
               />
             </Flex>
@@ -219,7 +232,7 @@ export default function Region() {
               items={[
                 {
                   key: 'ips',
-                  label: 'IP统计',
+                  label: translate('ui.ip_statistics'),
                   children: (
                     <Table
                       size="small"
@@ -227,7 +240,13 @@ export default function Region() {
                       dataSource={data?.ips ?? []}
                       pagination={{ pageSize: 10, simple: true }}
                       locale={{
-                        emptyText: <Empty description="暂无IP统计数据" />,
+                        emptyText: (
+                          <Empty
+                            description={translate(
+                              'ui.no_ip_statistics_available_at_this_time',
+                            )}
+                          />
+                        ),
                       }}
                       columns={[
                         {
@@ -240,18 +259,19 @@ export default function Region() {
                           ),
                         },
                         {
-                          title: '流量',
+                          title: translate('ui.traffic'),
                           dataIndex: 'traffic',
                           width: 88,
                           render: (v: number) => formatBytes(v),
                         },
                         {
-                          title: '归属地',
+                          title: translate('ui.place_of_origin'),
                           dataIndex: 'region',
+                          render: regionLabel,
                           ellipsis: true,
                         },
                         {
-                          title: '请求数',
+                          title: translate('ui.number_requested'),
                           dataIndex: 'requests',
                           width: 72,
                           align: 'right',
@@ -262,42 +282,54 @@ export default function Region() {
                 },
                 {
                   key: 'provinces',
-                  label: '中国省份统计',
+                  label: translate('ui.china_provinces_statistics'),
                   children: (
                     <Table
                       size="small"
                       rowKey="name"
                       dataSource={data?.provinces ?? []}
                       pagination={{ pageSize: 10, simple: true }}
-                      locale={{ emptyText: <Empty description="暂无数据" /> }}
+                      locale={{
+                        emptyText: (
+                          <Empty description={translate('ui.no_data_2')} />
+                        ),
+                      }}
                       columns={geoColumns}
                     />
                   ),
                 },
                 {
                   key: 'isps',
-                  label: '运营商统计',
+                  label: translate('ui.operator_statistics'),
                   children: (
                     <Table
                       size="small"
                       rowKey="name"
                       dataSource={data?.isps ?? []}
                       pagination={{ pageSize: 10, simple: true }}
-                      locale={{ emptyText: <Empty description="暂无数据" /> }}
+                      locale={{
+                        emptyText: (
+                          <Empty description={translate('ui.no_data_2')} />
+                        ),
+                      }}
                       columns={geoColumns}
                     />
                   ),
                 },
                 {
                   key: 'areas',
-                  label: '地区统计',
+                  label: translate('ui.regional_statistics'),
                   children: (
                     <Table
                       size="small"
                       rowKey="name"
                       dataSource={data?.areas ?? []}
                       pagination={{ pageSize: 10, simple: true }}
-                      locale={{ emptyText: <Empty description="暂无数据" /> }}
+                      locale={{
+                        emptyText: (
+                          <Empty description={translate('ui.no_data_2')} />
+                        ),
+                      }}
                       columns={geoColumns}
                     />
                   ),

@@ -2,7 +2,6 @@ package website
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"unicode"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -59,7 +59,7 @@ func readPythonRequirements(dir, file string) (map[string]pythonDependency, bool
 		return nil, false, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxSize {
-		return nil, false, errors.New("依赖文件必须是 1 MiB 以内的普通文件")
+		return nil, false, localize.Error("error.reliance_file_must_be_a_normal_file")
 	}
 	f, err := root.Open(file)
 	if err != nil {
@@ -71,7 +71,7 @@ func readPythonRequirements(dir, file string) (map[string]pythonDependency, bool
 		return nil, false, err
 	}
 	if len(data) > maxSize {
-		return nil, false, errors.New("依赖文件超过 1 MiB")
+		return nil, false, localize.Error("error.reliance_files_exceeding_1_mib")
 	}
 	text := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 	rows := map[string]pythonDependency{}
@@ -109,7 +109,7 @@ func (m *Module) pythonPackages(c *gin.Context) {
 		return
 	}
 	if row.ProjectType != "python" || row.RuntimeEnvironment == "" {
-		response.Fail(c, response.Invalid, "请先为 Python 项目选择运行环境")
+		response.FailEvent(c, response.Invalid, "api.select_a_runtime_for_the_python_project")
 		return
 	}
 	runtime, err := m.packages.RuntimeEnvironment("python", row.RuntimeEnvironment)
@@ -120,7 +120,7 @@ func (m *Module) pythonPackages(c *gin.Context) {
 	file := pythonRequirementsFile(row.RuntimeRequirements)
 	dependencies, exists, err := readPythonRequirements(row.Root, file)
 	if err != nil {
-		response.Fail(c, response.Invalid, "无法读取项目依赖文件，请检查路径和文件内容")
+		response.FailEvent(c, response.Invalid, "api.could_not_read_project_dependent_file_check")
 		return
 	}
 	if dependencies == nil {
@@ -159,7 +159,7 @@ func (m *Module) savePythonRequirements(c *gin.Context) {
 	}
 	file := filepath.Clean(pythonRequirementsFile(strings.TrimSpace(in.File)))
 	if !filepath.IsLocal(file) || file == "." || len(file) > 4096 || strings.ContainsRune(file, '\\') || strings.IndexFunc(file, unicode.IsControl) >= 0 {
-		response.Fail(c, response.Invalid, "请填写项目目录内的相对文件路径")
+		response.FailEvent(c, response.Invalid, "api.please_fill_in_the_relative_file_path")
 		return
 	}
 	release, err := m.tasks.Acquire("website:" + c.Param("id"))
@@ -175,14 +175,14 @@ func (m *Module) savePythonRequirements(c *gin.Context) {
 		return
 	}
 	if row.ProjectType != "python" {
-		response.Fail(c, response.Invalid, "仅 Python 项目支持设置依赖文件")
+		response.FailEvent(c, response.Invalid, "api.only_python_project_support_settings_depend_on")
 		return
 	}
 	if _, _, err := readPythonRequirements(row.Root, file); err != nil {
-		response.Fail(c, response.Invalid, "无法读取项目依赖文件，请检查路径和文件内容")
+		response.FailEvent(c, response.Invalid, "api.could_not_read_project_dependent_file_check")
 		return
 	}
-	auditSite(c, "", "依赖文件 "+pythonRequirementsFile(row.RuntimeRequirements)+" → "+file)
+	auditSite(c, "", localize.New("audit.website.python_requirements", pythonRequirementsFile(row.RuntimeRequirements), file))
 	updates := map[string]any{"runtime_requirements": file}
 	if file != pythonRequirementsFile(row.RuntimeRequirements) && row.ProxyTarget != "" && (row.RuntimeLaunch == "gunicorn" || row.RuntimeLaunch == "uwsgi") {
 		updates["runtime_pending"] = true
@@ -207,7 +207,7 @@ func (m *Module) changePythonPackage(c *gin.Context) {
 	if !pythonPackageName.MatchString(in.Name) || len(in.Name) > 128 || len(in.Version) > 64 ||
 		(in.Version != "" && (in.Action != "install" || !pythonPackageVersion.MatchString(in.Version))) ||
 		(in.Action != "install" && in.Action != "uninstall") {
-		response.Fail(c, response.Invalid, "Python 依赖名称、版本或操作无效")
+		response.FailEvent(c, response.Invalid, "api.python_relies_on_name_version_or_operation")
 		return
 	}
 	row, ok := m.row(c)
@@ -215,7 +215,7 @@ func (m *Module) changePythonPackage(c *gin.Context) {
 		return
 	}
 	if row.ProjectType != "python" || row.RuntimeEnvironment == "" {
-		response.Fail(c, response.Invalid, "请先为 Python 项目选择运行环境")
+		response.FailEvent(c, response.Invalid, "api.select_a_runtime_for_the_python_project")
 		return
 	}
 	spec := in.Name
@@ -229,7 +229,7 @@ func (m *Module) changePythonPackage(c *gin.Context) {
 		}
 		name := strings.ToLower(in.Name)
 		if in.Action == "uninstall" && (name == "pip" || (name == "gunicorn" && current.RuntimeLaunch == "gunicorn") || (name == "pyuwsgi" && current.RuntimeLaunch == "uwsgi")) {
-			return nil, errors.New("不能卸载项目当前使用的启动或依赖管理工具")
+			return nil, localize.Error("error.could_not_uninstall_the_start_up_or")
 		}
 		runtime, err := m.packages.RuntimeEnvironment("python", current.RuntimeEnvironment)
 		if err != nil {

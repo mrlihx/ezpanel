@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
@@ -33,21 +34,21 @@ import { LAYOUT, SPACING } from '../../styles/tokens';
 import { formatTime } from '../../utils/format';
 
 const kinds = {
-  service: '服务异常',
-  project: '项目异常',
-  certificate: '证书到期',
-  plugin: '插件检测',
+  service: translate('ui.the_service_is_abnormal'),
+  project: translate('ui.project_anomaly'),
+  certificate: translate('ui.certificate_expiration'),
+  plugin: translate('ui.plugin_test'),
 };
 const kindOptions = Object.entries(kinds).map(([value, label]) => ({
   value,
   label,
 }));
 const states = {
-  pending: { label: '待检查', color: 'default' },
-  normal: { label: '正常', color: 'success' },
-  triggered: { label: '已触发', color: 'warning' },
-  error: { label: '检查失败', color: 'error' },
-  disabled: { label: '已停用', color: 'default' },
+  pending: { label: translate('ui.pending_examination'), color: 'default' },
+  normal: { label: translate('ui.normal'), color: 'success' },
+  triggered: { label: translate('ui.trigger'), color: 'warning' },
+  error: { label: translate('ui.check_failed'), color: 'error' },
+  disabled: { label: translate('ui.disabled_2'), color: 'default' },
 };
 
 function AlertRuleEditor({
@@ -73,7 +74,9 @@ function AlertRuleEditor({
   });
   const channelOptions = channels.map((channel) => ({
     value: channel.id,
-    label: channel.enabled ? channel.name : `${channel.name}（停用）`,
+    label: channel.enabled
+      ? channel.name
+      : translate('ui.disable', channel.name),
   }));
   const initialValues: Partial<AlertRuleInput> = rule
     ? { ...rule, days: rule.days || 7 }
@@ -89,13 +92,17 @@ function AlertRuleEditor({
       };
   return (
     <Modal
-      title={rule ? '修改告警任务' : '添加告警任务'}
+      title={
+        rule
+          ? translate('ui.modify_alarm_task')
+          : translate('ui.add_alarm_task')
+      }
       open
       width={LAYOUT.modalWidth}
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
-      okText="保存"
+      okText={translate('ui.save_2')}
     >
       <ApplicationSettingsForm<AlertRuleInput>
         form={form}
@@ -107,17 +114,25 @@ function AlertRuleEditor({
       >
         <Form.Item
           name="title"
-          label="任务名称"
+          label={translate('ui.task_name')}
           rules={[{ required: true, whitespace: true }]}
         >
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="kind" label="告警类型" rules={[{ required: true }]}>
+        <Form.Item
+          name="kind"
+          label={translate('ui.type_of_alarm')}
+          rules={[{ required: true }]}
+        >
           <Select options={kindOptions} />
         </Form.Item>
         <Form.Item
           name="target"
-          label={kind === 'certificate' ? 'HTTPS 网站' : '检查对象'}
+          label={
+            kind === 'certificate'
+              ? translate('ui.https_website')
+              : translate('ui.check_object')
+          }
           rules={[{ required: true }]}
           extra={
             targets.error && (
@@ -126,7 +141,8 @@ function AlertRuleEditor({
                 size="small"
                 onClick={() => void targets.refetch()}
               >
-                {targets.error.message}，点击重试
+                {targets.error.message}
+                {translate('ui.click_to_try_again')}
               </Button>
             )
           }
@@ -135,8 +151,12 @@ function AlertRuleEditor({
             showSearch
             optionFilterProp="label"
             loading={targets.isFetching}
-            placeholder="请选择检查对象"
-            notFoundContent={targets.isFetching ? '加载中' : '暂无可选对象'}
+            placeholder={translate('ui.select_the_object_to_check')}
+            notFoundContent={
+              targets.isFetching
+                ? translate('ui.loading_2')
+                : translate('ui.no_available_targets')
+            }
             options={targets.data?.list.map(({ id, name }) => ({
               value: id,
               label: name,
@@ -146,20 +166,25 @@ function AlertRuleEditor({
         {kind === 'certificate' && (
           <Form.Item
             name="days"
-            label="到期阈值"
+            label={translate('ui.expiry_threshold')}
             rules={[{ required: true, type: 'integer', min: 1, max: 365 }]}
           >
-            <InputNumber min={1} max={365} precision={0} addonAfter="天" />
+            <InputNumber
+              min={1}
+              max={365}
+              precision={0}
+              addonAfter={translate('ui.days_3')}
+            />
           </Form.Item>
         )}
         <Form.Item
           name="channelIds"
-          label="告警方式"
+          label={translate('ui.the_way_to_warn')}
           rules={[{ required: true, type: 'array', min: 1 }]}
           extra={
             channelOptions.length === 0 && (
               <Button type="link" size="small" onClick={openChannels}>
-                前往告警设置配置渠道
+                {translate('ui.go_to_the_alarm_configuration_channel')}
               </Button>
             )
           }
@@ -168,24 +193,38 @@ function AlertRuleEditor({
             mode="multiple"
             options={channelOptions}
             optionFilterProp="label"
-            placeholder="请选择通知渠道"
+            placeholder={translate('ui.select_the_channel_for_notification')}
           />
         </Form.Item>
         <Form.Item
           name="intervalSeconds"
-          label="检查间隔"
+          label={translate('ui.check_interval')}
           rules={[{ required: true, type: 'integer', min: 60, max: 86400 }]}
         >
-          <InputNumber min={60} max={86400} precision={0} addonAfter="秒" />
+          <InputNumber
+            min={60}
+            max={86400}
+            precision={0}
+            addonAfter={translate('ui.sec_3')}
+          />
         </Form.Item>
         <Form.Item
           name="maxDaily"
-          label="每日通知上限"
+          label={translate('ui.daily_notice_ceiling')}
           rules={[{ required: true, type: 'integer', min: 1, max: 100 }]}
         >
-          <InputNumber min={1} max={100} precision={0} addonAfter="次" />
+          <InputNumber
+            min={1}
+            max={100}
+            precision={0}
+            addonAfter={translate('ui.numbers_2')}
+          />
         </Form.Item>
-        <Form.Item name="enabled" label="启用任务" valuePropName="checked">
+        <Form.Item
+          name="enabled"
+          label={translate('ui.enable_tasks')}
+          valuePropName="checked"
+        >
           <Switch />
         </Form.Item>
       </ApplicationSettingsForm>
@@ -232,7 +271,7 @@ export default function AlertRules({
     mutationFn: (data: AlertRuleInput) => saveAlertRule(editing?.id, data),
     onSuccess: async () => {
       setEditing(undefined);
-      void message.success('告警任务已保存');
+      void message.success(translate('ui.the_alarm_mission_has_been_saved'));
       await refresh();
     },
   });
@@ -250,14 +289,14 @@ export default function AlertRules({
           disabled={!channels.data}
           onClick={() => setEditing(null)}
         >
-          添加告警任务
+          {translate('ui.add_alarm_task')}
         </Button>
         <Flex wrap gap={SPACING.sm}>
           <Select
-            aria-label="告警类型"
+            aria-label={translate('ui.type_of_alarm')}
             style={{ width: 130 }}
             allowClear
-            placeholder="全部类型"
+            placeholder={translate('ui.all_types')}
             options={kindOptions}
             onChange={(value) => {
               setKind(value);
@@ -265,10 +304,10 @@ export default function AlertRules({
             }}
           />
           <Select
-            aria-label="任务状态"
+            aria-label={translate('ui.task_status')}
             style={{ width: 130 }}
             allowClear
-            placeholder="全部状态"
+            placeholder={translate('ui.all_status')}
             options={Object.entries(states).map(([value, { label }]) => ({
               value,
               label,
@@ -279,8 +318,8 @@ export default function AlertRules({
             }}
           />
           <Input.Search
-            aria-label="搜索告警任务"
-            placeholder="任务名称或检查对象"
+            aria-label={translate('ui.search_for_alarms')}
+            placeholder={translate('ui.task_name_or_check_object')}
             style={{ width: 220, maxWidth: '100%' }}
             allowClear
             onSearch={(value) => {
@@ -302,7 +341,7 @@ export default function AlertRules({
                 void (rules.error ? rules.refetch() : channels.refetch())
               }
             >
-              重试
+              {translate('ui.retry')}
             </Button>
           }
         />
@@ -316,8 +355,8 @@ export default function AlertRules({
         locale={{
           emptyText:
             kind || status || keyword
-              ? '没有符合条件的告警任务'
-              : '暂无告警任务',
+              ? translate('ui.no_eligible_alert')
+              : translate('ui.there_s_no_warning_mission'),
         }}
         pagination={{
           current: page,
@@ -330,9 +369,9 @@ export default function AlertRules({
           },
         }}
         columns={[
-          { title: '任务名称', dataIndex: 'title' },
+          { title: translate('ui.task_name'), dataIndex: 'title' },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             key: 'state',
             render: (_, row) => {
               const state = states[row.enabled ? row.state : 'disabled'];
@@ -341,7 +380,10 @@ export default function AlertRules({
                   color={state.color}
                   title={
                     row.lastCheckedAt
-                      ? `上次检查 ${formatTime(row.lastCheckedAt)}`
+                      ? translate(
+                          'ui.last_check',
+                          formatTime(row.lastCheckedAt),
+                        )
                       : undefined
                   }
                 >
@@ -351,7 +393,7 @@ export default function AlertRules({
             },
           },
           {
-            title: '告警方式',
+            title: translate('ui.the_way_to_warn'),
             dataIndex: 'channelIds',
             render: (ids: string[]) =>
               ids
@@ -360,17 +402,17 @@ export default function AlertRules({
                 .join('、') || '—',
           },
           {
-            title: '触发条件',
+            title: translate('ui.trigger_condition'),
             key: 'condition',
             render: (_, row) =>
-              `${row.targetName || row.target} · ${row.kind === 'certificate' ? `剩余 ≤ ${row.days} 天` : kinds[row.kind]}`,
+              `${row.targetName || row.target} · ${row.kind === 'certificate' ? translate('ui.expires_in_days_or_less', row.days) : kinds[row.kind]}`,
           },
           {
-            title: '启用',
+            title: translate('ui.enable'),
             dataIndex: 'enabled',
             render: (enabled: boolean, row) => (
               <Switch
-                aria-label={`启用「${row.title}」`}
+                aria-label={translate('ui.enable_1', row.title)}
                 checked={enabled}
                 disabled={toggle.isPending}
                 loading={toggle.isPending && toggle.variables?.id === row.id}
@@ -381,19 +423,19 @@ export default function AlertRules({
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             render: (_, row) => (
               <Space size={SPACING.xs}>
                 <Button type="link" size="small" onClick={() => openLogs(row)}>
-                  告警记录
+                  {translate('ui.alert_history')}
                 </Button>
                 <Button
                   type="link"
                   size="small"
                   onClick={() => setEditing(row)}
                 >
-                  修改
+                  {translate('ui.edit_2')}
                 </Button>
                 <Button
                   type="link"
@@ -401,8 +443,8 @@ export default function AlertRules({
                   danger
                   onClick={() =>
                     modal.confirm({
-                      title: `删除告警任务「${row.title}」？`,
-                      okText: '删除',
+                      title: translate('ui.delete_alarm_task', row.title),
+                      okText: translate('ui.delete_3'),
                       okButtonProps: { danger: true },
                       onOk: async () => {
                         await deleteAlertRule(row.id);
@@ -411,12 +453,14 @@ export default function AlertRules({
                           ['settings-alerts', 'rules'],
                           (item) => item.id === row.id,
                         );
-                        void message.success('告警任务已删除');
+                        void message.success(
+                          translate('ui.alert_task_deleted'),
+                        );
                       },
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { confirmations } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Checkbox, Input, Modal, Space, Typography } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
@@ -33,10 +35,10 @@ export default function DeleteDatabaseModal({
     <>
       <Modal
         open
-        title="删除数据库"
+        title={translate('ui.delete_database')}
         width={LAYOUT.trashModalWidth}
         onCancel={onClose}
-        okText="确定"
+        okText={translate('ui.ok_2')}
         okButtonProps={{ danger: true }}
         onOk={() => {
           setConfirmation('');
@@ -47,11 +49,15 @@ export default function DeleteDatabaseModal({
           <Alert
             showIcon
             type="warning"
-            message="警告"
+            message={translate('ui.warning')}
             description={
               removePermanently
-                ? '删除数据库后，数据库内的所有数据将被清空，且不可恢复。'
-                : '删除前会备份至数据库回收站；备份失败则不会删除原库。数据库账号和授权保留。'
+                ? translate(
+                    'ui.deleting_the_database_permanently_removes_all_of_its',
+                  )
+                : translate(
+                    'ui.the_database_account_number_and_permission_to_keep',
+                  )
             }
           />
           <ContentSizedTable
@@ -61,29 +67,31 @@ export default function DeleteDatabaseModal({
             rowKey="name"
             dataSource={[{ name, size, location, createdAt }]}
             columns={[
-              { title: '数据库名称', dataIndex: 'name' },
+              { title: translate('ui.database_name_2'), dataIndex: 'name' },
               {
-                title: '数据库大小',
+                title: translate('ui.database_size'),
                 dataIndex: 'size',
                 render: (value) => (value == null ? '—' : formatSize(value)),
               },
               {
-                title: '数据库位置',
+                title: translate('ui.database_location'),
                 dataIndex: 'location',
                 render: (value) => value || '—',
               },
               {
-                title: '创建时间',
+                title: translate('ui.created'),
                 dataIndex: 'createdAt',
                 render: (value) => (value ? formatTime(value) : '—'),
               },
               {
-                title: '删除结果',
+                title: translate('ui.delete_result'),
                 render: () => (
                   <Typography.Text
                     type={removePermanently ? 'danger' : undefined}
                   >
-                    {removePermanently ? '彻底删除' : '移至回收站'}
+                    {removePermanently
+                      ? translate('ui.delete_permanently')
+                      : translate('ui.move_to_trash')}
                   </Typography.Text>
                 ),
               },
@@ -94,25 +102,29 @@ export default function DeleteDatabaseModal({
               checked={permanent}
               onChange={(event) => setPermanent(event.target.checked)}
             >
-              永久删除，不放入回收站
+              {translate('ui.permanently_delete_this_item')}
             </Checkbox>
           )}
           <Typography.Paragraph type="danger">
-            请仔细核对以上删除信息，防止数据库被误删。
-            {!recyclable && '当前数据库不支持回收站，请谨慎操作！'}
+            {translate(
+              'ui.please_check_carefully_the_above_deleted_information_to',
+            )}
+            {!recyclable && translate('ui.deleting_this_database_is_permanent')}
           </Typography.Paragraph>
         </Space>
       </Modal>
       <Modal
         open={verify}
-        title="二次验证信息—删除数据库"
+        title={translate(
+          'ui.secondary_authentication_of_information_delete_database',
+        )}
         width={LAYOUT.shellWidth}
         onCancel={() => setVerify(false)}
         confirmLoading={busy}
-        okText="确定"
+        okText={translate('ui.ok_2')}
         okButtonProps={{
           danger: true,
-          disabled: confirmation !== '删除数据库',
+          disabled: confirmation !== confirmations.database.label,
         }}
         onOk={async () => {
           setBusy(true);
@@ -121,7 +133,10 @@ export default function DeleteDatabaseModal({
               method: 'DELETE',
               data: {
                 confirmName: name,
-                confirmation,
+                confirmation:
+                  confirmation === confirmations.database.label
+                    ? confirmations.database.code
+                    : '',
                 ...(url.includes('/nosql/')
                   ? {}
                   : { permanent: removePermanently }),
@@ -138,23 +153,35 @@ export default function DeleteDatabaseModal({
           <Alert
             type="warning"
             showIcon
-            message={`即将${removePermanently ? '彻底删除' : '移至回收站'}数据库「${name}」`}
+            message={translate(
+              'ui.upcoming_database',
+              removePermanently
+                ? translate('ui.delete_permanently')
+                : translate('ui.move_to_trash'),
+              name,
+            )}
             description={
               removePermanently
-                ? '删除后不可恢复，请确认已保留需要的数据。'
-                : '数据库将先备份后删除，恢复请前往数据库回收站。'
+                ? translate('ui.this_deletion_cannot_be_undone_make_sure_you')
+                : translate(
+                    'ui.the_panel_backs_up_the_database_before_deleting',
+                  )
             }
           />
           <div>
             <Typography.Paragraph>
-              请手动输入{' '}
-              <Typography.Text type="danger">删除数据库</Typography.Text>
-              ，完成验证
+              {translate('ui.please_enter_manually')}{' '}
+              <Typography.Text type="danger">
+                {confirmations.database.label}
+              </Typography.Text>
+              {translate('ui.validation_2')}
             </Typography.Paragraph>
             <Input
               autoFocus
               value={confirmation}
-              aria-label="输入删除数据库完成二次确认"
+              aria-label={translate(
+                'ui.enter_to_delete_database_for_second_confirmation',
+              )}
               onChange={(event) => setConfirmation(event.target.value)}
             />
           </div>

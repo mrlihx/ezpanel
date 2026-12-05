@@ -5,8 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +17,7 @@ import (
 )
 
 func (m *Manager) compatSource(ctx context.Context, work, name, address, expected string, log func(string), pecl ...bool) (string, error) {
-	log("下载PHP构建源码：" + name)
+	localize.Emit(ctx, log, localize.New("task.download_php_build_source", name))
 	if expected == "" {
 		expected = m.releaseChecksum(ctx, Release{URL: address})
 	}
@@ -28,7 +28,7 @@ func (m *Manager) compatSource(ctx context.Context, work, name, address, expecte
 	req.Header.Set("User-Agent", softwareUserAgent)
 	client := http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 5 || r.URL.Scheme != "https" {
-			return errors.New("兼容依赖只允许HTTPS下载")
+			return localize.Error("error.compatibility_dependency_allows_only_https_downloads")
 		}
 		return nil
 	}}
@@ -38,7 +38,7 @@ func (m *Manager) compatSource(ctx context.Context, work, name, address, expecte
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return "", fmt.Errorf("PHP兼容依赖%s下载失败HTTP %d", name, res.StatusCode)
+		return "", localize.Error("error.php_compatibility_dependence_failed_to_download_http", fmt.Sprintf("%s", name), fmt.Sprintf("%d", res.StatusCode))
 	}
 	archive := filepath.Join(work, name+".archive")
 	f, e := os.Create(archive)
@@ -55,13 +55,13 @@ func (m *Manager) compatSource(ctx context.Context, work, name, address, expecte
 		return "", closeErr
 	}
 	if n > 128<<20 {
-		return "", errors.New("PHP兼容依赖归档超过128MiB")
+		return "", localize.Error("error.php_compatible_archives_over_128mib")
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
 	if expected != "" && digest != expected {
-		return "", errors.New("PHP兼容依赖SHA256不匹配")
+		return "", localize.Error("error.php_compatibility_depends_on_sha256")
 	}
-	log(name + " 归档SHA256：" + digest)
+	localize.Emit(ctx, log, localize.New("task.archive_sha_256", name, digest))
 	if strings.HasSuffix(address, ".xz") {
 		input, e := os.Open(archive)
 		if e != nil {

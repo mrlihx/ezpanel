@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bufio"
 	"context"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -138,7 +140,10 @@ func TestShutdownAndAudit(t *testing.T) {
 	if row.Status != "interrupted" || cron.LastStatus == nil || *cron.LastStatus != "interrupted" {
 		t.Fatal(row, cron)
 	}
-	allLogs, _ := store.QueryOpLogs(db, store.OpLogFilter{})
+	allLogs, _, err := store.QueryOpLogs(db, store.OpLogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var n int64
 	for _, entry := range allLogs {
 		if entry.TaskID != nil && *entry.TaskID == id {
@@ -197,12 +202,27 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 	request := httptest.NewRequest("GET", "/api/tasks/"+id+"/stream", nil)
-	request.Header.Set("Last-Event-ID", "6") // "first\n" 已由客户端读取。
+	first := httptest.NewRecorder()
+	r.ServeHTTP(first, httptest.NewRequest("GET", "/api/tasks/"+id+"/stream", nil))
+	var row store.Task
+	if err := db.First(&row, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	f, log, err := logSection(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstLine, err := bufio.NewReader(log).ReadString('\n')
+	f.Close()
+	if err != nil || !strings.Contains(first.Body.String(), `"logs":["first","second"]`) {
+		t.Fatal(err, first.Body.String())
+	}
+	request.Header.Set("Last-Event-ID", strconv.Itoa(len(firstLine)))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, request)
 	result := w.Body.String()
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") ||
-		!strings.Contains(result, "id: 13\nevent: done\n") || !strings.Contains(result, `"logs":["second"]`) ||
+		!strings.Contains(result, "id: "+strconv.FormatInt(log.Size(), 10)+"\nevent: done\n") || !strings.Contains(result, `"logs":["second"]`) ||
 		!strings.Contains(result, `"status":"success"`) {
 		t.Fatal(w.Code, result)
 	}

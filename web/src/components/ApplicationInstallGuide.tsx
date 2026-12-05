@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { Button, Result, Space } from 'antd';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -6,8 +7,10 @@ export default function ApplicationInstallGuide({
   name,
   install,
   onDetect,
-  description = '在应用商店选择官方版本安装，保留已有配置。',
-  installText = `选择版本安装 ${name}`,
+  description = translate(
+    'ui.select_the_official_version_of_the_installation_at',
+  ),
+  installText = translate('ui.select_version_install', name),
   installDisabled,
   extra,
 }: {
@@ -23,7 +26,7 @@ export default function ApplicationInstallGuide({
   return (
     <Result
       status="info"
-      title={`未检测到 ${name}`}
+      title={translate('ui.not_detected_2', name)}
       subTitle={description}
       extra={
         <Space wrap>
@@ -38,7 +41,7 @@ export default function ApplicationInstallGuide({
           >
             {installText}
           </Button>
-          <Button onClick={onDetect}>重新检测</Button>
+          <Button onClick={onDetect}>{translate('ui.retest')}</Button>
           {extra}
         </Space>
       }

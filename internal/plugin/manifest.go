@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -15,12 +14,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/backup"
 
 	"gopkg.in/yaml.v3"
 )
 
-var ErrCompatibility = errors.New("面板主版本、最低版本或 SDK 不兼容")
+var ErrCompatibility = localize.Error("error.panel_master_minimum_or_sdk_incompatible")
 
 const SDKVersion = 1
 
@@ -28,40 +28,41 @@ const SDKVersion = 1
 const CoreVersion = "0.0.0"
 
 type Manifest struct {
-	ID                   string                 `yaml:"id" json:"id"`
-	Name                 string                 `yaml:"name" json:"name"`
-	Version              string                 `yaml:"version" json:"version"`
-	Description          string                 `yaml:"description" json:"description"`
-	Author               string                 `yaml:"author" json:"author"`
-	Homepage             string                 `yaml:"homepage,omitempty" json:"homepage,omitempty"`
-	OpenMode             string                 `yaml:"openMode,omitempty" json:"openMode,omitempty"`
-	Type                 string                 `yaml:"type" json:"type"`
-	MinPanelVersion      string                 `yaml:"minPanelVersion" json:"minPanelVersion"`
-	SDKVersion           int                    `yaml:"sdkVersion" json:"sdkVersion"`
-	Entry                map[string]string      `yaml:"entry,omitempty" json:"entry,omitempty"`
-	Menu                 *Menu                  `yaml:"menu,omitempty" json:"menu,omitempty"`
-	Settings             *SettingsWindow        `yaml:"settings,omitempty" json:"settings,omitempty"`
-	UI                   string                 `yaml:"ui" json:"ui"`
-	UIMode               string                 `yaml:"uiMode,omitempty" json:"uiMode,omitempty"`
-	Permissions          []string               `yaml:"permissions" json:"permissions"`
-	ExecAllow            []string               `yaml:"execAllow,omitempty" json:"execAllow,omitempty"`
-	FSRoots              []string               `yaml:"fsRoots,omitempty" json:"fsRoots,omitempty"`
-	Env                  []Env                  `yaml:"env,omitempty" json:"env,omitempty"`
-	Jobs                 []Job                  `yaml:"jobs,omitempty" json:"jobs,omitempty"`
-	Events               []string               `yaml:"events,omitempty" json:"events,omitempty"`
-	SiteAction           *SiteAction            `yaml:"siteAction,omitempty" json:"siteAction,omitempty"`
-	FileAction           *FileAction            `yaml:"fileAction,omitempty" json:"fileAction,omitempty"`
-	Dashboard            *ExtensionTitle        `yaml:"dashboard,omitempty" json:"dashboard,omitempty"`
-	BackupProvider       *backup.PluginProvider `yaml:"backupProvider,omitempty" json:"backupProvider,omitempty"`
-	NotificationProvider *ExtensionTitle        `yaml:"notificationProvider,omitempty" json:"notificationProvider,omitempty"`
-	DNSProvider          *ExtensionTitle        `yaml:"dnsProvider,omitempty" json:"dnsProvider,omitempty"`
-	SSOProvider          *ExtensionTitle        `yaml:"ssoProvider,omitempty" json:"ssoProvider,omitempty"`
-	Dependencies         map[string]string      `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
-	Services             []string               `yaml:"services,omitempty" json:"services,omitempty"`
-	Checks               []MonitorCheck         `yaml:"checks,omitempty" json:"checks,omitempty"`
-	CredentialSlots      []CredentialSlot       `yaml:"credentialSlots,omitempty" json:"credentialSlots,omitempty"`
-	ResourceActions      map[string]string      `yaml:"resourceActions,omitempty" json:"resourceActions,omitempty"`
-	Sandbox              *Sandbox               `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Translations         map[localize.Locale]map[string]string `yaml:"translations,omitempty" json:"translations,omitempty"`
+	ID                   string                                `yaml:"id" json:"id"`
+	Name                 string                                `yaml:"name" json:"name"`
+	Version              string                                `yaml:"version" json:"version"`
+	Description          string                                `yaml:"description" json:"description"`
+	Author               string                                `yaml:"author" json:"author"`
+	Homepage             string                                `yaml:"homepage,omitempty" json:"homepage,omitempty"`
+	OpenMode             string                                `yaml:"openMode,omitempty" json:"openMode,omitempty"`
+	Type                 string                                `yaml:"type" json:"type"`
+	MinPanelVersion      string                                `yaml:"minPanelVersion" json:"minPanelVersion"`
+	SDKVersion           int                                   `yaml:"sdkVersion" json:"sdkVersion"`
+	Entry                map[string]string                     `yaml:"entry,omitempty" json:"entry,omitempty"`
+	Menu                 *Menu                                 `yaml:"menu,omitempty" json:"menu,omitempty"`
+	Settings             *SettingsWindow                       `yaml:"settings,omitempty" json:"settings,omitempty"`
+	UI                   string                                `yaml:"ui" json:"ui"`
+	UIMode               string                                `yaml:"uiMode,omitempty" json:"uiMode,omitempty"`
+	Permissions          []string                              `yaml:"permissions" json:"permissions"`
+	ExecAllow            []string                              `yaml:"execAllow,omitempty" json:"execAllow,omitempty"`
+	FSRoots              []string                              `yaml:"fsRoots,omitempty" json:"fsRoots,omitempty"`
+	Env                  []Env                                 `yaml:"env,omitempty" json:"env,omitempty"`
+	Jobs                 []Job                                 `yaml:"jobs,omitempty" json:"jobs,omitempty"`
+	Events               []string                              `yaml:"events,omitempty" json:"events,omitempty"`
+	SiteAction           *SiteAction                           `yaml:"siteAction,omitempty" json:"siteAction,omitempty"`
+	FileAction           *FileAction                           `yaml:"fileAction,omitempty" json:"fileAction,omitempty"`
+	Dashboard            *ExtensionTitle                       `yaml:"dashboard,omitempty" json:"dashboard,omitempty"`
+	BackupProvider       *backup.PluginProvider                `yaml:"backupProvider,omitempty" json:"backupProvider,omitempty"`
+	NotificationProvider *ExtensionTitle                       `yaml:"notificationProvider,omitempty" json:"notificationProvider,omitempty"`
+	DNSProvider          *ExtensionTitle                       `yaml:"dnsProvider,omitempty" json:"dnsProvider,omitempty"`
+	SSOProvider          *ExtensionTitle                       `yaml:"ssoProvider,omitempty" json:"ssoProvider,omitempty"`
+	Dependencies         map[string]string                     `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
+	Services             []string                              `yaml:"services,omitempty" json:"services,omitempty"`
+	Checks               []MonitorCheck                        `yaml:"checks,omitempty" json:"checks,omitempty"`
+	CredentialSlots      []CredentialSlot                      `yaml:"credentialSlots,omitempty" json:"credentialSlots,omitempty"`
+	ResourceActions      map[string]string                     `yaml:"resourceActions,omitempty" json:"resourceActions,omitempty"`
+	Sandbox              *Sandbox                              `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
 }
 type Sandbox struct {
 	CPUPercent   int    `yaml:"cpuPercent" json:"cpuPercent"`
@@ -112,14 +113,15 @@ type SettingsWindow struct {
 	Height int    `yaml:"height,omitempty" json:"height,omitempty"`
 }
 type Env struct {
-	Key      string   `yaml:"key" json:"key"`
-	Label    string   `yaml:"label" json:"label"`
-	Default  string   `yaml:"default" json:"default"`
-	Required bool     `yaml:"required" json:"required"`
-	Secret   bool     `yaml:"secret" json:"secret"`
-	Type     string   `yaml:"type,omitempty" json:"type,omitempty"`
-	Options  []string `yaml:"options,omitempty" json:"options,omitempty"`
-	Help     string   `yaml:"help,omitempty" json:"help,omitempty"`
+	Key          string            `yaml:"key" json:"key"`
+	Label        string            `yaml:"label" json:"label"`
+	Default      string            `yaml:"default" json:"default"`
+	Required     bool              `yaml:"required" json:"required"`
+	Secret       bool              `yaml:"secret" json:"secret"`
+	Type         string            `yaml:"type,omitempty" json:"type,omitempty"`
+	Options      []string          `yaml:"options,omitempty" json:"options,omitempty"`
+	OptionLabels map[string]string `yaml:"-" json:"optionLabels,omitempty"`
+	Help         string            `yaml:"help,omitempty" json:"help,omitempty"`
 }
 
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{2,31}$`)
@@ -131,12 +133,12 @@ var forbiddenExecPattern = regexp.MustCompile(`^(ba|da|z|k|fi|c|tc)?sh$|^(python
 func versionParts(v string) ([3]uint64, error) {
 	var out [3]uint64
 	if !versionPattern.MatchString(v) {
-		return out, errors.New("版本必须为无前导零的 x.y.z")
+		return out, localize.Error("error.version_must_be_zero_without_lead_x")
 	}
 	for i, p := range strings.Split(v, ".") {
 		n, e := strconv.ParseUint(p, 10, 64)
 		if e != nil {
-			return out, errors.New("版本整数超出范围")
+			return out, localize.Error("error.version_integer_out_of_range")
 		}
 		out[i] = n
 	}
@@ -168,11 +170,11 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 	var m Manifest
 	raw, err := io.ReadAll(io.LimitReader(r, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 {
-		return m, errors.New("清单超过 1MiB 或读取失败")
+		return m, localize.Error("error.list_exceeding_1mib_or_reading_failed")
 	}
 	var doc yaml.Node
 	if err = yaml.Unmarshal(raw, &doc); err != nil {
-		return m, errors.New("清单 YAML 无效")
+		return m, localize.Error("error.list_yaml_invalid")
 	}
 	if err = strictYAML(&doc, ""); err != nil {
 		return m, err
@@ -180,11 +182,11 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 	d := yaml.NewDecoder(bytes.NewReader(raw))
 	d.KnownFields(true)
 	if e := d.Decode(&m); e != nil {
-		return m, errors.New("清单格式无效或含未知/重复字段")
+		return m, localize.Error("error.list_format_is_invalid_or_contains_unknown")
 	}
 	var extra any
 	if d.Decode(&extra) != io.EOF {
-		return m, errors.New("清单只允许一个文档")
+		return m, localize.Error("error.list_allows_only_one_document")
 	}
 	if m.SDKVersion == 0 {
 		m.SDKVersion = SDKVersion
@@ -203,19 +205,19 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 		m.UI = "web/entry.js"
 	}
 	if !idPattern.MatchString(m.ID) || strings.Contains("|api|ui|host|panel|plugins|", "|"+m.ID+"|") {
-		return m, errors.New("插件 id 无效或保留")
+		return m, localize.Error("error.plugin_id_invalid_or_reserved")
 	}
 	if utf8.RuneCountInString(m.Name) < 1 || utf8.RuneCountInString(m.Name) > 64 || utf8.RuneCountInString(m.Description) > 512 || utf8.RuneCountInString(m.Author) > 128 {
-		return m, errors.New("清单文本长度无效")
+		return m, localize.Error("error.list_text_is_invalid")
 	}
 	m.Homepage = strings.TrimSpace(m.Homepage)
 	if m.Homepage != "" {
 		if utf8.RuneCountInString(m.Homepage) > 512 {
-			return m, errors.New("作者主页地址过长")
+			return m, localize.Error("error.author_home_page_address_too_long")
 		}
 		u, err := url.Parse(m.Homepage)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return m, errors.New("作者主页必须为有效的 http 或 https 地址")
+			return m, localize.Error("error.author_homepage_must_have_a_valid_http")
 		}
 	}
 	switch m.OpenMode {
@@ -224,7 +226,7 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 			m.OpenMode = "embed"
 		}
 	default:
-		return m, errors.New("openMode 必须为 embed 或 new_tab")
+		return m, localize.Error("error.openmode_must_be_embed_or_new_tab")
 	}
 	if _, e := versionParts(m.Version); e != nil {
 		return m, e
@@ -242,21 +244,21 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 		return m, ErrCompatibility
 	}
 	if m.Type != "process" && m.Type != "static" {
-		return m, errors.New("插件类型无效")
+		return m, localize.Error("error.invalid_plugin_type")
 	}
 	if sandbox := m.Sandbox; sandbox != nil {
 		if m.Type != "process" || sandbox.CPUPercent < 0 || sandbox.CPUPercent > 1600 ||
 			sandbox.MemoryMiB < 0 || sandbox.MemoryMiB > 16384 || sandbox.MemoryMiB > 0 && sandbox.MemoryMiB < 16 ||
 			sandbox.MaxProcesses < 0 || sandbox.MaxProcesses > 1024 || sandbox.MaxProcesses > 0 && sandbox.MaxProcesses < 8 ||
 			(sandbox.Network != "" && sandbox.Network != "loopback" && sandbox.Network != "outbound") {
-			return m, errors.New("插件沙箱配置无效")
+			return m, localize.Error("error.plugin_sandbox_configuration_invalid")
 		}
 	}
 	if !packagePath(m.UI) || !strings.HasPrefix(m.UI, "web/") || path.Ext(m.UI) != ".js" {
-		return m, errors.New("UI 必须为 web 下的 JavaScript 文件")
+		return m, localize.Error("error.ui_must_have_javascript_files_under_web")
 	}
 	if m.UIMode != "" && m.UIMode != "isolated" && m.UIMode != "legacy" {
-		return m, errors.New("uiMode 必须为 isolated 或 legacy")
+		return m, localize.Error("error.uimode_has_to_be_settled_or_legacy")
 	}
 	if m.UIMode == "" {
 		m.UIMode = "isolated"
@@ -266,13 +268,13 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 	}
 	if menu := m.Menu; menu != nil {
 		if strings.TrimSpace(menu.Title) == "" || menu.Order < 0 || menu.Order > 10000 || len(menu.Children) > 16 {
-			return m, errors.New("菜单无效，二级菜单最多 16 项")
+			return m, localize.Error("error.the_menu_is_invalid_the_second_menu")
 		}
 		seen := map[string]bool{}
 		for _, child := range menu.Children {
 			key := strings.ToLower(child.Path)
 			if strings.TrimSpace(child.Title) == "" || len([]rune(child.Title)) > 64 || len(key) > 120 || !menuPath.MatchString(child.Path) || seen[key] {
-				return m, errors.New("插件二级菜单标题或相对路径无效")
+				return m, localize.Error("error.plugin_secondary_menu_title_or_relative_path")
 			}
 			seen[key] = true
 		}
@@ -281,20 +283,20 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 		switch window.Type {
 		case "modal", "drawer":
 			if window.Width < 0 || window.Height < 0 {
-				return m, errors.New("设置窗口尺寸不能为负数")
+				return m, localize.Error("error.set_window_sizes_not_negative")
 			}
 		case "none":
 			if window.Width != 0 || window.Height != 0 {
-				return m, errors.New("无设置窗口时不能指定尺寸")
+				return m, localize.Error("error.cannot_specify_dimensions_without_setting_windows")
 			}
 		default:
-			return m, errors.New("设置窗口类型必须为 modal、drawer 或 none")
+			return m, localize.Error("error.sets_the_window_type_to_be_modal")
 		}
 	}
 	seen := map[string]bool{}
 	for _, p := range m.Permissions {
 		if seen[p] || !validPermission(p) {
-			return m, errors.New("权限无效或重复")
+			return m, localize.Error("error.invalid_or_duplicate_competence")
 		}
 		seen[p] = true
 	}
@@ -302,19 +304,19 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 		return m, err
 	}
 	if provider := m.SSOProvider; provider != nil && (strings.TrimSpace(provider.Title) == "" || len([]rune(provider.Title)) > 64) {
-		return m, errors.New("单点登录渠道名称无效")
+		return m, localize.Error("error.invalid_single_sign_on_provider_name")
 	}
 	if len(m.Dependencies) > 20 {
-		return m, errors.New("插件依赖最多 20 项")
+		return m, localize.Error("error.up_to_20_plugins_depend")
 	}
 	for id, minimum := range m.Dependencies {
 		if !idPattern.MatchString(id) || id == m.ID || !versionPattern.MatchString(minimum) {
-			return m, errors.New("插件依赖 ID 或最低版本无效")
+			return m, localize.Error("error.plugin_relies_on_id_or_the_lowest")
 		}
 	}
 	if m.Type == "static" {
 		if len(m.Entry)+len(m.ExecAllow)+len(m.FSRoots)+len(m.Env)+len(m.Permissions)+len(m.Dependencies) > 0 || m.SiteAction != nil || m.SSOProvider != nil {
-			return m, errors.New("static 禁止后端声明")
+			return m, localize.Error("error.static_forbids_backend_declarations")
 		}
 		return m, nil
 	}
@@ -323,38 +325,38 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 		target = runtime.GOOS + "-" + runtime.GOARCH
 	}
 	if m.Entry[target] == "" {
-		return m, errors.New("缺少当前架构入口")
+		return m, localize.Error("error.current_architecture_portal_is_missing")
 	}
 	for arch, p := range m.Entry {
 		if arch != "linux-amd64" && arch != "linux-arm64" && !(dev && arch == target) {
-			return m, errors.New("入口架构不支持")
+			return m, localize.Error("error.access_structure_not_supported")
 		}
 		if !packagePath(p) {
-			return m, errors.New("入口路径无效")
+			return m, localize.Error("error.entry_path_is_invalid")
 		}
 		if e := ordinary(root, p); e != nil {
 			return m, e
 		}
 	}
 	if seen["exec.run"] != (len(m.ExecAllow) > 0) {
-		return m, errors.New("exec.run 与 execAllow 必须同时声明")
+		return m, localize.Error("error.i_m_gonna_have_to_make_a")
 	}
 	if m.Sandbox != nil && seen["exec.run"] {
-		return m, errors.New("隔离插件不能声明特权命令；请在插件进程内运行自己的程序")
+		return m, localize.Error("error.dissociate_plugins_cannot_declare_privilege_commands_please")
 	}
 	for i, p := range m.ExecAllow {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
-			return m, errors.New("命令必须为规范的绝对路径")
+			return m, localize.Error("error.the_command_must_be_the_absolute_path")
 		}
 		targetExec := p
 		if install != "" {
 			real, e := filepath.EvalSymlinks(p)
 			if e != nil {
-				return m, errors.New("命令必须为存在的绝对路径")
+				return m, localize.Error("error.the_command_must_be_absolute_path_to")
 			}
 			info, e := os.Stat(real)
 			if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode().Perm()&0022 != 0 {
-				return m, errors.New("命令必须为不可由插件写入的可执行文件")
+				return m, localize.Error("error.the_command_must_be_an_enforceable_document")
 			}
 			if e := protectedExecutable(real); e != nil {
 				return m, e
@@ -363,12 +365,12 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 		}
 		base := filepath.Base(targetExec)
 		if forbiddenExecPattern.MatchString(base) {
-			return m, errors.New("禁止 Shell、解释器及命令跳板")
+			return m, localize.Error("error.shell_interpreter_and_command_springboard_are_banned")
 		}
 		m.ExecAllow[i] = targetExec
 	}
 	if (seen["fs.read"] || seen["fs.write"]) != (len(m.FSRoots) > 0) {
-		return m, errors.New("文件权限与 fsRoots 必须同时声明")
+		return m, localize.Error("error.file_permissions_and_fsroots_must_be_declared")
 	}
 	// 离线打包时尚不知道目标安装路径，导入时再校验面板目录。
 	panel := ""
@@ -381,29 +383,29 @@ func ReadManifest(r io.Reader, root, install string, dev bool, core string) (Man
 	}
 	for i, p := range m.FSRoots {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
-			return m, errors.New("fsRoots 必须为规范的绝对目录")
+			return m, localize.Error("error.fsroots_must_be_the_absolute_directory_of")
 		}
 		targetRoot := p
 		if install != "" {
 			real, e := filepath.EvalSymlinks(p)
 			if e != nil {
-				return m, errors.New("fsRoots 必须为存在的绝对目录")
+				return m, localize.Error("error.fsroots_must_be_an_absolute_directory_of")
 			}
 			info, e := os.Stat(real)
 			if e != nil || !info.IsDir() {
-				return m, errors.New("fsRoots 指向禁止目录")
+				return m, localize.Error("error.fsroots_point_to_a_prohibited_directory")
 			}
 			targetRoot = real
 		}
 		if targetRoot == "/" || (panel != "" && (within(targetRoot, panel) || within(panel, targetRoot))) || within(targetRoot, "/proc") || within(targetRoot, "/sys") || within(targetRoot, "/dev") {
-			return m, errors.New("fsRoots 指向禁止目录")
+			return m, localize.Error("error.fsroots_point_to_a_prohibited_directory")
 		}
 		m.FSRoots[i] = targetRoot
 	}
 	keys := map[string]bool{}
 	for i, v := range m.Env {
 		if keys[v.Key] || !envPattern.MatchString(v.Key) || strings.HasPrefix(v.Key, "PANEL_") || strings.HasPrefix(v.Key, "LD_") || strings.HasPrefix(v.Key, "DYLD_") || v.Key == "PATH" || v.Key == "HOME" || len(v.Default) > 8192 || strings.ContainsRune(v.Default, 0) {
-			return m, errors.New("环境配置键或值无效")
+			return m, localize.Error("error.environment_configuration_key_or_value_invalid")
 		}
 		keys[v.Key] = true
 		if err := validateEnvField(v); err != nil {
@@ -421,15 +423,18 @@ func within(p, root string) bool {
 func ordinary(root, p string) error {
 	f, e := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
 	if e != nil || !f.Mode().IsRegular() {
-		return fmt.Errorf("包内缺少普通文件：%s", p)
+		return localize.Error("error.there_are_no_normal_files_in_the", fmt.Sprintf("%s", p))
 	}
 	return nil
 }
 
 // YAML 的隐式数字/布尔转换会掩盖错误配置，因此字符串字段按原始节点校验。
 func strictYAML(n *yaml.Node, key string) error {
+	if key == "translations" && n.Kind == yaml.MappingNode {
+		return validateTranslations(n)
+	}
 	if n.Kind == yaml.AliasNode {
-		return errors.New("清单禁止 YAML 别名")
+		return localize.Error("error.the_list_prohibits_yaml_alias")
 	}
 	if n.Kind == yaml.ScalarNode {
 		expected := "!!str"
@@ -440,13 +445,13 @@ func strictYAML(n *yaml.Node, key string) error {
 			expected = "!!bool"
 		}
 		if n.Tag != expected {
-			return errors.New("清单字段类型不匹配，禁止隐式转换")
+			return localize.Error("error.list_field_type_not_matched_hidden_conversion")
 		}
 	}
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i < len(n.Content); i += 2 {
 			if n.Content[i].Tag != "!!str" {
-				return errors.New("清单键必须是字符串")
+				return localize.Error("error.list_key_must_be_a_string")
 			}
 			if e := strictYAML(n.Content[i+1], n.Content[i].Value); e != nil {
 				return e

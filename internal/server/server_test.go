@@ -1,18 +1,23 @@
 package server
 
 import (
+	"compress/gzip"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/module/settings"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"ezpanel/web"
 )
 
 func visitEntry(t *testing.T, router http.Handler, origin, entry string) *http.Cookie {
@@ -79,6 +84,78 @@ func TestStaticShellAndFallback(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<html") {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestEmbeddedWorkerOnOriginalURL(t *testing.T) {
+	workers, err := fs.Glob(web.Assets, "dist/assets/*.worker-*.js.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(workers) == 0 {
+		t.Skip("frontend was built without embedded worker packing")
+	}
+	if len(workers) != 5 {
+		t.Fatalf("expected five packed workers, got %d", len(workers))
+	}
+	worker := workers[0]
+	file, err := web.Assets.Open(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	reader, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _ := config.New(t.TempDir())
+	db, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+	a, err := auth.New(db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := New(Options{Auth: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := cfg.PanelOrigin("").String()
+	entry := visitEntry(t, router, origin, cfg.Entry)
+	for _, tc := range []struct{ accept, encoding string }{
+		{"gzip", "gzip"}, {"gzip;q=0, *;q=1", ""}, {"", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, origin+strings.TrimSuffix(strings.TrimPrefix(worker, "dist"), ".gz"), nil)
+		req.AddCookie(entry)
+		req.Header.Set("Accept-Encoding", tc.accept)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != tc.encoding ||
+			!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+			t.Fatalf("worker with %q returned %d, %v", tc.accept, w.Code, w.Header())
+		}
+		var body io.Reader = w.Body
+		if tc.encoding == "gzip" {
+			decoded, err := gzip.NewReader(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer decoded.Close()
+			body = decoded
+		}
+		got, err := io.ReadAll(body)
+		if err != nil || string(got) != string(expected) {
+			t.Fatalf("worker bytes with %q differ: %v", tc.accept, err)
 		}
 	}
 }
@@ -282,7 +359,10 @@ func TestEntryAuthPasswordAndLogout(t *testing.T) {
 	if do("GET", "/login", "", token).Code != 404 {
 		t.Fatal("revoked token opened the login page")
 	}
-	logs, _ := store.QueryOpLogs(db, store.OpLogFilter{})
+	logs, _, err := store.QueryOpLogs(db, store.OpLogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(logs) < 4 {
 		t.Fatal("missing audit")
 	}

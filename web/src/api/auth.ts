@@ -1,7 +1,9 @@
 import { request } from './client';
+import type { Language } from '../i18n';
 export type User = {
   id?: number;
   username: string;
+  language: Language;
   role?: 'admin' | 'user';
   permissions?: string;
   isSystem?: boolean;
@@ -12,12 +14,19 @@ export type User = {
   backupRoot: string;
 };
 export const me = () => request<User>('/api/auth/me', { silentError: true });
+export const saveLanguage = (language: Language) =>
+  request<User>('/api/auth/language', { method: 'PUT', data: { language } });
 export const login = (data: {
   username: string;
   password: string;
   totpCode?: string;
 }) =>
   request<User>('/api/auth/login', { method: 'POST', data, silentError: true });
+export const changeOwnPassword = (data: {
+  oldPassword: string;
+  newPassword: string;
+}) =>
+  request<{ loginUrl: string }>('/api/auth/password', { method: 'POST', data });
 export const logout = () =>
   request<null>('/api/auth/logout', { method: 'POST' });
 

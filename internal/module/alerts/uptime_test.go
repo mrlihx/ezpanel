@@ -3,6 +3,7 @@ package alerts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/pkgmgr"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -112,5 +114,80 @@ func TestUptimeCRUDAndCheck(t *testing.T) {
 	router.ServeHTTP(delRes, httptest.NewRequest(http.MethodDelete, "/api/alerts/uptime/"+created.Data.ID, nil))
 	if delRes.Code != http.StatusOK {
 		t.Fatalf("delete failed: %d %s", delRes.Code, delRes.Body.String())
+	}
+}
+
+func TestScheduledUptimeBoundsConcurrency(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	defer conn.Close()
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(db, cfg, pkgmgr.New(), nil)
+	defer m.StopUptime()
+
+	const targetCount = 6
+	started := make(chan string, targetCount)
+	release := make(chan struct{}, targetCount)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- r.URL.Path[1:]
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	for range targetCount {
+		id := store.ID()
+		target := UptimeTarget{
+			ID: id, Type: "http", Target: srv.URL + "/" + id, Enabled: true,
+			IntervalSeconds: 600, TimeoutSeconds: 10, ExpectedStatus: http.StatusOK,
+		}
+		if err := db.Create(&target).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.checkDueUptime(t.Context()) }()
+	deadline := time.After(5 * time.Second)
+	for range 4 {
+		select {
+		case id := <-started:
+			if _, err := m.runUptimeCheck(t.Context(), id, nil); !errors.Is(err, errUptimeBusy) {
+				t.Fatalf("manual check of an active target returned %v", err)
+			}
+		case <-deadline:
+			t.Fatal("four probes did not run in parallel")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("a fifth probe started while all workers were busy")
+	case <-time.After(30 * time.Millisecond):
+	}
+	for range targetCount {
+		release <- struct{}{}
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-deadline:
+		t.Fatal("scheduled probes did not finish")
+	}
+	if err := m.checkDueUptime(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&UptimeCheck{}).Where("status = ?", uptimeStatusUp).Count(&count).Error; err != nil || count != targetCount {
+		t.Fatalf("expected one successful check per target, got %d, err %v", count, err)
 	}
 }

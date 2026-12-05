@@ -19,6 +19,7 @@ import (
 	"ezpanel/internal/auth"
 	"ezpanel/internal/catalog"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
@@ -114,7 +115,7 @@ func (m *Module) PluginContainers(ctx context.Context) ([]PluginContainer, error
 var resourceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$`)
 
 func fail(c *gin.Context, err error) {
-	response.Fail(c, response.System, response.Summary(err.Error()))
+	response.FailError(c, response.System, err)
 }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/docker")
@@ -223,7 +224,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 func resource(c *gin.Context) (string, bool) {
 	id := c.Param("id")
 	if !resourceName.MatchString(id) {
-		response.Fail(c, response.Invalid, "资源标识无效")
+		response.FailEvent(c, response.Invalid, "api.resource_identifier_invalid")
 		return "", false
 	}
 	return url.PathEscape(id), true
@@ -253,7 +254,7 @@ func (m *Module) overview(c *gin.Context) {
 	defer cancel()
 	var info, version, usage map[string]any
 	if err = m.json(ctx, "GET", "/info", nil, &info); err != nil {
-		response.OK(c, gin.H{"installed": state.Installed, "running": false, "notice": err.Error()})
+		response.OK(c, gin.H{"installed": state.Installed, "running": false, "notice": localize.FromRequest(c.Request).RenderError(err)})
 		return
 	}
 	if err = m.json(ctx, "GET", "/version", nil, &version); err != nil {
@@ -295,20 +296,20 @@ func (m *Module) createContainer(c *gin.Context) {
 		return
 	}
 	if !resourceName.MatchString(in.Name) || !validImage(in.Image) || in.MemoryMB < 0 || in.MemoryMB > 1048576 || in.CPUs < 0 || in.CPUs > 1024 {
-		response.Fail(c, response.Invalid, "容器名称、镜像或资源限制无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_container_name_image_or_resource_limit")
 		return
 	}
 	switch in.Restart {
 	case "no", "always", "unless-stopped", "on-failure":
 	default:
-		response.Fail(c, response.Invalid, "重启策略无效")
+		response.FailEvent(c, response.Invalid, "api.restart_policy_invalid")
 		return
 	}
 	ports := map[string]any{}
 	exposed := map[string]any{}
 	for _, p := range in.Ports {
 		if p.Host < 1 || p.Host > 65535 || p.Container < 1 || p.Container > 65535 || (p.Protocol != "tcp" && p.Protocol != "udp") {
-			response.Fail(c, response.Invalid, "端口需为1–65535，协议为tcp/udp")
+			response.FailEvent(c, response.Invalid, "api.port_needs_1_65535_protocol_tcp_udp")
 			return
 		}
 		key := strconv.Itoa(p.Container) + "/" + p.Protocol
@@ -320,7 +321,7 @@ func (m *Module) createContainer(c *gin.Context) {
 	}
 	mounts, err := containerMounts(in.Mounts)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	// 默认同步宿主机时区（若用户未显式配置 TZ 或挂载 /etc/localtime）
@@ -362,14 +363,14 @@ func (m *Module) createContainer(c *gin.Context) {
 		ID       string   `json:"Id"`
 		Warnings []string `json:"Warnings"`
 	}
-	body := gin.H{"Image": in.Image, "Cmd": in.Command, "Env": envList, "ExposedPorts": exposed, "HostConfig": gin.H{"PortBindings": ports, "Mounts": mounts, "NetworkMode": in.Network, "RestartPolicy": gin.H{"Name": in.Restart}, "Memory": in.MemoryMB * 1024 * 1024, "NanoCpus": int64(in.CPUs * 1e9)}}
+	body := gin.H{"Image": in.Image, "Cmd": in.Command, "Env": envList, "ExposedPorts": exposed, "Labels": gin.H{"ezpanel.created": "true"}, "HostConfig": gin.H{"PortBindings": ports, "Mounts": mounts, "NetworkMode": in.Network, "RestartPolicy": gin.H{"Name": in.Restart}, "Memory": in.MemoryMB * 1024 * 1024, "NanoCpus": int64(in.CPUs * 1e9)}}
 	if err := m.json(ctx, "POST", "/containers/create?name="+url.QueryEscape(in.Name), body, &out); err != nil {
 		fail(c, err)
 		return
 	}
 	if in.AutoStart {
 		if err := m.json(ctx, "POST", "/containers/"+out.ID+"/start", nil, nil); err != nil {
-			response.Fail(c, response.System, "容器已创建但未启动："+response.Summary(err.Error()))
+			response.FailEvent(c, response.System, "api.packagings_have_been_created_but_not_activated", response.Summary(err.Error()))
 			return
 		}
 	}
@@ -392,12 +393,12 @@ func (m *Module) containerAction(c *gin.Context) {
 	case "start", "stop", "restart", "pause", "unpause", "kill":
 	case "rename":
 		if !resourceName.MatchString(in.Name) {
-			response.Fail(c, response.Invalid, "容器名无效")
+			response.FailEvent(c, response.Invalid, "api.the_name_of_the_container_is_invalid")
 			return
 		}
 		path += "?name=" + url.QueryEscape(in.Name)
 	default:
-		response.Fail(c, response.Invalid, "操作无效")
+		response.FailEvent(c, response.Invalid, "api.operation_invalid")
 		return
 	}
 	release, err := m.tasks.Acquire("docker:container:" + id)
@@ -417,7 +418,7 @@ func (m *Module) containerAction(c *gin.Context) {
 			return
 		}
 		if owner := containerConfigOwner(item.Config.Labels); owner != "" {
-			response.Fail(c, response.Conflict, "请从"+owner+"管理此容器的配置")
+			response.FailEvent(c, response.Conflict, "api.manage_this_container_s_configuration_in", owner)
 			return
 		}
 	}
@@ -443,13 +444,13 @@ func (m *Module) updateContainer(c *gin.Context) {
 	}
 	if (in.MemoryMB != nil && (*in.MemoryMB < 0 || *in.MemoryMB > 1048576)) ||
 		(in.CPUs != nil && (*in.CPUs < 0 || *in.CPUs > 1024)) || in.Retries < 0 || in.Retries > 1000 {
-		response.Fail(c, response.Invalid, "资源限制无效")
+		response.FailEvent(c, response.Invalid, "api.resource_limitations_are_not_valid")
 		return
 	}
 	switch in.Restart {
 	case "", "no", "always", "unless-stopped", "on-failure":
 	default:
-		response.Fail(c, response.Invalid, "重启策略无效")
+		response.FailEvent(c, response.Invalid, "api.restart_policy_invalid")
 		return
 	}
 	release, err := m.tasks.Acquire("docker:container:" + id)
@@ -475,7 +476,7 @@ func (m *Module) updateContainer(c *gin.Context) {
 		if in.MemoryMB != nil {
 			memory := *in.MemoryMB << 20
 			if memory == 0 && host.Memory > 0 {
-				response.Fail(c, response.Invalid, "Docker 热更新无法解除现有内存限制，请在原配置中修改")
+				response.FailEvent(c, response.Invalid, "api.docker_thermal_update_cannot_remove_the_existing")
 				return
 			}
 			if memory > 0 && memory != host.Memory {
@@ -494,7 +495,7 @@ func (m *Module) updateContainer(c *gin.Context) {
 		if in.CPUs != nil {
 			cpus := int64(math.Round(*in.CPUs * 1e9))
 			if cpus == 0 && (host.NanoCpus > 0 || host.CpuQuota > 0) {
-				response.Fail(c, response.Invalid, "Docker 热更新无法解除现有 CPU 限制，请在原配置中修改")
+				response.FailEvent(c, response.Invalid, "api.docker_thermal_update_cannot_remove_the_current")
 				return
 			}
 			if cpus > 0 && cpus != host.NanoCpus {
@@ -546,7 +547,7 @@ func (m *Module) removeContainer(c *gin.Context) {
 			engine = strings.TrimPrefix(info.Name, "/ezpanel-")
 		}
 		if pkgmgr.IsDatabaseContainer(engine) && engine != "memcached" {
-			response.Fail(c, response.Invalid, "请到应用商店的实例管理中检查数据库并卸载实例")
+			response.FailEvent(c, response.Invalid, "api.please_check_the_database_and_unload_the")
 			return
 		}
 	}
@@ -564,14 +565,14 @@ func (m *Module) remove(c *gin.Context, kind string) {
 	}
 	if kind == "networks" {
 		if id == "ezpanel-network" {
-			response.Fail(c, response.Invalid, "ezpanel-network 为面板内置受管网络，禁止删除")
+			response.FailEvent(c, response.Invalid, "api.ezpanel_network_for_a_panel_with_a")
 			return
 		}
 		var netInfo struct {
 			Name string `json:"Name"`
 		}
 		if err := m.json(c.Request.Context(), "GET", "/networks/"+id, nil, &netInfo); err == nil && netInfo.Name == "ezpanel-network" {
-			response.Fail(c, response.Invalid, "ezpanel-network 为面板内置受管网络，禁止删除")
+			response.FailEvent(c, response.Invalid, "api.ezpanel_network_for_a_panel_with_a")
 			return
 		}
 	}
@@ -621,7 +622,7 @@ func (m *Module) logs(c *gin.Context) {
 	for _, key := range []string{"since", "until"} {
 		if value := c.Query(key); value != "" {
 			if timestamp, err := strconv.ParseInt(value, 10, 64); err != nil || timestamp < 0 {
-				response.Fail(c, response.Invalid, "日志时间范围无效")
+				response.FailEvent(c, response.Invalid, "api.log_time_range_invalid")
 				return
 			}
 			params.Set(key, value)
@@ -652,7 +653,7 @@ func (m *Module) exec(c *gin.Context) {
 		return
 	}
 	if len(in.Command) == 0 || len(in.Command) > 64 {
-		response.Fail(c, response.Invalid, "请输入命令参数数组")
+		response.FailEvent(c, response.Invalid, "api.please_enter_an_array_of_command_parameters")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Minute)
@@ -685,7 +686,7 @@ func (m *Module) exec(c *gin.Context) {
 func (m *Module) search(c *gin.Context) {
 	term := strings.TrimSpace(c.Query("term"))
 	if term == "" || len(term) > 128 {
-		response.Fail(c, response.Invalid, "请输入镜像名称")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_image_name")
 		return
 	}
 	m.read(c, "/images/search?limit=30&term="+url.QueryEscape(term))
@@ -708,7 +709,7 @@ func (m *Module) imageTransfer(c *gin.Context) {
 		return
 	}
 	if !validImage(in.Image) {
-		response.Fail(c, response.Invalid, "镜像引用无效")
+		response.FailEvent(c, response.Invalid, "api.image_reference_invalid")
 		return
 	}
 	authHeader, err := m.registryAuth(in.RegistryID)
@@ -752,7 +753,7 @@ func (m *Module) tag(c *gin.Context) {
 		return
 	}
 	if !validImage(in.Repository) || !resourceName.MatchString(in.Tag) {
-		response.Fail(c, response.Invalid, "镜像名或标签无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_image_name_or_label")
 		return
 	}
 	if err := m.json(c.Request.Context(), "POST", "/images/"+id+"/tag?repo="+url.QueryEscape(in.Repository)+"&tag="+url.QueryEscape(in.Tag), nil, nil); err != nil {
@@ -773,10 +774,10 @@ func (m *Module) createNetwork(c *gin.Context) {
 		return
 	}
 	if !resourceName.MatchString(in.Name) || (in.Driver != "bridge" && in.Driver != "macvlan") {
-		response.Fail(c, response.Invalid, "网络名称或驱动无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_network_name_or_driver")
 		return
 	}
-	body := gin.H{"Name": in.Name, "Driver": in.Driver, "Internal": in.Internal, "CheckDuplicate": true}
+	body := gin.H{"Name": in.Name, "Driver": in.Driver, "Internal": in.Internal, "CheckDuplicate": true, "Labels": gin.H{"ezpanel.created": "true"}}
 	if in.Subnet != "" {
 		body["IPAM"] = gin.H{"Config": []gin.H{{"Subnet": in.Subnet, "Gateway": in.Gateway}}}
 	}
@@ -800,7 +801,7 @@ func (m *Module) connectNetwork(c *gin.Context) {
 		return
 	}
 	if !resourceName.MatchString(in.Container) {
-		response.Fail(c, response.Invalid, "容器标识无效")
+		response.FailEvent(c, response.Invalid, "api.the_container_identification_is_invalid")
 		return
 	}
 	action := "connect"
@@ -822,10 +823,14 @@ func (m *Module) createVolume(c *gin.Context) {
 		return
 	}
 	if !resourceName.MatchString(in.Name) {
-		response.Fail(c, response.Invalid, "存储卷名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_volume_name")
 		return
 	}
 	var out any
+	if in.Labels == nil {
+		in.Labels = make(map[string]string)
+	}
+	in.Labels["ezpanel.created"] = "true"
 	if err := m.json(c.Request.Context(), "POST", "/volumes/create", gin.H{"Name": in.Name, "Driver": "local", "Labels": in.Labels}, &out); err != nil {
 		fail(c, err)
 		return
@@ -844,7 +849,7 @@ func (m *Module) prune(c *gin.Context) {
 		case "unused":
 			filters = `{"dangling":["false"]}`
 		default:
-			response.Fail(c, response.Invalid, "镜像清理范围无效")
+			response.FailEvent(c, response.Invalid, "api.image_cleanup_range_invalid")
 			return
 		}
 	case "volumes":
@@ -854,7 +859,7 @@ func (m *Module) prune(c *gin.Context) {
 		return
 	case "networks":
 	default:
-		response.Fail(c, response.Invalid, "清理类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_type_of_cleanup")
 		return
 	}
 	if filters != "" {

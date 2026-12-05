@@ -18,7 +18,7 @@ export function useWebSocket<T>(
     if (subscription && current.current?.readyState === WebSocket.OPEN)
       current.current.send(subscription);
   }, [subscription]);
-  const [state, setState] = useState('连接中');
+  const [state, setState] = useState('connecting');
   useEffect(() => {
     let stopped = false;
     let socket: WebSocket;
@@ -32,7 +32,7 @@ export function useWebSocket<T>(
       socket.onopen = () => {
         if (pending.current) socket.send(pending.current);
         attempts = 0;
-        setState('实时连接');
+        setState('connected');
       };
       socket.onmessage = (event) => {
         try {
@@ -44,11 +44,11 @@ export function useWebSocket<T>(
       socket.onclose = (event) => {
         if (stopped) return;
         if (event.code === 4001) {
-          setState('会话已失效');
+          setState('expired');
           void me().catch(() => {});
           return;
         }
-        setState('连接中断，正在重连');
+        setState('reconnecting');
         void me()
           .then(() => {
             if (!stopped)
@@ -60,11 +60,11 @@ export function useWebSocket<T>(
           .catch((error: unknown) => {
             if (stopped) return;
             if (error instanceof APIError && error.code === 1002) {
-              setState('会话已失效');
+              setState('expired');
               return;
             }
             if (error instanceof APIError && error.status === 404) {
-              setState('安全入口无效');
+              setState('invalid-entry');
               return;
             }
             timer = setTimeout(

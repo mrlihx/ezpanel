@@ -2,9 +2,9 @@ package plugin
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/alerts"
 )
 
@@ -18,7 +18,7 @@ func (m *Module) NotificationProviderReady(id string) bool {
 func (m *Module) SendProviderNotification(ctx context.Context, id string, notice alerts.ProviderNotice) error {
 	run, manifest, err := m.readyPlugin(id)
 	if err != nil || manifest.NotificationProvider == nil {
-		return errors.New("通知渠道插件未运行")
+		return localize.Error("error.notifier_channel_plugin_not_running")
 	}
 	if err := m.checkPermission(id, manifest, "notifications.provider"); err != nil {
 		return err

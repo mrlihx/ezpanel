@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -134,24 +135,7 @@ type summaryCounts struct {
 	Errors   int64 `json:"errors"`
 }
 
-func (m *Module) querySummary(siteID string, startTS, endTS int64) summaryCounts {
-	var out summaryCounts
-	q := m.monDB.Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
-	if siteID != "" {
-		q = q.Where("site_id = ?", siteID)
-	}
-	type rowRes struct {
-		Requests int64
-		PV       int64
-		UV       int64
-		IPs      int64
-		Traffic  int64
-		Spiders  int64
-		Slow     int64
-		Errors   int64
-	}
-	var res rowRes
-	_ = q.Select(`
+const summaryColumns = `
 		COUNT(*) AS requests,
 		COALESCE(SUM(CASE WHEN is_pv = 1 THEN 1 ELSE 0 END), 0) AS pv,
 		COUNT(DISTINCT CASE WHEN is_pv = 1 THEN ip END) AS uv,
@@ -159,17 +143,33 @@ func (m *Module) querySummary(siteID string, startTS, endTS int64) summaryCounts
 		COALESCE(SUM(bytes_out), 0) AS traffic,
 		COALESCE(SUM(CASE WHEN spider_type != '' THEN 1 ELSE 0 END), 0) AS spiders,
 		COALESCE(SUM(CASE WHEN is_slow = 1 THEN 1 ELSE 0 END), 0) AS slow,
-		COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors
-	`).Scan(&res).Error
-	out.Requests = res.Requests
-	out.PV = res.PV
-	out.UV = res.UV
-	out.IPs = res.IPs
-	out.Traffic = res.Traffic
-	out.Spiders = res.Spiders
-	out.Slow = res.Slow
-	out.Errors = res.Errors
-	return out
+		COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors`
+
+func (m *Module) querySummary(ctx context.Context, siteID string, startTS, endTS int64) (summaryCounts, error) {
+	var out summaryCounts
+	q := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+	if siteID != "" {
+		q = q.Where("site_id = ?", siteID)
+	}
+	err := q.Select(summaryColumns).Scan(&out).Error
+	return out, err
+}
+
+func (m *Module) querySiteSummaries(ctx context.Context, startTS, endTS int64) (map[string]summaryCounts, error) {
+	var rows []struct {
+		SiteID string
+		Counts summaryCounts `gorm:"embedded"`
+	}
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("site_id, "+summaryColumns).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS).
+		Group("site_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	bySite := make(map[string]summaryCounts, len(rows))
+	for _, row := range rows {
+		bySite[row.SiteID] = row.Counts
+	}
+	return bySite, nil
 }
 
 func (m *Module) overview(c *gin.Context) {
@@ -178,8 +178,17 @@ func (m *Module) overview(c *gin.Context) {
 	granularity := strings.TrimSpace(c.DefaultQuery("granularity", "hour")) // hour | minute
 	compare := strings.TrimSpace(c.DefaultQuery("compare", "prev"))         // prev | lastweek | none
 
-	cur := m.querySummary(siteID, startTS, endTS)
-	prev := m.querySummary(siteID, prevStart, prevEnd)
+	ctx := c.Request.Context()
+	cur, err := m.querySummary(ctx, siteID, startTS, endTS)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_website_log")
+		return
+	}
+	prev, err := m.querySummary(ctx, siteID, prevStart, prevEnd)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_website_log")
+		return
+	}
 
 	now := time.Now().Unix()
 	activeUsers, curQPS, curAvgMs, curTraffic, rtPoints := m.realtime.snapshot(siteID, now)
@@ -212,54 +221,31 @@ func (m *Module) overview(c *gin.Context) {
 		SlowCount   int64  `json:"slowCount"`
 		SpiderCount int64  `json:"spiderCount"`
 	}
+	var seriesErr error
 	buildSeries := func(s, e int64) []trendBucket {
-		var rows []AccessLogRow
-		q := m.monDB.Select("occurred_at, ip, method, ua, bytes_out, is_pv, is_slow, spider_type").Where("occurred_at >= ? AND occurred_at < ?", s, e)
+		var aggregates []trendBucket
+		q := m.monDB.WithContext(c.Request.Context()).Model(&AccessLogRow{}).
+			Select(`((occurred_at - ?) / ?) * ? + ? AS ts,
+				SUM(CASE WHEN is_pv THEN 1 ELSE 0 END) AS pv,
+				COUNT(DISTINCT CASE WHEN is_pv THEN NULLIF(ip, '') END) AS uv,
+				COUNT(DISTINCT NULLIF(ip, '')) AS ips, SUM(bytes_out) AS traffic, COUNT(*) AS requests,
+				SUM(CASE WHEN ua NOT LIKE '%mobile%' AND ua NOT LIKE '%android%' AND ua NOT LIKE '%iphone%' AND ua NOT LIKE '%ipad%' AND spider_type = '' THEN 1 ELSE 0 END) AS pc,
+				SUM(CASE WHEN ua LIKE '%mobile%' OR ua LIKE '%android%' OR ua LIKE '%iphone%' OR ua LIKE '%ipad%' THEN 1 ELSE 0 END) AS mobile,
+				SUM(CASE WHEN upper(method) = 'GET' THEN 1 ELSE 0 END) AS get_count,
+				SUM(CASE WHEN upper(method) = 'POST' THEN 1 ELSE 0 END) AS post_count,
+				SUM(CASE WHEN is_slow THEN 1 ELSE 0 END) AS slow_count,
+				SUM(CASE WHEN spider_type != '' THEN 1 ELSE 0 END) AS spider_count`, s, stepSec, stepSec, s).
+			Where("occurred_at >= ? AND occurred_at < ?", s, e)
 		if siteID != "" {
 			q = q.Where("site_id = ?", siteID)
 		}
-		_ = q.Find(&rows).Error
-		type acc struct {
-			pv, req, traffic, pc, mobile, getC, postC, slowC, spiderC int64
-			uvIPs                                                     map[string]struct{}
-			allIPs                                                    map[string]struct{}
+		if err := q.Group("ts").Scan(&aggregates).Error; err != nil {
+			seriesErr = err
+			return nil
 		}
-		buckets := make(map[int64]*acc)
-		for _, r := range rows {
-			b := ((r.OccurredAt-s)/stepSec)*stepSec + s
-			a := buckets[b]
-			if a == nil {
-				a = &acc{uvIPs: make(map[string]struct{}), allIPs: make(map[string]struct{})}
-				buckets[b] = a
-			}
-			a.req++
-			a.traffic += r.BytesOut
-			if r.IP != "" {
-				a.allIPs[r.IP] = struct{}{}
-			}
-			if r.IsPV {
-				a.pv++
-				if r.IP != "" {
-					a.uvIPs[r.IP] = struct{}{}
-				}
-			}
-			lowerUA := strings.ToLower(r.UA)
-			if strings.Contains(lowerUA, "mobile") || strings.Contains(lowerUA, "android") || strings.Contains(lowerUA, "iphone") || strings.Contains(lowerUA, "ipad") {
-				a.mobile++
-			} else if r.SpiderType == "" {
-				a.pc++
-			}
-			if strings.EqualFold(r.Method, "GET") {
-				a.getC++
-			} else if strings.EqualFold(r.Method, "POST") {
-				a.postC++
-			}
-			if r.IsSlow {
-				a.slowC++
-			}
-			if r.SpiderType != "" {
-				a.spiderC++
-			}
+		buckets := make(map[int64]trendBucket, len(aggregates))
+		for _, aggregate := range aggregates {
+			buckets[aggregate.TS] = aggregate
 		}
 		var out []trendBucket
 		layout := "15:04"
@@ -267,21 +253,9 @@ func (m *Module) overview(c *gin.Context) {
 			layout = "01-02"
 		}
 		for ts := s; ts < e; ts += stepSec {
-			a := buckets[ts]
-			item := trendBucket{TS: ts, Label: time.Unix(ts, 0).Format(layout)}
-			if a != nil {
-				item.PV = a.pv
-				item.UV = int64(len(a.uvIPs))
-				item.IPs = int64(len(a.allIPs))
-				item.Traffic = a.traffic
-				item.Requests = a.req
-				item.PC = a.pc
-				item.Mobile = a.mobile
-				item.GetCount = a.getC
-				item.PostCount = a.postC
-				item.SlowCount = a.slowC
-				item.SpiderCount = a.spiderC
-			}
+			item := buckets[ts]
+			item.TS = ts
+			item.Label = time.Unix(ts, 0).Format(layout)
 			out = append(out, item)
 		}
 		return out
@@ -293,6 +267,11 @@ func (m *Module) overview(c *gin.Context) {
 		trendCompare = buildSeries(trendStartTS-(endTS-trendStartTS), trendStartTS)
 	} else if compare == "lastweek" {
 		trendCompare = buildSeries(trendStartTS-7*86400, endTS-7*86400)
+	}
+
+	if seriesErr != nil {
+		response.Fail(c, response.Internal, "")
+		return
 	}
 
 	// 蜘蛛分析按小时（当日/所选范围）
@@ -399,8 +378,35 @@ func (m *Module) overview(c *gin.Context) {
 	})
 }
 
+func monitorList(c *gin.Context, rows any, total int64, fields gin.H) {
+	if fields == nil {
+		fields = gin.H{}
+	}
+	fields["total"] = total
+	key := "items"
+	if response.IsV2(c) {
+		key = "list"
+	}
+	fields[key] = rows
+	response.OK(c, fields)
+}
+
+// 旧接口保留 pageSize 以及无效参数时的默认值。
+func monitorPage(c *gin.Context, defaultSize int) (page, size int, ok bool) {
+	const maxSize = 100
+	if response.IsV2(c) {
+		return response.Page(c, maxSize, defaultSize)
+	}
+	page, _ = strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ = strconv.Atoi(c.Query("pageSize"))
+	if size < 1 || size > maxSize {
+		size = defaultSize
+	}
+	return max(page, 1), size, true
+}
+
 func (m *Module) listSites(c *gin.Context) {
-	paged := response.PageRequested(c)
+	paged := response.IsV2(c) || response.PageRequested(c)
 	page, size, ok := response.Page(c, 100, 10)
 	if !ok {
 		return
@@ -417,7 +423,7 @@ func (m *Module) listSites(c *gin.Context) {
 			COALESCE(website_cdn.header, '') <> '' AS cdn_configured`).
 		Joins("LEFT JOIN website_cdn ON website_cdn.site_id = websites.id").
 		Order("websites.created_at DESC").Scan(&sites).Error; err != nil {
-		response.Fail(c, response.System, "读取站点监控列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_site_monitor_list")
 		return
 	}
 	cfgMap := m.loadSiteConfigMap(ctx)
@@ -443,35 +449,15 @@ func (m *Module) listSites(c *gin.Context) {
 		SlowThresholdMs int     `json:"slowThresholdMs"`
 	}
 
-	total := m.querySummary("", startTS, endTS)
-	type siteAggRow struct {
-		SiteID   string
-		Requests int64
-		PV       int64
-		UV       int64
-		IPs      int64
-		Traffic  int64
-		Spiders  int64
-		Slow     int64
-		Errors   int64
+	total, err := m.querySummary(ctx, "", startTS, endTS)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_site_monitor_list")
+		return
 	}
-	var aggRows []siteAggRow
-	_ = m.monDB.Model(&AccessLogRow{}).
-		Select(`site_id,
-			COUNT(*) AS requests,
-			COALESCE(SUM(CASE WHEN is_pv=1 THEN 1 ELSE 0 END),0) AS pv,
-			COUNT(DISTINCT CASE WHEN is_pv=1 THEN ip END) AS uv,
-			COUNT(DISTINCT ip) AS ips,
-			COALESCE(SUM(bytes_out),0) AS traffic,
-			COALESCE(SUM(CASE WHEN spider_type!='' THEN 1 ELSE 0 END),0) AS spiders,
-			COALESCE(SUM(CASE WHEN is_slow=1 THEN 1 ELSE 0 END),0) AS slow,
-			COALESCE(SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END),0) AS errors`).
-		Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS).
-		Group("site_id").
-		Scan(&aggRows).Error
-	aggBySite := make(map[string]siteAggRow, len(aggRows))
-	for _, r := range aggRows {
-		aggBySite[r.SiteID] = r
+	aggBySite, err := m.querySiteSummaries(ctx, startTS, endTS)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_site_monitor_list")
+		return
 	}
 
 	var totalQPS float64
@@ -520,7 +506,7 @@ func (m *Module) listSites(c *gin.Context) {
 		}
 		list = response.PageSlice(list, page, size)
 	}
-	response.OK(c, gin.H{
+	monitorList(c, list, int64(siteCount), gin.H{
 		"summary": gin.H{
 			"pv":       total.PV,
 			"uv":       total.UV,
@@ -530,8 +516,6 @@ func (m *Module) listSites(c *gin.Context) {
 			"spiders":  total.Spiders,
 			"qps":      float64(int64(totalQPS*100+0.5)) / 100,
 		},
-		"items": list,
-		"total": siteCount,
 	})
 }
 
@@ -541,8 +525,7 @@ func (m *Module) updateSite(c *gin.Context) {
 		Enabled         *bool `json:"enabled"`
 		SlowThresholdMs *int  `json:"slowThresholdMs"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.Invalid, "参数错误")
+	if !response.Bind(c, &req) {
 		return
 	}
 	var row siteMonitorSiteRow
@@ -558,7 +541,7 @@ func (m *Module) updateSite(c *gin.Context) {
 	}
 	row.UpdatedAt = time.Now().Unix()
 	if err := m.db.WithContext(c.Request.Context()).Save(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "保存失败")
+		response.FailEvent(c, response.Internal, "api.save_failed")
 		return
 	}
 	response.OK(c, row)
@@ -567,7 +550,7 @@ func (m *Module) updateSite(c *gin.Context) {
 func (m *Module) repairCollection(c *gin.Context) {
 	if m.syncWAF != nil {
 		if err := m.syncWAF(c.Request.Context(), true); err != nil {
-			response.Fail(c, response.Internal, "重载采集引擎失败："+err.Error())
+			response.FailEvent(c, response.Internal, "api.failed_to_load_the_recovery_engine", err.Error())
 			return
 		}
 	}
@@ -701,48 +684,43 @@ func (m *Module) listVisitors(c *gin.Context) {
 	region := strings.TrimSpace(c.Query("region"))
 	referer := strings.TrimSpace(c.Query("referer"))
 	minViews, _ := strconv.Atoi(strings.TrimSpace(c.Query("minViews")))
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "13"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 13
+	page, pageSize, ok := monitorPage(c, 13)
+	if !ok {
+		return
 	}
 
-	q := m.monDB.Model(&VisitorSessionRow{}).Where("date_str = ?", dateStr)
+	q := m.monDB.WithContext(c.Request.Context()).Model(&VisitorSessionRow{}).Where("date_str = ?", dateStr)
 	if siteID != "" {
 		q = q.Where("site_id = ?", siteID)
 	}
 	if entryURL != "" {
-		q = q.Where("entry_url LIKE ?", "%"+entryURL+"%")
+		q = q.Where("instr(lower(entry_url), lower(?)) > 0", entryURL)
 	}
 	if exitURL != "" {
-		q = q.Where("last_url LIKE ?", "%"+exitURL+"%")
+		q = q.Where("instr(lower(last_url), lower(?)) > 0", exitURL)
 	}
 	if browseURL != "" {
-		q = q.Where("(entry_url LIKE ? OR last_url LIKE ?)", "%"+browseURL+"%", "%"+browseURL+"%")
+		q = q.Where("(instr(lower(entry_url), lower(?)) > 0 OR instr(lower(last_url), lower(?)) > 0)", browseURL, browseURL)
 	}
 	if ip != "" {
-		q = q.Where("ip LIKE ?", "%"+ip+"%")
+		q = q.Where("instr(lower(ip), lower(?)) > 0", ip)
 	}
 	if region != "" {
-		q = q.Where("region LIKE ?", "%"+region+"%")
+		q = q.Where("instr(lower(region), lower(?)) > 0", region)
 	}
 	if referer != "" {
-		q = q.Where("referer LIKE ?", "%"+referer+"%")
+		q = q.Where("instr(lower(referer), lower(?)) > 0", referer)
 	}
 	if minViews > 0 {
 		q = q.Where("page_views >= ?", minViews)
 	}
 	var total int64
-	_ = q.Count(&total).Error
-	var items []VisitorSessionRow
-	_ = q.Order("last_seen_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error
-	if items == nil {
-		items = []VisitorSessionRow{}
+	items := []VisitorSessionRow{}
+	if q.Count(&total).Error != nil || q.Order("last_seen_at DESC, session_key DESC").Offset((page-1)*pageSize).Limit(pageSize).Find(&items).Error != nil {
+		response.FailEvent(c, response.System, "api.site_monitor_visitors_unavailable")
+		return
 	}
-	response.OK(c, gin.H{"total": total, "items": items})
+	monitorList(c, items, total, nil)
 }
 
 func (m *Module) spiderOverview(c *gin.Context) {
@@ -750,27 +728,48 @@ func (m *Module) spiderOverview(c *gin.Context) {
 	startTS, endTS, prevStart, prevEnd, _ := parseTimeRange(c)
 	by := strings.TrimSpace(c.DefaultQuery("by", "hour")) // hour | day
 
-	var rows []AccessLogRow
-	q := m.monDB.Select("occurred_at, spider_type").Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", startTS, endTS)
-	if siteID != "" {
-		q = q.Where("site_id = ?", siteID)
+	type spiderBucket struct {
+		SpiderType string
+		Bucket     int
+		Count      int64
 	}
-	_ = q.Find(&rows).Error
-
-	var prevRows []AccessLogRow
-	pq := m.monDB.Select("spider_type").Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", prevStart, prevEnd)
-	if siteID != "" {
-		pq = pq.Where("site_id = ?", siteID)
+	group := "CAST(strftime('%H', occurred_at, 'unixepoch', 'localtime') AS INTEGER)"
+	if by == "day" {
+		group = "(occurred_at - ?) / 86400"
 	}
-	_ = pq.Find(&prevRows).Error
-
+	query := func(start, end int64) *gorm.DB {
+		q := m.monDB.WithContext(c.Request.Context()).Model(&AccessLogRow{}).
+			Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", start, end)
+		if siteID != "" {
+			q = q.Where("site_id = ?", siteID)
+		}
+		return q
+	}
+	q := query(startTS, endTS)
+	if by == "day" {
+		q = q.Select("spider_type, "+group+" AS bucket, COUNT(*) AS count", startTS)
+	} else {
+		q = q.Select("spider_type, " + group + " AS bucket, COUNT(*) AS count")
+	}
+	var rows, prevRows []spiderBucket
+	if err := q.Group("spider_type, bucket").Scan(&rows).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	if err := query(prevStart, prevEnd).Select("spider_type, COUNT(*) AS count").Group("spider_type").Scan(&prevRows).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
 	todayCounts := make(map[string]int64)
 	prevCounts := make(map[string]int64)
+	var todayTotal, prevTotal int64
 	for _, r := range rows {
-		todayCounts[r.SpiderType]++
+		todayCounts[r.SpiderType] += r.Count
+		todayTotal += r.Count
 	}
 	for _, r := range prevRows {
-		prevCounts[r.SpiderType]++
+		prevCounts[r.SpiderType] += r.Count
+		prevTotal += r.Count
 	}
 
 	allTypes := make([]string, 0, len(AllSpiderTypes)+4)
@@ -807,9 +806,9 @@ func (m *Module) spiderOverview(c *gin.Context) {
 			series[st] = make([]int64, numDays)
 		}
 		for _, r := range rows {
-			idx := int((r.OccurredAt - startTS) / 86400)
+			idx := r.Bucket
 			if arr, ok := series[r.SpiderType]; ok && idx >= 0 && idx < numDays {
-				arr[idx]++
+				arr[idx] += r.Count
 			}
 		}
 	} else {
@@ -820,17 +819,17 @@ func (m *Module) spiderOverview(c *gin.Context) {
 			series[st] = make([]int64, 24)
 		}
 		for _, r := range rows {
-			h := time.Unix(r.OccurredAt, 0).Hour()
+			h := r.Bucket
 			if arr, ok := series[r.SpiderType]; ok && h >= 0 && h < 24 {
-				arr[h]++
+				arr[h] += r.Count
 			}
 		}
 	}
 
 	response.OK(c, gin.H{
 		"types":       allTypes,
-		"todayTotal":  len(rows),
-		"prevTotal":   len(prevRows),
+		"todayTotal":  todayTotal,
+		"prevTotal":   prevTotal,
 		"todayCounts": todayCounts,
 		"prevCounts":  prevCounts,
 		"labels":      labels,
@@ -844,15 +843,11 @@ func (m *Module) spiderLogs(c *gin.Context) {
 	spiderType := strings.TrimSpace(c.Query("spiderType"))
 	keyword := strings.TrimSpace(c.Query("keyword"))
 	startTS, endTS, _, _, _ := parseTimeRange(c)
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	if page < 1 {
-		page = 1
+	page, pageSize, ok := monitorPage(c, 20)
+	if !ok {
+		return
 	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
-	q := m.monDB.Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", startTS, endTS)
+	q := m.monDB.WithContext(c.Request.Context()).Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", startTS, endTS)
 	if siteID != "" {
 		q = q.Where("site_id = ?", siteID)
 	}
@@ -871,16 +866,15 @@ func (m *Module) spiderLogs(c *gin.Context) {
 		q = q.Where("spider_type = ?", spiderType)
 	}
 	if keyword != "" {
-		q = q.Where("(uri LIKE ? OR ip LIKE ?)", "%"+keyword+"%", "%"+keyword+"%")
+		q = q.Where("(instr(lower(uri), lower(?)) > 0 OR instr(lower(ip), lower(?)) > 0)", keyword, keyword)
 	}
 	var total int64
-	_ = q.Count(&total).Error
-	var items []AccessLogRow
-	_ = q.Order("occurred_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&items).Error
-	if items == nil {
-		items = []AccessLogRow{}
+	items := []AccessLogRow{}
+	if q.Count(&total).Error != nil || q.Order("occurred_at DESC, id DESC").Offset((page-1)*pageSize).Limit(pageSize).Find(&items).Error != nil {
+		response.FailEvent(c, response.System, "api.site_monitor_spider_logs_unavailable")
+		return
 	}
-	response.OK(c, gin.H{"total": total, "items": items})
+	monitorList(c, items, total, nil)
 }
 
 func (m *Module) spiderURLs(c *gin.Context) {
@@ -916,26 +910,26 @@ func (m *Module) spiderURLs(c *gin.Context) {
 	const rankLimit = 100
 	q = q.Group("host, uri, spider_type").Order("count DESC, host, uri, spider_type")
 	items := []urlRank{}
-	if response.PageRequested(c) {
+	if response.IsV2(c) || response.PageRequested(c) {
 		page, size, ok := response.Page(c, rankLimit, 15)
 		if !ok {
 			return
 		}
 		var total int64
 		if db.Table("(?) AS ranked", q.Limit(rankLimit)).Count(&total).Error != nil {
-			response.Fail(c, response.Internal, "读取蜘蛛 URL 排行失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_read_spider_url_row")
 			return
 		}
 		offset := (page - 1) * size
 		if offset < int(total) && q.Offset(offset).Limit(min(size, int(total)-offset)).Scan(&items).Error != nil {
-			response.Fail(c, response.Internal, "读取蜘蛛 URL 排行失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_read_spider_url_row")
 			return
 		}
-		response.OK(c, gin.H{"items": items, "total": total})
+		monitorList(c, items, total, nil)
 		return
 	}
 	if q.Limit(rankLimit).Scan(&items).Error != nil {
-		response.Fail(c, response.Internal, "读取蜘蛛 URL 排行失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_spider_url_row")
 		return
 	}
 	response.OK(c, items)
@@ -951,13 +945,16 @@ func (m *Module) createSpiderConfig(c *gin.Context) {
 		Name    string `json:"name"`
 		Pattern string `json:"pattern"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Pattern) == "" {
-		response.Fail(c, response.Invalid, "请填写蜘蛛名称与匹配特征")
+	if !response.Bind(c, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Pattern) == "" {
+		response.FailEvent(c, response.Invalid, "api.please_fill_in_the_spider_name_and")
 		return
 	}
 	pat := strings.TrimSpace(req.Pattern)
 	if _, err := regexp.Compile("(?i)" + pat); err != nil {
-		response.Fail(c, response.Invalid, "匹配正则无效："+err.Error())
+		response.FailEvent(c, response.Invalid, "api.matching_is_invalid", err.Error())
 		return
 	}
 	row := siteMonitorSpiderRow{
@@ -967,7 +964,7 @@ func (m *Module) createSpiderConfig(c *gin.Context) {
 		Enabled: true,
 	}
 	if err := m.db.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "创建失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_create")
 		return
 	}
 	response.OK(c, row)
@@ -980,13 +977,12 @@ func (m *Module) updateSpiderConfig(c *gin.Context) {
 		Name    *string `json:"name"`
 		Pattern *string `json:"pattern"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.Invalid, "参数错误")
+	if !response.Bind(c, &req) {
 		return
 	}
 	var row siteMonitorSpiderRow
 	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", id).Error; err != nil {
-		response.Fail(c, response.NotFound, "规则不存在")
+		response.FailEvent(c, response.NotFound, "api.rules_do_not_exist")
 		return
 	}
 	if req.Enabled != nil {
@@ -994,22 +990,36 @@ func (m *Module) updateSpiderConfig(c *gin.Context) {
 	}
 	if req.Name != nil {
 		row.Name = strings.TrimSpace(*req.Name)
+		if row.Name == "" {
+			response.FailEvent(c, response.Invalid, "api.please_fill_in_the_spider_name_and")
+			return
+		}
 	}
 	if req.Pattern != nil {
 		pat := strings.TrimSpace(*req.Pattern)
+		if pat == "" {
+			response.FailEvent(c, response.Invalid, "api.please_fill_in_the_spider_name_and")
+			return
+		}
 		if _, err := regexp.Compile("(?i)" + pat); err != nil {
-			response.Fail(c, response.Invalid, "匹配正则无效："+err.Error())
+			response.FailEvent(c, response.Invalid, "api.matching_is_invalid", err.Error())
 			return
 		}
 		row.Pattern = pat
 	}
-	_ = m.db.WithContext(c.Request.Context()).Save(&row).Error
+	if err := m.db.WithContext(c.Request.Context()).Save(&row).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
 	response.OK(c, row)
 }
 
 func (m *Module) deleteSpiderConfig(c *gin.Context) {
 	id := c.Param("id")
-	_ = m.db.WithContext(c.Request.Context()).Delete(&siteMonitorSpiderRow{}, "id = ?", id).Error
+	if err := m.db.WithContext(c.Request.Context()).Delete(&siteMonitorSpiderRow{}, "id = ?", id).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
 	response.OK(c, gin.H{"deleted": true})
 }
 
@@ -1111,7 +1121,7 @@ func (m *Module) uriSourceStats(c *gin.Context) {
 		for _, rule := range rules {
 			stats, err := m.readCustomURIStats(c.Request.Context(), rule, siteID, startTS, endTS)
 			if err != nil {
-				response.Fail(c, response.Internal, "读取自定义 URI 统计失败")
+				response.FailEvent(c, response.Internal, "api.reading_from_defined_uri_statistics_failed")
 				return
 			}
 			uris = append(uris, uriItem{rule.URI, stats.Requests, stats.PV, stats.UV, stats.Traffic})
@@ -1124,7 +1134,7 @@ func (m *Module) uriSourceStats(c *gin.Context) {
 			q = q.Where("site_id = ?", siteID)
 		}
 		if q.Group("uri").Order("requests DESC, uri").Limit(100).Scan(&uris).Error != nil {
-			response.Fail(c, response.Internal, "读取 URI 统计失败")
+			response.FailEvent(c, response.Internal, "api.reading_uri_statistics_failed")
 			return
 		}
 	}
@@ -1142,7 +1152,7 @@ func (m *Module) uriSourceStats(c *gin.Context) {
 			sq = sq.Where("site_id = ?", siteID)
 		}
 		if sq.Group("source").Order("requests DESC, source").Limit(100).Scan(&sources).Error != nil {
-			response.Fail(c, response.Internal, "读取来源统计失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_read_source_statistics")
 			return
 		}
 	}
@@ -1189,7 +1199,7 @@ func (m *Module) listCustomURIs(c *gin.Context) {
 	rows := []siteMonitorCustomURIRow{}
 	if !response.PageRequested(c) {
 		if q.Order("created_at DESC, id DESC").Find(&rows).Error != nil {
-			response.Fail(c, response.Internal, "读取自定义 URI 规则失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_read_custom_uri_rules")
 			return
 		}
 		response.OK(c, rows)
@@ -1201,7 +1211,7 @@ func (m *Module) listCustomURIs(c *gin.Context) {
 	}
 	var total int64
 	if q.Count(&total).Error != nil || q.Order("created_at DESC, id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-		response.Fail(c, response.Internal, "读取自定义 URI 规则失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_custom_uri_rules")
 		return
 	}
 	start, end, _, _, _ := parseTimeRange(c)
@@ -1213,7 +1223,7 @@ func (m *Module) listCustomURIs(c *gin.Context) {
 	for _, row := range rows {
 		stats, err := m.readCustomURIStats(ctx, row, siteID, start, end)
 		if err != nil {
-			response.Fail(c, response.Internal, "读取自定义 URI 统计失败")
+			response.FailEvent(c, response.Internal, "api.reading_from_defined_uri_statistics_failed")
 			return
 		}
 		items = append(items, item{row, stats})
@@ -1262,7 +1272,7 @@ func (m *Module) saveCustomURI(c *gin.Context, id string) {
 	}
 	row.URI, row.Name, row.SiteID = strings.TrimSpace(row.URI), strings.TrimSpace(row.Name), strings.TrimSpace(row.SiteID)
 	if row.URI == "" || len(row.URI) > 512 || len(row.Name) > 128 {
-		response.Fail(c, response.Invalid, "请输入有效的名称和 URI")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_name_and_uri")
 		return
 	}
 	if row.Name == "" && len(row.URI) <= 128 {
@@ -1273,33 +1283,33 @@ func (m *Module) saveCustomURI(c *gin.Context, id string) {
 		row.MatchType = "prefix"
 	case "exact", "contains", "prefix":
 	default:
-		response.Fail(c, response.Invalid, "匹配方式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_match_type")
 		return
 	}
 	db := m.db.WithContext(c.Request.Context())
 	if row.SiteID != "" {
 		var site store.Website
 		if err := db.Select("id").First(&site, "id = ?", row.SiteID).Error; err != nil {
-			response.Fail(c, response.NotFound, "站点不存在")
+			response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 			return
 		}
 	}
 	if id == "" {
 		row.ID, row.CreatedAt = randomID("uri"), time.Now().Unix()
 		if db.Create(&row).Error != nil {
-			response.Fail(c, response.Internal, "添加自定义 URI 规则失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_add_custom_uri_rules")
 			return
 		}
 	} else {
 		var existing siteMonitorCustomURIRow
 		if db.First(&existing, "id = ?", id).Error != nil {
-			response.Fail(c, response.NotFound, "自定义 URI 规则不存在")
+			response.FailEvent(c, response.NotFound, "api.custom_uri_rules_do_not_exist")
 			return
 		}
 		row.ID, row.CreatedAt = existing.ID, existing.CreatedAt
 		result := db.Model(&existing).Select("site_id", "name", "uri", "match_type").Updates(row)
 		if result.Error != nil || result.RowsAffected == 0 {
-			response.Fail(c, response.Internal, "更新自定义 URI 规则失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_update_custom_uri_rules")
 			return
 		}
 	}
@@ -1310,11 +1320,11 @@ func (m *Module) deleteCustomURI(c *gin.Context) {
 	id := c.Param("id")
 	result := m.db.WithContext(c.Request.Context()).Delete(&siteMonitorCustomURIRow{}, "id = ?", id)
 	if result.Error != nil {
-		response.Fail(c, response.Internal, "删除自定义 URI 规则失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_remove_custom_uri_rules")
 		return
 	}
 	if result.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "自定义 URI 规则不存在")
+		response.FailEvent(c, response.NotFound, "api.custom_uri_rules_do_not_exist")
 		return
 	}
 	response.OK(c, gin.H{"deleted": true})
@@ -1508,10 +1518,10 @@ func (m *Module) errorLogs(c *gin.Context) {
 		}
 	}
 	total := len(lines)
-	if response.PageRequested(c) {
+	if response.IsV2(c) || response.PageRequested(c) {
 		lines = response.PageSlice(lines, page, size)
 	}
-	response.OK(c, gin.H{"stats": stats, "items": lines, "total": total})
+	monitorList(c, lines, int64(total), gin.H{"stats": stats})
 }
 
 func (m *Module) accessLogs(c *gin.Context) {
@@ -1524,23 +1534,19 @@ func (m *Module) slowLogs(c *gin.Context) {
 
 func (m *Module) queryAccessLogs(c *gin.Context, slowOnly bool) {
 	startTS, endTS, _, _, _ := parseTimeRange(c)
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
+	page, pageSize, ok := monitorPage(c, 20)
+	if !ok {
+		return
 	}
 
 	q := m.filteredAccessLogs(c, slowOnly, startTS, endTS)
 	var total int64
 	items := []AccessLogRow{}
 	if q.Count(&total).Error != nil || q.Order("occurred_at DESC, id DESC").Offset((page-1)*pageSize).Limit(pageSize).Find(&items).Error != nil {
-		response.Fail(c, response.Internal, "读取网站日志失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_website_log")
 		return
 	}
-	response.OK(c, gin.H{"total": total, "items": items, "startAt": startTS, "endAt": endTS})
+	monitorList(c, items, total, gin.H{"startAt": startTS, "endAt": endTS})
 }
 
 func (m *Module) filteredAccessLogs(c *gin.Context, slowOnly bool, startTS, endTS int64) *gorm.DB {
@@ -1563,19 +1569,19 @@ func (m *Module) filteredAccessLogs(c *gin.Context, slowOnly bool, startTS, endT
 func (m *Module) clearLogs(c *gin.Context) {
 	kind := c.Param("kind")
 	if kind != "access" && kind != "slow" {
-		response.Fail(c, response.Invalid, "不支持的日志类型")
+		response.FailEvent(c, response.Invalid, "api.unsupported_log_type")
 		return
 	}
 	// 使用列表返回的实际起止时间，避免跨午夜时相对时间指向另一批日志。
 	start, startErr := strconv.ParseInt(c.Query("startAt"), 10, 64)
 	end, endErr := strconv.ParseInt(c.Query("endAt"), 10, 64)
 	if startErr != nil || endErr != nil || start <= 0 || end <= start {
-		response.Fail(c, response.Invalid, "清理日志需要有效的时间范围")
+		response.FailEvent(c, response.Invalid, "api.the_cleanup_log_requires_a_valid_time")
 		return
 	}
 	result := m.filteredAccessLogs(c, kind == "slow", start, end).Delete(&AccessLogRow{})
 	if result.Error != nil {
-		response.Fail(c, response.Internal, "清理网站日志失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_clean_website_log")
 		return
 	}
 	response.OK(c, gin.H{"cleared": true, "deleted": result.RowsAffected})
@@ -1584,7 +1590,7 @@ func (m *Module) clearLogs(c *gin.Context) {
 func (m *Module) getSettings(c *gin.Context) {
 	cfg, err := m.loadSettings(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.Internal, "读取全局设置失败")
+		response.FailEvent(c, response.Internal, "api.reading_global_settings_failed")
 		return
 	}
 	response.OK(c, cfg)
@@ -1592,8 +1598,7 @@ func (m *Module) getSettings(c *gin.Context) {
 
 func (m *Module) saveSettings(c *gin.Context) {
 	var req GlobalSettings
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.Invalid, "设置格式无效")
+	if !response.Bind(c, &req) {
 		return
 	}
 	if req.LogSettings.AccessRetentionDays <= 0 {
@@ -1624,7 +1629,7 @@ func (m *Module) saveSettings(c *gin.Context) {
 		req.LogSettings.ErrorMaxSizeMB = 100
 	}
 	if err := m.saveSettingsToDB(c.Request.Context(), req); err != nil {
-		response.Fail(c, response.Internal, "保存设置失败")
+		response.FailEvent(c, response.Internal, "api.saving_settings_failed")
 		return
 	}
 	response.OK(c, req)
@@ -1637,14 +1642,25 @@ func (m *Module) summaryAll(c *gin.Context) {
 	yesterdayStart := todayStart - 86400
 	last7dStart := todayStart - 6*86400
 
-	todaySum := m.querySummary("", todayStart, todayEnd)
-	yesterdaySum := m.querySummary("", yesterdayStart, todayStart)
-	last7dSum := m.querySummary("", last7dStart, todayEnd)
+	ctx := c.Request.Context()
+	var sums [3]summaryCounts
+	for i, interval := range [][2]int64{{todayStart, todayEnd}, {yesterdayStart, todayStart}, {last7dStart, todayEnd}} {
+		sum, err := m.querySummary(ctx, "", interval[0], interval[1])
+		if err != nil {
+			response.FailEvent(c, response.System, "api.failed_to_read_website_log")
+			return
+		}
+		sums[i] = sum
+	}
+	todaySum, yesterdaySum, last7dSum := sums[0], sums[1], sums[2]
 
 	_, curQPS, curAvgMs, _, rtPoints := m.realtime.snapshot("", nowTime.Unix())
 
 	var sites []store.Website
-	_ = m.db.WithContext(c.Request.Context()).Find(&sites).Error
+	if err := m.db.WithContext(ctx).Select("id, name, domains").Find(&sites).Error; err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_site_monitor_list")
+		return
+	}
 	siteNameByID := make(map[string]string, len(sites))
 	for _, s := range sites {
 		label := s.Name
@@ -1665,8 +1681,13 @@ func (m *Module) summaryAll(c *gin.Context) {
 		Spiders  int64  `json:"spiders"`
 	}
 	siteRanks := make([]siteRankItem, 0, len(sites))
+	bySite, err := m.querySiteSummaries(ctx, todayStart, todayEnd)
+	if err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_site_monitor_list")
+		return
+	}
 	for _, s := range sites {
-		ss := m.querySummary(s.ID, todayStart, todayEnd)
+		ss := bySite[s.ID]
 		siteRanks = append(siteRanks, siteRankItem{
 			SiteID:   s.ID,
 			Name:     siteNameByID[s.ID],
@@ -1679,214 +1700,215 @@ func (m *Module) summaryAll(c *gin.Context) {
 		})
 	}
 
-	var rows []AccessLogRow
-	_ = m.monDB.Select("site_id, host, ip, country, province, city, bytes_out, req_ms, status, uri, spider_type, client_type, is_pv, is_slow").
-		Where("occurred_at >= ? AND occurred_at < ?", todayStart, todayEnd).Find(&rows).Error
-
 	type geoCount struct {
 		Name     string `json:"name"`
 		Requests int64  `json:"requests"`
 		IPs      int64  `json:"ips"`
-		ipSet    map[string]struct{}
 	}
-	provMap := make(map[string]*geoCount)
-	countryMap := make(map[string]*geoCount)
-	spiderCounts := make(map[string]int64)
-	clientCounts := make(map[string]int64)
+	var countries []geoCount
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("CASE WHEN country = '' THEN '未知' ELSE country END AS name, COUNT(*) AS requests, COUNT(DISTINCT NULLIF(ip, '')) AS ips").
+		Where("occurred_at >= ? AND occurred_at < ?", todayStart, todayEnd).
+		Group("name").Order("requests DESC").Scan(&countries).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+
+	var provinces []geoCount
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("province AS name, COUNT(*) AS requests, COUNT(DISTINCT NULLIF(ip, '')) AS ips").
+		Where("occurred_at >= ? AND occurred_at < ? AND country = '中国' AND province <> ''", todayStart, todayEnd).
+		Group("province").Order("requests DESC").Scan(&provinces).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+
+	var spiderRows []struct {
+		SpiderType string `gorm:"column:spider_type"`
+		Cnt        int64  `gorm:"column:cnt"`
+	}
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("spider_type, COUNT(*) AS cnt").
+		Where("occurred_at >= ? AND occurred_at < ? AND spider_type <> ''", todayStart, todayEnd).
+		Group("spider_type").Scan(&spiderRows).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	spiderCounts := make(map[string]int64, len(spiderRows))
+	for _, r := range spiderRows {
+		spiderCounts[r.SpiderType] = r.Cnt
+	}
+
+	var clientRows []struct {
+		ClientType string `gorm:"column:client_type"`
+		Cnt        int64  `gorm:"column:cnt"`
+	}
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("CASE WHEN client_type = '' THEN '机器' ELSE client_type END AS client_type, COUNT(*) AS cnt").
+		Where("occurred_at >= ? AND occurred_at < ?", todayStart, todayEnd).
+		Group("CASE WHEN client_type = '' THEN '机器' ELSE client_type END").Scan(&clientRows).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	clientCounts := make(map[string]int64, len(clientRows))
+	for _, r := range clientRows {
+		clientCounts[r.ClientType] = r.Cnt
+	}
+
 	type ipTopAcc struct {
 		IP       string `json:"ip"`
 		Region   string `json:"region"`
 		Requests int64  `json:"requests"`
 		UV       int64  `json:"uv"`
 		Traffic  int64  `json:"traffic"`
-		hasPV    bool
 	}
-	ipMap := make(map[string]*ipTopAcc)
+	var topIps []ipTopAcc
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("ip, MAX(CASE WHEN TRIM(country || ' ' || province || ' ' || city) = '' THEN '未知' ELSE TRIM(country || ' ' || province || ' ' || city) END) AS region, COUNT(*) AS requests, MAX(CASE WHEN is_pv THEN 1 ELSE 0 END) AS uv, COALESCE(SUM(bytes_out), 0) AS traffic").
+		Where("occurred_at >= ? AND occurred_at < ?", todayStart, todayEnd).
+		Group("ip").Order("requests DESC").Limit(5).Scan(&topIps).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+
 	type uriTopAcc struct {
 		URI      string `json:"uri"`
+		SiteID   string `json:"-"`
+		Host     string `json:"-"`
 		SiteName string `json:"siteName"`
 		Requests int64  `json:"requests"`
 		PV       int64  `json:"pv"`
 		UV       int64  `json:"uv"`
 		Traffic  int64  `json:"traffic"`
-		uvIPs    map[string]struct{}
 	}
-	uriMap := make(map[string]*uriTopAcc)
+	var topUris []uriTopAcc
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("uri, site_id, MAX(host) AS host, COUNT(*) AS requests, COALESCE(SUM(CASE WHEN is_pv THEN 1 ELSE 0 END), 0) AS pv, COUNT(DISTINCT CASE WHEN is_pv AND ip <> '' THEN ip END) AS uv, COALESCE(SUM(bytes_out), 0) AS traffic").
+		Where("occurred_at >= ? AND occurred_at < ?", todayStart, todayEnd).
+		Group("site_id, uri").Order("requests DESC").Limit(5).Scan(&topUris).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	for i := range topUris {
+		if name := siteNameByID[topUris[i].SiteID]; name != "" {
+			topUris[i].SiteName = name
+		} else {
+			topUris[i].SiteName = topUris[i].Host
+		}
+	}
+
 	type spURIAcc struct {
 		Spider   string `json:"spider"`
+		SiteID   string `json:"-"`
+		Host     string `json:"-"`
 		SiteName string `json:"siteName"`
 		URI      string `json:"uri"`
 		Count    int64  `json:"count"`
 	}
-	spURIMap := make(map[string]*spURIAcc)
-	site50x := make(map[string]int64)
-	site40x := make(map[string]int64)
-	type slowAcc struct {
-		SiteName string `json:"siteName"`
-		URI      string `json:"uri"`
-		TotalMs  int64  `json:"-"`
-		Count    int64  `json:"-"`
-		AvgMs    int64  `json:"avgMs"`
+	var topSpiderUris []spURIAcc
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("spider_type AS spider, site_id, MAX(host) AS host, uri, COUNT(*) AS count").
+		Where("occurred_at >= ? AND occurred_at < ? AND spider_type <> ''", todayStart, todayEnd).
+		Group("spider_type, site_id, uri").Order("count DESC").Limit(5).Scan(&topSpiderUris).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
 	}
-	slowMap := make(map[string]*slowAcc)
-
-	for _, r := range rows {
-		sname := siteNameByID[r.SiteID]
-		if sname == "" {
-			sname = r.Host
+	for i := range topSpiderUris {
+		if name := siteNameByID[topSpiderUris[i].SiteID]; name != "" {
+			topSpiderUris[i].SiteName = name
+		} else {
+			topSpiderUris[i].SiteName = topSpiderUris[i].Host
 		}
-		country := r.Country
-		if country == "" {
-			country = "未知"
-		}
-		gc := countryMap[country]
-		if gc == nil {
-			gc = &geoCount{Name: country, ipSet: make(map[string]struct{})}
-			countryMap[country] = gc
-		}
-		gc.Requests++
-		if r.IP != "" {
-			gc.ipSet[r.IP] = struct{}{}
-		}
-		if country == "中国" && r.Province != "" {
-			gp := provMap[r.Province]
-			if gp == nil {
-				gp = &geoCount{Name: r.Province, ipSet: make(map[string]struct{})}
-				provMap[r.Province] = gp
-			}
-			gp.Requests++
-			if r.IP != "" {
-				gp.ipSet[r.IP] = struct{}{}
-			}
-		}
-		if r.SpiderType != "" {
-			spiderCounts[r.SpiderType]++
-			sk := r.SpiderType + "|" + sname + "|" + r.URI
-			su := spURIMap[sk]
-			if su == nil {
-				su = &spURIAcc{Spider: r.SpiderType, SiteName: sname, URI: r.URI}
-				spURIMap[sk] = su
-			}
-			su.Count++
-		}
-		ct := r.ClientType
-		if ct == "" {
-			ct = "机器"
-		}
-		clientCounts[ct]++
-
-		loc := strings.TrimSpace(strings.Join([]string{r.Country, r.Province, r.City}, " "))
-		if loc == "" {
-			loc = "未知"
-		}
-		ia := ipMap[r.IP]
-		if ia == nil {
-			ia = &ipTopAcc{IP: r.IP, Region: loc}
-			ipMap[r.IP] = ia
-		}
-		ia.Requests++
-		ia.Traffic += r.BytesOut
-		if r.IsPV && !ia.hasPV {
-			ia.hasPV = true
-			ia.UV = 1
-		}
-
-		uk := sname + "|" + r.URI
-		ua := uriMap[uk]
-		if ua == nil {
-			ua = &uriTopAcc{URI: r.URI, SiteName: sname, uvIPs: make(map[string]struct{})}
-			uriMap[uk] = ua
-		}
-		ua.Requests++
-		ua.Traffic += r.BytesOut
-		if r.IsPV {
-			ua.PV++
-			if r.IP != "" {
-				ua.uvIPs[r.IP] = struct{}{}
-			}
-		}
-
-		if r.Status >= 500 {
-			site50x[sname]++
-		} else if r.Status >= 400 {
-			site40x[sname]++
-		}
-		if r.IsSlow {
-			slk := sname + "|" + r.URI
-			sl := slowMap[slk]
-			if sl == nil {
-				sl = &slowAcc{SiteName: sname, URI: r.URI}
-				slowMap[slk] = sl
-			}
-			sl.TotalMs += r.ReqMs
-			sl.Count++
-		}
-	}
-
-	toGeoList := func(mp map[string]*geoCount) []geoCount {
-		out := make([]geoCount, 0, len(mp))
-		for _, v := range mp {
-			v.IPs = int64(len(v.ipSet))
-			out = append(out, *v)
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].Requests > out[j].Requests })
-		return out
-	}
-
-	topIps := make([]ipTopAcc, 0, len(ipMap))
-	for _, v := range ipMap {
-		topIps = append(topIps, *v)
-	}
-	sort.Slice(topIps, func(i, j int) bool { return topIps[i].Requests > topIps[j].Requests })
-	if len(topIps) > 5 {
-		topIps = topIps[:5]
-	}
-
-	topUris := make([]uriTopAcc, 0, len(uriMap))
-	for _, v := range uriMap {
-		v.UV = int64(len(v.uvIPs))
-		topUris = append(topUris, *v)
-	}
-	sort.Slice(topUris, func(i, j int) bool { return topUris[i].Requests > topUris[j].Requests })
-	if len(topUris) > 5 {
-		topUris = topUris[:5]
-	}
-
-	topSpiderUris := make([]spURIAcc, 0, len(spURIMap))
-	for _, v := range spURIMap {
-		topSpiderUris = append(topSpiderUris, *v)
-	}
-	sort.Slice(topSpiderUris, func(i, j int) bool { return topSpiderUris[i].Count > topSpiderUris[j].Count })
-	if len(topSpiderUris) > 5 {
-		topSpiderUris = topSpiderUris[:5]
 	}
 
 	type siteErrItem struct {
 		SiteName string `json:"siteName"`
 		Count    int64  `json:"count"`
 	}
-	mapToTop5 := func(mp map[string]int64) []siteErrItem {
-		out := make([]siteErrItem, 0, len(mp))
-		for k, v := range mp {
+	querySiteErrTop5 := func(minStatus, maxStatus int) ([]siteErrItem, error) {
+		var rows []struct {
+			SiteID string `gorm:"column:site_id"`
+			Host   string `gorm:"column:host"`
+			Cnt    int64  `gorm:"column:cnt"`
+		}
+		q := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+			Select("site_id, MAX(host) AS host, COUNT(*) AS cnt").
+			Where("occurred_at >= ? AND occurred_at < ? AND status >= ?", todayStart, todayEnd, minStatus)
+		if maxStatus > 0 {
+			q = q.Where("status < ?", maxStatus)
+		}
+		if err := q.Group("site_id").Order("cnt DESC").Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		merged := make(map[string]int64, len(rows))
+		for _, r := range rows {
+			sname := siteNameByID[r.SiteID]
+			if sname == "" {
+				sname = r.Host
+			}
+			merged[sname] += r.Cnt
+		}
+		out := make([]siteErrItem, 0, len(merged))
+		for k, v := range merged {
 			out = append(out, siteErrItem{SiteName: k, Count: v})
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
 		if len(out) > 5 {
 			out = out[:5]
 		}
-		return out
+		return out, nil
+	}
+	top50xSites, err := querySiteErrTop5(500, 0)
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	top40xSites, err := querySiteErrTop5(400, 500)
+	if err != nil {
+		response.Fail(c, response.Internal, "")
+		return
 	}
 
-	topSlow := make([]slowAcc, 0, len(slowMap))
-	for _, v := range slowMap {
-		if v.Count > 0 {
-			v.AvgMs = v.TotalMs / v.Count
-		}
-		topSlow = append(topSlow, *v)
+	type slowAcc struct {
+		SiteID   string `json:"-"`
+		Host     string `json:"-"`
+		SiteName string `json:"siteName"`
+		URI      string `json:"uri"`
+		AvgMs    int64  `json:"avgMs"`
 	}
-	sort.Slice(topSlow, func(i, j int) bool { return topSlow[i].AvgMs > topSlow[j].AvgMs })
-	if len(topSlow) > 5 {
-		topSlow = topSlow[:5]
+	var topSlow []slowAcc
+	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+		Select("site_id, MAX(host) AS host, uri, CAST(SUM(req_ms) / COUNT(*) AS INTEGER) AS avg_ms").
+		Where("occurred_at >= ? AND occurred_at < ? AND is_slow = 1", todayStart, todayEnd).
+		Group("site_id, uri").Order("avg_ms DESC").Limit(5).Scan(&topSlow).Error; err != nil {
+		response.Fail(c, response.Internal, "")
+		return
+	}
+	for i := range topSlow {
+		if name := siteNameByID[topSlow[i].SiteID]; name != "" {
+			topSlow[i].SiteName = name
+		} else {
+			topSlow[i].SiteName = topSlow[i].Host
+		}
+	}
+
+	if countries == nil {
+		countries = []geoCount{}
+	}
+	if provinces == nil {
+		provinces = []geoCount{}
+	}
+	if topIps == nil {
+		topIps = []ipTopAcc{}
+	}
+	if topUris == nil {
+		topUris = []uriTopAcc{}
+	}
+	if topSpiderUris == nil {
+		topSpiderUris = []spURIAcc{}
+	}
+	if topSlow == nil {
+		topSlow = []slowAcc{}
 	}
 
 	var latestVisitors []VisitorSessionRow
@@ -1943,15 +1965,15 @@ func (m *Module) summaryAll(c *gin.Context) {
 		"curAvgMs":       curAvgMs,
 		"realtime":       rtPoints,
 		"siteRanks":      siteRanks,
-		"provinces":      toGeoList(provMap),
-		"countries":      toGeoList(countryMap),
+		"provinces":      provinces,
+		"countries":      countries,
 		"spiderCounts":   spiderCounts,
 		"clientCounts":   clientCounts,
 		"topIps":         topIps,
 		"topUris":        topUris,
 		"topSpiderUris":  topSpiderUris,
-		"top50xSites":    mapToTop5(site50x),
-		"top40xSites":    mapToTop5(site40x),
+		"top50xSites":    top50xSites,
+		"top40xSites":    top40xSites,
 		"errorGroups":    errorGroups,
 		"latestVisitors": latestVisitors,
 		"topSlowUris":    topSlow,
@@ -1969,6 +1991,8 @@ func (m *Module) wsRealtime(c *gin.Context) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(4096)
+	session := auth.Current(c)
 
 	// 监听客户端关闭帧，确保离开页面立即退出推送循环
 	closed := make(chan struct{})
@@ -1998,6 +2022,8 @@ func (m *Module) wsRealtime(c *gin.Context) {
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	recheck := time.NewTicker(auth.SessionRecheckInterval)
+	defer recheck.Stop()
 
 	for {
 		select {
@@ -2005,6 +2031,13 @@ func (m *Module) wsRealtime(c *gin.Context) {
 			return
 		case <-closed:
 			return
+		case <-recheck.C:
+			if m.auth != nil {
+				fresh, err := m.auth.RecheckSession(session)
+				if err != nil || !fresh.CanAccessModule(m.Name()) {
+					return
+				}
+			}
 		case <-ticker.C:
 			if err := push(); err != nil {
 				return

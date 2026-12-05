@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Dropdown, type MenuProps } from 'antd';
 import { Ellipsis } from 'lucide-react';
@@ -58,7 +59,7 @@ export default function ResourceActions({
       <Button
         type="text"
         size="small"
-        aria-label="插件操作"
+        aria-label={translate('ui.plugin_operations')}
         icon={<Ellipsis size={16} />}
       />
     </Dropdown>

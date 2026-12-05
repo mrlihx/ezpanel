@@ -12,8 +12,12 @@ import (
 	"sync"
 	"time"
 
+	"ezpanel/internal/localize"
+
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 )
 
 type xdbReader struct {
@@ -40,8 +44,25 @@ var xdbFiles = []struct {
 	{"ip2region_v6.xdb", xdb.IPv6},
 }
 
+type geoSession struct {
+	cancel  context.CancelFunc
+	workers sync.WaitGroup
+}
+
+var lifecycle struct {
+	sync.Mutex
+	active *geoSession
+}
+
 // Open 优先加载已有库，后台下载期间面板可以继续提供查询。
 func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+	if previous := lifecycle.active; previous != nil {
+		previous.cancel()
+		previous.workers.Wait()
+	}
+	var replacements [2]*xdbReader
 	var updated [2]time.Time
 	downloadDir := filepath.Join(dir, "managed")
 	for i, source := range xdbFiles {
@@ -49,9 +70,7 @@ func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
 			path := filepath.Join(root, source.name)
 			reader, err := openXDB(path, source.version)
 			if err == nil {
-				databases.Lock()
-				databases.xdb[i] = reader
-				databases.Unlock()
+				replacements[i] = reader
 				if root == downloadDir {
 					if info, err := os.Stat(path); err == nil {
 						updated[i] = info.ModTime()
@@ -60,54 +79,82 @@ func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
 				break
 			}
 			if !errors.Is(err, os.ErrNotExist) {
-				slog.Warn("无法打开 IP 归属地数据库", "path", path, "error", err)
+				slog.Warn("runtime.could_not_open_ip_attribute_database", "path", path, "error", err)
 			}
 		}
 	}
+	var mmdb *maxminddb.Reader
+	var mmdbCountries [2]countryIndex
 	for _, name := range []string{"GeoIP2-City.mmdb", "GeoLite2-City.mmdb", "GeoIP2-Country.mmdb", "GeoLite2-Country.mmdb"} {
 		path := filepath.Join(dir, name)
 		reader, err := maxminddb.Open(path)
 		if err == nil {
 			countries, err := readMMDBCountries(reader)
 			if err != nil {
-				slog.Warn("无法读取 MaxMind 地域网段", "path", path, "error", err)
+				slog.Warn("runtime.unable_to_read_maxmind_geographical_segment", "path", path, "error", err)
+				_ = reader.Close()
+				continue
 			}
-			databases.Lock()
-			databases.mmdb = reader
-			databases.mmdbCountries = countries
-			databases.Unlock()
+			mmdb, mmdbCountries = reader, countries
 			break
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("无法打开 IP 归属地数据库", "path", path, "error", err)
+			slog.Warn("runtime.could_not_open_ip_attribute_database", "path", path, "error", err)
 		}
 	}
 
 	var qqwry *qqwryDB
-	if qqwryEnabled() {
+	if qqwryEnabled != nil && qqwryEnabled() {
 		path := filepath.Join(downloadDir, "qqwry.dat")
 		var err error
 		qqwry, err = openQQWry(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("无法打开纯真 QQWry", "path", path, "error", err)
+			slog.Warn("runtime.could_not_open_purityqqwry", "path", path, "error", err)
 		}
 	}
 
 	ctx, cancel := context.WithCancel(parent)
+	session := &geoSession{cancel: cancel}
+	lifecycle.active = session
 	databases.Lock()
-	databases.qqwry = qqwry
+	for i, reader := range replacements {
+		if reader != nil {
+			if old := databases.xdb[i]; old != nil {
+				old.Close()
+			}
+			databases.xdb[i] = reader
+		}
+	}
+	if mmdb != nil {
+		if old := databases.mmdb; old != nil {
+			_ = old.Close()
+		}
+		databases.mmdb, databases.mmdbCountries = mmdb, mmdbCountries
+	}
+	if qqwry != nil || qqwryEnabled == nil {
+		if old := databases.qqwry; old != nil {
+			_ = old.Close()
+		}
+		databases.qqwry = qqwry
+	}
 	databases.qqwryEnabled = qqwryEnabled
 	databases.Unlock()
 	notifyRegionChange()
 	debug.FreeOSMemory()
-	var workers sync.WaitGroup
-	workers.Go(func() { updateDatabases(ctx, downloadDir, updated) })
-	workers.Go(func() { updateQQWry(ctx, downloadDir, qqwryEnabled) })
+	session.workers.Go(func() { updateDatabases(ctx, downloadDir, updated) })
+	if qqwryEnabled != nil {
+		session.workers.Go(func() { updateQQWry(ctx, downloadDir, qqwryEnabled) })
+	}
 	return func() {
-		cancel()
-		workers.Wait()
+		lifecycle.Lock()
+		defer lifecycle.Unlock()
+		if lifecycle.active != session {
+			return
+		}
+		session.cancel()
+		session.workers.Wait()
+		lifecycle.active = nil
 		databases.Lock()
-		defer databases.Unlock()
 		if databases.qqwry != nil {
 			_ = databases.qqwry.Close()
 		}
@@ -123,6 +170,8 @@ func Open(parent context.Context, dir string, qqwryEnabled func() bool) func() {
 			databases.mmdb = nil
 		}
 		databases.mmdbCountries = [2]countryIndex{}
+		databases.Unlock()
+		notifyRegionChange()
 	}
 }
 
@@ -149,7 +198,7 @@ func readXDB(file *os.File, version *xdb.Version) (*xdbReader, error) {
 	}
 	if header.IPVersion != 0 && header.IPVersion != version.Id ||
 		header.Version == xdb.Structure20 && version == xdb.IPv6 {
-		return nil, errors.New("数据库 IP 版本与文件名不一致")
+		return nil, localize.Error("error.database_ip_version_does_not_match_file")
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -157,7 +206,7 @@ func readXDB(file *os.File, version *xdb.Version) (*xdbReader, error) {
 	}
 	if header.StartIndexPtr < xdb.XdbBufferMinBytes || header.EndIndexPtr < header.StartIndexPtr ||
 		int64(header.EndIndexPtr)+int64(version.SegmentIndexSize) > info.Size() {
-		return nil, errors.New("数据库索引不完整")
+		return nil, localize.Error("error.database_index_incomplete")
 	}
 	countries, err := readXDBCountries(file, info.Size(), header, version)
 	if err != nil {
@@ -183,6 +232,13 @@ func (n names) display() string {
 	return n["en"]
 }
 
+func (n names) displayFor(locale localize.Locale) string {
+	if locale == localize.English && n["en"] != "" {
+		return n["en"]
+	}
+	return n.display()
+}
+
 type Detail struct {
 	Country  string `json:"country"`
 	Province string `json:"province"`
@@ -196,15 +252,20 @@ func Location(value string) string {
 }
 
 func LookupDetail(value string) Detail {
-	return lookupDetail(value, true)
+	return lookupDetail(value, true, localize.Chinese)
 }
 
 // LookupDefault 为面板更新选择保留原有的数据来源。
 func LookupDefault(value string) Detail {
-	return lookupDetail(value, false)
+	return lookupDetail(value, false, localize.Chinese)
 }
 
-func lookupDetail(value string, usePreferred bool) Detail {
+// LocationFor 保留所选 IP 库，优先显示其英文名称或可确定的英文国家名。
+func LocationFor(value string, locale localize.Locale) string {
+	return lookupDetail(value, true, locale).Display
+}
+
+func lookupDetail(value string, usePreferred bool, locale localize.Locale) Detail {
 	ip, err := netip.ParseAddr(value)
 	if err != nil {
 		return Detail{}
@@ -212,9 +273,11 @@ func lookupDetail(value string, usePreferred bool) Detail {
 	ip = ip.Unmap()
 	switch {
 	case ip.IsLoopback():
-		return Detail{Country: "本机", Province: "本机", Display: "本机"}
+		name := locale.Render(localize.New("panel.local_host"))
+		return Detail{Country: name, Province: name, Display: name}
 	case ip.IsPrivate(), ip.IsLinkLocalUnicast():
-		return Detail{Country: "内网", Province: "内网", Display: "内网"}
+		name := locale.Render(localize.New("panel.private_network"))
+		return Detail{Country: name, Province: name, Display: name}
 	case !ip.IsGlobalUnicast():
 		return Detail{}
 	}
@@ -225,8 +288,16 @@ func lookupDetail(value string, usePreferred bool) Detail {
 	xdbReader := databases.xdb[1]
 	if ip.Is4() {
 		xdbReader = databases.xdb[0]
-		if usePreferred && databases.qqwry != nil && databases.qqwryEnabled() {
+		if usePreferred && databases.qqwry != nil && databases.qqwryEnabled != nil && databases.qqwryEnabled() {
 			if detail := databases.qqwry.lookup(ip); detail.Display != "" {
+				if locale == localize.English {
+					detail.Country = englishPlace(detail.Country)
+					parts := strings.Fields(detail.Display)
+					for i := range parts {
+						parts[i] = englishPlace(parts[i])
+					}
+					detail.Display = strings.Join(parts, " ")
+				}
 				return detail
 			}
 		}
@@ -246,15 +317,15 @@ func lookupDetail(value string, usePreferred bool) Detail {
 		}
 		result := mmdbReader.Lookup(ip)
 		if result.Found() && result.Decode(&record) == nil {
-			country := strings.TrimSpace(record.Country.Names.display())
+			country := strings.TrimSpace(record.Country.Names.displayFor(locale))
 			var province string
 			if len(record.Subdivisions) > 0 {
-				province = strings.TrimSpace(record.Subdivisions[0].Names.display())
+				province = strings.TrimSpace(record.Subdivisions[0].Names.displayFor(locale))
 			}
-			city := strings.TrimSpace(record.City.Names.display())
+			city := strings.TrimSpace(record.City.Names.displayFor(locale))
 			parts := []string{country}
 			for _, subdivision := range record.Subdivisions {
-				parts = append(parts, subdivision.Names.display())
+				parts = append(parts, subdivision.Names.displayFor(locale))
 			}
 			if location := formatLocation(append(parts, city)); location != "" {
 				return Detail{
@@ -278,8 +349,20 @@ func lookupDetail(value string, usePreferred bool) Detail {
 	}
 	parts := strings.Split(region, "|")
 	// XDB 末尾的 ISO 国家代码已有中文国家名，无需重复显示。
+	iso := ""
 	if len(parts) > 1 && len(parts[len(parts)-1]) == 2 {
+		iso = parts[len(parts)-1]
 		parts = parts[:len(parts)-1]
+	}
+	if locale == localize.English && len(parts) > 0 {
+		for i := range parts {
+			parts[i] = englishPlace(parts[i])
+		}
+		if region, err := language.ParseRegion(iso); err == nil && region.IsCountry() {
+			if name := display.English.Regions().Name(region); name != "" {
+				parts[0] = name
+			}
+		}
 	}
 	cleanPart := func(idx int) string {
 		if idx >= len(parts) {
@@ -311,6 +394,41 @@ func lookupDetail(value string, usePreferred bool) Detail {
 		ISP:      isp,
 		Display:  formatLocation(parts),
 	}
+}
+
+var countryRegions = func() map[string]language.Region {
+	chinese := display.SimplifiedChinese.Regions()
+	result := map[string]language.Region{}
+	for a := byte('A'); a <= 'Z'; a++ {
+		for b := byte('A'); b <= 'Z'; b++ {
+			region, err := language.ParseRegion(string([]byte{a, b}))
+			if err == nil && region.IsCountry() {
+				if source := chinese.Name(region); source != "" {
+					result[source] = region
+				}
+			}
+		}
+	}
+	return result
+}()
+
+var placeCodes = map[string]string{
+	"中国大陆":    "geo.mainland_china",
+	"内网":      "panel.private_network",
+	"台湾省":     "geo.taiwan_province",
+	"局域网":     "geo.lan",
+	"澳门特别行政区": "geo.macao_sar",
+	"香港特别行政区": "geo.hong_kong_sar",
+	"保留地址":    "geo.reserved_address",
+	"未知":      "geo.unknown",
+	"本机":      "panel.local_host",
+}
+
+func englishPlace(name string) string {
+	if region, ok := countryRegions[name]; ok {
+		return display.English.Regions().Name(region)
+	}
+	return localize.English.Label(placeCodes[name], name)
 }
 
 func formatLocation(parts []string) string {

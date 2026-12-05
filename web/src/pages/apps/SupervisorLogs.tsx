@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Modal, Select, Tabs } from 'antd';
 import { supervisorLogURL, type SupervisorProgram } from '../../api/supervisor';
@@ -17,7 +18,7 @@ export default function SupervisorLogs({
     <Modal
       open
       centered
-      title={`查看日志 · ${program.name}`}
+      title={translate('ui.view_log_2', program.name)}
       width={1000}
       styles={appSettingsModalStyles}
       footer={null}
@@ -26,7 +27,7 @@ export default function SupervisorLogs({
     >
       {program.processes.length > 1 && (
         <Select
-          aria-label="进程"
+          aria-label={translate('ui.process')}
           value={process}
           onChange={setProcess}
           style={{ width: 240, marginBottom: 12 }}
@@ -40,8 +41,8 @@ export default function SupervisorLogs({
         activeKey={kind}
         onChange={setKind}
         items={[
-          { key: 'stdout', label: '运行日志' },
-          { key: 'stderr', label: '错误日志' },
+          { key: 'stdout', label: translate('ui.runtime_logs') },
+          { key: 'stderr', label: translate('ui.error_logs') },
         ]}
       />
       <SoftwareLogContent

@@ -4,8 +4,8 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
@@ -23,7 +23,7 @@ func (m *Manager) pinNginx(p oldProcess) (int, error) {
 	exe, readErr := os.Readlink(fmt.Sprintf("/proc/%d/exe", p.PID))
 	if e != nil || readErr != nil || current.Started != p.Started || !strings.HasPrefix(exe, m.installRoot("nginx")+"/") {
 		unix.Close(fd)
-		return -1, errors.New("Nginx进程身份已改变")
+		return -1, localize.Error("error.the_nginx_process_identity_changed")
 	}
 	return fd, nil
 }
@@ -44,7 +44,7 @@ func (m *Manager) hotNginx(ctx context.Context, prefix, unit string, old oldProc
 	if e = unix.PidfdSendSignal(fd, unix.SIGUSR2, nil, 0); e != nil {
 		return e
 	}
-	log("Nginx已启动新主进程，旧连接继续运行")
+	localize.Emit(ctx, log, localize.New("task.nginx_has_started_a_new_main_process"))
 	newFD := -1
 	defer func() {
 		if newFD >= 0 {
@@ -83,7 +83,7 @@ func (m *Manager) hotNginx(ctx context.Context, prefix, unit string, old oldProc
 			}
 		}
 		if time.Now().After(deadline) {
-			return errors.New("Nginx新主进程未就绪，旧服务继续运行")
+			return localize.Error("error.the_new_main_process_of_nginx_is")
 		}
 		select {
 		case <-ctx.Done():
@@ -92,15 +92,15 @@ func (m *Manager) hotNginx(ctx context.Context, prefix, unit string, old oldProc
 		}
 	}
 	if e = m.notifyMain(ctx, newPID); e != nil {
-		return fmt.Errorf("systemd主进程交接失败：%w", e)
+		return localize.Wrap("error.the_main_process_of_systemd_failed", 0, e)
 	}
 	pid, e := m.mainPID(ctx, unit)
 	if e != nil || pid != newPID {
-		return errors.New("systemd尚未确认新的Nginx主进程，保留旧版本")
+		return localize.Error("error.systemd_has_not_confirmed_the_new_nginx")
 	}
 	if e = unix.PidfdSendSignal(fd, unix.SIGQUIT, nil, 0); e != nil {
 		return e
 	}
-	log("Nginx主进程已交接，旧工作进程正在平滑退出")
+	localize.Emit(ctx, log, localize.New("task.nginx_main_process_has_been_handed_over"))
 	return nil
 }

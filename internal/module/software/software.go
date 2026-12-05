@@ -5,11 +5,11 @@ import (
 	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -83,14 +83,15 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 func fail(c *gin.Context, e error) {
 	switch {
 	case errors.Is(e, pkgmgr.ErrUnsupported):
-		response.Fail(c, response.Forbidden, "此系统或软件不可受控管理；需要支持的发行版、systemd 和可确认的安装来源")
+		response.FailEvent(c, response.Forbidden, "api.the_system_or_software_is_not_controlled")
 	case errors.Is(e, pkgmgr.ErrBusy), errors.Is(e, task.ErrBusy):
-		response.Fail(c, response.Conflict, "软件安装或资源操作正在运行，请稍后重试")
+		response.FailEvent(c, response.Conflict, "api.software_installation_or_resource_operation_is_running")
 	default:
-		response.Fail(c, response.System, "软件操作失败，请检查任务日志、软件包锁和服务状态")
+		response.FailEvent(c, response.System, "api.software_operation_failed_check_the_task_log")
 	}
 }
 func (m *Module) status(c *gin.Context) {
+	locale := localize.FromRequest(c.Request)
 	rows := make([]pkgmgr.State, 0, 3)
 	for _, id := range []string{"openresty", "mysql", "docker"} {
 		state, e := m.packages.Status(c.Request.Context(), id)
@@ -98,7 +99,7 @@ func (m *Module) status(c *gin.Context) {
 			fail(c, e)
 			return
 		}
-		rows = append(rows, state)
+		rows = append(rows, softwarePresentation(state, locale))
 	}
 	var active store.Task
 	e := m.db.Omit("result").Where("module = ? AND status = ?", "software", "running").Order("started_at DESC").First(&active).Error
@@ -108,11 +109,12 @@ func (m *Module) status(c *gin.Context) {
 	}
 	var summary any
 	if active.ID != "" {
-		summary = task.Summary(active)
+		summary = task.Summary(active, locale)
 	}
 	response.OK(c, gin.H{"list": rows, "activeTask": summary})
 }
 func (m *Module) catalog(c *gin.Context) {
+	locale := localize.FromRequest(c.Request)
 	var active []store.Task
 	if e := m.db.Omit("result").Where("module = ? AND status = ?", "software", "running").Order("started_at DESC").Find(&active).Error; e != nil {
 		response.Fail(c, response.Internal, "")
@@ -120,7 +122,7 @@ func (m *Module) catalog(c *gin.Context) {
 	}
 	summaries := make([]map[string]any, 0, len(active))
 	for _, row := range active {
-		summaries = append(summaries, task.Summary(row))
+		summaries = append(summaries, task.Summary(row, locale))
 	}
 	var latest any
 	if len(summaries) > 0 {
@@ -152,6 +154,9 @@ func (m *Module) catalog(c *gin.Context) {
 		}
 	}
 	list := m.packages.Catalog(ctx)
+	for i := range list {
+		list[i] = softwarePresentation(list[i], locale)
+	}
 	var phpSites []store.Website
 	if err := m.db.WithContext(ctx).
 		Select("name", "php_version").
@@ -175,6 +180,18 @@ func (m *Module) catalog(c *gin.Context) {
 	})
 }
 
+func softwarePresentation(state pkgmgr.State, locale localize.Locale) pkgmgr.State {
+	if name := locale.Label("software."+state.ID+".name", state.Name); name != state.Name {
+		state.DisplayName = name
+	}
+	if label := locale.Label(state.PkgManagerCode, state.PkgManager); label != state.PkgManager {
+		state.PkgManagerLabel = label
+	}
+	state.Description = locale.Label("software."+state.ID+".description", state.Description)
+	state.Reason = locale.Record(state.Reason)
+	return state
+}
+
 func (m *Module) phpUsedBySites(ctx context.Context, appID string) ([]string, error) {
 	var sites []store.Website
 	if err := m.db.WithContext(ctx).
@@ -193,13 +210,13 @@ func (m *Module) phpUsedBySites(ctx context.Context, appID string) ([]string, er
 	return names, nil
 }
 
-func formatPHPInUseError(appID string, sites []string) string {
+func formatPHPInUseError(appID string, sites []string) error {
 	const maxShow = 3
 	label := pkgmgr.Name(appID)
 	if len(sites) <= maxShow {
-		return fmt.Sprintf("无法卸载 %s：当前正被网站 %s 使用，请先切换这些网站的 PHP 版本或改为纯静态", label, strings.Join(sites, "、"))
+		return localize.Error("software.php_in_use", label, strings.Join(sites, ", "))
 	}
-	return fmt.Sprintf("无法卸载 %s：当前正被网站 %s 等 %d 个站点使用，请先切换这些网站的 PHP 版本或改为纯静态", label, strings.Join(sites[:maxShow], "、"), len(sites))
+	return localize.Error("software.php_in_use_multiple", label, strings.Join(sites[:maxShow], ", "), len(sites))
 }
 func (m *Module) install(c *gin.Context) {
 	m.change(c, "install")
@@ -229,12 +246,12 @@ func (m *Module) change(c *gin.Context, action string) {
 		return
 	}
 	if uninstall && in.ConfirmName != pkgmgr.Name(in.ID) {
-		response.Fail(c, response.Invalid, "请输入完整软件名称以确认卸载")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_full_software_name_to")
 		return
 	}
 	runtimeEnvironment := pkgmgr.IsRuntimeEnvironment(in.ID)
 	if uninstall && runtimeEnvironment && in.EnvironmentID == "" {
-		response.Fail(c, response.Invalid, "请选择要卸载的运行环境")
+		response.FailEvent(c, response.Invalid, "api.select_the_runtime_to_uninstall")
 		return
 	}
 	if uninstall && pkgmgr.IsPHP(in.ID) {
@@ -244,19 +261,19 @@ func (m *Module) change(c *gin.Context, action string) {
 			return
 		}
 		if len(sites) > 0 {
-			response.Fail(c, response.Conflict, formatPHPInUseError(in.ID, sites))
+			response.FailError(c, response.Conflict, formatPHPInUseError(in.ID, sites))
 			return
 		}
 	}
 	if in.NewInstance {
 		in.InstanceName = strings.TrimSpace(in.InstanceName)
 		if action != "install" || !pkgmgr.IsDatabaseContainer(in.ID) || len(in.InstanceName) > 100 || strings.IndexFunc(in.InstanceName, unicode.IsControl) >= 0 {
-			response.Fail(c, response.Invalid, "数据库实例名称或操作无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_database_instance_name_or_operation")
 			return
 		}
 	}
 	if in.InstanceID != "" && (action != "update" || !pkgmgr.IsDatabaseContainer(in.ID)) {
-		response.Fail(c, response.Invalid, "数据库实例操作无效")
+		response.FailEvent(c, response.Invalid, "api.database_instance_operation_is_invalid")
 		return
 	}
 	var choice pkgmgr.SourceSelection
@@ -264,11 +281,11 @@ func (m *Module) change(c *gin.Context, action string) {
 		var e error
 		choice, e = m.packages.SelectSource(in.ID, pkgmgr.SourceSelection{Source: in.Source, Mirror: in.Mirror})
 		if e != nil {
-			response.Fail(c, response.Invalid, response.Summary(e.Error()))
+			response.FailError(c, response.Invalid, e)
 			return
 		}
 		if in.Version == "" && in.Source != "" {
-			response.Fail(c, response.Invalid, "请先选择下载源和软件版本")
+			response.FailEvent(c, response.Invalid, "api.please_select_the_download_source_and_software")
 			return
 		}
 	}
@@ -285,15 +302,19 @@ func (m *Module) change(c *gin.Context, action string) {
 	if in.Version != "" {
 		appLabel += " " + in.Version
 	}
-	targetDesc := map[string]string{
-		"install":   "安装应用[" + appLabel + "]",
-		"uninstall": "卸载应用[" + pkgmgr.Name(in.ID) + "]",
-		"update":    "更新应用[" + appLabel + "]",
+	targetCode := map[string]string{
+		"install":   "task.software.install",
+		"uninstall": "task.software.uninstall",
+		"update":    "task.software.update",
 	}[action]
-	if targetDesc == "" {
-		targetDesc = action + "[" + appLabel + "]"
+	if action == "uninstall" {
+		appLabel = pkgmgr.Name(in.ID)
 	}
-	id, e := m.tasks.Submit(task.Meta{Module: "software", Action: action, Target: targetDesc, ResourceID: in.ID, LockKey: "software-install:" + lockID, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
+	target := localize.New("task.software.action", action, appLabel)
+	if targetCode != "" {
+		target = localize.New(targetCode, appLabel)
+	}
+	id, e := m.tasks.Submit(task.Meta{Module: "software", Action: action, TargetEvent: target, ResourceID: in.ID, LockKey: "software-install:" + lockID, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
 		var state pkgmgr.State
 		var e error
 		if uninstall && runtimeEnvironment {
@@ -303,8 +324,8 @@ func (m *Module) change(c *gin.Context, action string) {
 				return state, e
 			}
 			if count > 0 {
-				log.Line("该运行环境仍被网站使用")
-				return state, errors.New("该运行环境仍被网站使用")
+				log.Event(localize.New("task.a_site_is_still_using_this_runtime"))
+				return state, localize.Error("error.a_site_is_still_using_this_runtime")
 			}
 			return nil, m.packages.RemoveRuntimeEnvironment(in.ID, in.EnvironmentID)
 		}
@@ -321,7 +342,7 @@ func (m *Module) change(c *gin.Context, action string) {
 				return state, err
 			}
 			if len(sites) > 0 {
-				return state, errors.New(formatPHPInUseError(in.ID, sites))
+				return state, formatPHPInUseError(in.ID, sites)
 			}
 		}
 		if uninstall {
@@ -338,7 +359,7 @@ func (m *Module) change(c *gin.Context, action string) {
 			}
 		}
 		if e != nil {
-			log.Line(response.Summary(e.Error()))
+			log.Error(e)
 			return state, e
 		}
 		if !uninstall && in.ID == "docker" {
@@ -346,14 +367,14 @@ func (m *Module) change(c *gin.Context, action string) {
 		}
 		if !uninstall && in.ID == "openresty" {
 			if e = m.webCheck(); e != nil {
-				log.Line(e.Error())
+				log.Error(e)
 				return state, e
 			}
 		}
 		if uninstall {
-			log.Line("卸载完成并重新检测软件状态；已保留配置和数据")
+			log.Event(localize.New("task.uninstall_completed_and_re_test_software_status"))
 		} else {
-			log.Line("软件操作完成，状态已重新检测")
+			log.Event(localize.New("task.software_operation_complete_status_re_detected"))
 		}
 		return state, nil
 	})
@@ -377,7 +398,7 @@ func (m *Module) service(c *gin.Context) {
 		if errors.Is(e, pkgmgr.ErrUnsupported) || errors.Is(e, pkgmgr.ErrBusy) {
 			fail(c, e)
 		} else {
-			response.Fail(c, response.System, response.Summary(e.Error()))
+			response.FailError(c, response.System, e)
 		}
 		return
 	}
@@ -387,12 +408,12 @@ func (m *Module) service(c *gin.Context) {
 func (m *Module) versions(c *gin.Context) {
 	id := c.Param("id")
 	if !pkgmgr.ValidID(id) {
-		response.Fail(c, response.Invalid, "软件不存在")
+		response.FailEvent(c, response.Invalid, "api.software_does_not_exist")
 		return
 	}
 	choice, e := m.packages.SelectSource(id, pkgmgr.SourceSelection{Source: c.Query("source"), Mirror: c.Query("mirror")})
 	if e != nil {
-		response.Fail(c, response.Invalid, response.Summary(e.Error()))
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	refresh := c.Query("refresh") == "true"
@@ -401,25 +422,38 @@ func (m *Module) versions(c *gin.Context) {
 	}
 	rows, e := m.packages.Releases(c.Request.Context(), id, refresh, choice)
 	if e != nil {
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 		return
 	}
 	if !pkgmgr.UsesDocker(id) {
 		state, err := m.packages.Status(c.Request.Context(), id)
 		if err == nil && state.Installed && state.Version != nil && !slices.ContainsFunc(rows, func(row pkgmgr.Release) bool { return row.Version == *state.Version }) {
-			rows = append(append([]pkgmgr.Release(nil), rows...), pkgmgr.Release{Version: *state.Version, Source: "当前已安装", Method: "compile"})
+			rows = append(append([]pkgmgr.Release(nil), rows...), pkgmgr.Release{Version: *state.Version, Source: localize.Encode(localize.New("release.source.currently_installed")), Method: "compile"})
 		}
 	}
 	meta := m.packages.VersionInfo(id, choice)
-	response.OK(c, gin.H{"list": rows, "syncedAt": meta.SyncedAt, "notice": meta.Notice})
+	locale := localize.FromRequest(c.Request)
+	if locale == localize.English {
+		rows = slices.Clone(rows)
+		for i := range rows {
+			rows[i].Source = locale.Record(rows[i].Source)
+			rows[i].UnavailableReason = locale.Record(rows[i].UnavailableReason)
+		}
+	}
+	response.OK(c, gin.H{"list": rows, "syncedAt": meta.SyncedAt, "notice": locale.Record(meta.Notice)})
 }
 func (m *Module) sources(c *gin.Context) {
 	id := c.Param("id")
 	if !pkgmgr.ValidID(id) {
-		response.Fail(c, response.Invalid, "软件不存在")
+		response.FailEvent(c, response.Invalid, "api.software_does_not_exist")
 		return
 	}
-	out := gin.H{"list": pkgmgr.SourceOptions(id), "current": m.packages.InstalledSource(id)}
+	sources := pkgmgr.SourceOptions(id)
+	locale := localize.FromRequest(c.Request)
+	for i := range sources {
+		sources[i].Label = locale.Render(localize.New(sources[i].Label))
+	}
+	out := gin.H{"list": sources, "current": m.packages.InstalledSource(id)}
 	if pkgmgr.UsesDocker(id) {
 		out["container"] = true
 		out["mirrors"] = m.packages.DockerMirrors()
@@ -429,7 +463,7 @@ func (m *Module) sources(c *gin.Context) {
 func (m *Module) settings(c *gin.Context) {
 	data, e := m.packages.Settings(c.Request.Context(), c.Param("id"), c.Query("kind"))
 	if e != nil {
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 		return
 	}
 	response.OK(c, data)
@@ -446,11 +480,11 @@ func (m *Module) saveSettings(c *gin.Context) {
 		return
 	}
 	if len(in.Content) > 1<<20 || len(in.Revision) != 64 {
-		response.Fail(c, response.Invalid, "配置内容或修订号无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_configuration_or_amendment_number")
 		return
 	}
 	if e := m.packages.SaveSettings(c.Request.Context(), c.Param("id"), in.Content, in.Revision, c.Query("kind")); e != nil {
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 		return
 	}
 	response.OK(c, gin.H{"saved": true})
@@ -459,7 +493,7 @@ func (m *Module) saveSettings(c *gin.Context) {
 func (m *Module) logs(c *gin.Context) {
 	text, e := m.packages.Logs(c.Request.Context(), c.Param("id"))
 	if e != nil {
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 		return
 	}
 	response.OK(c, gin.H{"content": text})
@@ -483,6 +517,7 @@ func (m *Module) checkUpdates(c *gin.Context) {
 		eligible = append(eligible, state)
 	}
 	rows := make([]result, len(eligible))
+	locale := localize.FromRequest(c.Request)
 	for i, state := range eligible {
 		if c.Request.Context().Err() != nil {
 			break
@@ -490,9 +525,9 @@ func (m *Module) checkUpdates(c *gin.Context) {
 		_, e := m.packages.Releases(c.Request.Context(), state.ID, true)
 		rows[i].ID = state.ID
 		if e != nil {
-			rows[i].Notice = response.Summary(e.Error())
+			rows[i].Notice = response.Summary(locale.RenderError(e))
 		} else {
-			rows[i].Notice = m.packages.VersionInfo(state.ID).Notice
+			rows[i].Notice = locale.Record(m.packages.VersionInfo(state.ID).Notice)
 		}
 		if i+1 < len(eligible) {
 			select {

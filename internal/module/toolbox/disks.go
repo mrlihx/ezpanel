@@ -3,7 +3,6 @@ package toolbox
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -114,18 +114,18 @@ func (m *Module) changeMount(c *gin.Context) {
 	}
 	idx := slices.IndexFunc(devices, func(d blockDevice) bool { return d.Path == in.Device })
 	if idx < 0 {
-		response.Fail(c, response.NotFound, "磁盘设备不存在")
+		response.FailEvent(c, response.NotFound, "api.disk_device_does_not_exist")
 		return
 	}
 	device := devices[idx]
 	if device.System {
-		response.Fail(c, response.Forbidden, "系统磁盘不支持更改挂载状态")
+		response.FailEvent(c, response.Forbidden, "api.system_disk_does_not_support_changing_the")
 		return
 	}
 	switch in.Action {
 	case "mount":
 		if !device.Mountable || len(device.Mountpoints) > 0 {
-			response.Fail(c, response.Invalid, "请选择未挂载且具有可用文件系统的磁盘或分区")
+			response.FailEvent(c, response.Invalid, "api.please_select_an_unmounted_disk_or_partition")
 			return
 		}
 		if err := m.mountDisk(ctx, device.Path, strings.TrimSpace(in.Target)); err != nil {
@@ -134,7 +134,7 @@ func (m *Module) changeMount(c *gin.Context) {
 		}
 	case "unmount":
 		if !slices.Contains(device.Mountpoints, in.Target) {
-			response.Fail(c, response.Invalid, "该挂载点当前未挂载此磁盘")
+			response.FailEvent(c, response.Invalid, "api.the_mount_point_is_currently_not_mounted")
 			return
 		}
 		if _, err := command(ctx, "umount", "--", in.Target); err != nil {
@@ -142,7 +142,7 @@ func (m *Module) changeMount(c *gin.Context) {
 			return
 		}
 	default:
-		response.Fail(c, response.Invalid, "请选择挂载或卸载")
+		response.FailEvent(c, response.Invalid, "api.please_choose_mount_or_unmount")
 		return
 	}
 	response.OK(c, nil)
@@ -155,7 +155,7 @@ func (m *Module) mountDisk(ctx context.Context, device, requested string) error 
 	}
 	target, err := policy.Check(requested, true)
 	if err != nil || policy.CheckTree(target) != nil {
-		return errors.New("请选择有效且未受保护的挂载目录")
+		return localize.Error("error.select_a_valid_and_unprotected_mount_directory")
 	}
 	findmnt, err := executor.LookPath("findmnt")
 	if err != nil {
@@ -163,10 +163,10 @@ func (m *Module) mountDisk(ctx context.Context, device, requested string) error 
 	}
 	result, err := executor.Run(ctx, 5*time.Second, findmnt, "--mountpoint", target, "--noheadings")
 	if err == nil {
-		return errors.New("所选目录已是挂载点")
+		return localize.Error("error.selected_directory_is_already_a_mount_point")
 	}
 	if result.ExitCode != 1 {
-		return errors.New("无法检查目录挂载状态")
+		return localize.Error("error.could_not_check_directory_mount_state")
 	}
 	if err := os.MkdirAll(target, 0755); err != nil {
 		return err
@@ -178,7 +178,7 @@ func (m *Module) mountDisk(ctx context.Context, device, requested string) error 
 	_, err = dir.Readdirnames(1)
 	dir.Close()
 	if err != io.EOF {
-		return errors.New("挂载目录必须为空")
+		return localize.Error("error.mount_directory_must_be_empty")
 	}
 	_, err = command(ctx, "mount", "--", device, target)
 	return err

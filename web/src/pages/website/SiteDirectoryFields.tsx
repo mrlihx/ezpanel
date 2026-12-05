@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Button, Form, Input, Space } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
@@ -17,22 +18,35 @@ export default function SiteDirectoryFields({
     <>
       <Form.Item
         name="name"
-        label={project ? '项目名称' : '站点名称'}
+        label={
+          project ? translate('ui.project_name') : translate('ui.site_name')
+        }
         rules={[{ required: true, whitespace: true, max: 255 }]}
       >
         <Input maxLength={255} />
       </Form.Item>
-      <Form.Item name="remark" label="备注" rules={[{ max: 512 }]}>
+      <Form.Item
+        name="remark"
+        label={translate('ui.notes')}
+        rules={[{ max: 512 }]}
+      >
         <Input maxLength={512} />
       </Form.Item>
       {showRoot && (
-        <Form.Item label={project ? '项目目录' : '根目录'} required>
+        <Form.Item
+          label={
+            project
+              ? translate('ui.catalogue_of_items')
+              : translate('ui.root_directory')
+          }
+          required
+        >
           <Space.Compact style={{ width: '100%' }}>
             <Form.Item name="root" noStyle rules={[{ required: true }]}>
               <Input />
             </Form.Item>
             <Button
-              aria-label="选择目录"
+              aria-label={translate('ui.select_directory')}
               icon={<FolderOpenOutlined />}
               onClick={() => setSelecting(true)}
             />

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   Alert,
   Button,
@@ -16,8 +17,8 @@ import {
 
 const duration = (seconds: number) =>
   seconds >= 1
-    ? `${seconds.toFixed(2)} 秒`
-    : `${(seconds * 1000).toFixed(2)} 毫秒`;
+    ? translate('ui.sec_2', seconds.toFixed(2))
+    : translate('ui.milliseconds_2', (seconds * 1000).toFixed(2));
 
 export default function SlowQueryAnalysis({ id }: { id: string }) {
   const query = useQuery({
@@ -32,7 +33,7 @@ export default function SlowQueryAnalysis({ id }: { id: string }) {
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Button loading={query.isFetching} onClick={() => void query.refetch()}>
-        刷新分析
+        {translate('ui.refresh_analysis')}
       </Button>
       {query.error && (
         <Alert type="error" showIcon message={query.error.message} />
@@ -44,20 +45,30 @@ export default function SlowQueryAnalysis({ id }: { id: string }) {
             size="small"
             column={{ xs: 1, sm: 3 }}
             items={[
-              { label: '采样语句', children: analysis.samples },
-              { label: '语句类型', children: analysis.groups.length },
-              { label: '累计耗时', children: duration(analysis.totalSeconds) },
+              {
+                label: translate('ui.sample_statement'),
+                children: analysis.samples,
+              },
+              {
+                label: translate('ui.statement_type'),
+                children: analysis.groups.length,
+              },
+              {
+                label: translate('ui.total_duration'),
+                children: duration(analysis.totalSeconds),
+              },
             ]}
           />
           <Typography.Text type="secondary">
             {analysis.source === 'FILE'
-              ? '采样当前日志文件末尾的完整语句。'
+              ? translate('ui.samples_the_full_statement_at_the_end_of')
               : analysis.source === 'TABLE'
-                ? '采样 mysql.slow_log 最近 500 条记录。'
-                : '当前实例的慢日志没有配置输出目标。'}
-            {analysis.truncated && '采样范围受大小或记录数限制。'}
+                ? translate('ui.sampling_mysql_slow_logs_for_the_most_recent')
+                : translate('ui.the_slow_log_of_the_current_instance_does')}
+            {analysis.truncated &&
+              translate('ui.sample_range_is_limited_by_size_or_number')}
             {analysis.source !== 'NONE' &&
-              '同类语句合并统计，字面量显示为占位符。'}
+              translate('ui.the_same_statement_is_combined_and_the_word')}
           </Typography.Text>
           <Table
             size="small"
@@ -65,10 +76,12 @@ export default function SlowQueryAnalysis({ id }: { id: string }) {
             scroll={{ x: 730 }}
             dataSource={analysis.groups}
             pagination={{ pageSize: 10, hideOnSinglePage: true }}
-            locale={{ emptyText: '采样范围内暂无慢查询' }}
+            locale={{
+              emptyText: translate('ui.no_slow_search_within_sample_range'),
+            }}
             columns={[
               {
-                title: '语句模式',
+                title: translate('ui.statement_mode'),
                 dataIndex: 'statement',
                 width: 300,
                 render: (statement: string) => (
@@ -82,12 +95,12 @@ export default function SlowQueryAnalysis({ id }: { id: string }) {
                 ),
               },
               {
-                title: '次数',
+                title: translate('ui.number_2'),
                 dataIndex: 'count',
                 sorter: (a, b) => a.count - b.count,
               },
               {
-                title: '累计耗时',
+                title: translate('ui.total_duration'),
                 dataIndex: 'totalSeconds',
                 defaultSortOrder: 'descend',
                 sorter: (a, b) => a.totalSeconds - b.totalSeconds,
@@ -107,19 +120,19 @@ export default function SlowQueryAnalysis({ id }: { id: string }) {
                 ),
               },
               {
-                title: '平均耗时',
+                title: translate('ui.average_latency'),
                 sorter: (a, b) =>
                   a.totalSeconds / a.count - b.totalSeconds / b.count,
                 render: (_, row) => duration(row.totalSeconds / row.count),
               },
               {
-                title: '最长耗时',
+                title: translate('ui.max_duration'),
                 dataIndex: 'maxSeconds',
                 sorter: (a, b) => a.maxSeconds - b.maxSeconds,
                 render: duration,
               },
               {
-                title: '扫描行数',
+                title: translate('ui.scan_lines'),
                 dataIndex: 'rowsExamined',
                 sorter: (a, b) => a.rowsExamined - b.rowsExamined,
               },

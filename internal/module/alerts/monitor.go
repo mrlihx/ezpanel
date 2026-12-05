@@ -2,7 +2,9 @@ package alerts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -73,8 +75,18 @@ func (m *Module) targets(c *gin.Context) {
 					Name: site.Name + " · " + strings.Join(binding.Domains, "、"),
 				})
 			}
-			if len(site.SSLBindings) == 0 && site.CertificateID != "" {
-				rows = append(rows, target{ID: site.ID + "/legacy", Name: site.Name + " · 当前证书"})
+		}
+		if err == nil {
+			var certificates []store.Certificate
+			err = db.Select("id", "domains").Order("created_at DESC, id DESC").Find(&certificates).Error
+			for _, cert := range certificates {
+				var domains []string
+				_ = json.Unmarshal([]byte(cert.Domains), &domains)
+				name := strings.Join(domains, " · ")
+				if strings.TrimSpace(name) == "" {
+					name = cert.ID
+				}
+				rows = append(rows, target{ID: "folder:" + cert.ID, Name: name})
 			}
 		}
 	case "plugin":
@@ -86,7 +98,7 @@ func (m *Module) targets(c *gin.Context) {
 			}
 		}
 	default:
-		response.Fail(c, response.Invalid, "告警类型无效")
+		response.FailEvent(c, response.Invalid, "api.the_type_of_alarm_is_invalid")
 		return
 	}
 	if err != nil {
@@ -102,7 +114,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 		if engine, id, ok := strings.Cut(in.Target, "/"); ok {
 			instance, err := m.packages.DatabaseInstance(ctx, engine, id)
 			if err != nil || instance.ID == "" {
-				return "", "", errors.New("无法读取所选数据库实例的状态")
+				return "", "", localize.Error("error.could_not_read_the_status_of_the")
 			}
 			name = pkgmgr.Name(engine) + " · " + instance.Name
 			if !instance.Running {
@@ -112,7 +124,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 		}
 		app, err := m.packages.Status(ctx, in.Target)
 		if err != nil || !app.Installed || app.Running == nil {
-			return "", "", errors.New("无法读取所选服务的运行状态")
+			return "", "", localize.Error("error.could_not_read_the_current_status_of")
 		}
 		if !*app.Running {
 			problem = app.Name + " 已停止运行"
@@ -121,11 +133,11 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 	case "project":
 		var row store.Website
 		if err := m.db.WithContext(ctx).Select("id, name").Where("id = ? AND project_type IN ?", in.Target, projectTypes).Take(&row).Error; err != nil {
-			return "", "", errors.New("无法读取所选项目")
+			return "", "", localize.Error("error.could_not_read_selected_item")
 		}
 		service, err := m.packages.ProjectService(ctx, row.ID)
 		if err != nil {
-			return "", "", errors.New("无法读取所选项目的运行状态")
+			return "", "", localize.Error("error.could_not_read_run_state_of_selected")
 		}
 		if !service.Running {
 			problem = row.Name + " 已停止运行"
@@ -144,9 +156,9 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 		if m.checks != nil {
 			return m.checks.RunMonitorCheck(ctx, in.Target)
 		}
-		return "", "", errors.New("未配置插件检测")
+		return "", "", localize.Error("error.unconfigured_plugin_detection")
 	default:
-		return "", "", errors.New("告警类型无效")
+		return "", "", localize.Error("error.the_type_of_alarm_is_invalid")
 	}
 }
 
@@ -174,7 +186,7 @@ func (m *Module) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := m.checkDue(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("告警检查失败", "error", err)
+			slog.Warn("runtime.the_alarm_check_failed", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -199,7 +211,7 @@ func (m *Module) checkDue(ctx context.Context) error {
 		}
 		now := time.Now().UTC()
 		if err := m.checkRule(ctx, row, now, now.In(zone).Format(time.DateOnly)); err != nil {
-			slog.Warn("告警任务执行失败", "rule", row.ID, "error", err)
+			slog.Warn("runtime.the_alarm_mission_failed", "rule", row.ID, "error", err)
 		}
 	}
 	return nil
@@ -272,7 +284,7 @@ func (m *Module) runDelivery(ctx context.Context) {
 			}
 			rows, err := m.queuedDeliveries(ctx, deliveryWorkers-len(active), inFlight)
 			if err != nil && ctx.Err() == nil {
-				slog.Warn("读取待投递告警失败", "error", err)
+				slog.Warn("runtime.failed_to_read_pending_delivery", "error", err)
 			}
 			for _, row := range rows {
 				active[row.ID] = true
@@ -287,7 +299,7 @@ func (m *Module) runDelivery(ctx context.Context) {
 			delete(active, result.id)
 			if result.err != nil {
 				retry = true
-				slog.Warn("记录告警投递结果失败", "id", result.id, "error", result.err)
+				slog.Warn("runtime.failed_to_record_the_delivery_of_the", "id", result.id, "error", result.err)
 			}
 		}
 	}
@@ -317,7 +329,7 @@ func (m *Module) deliverQueued(ctx context.Context, row pendingDelivery) error {
 	sendErr := m.db.WithContext(ctx).First(&item, "id = ?", row.ChannelID).Error
 	switch {
 	case errors.Is(sendErr, gorm.ErrRecordNotFound), sendErr == nil && !item.Enabled:
-		sendErr = errors.New("告警通道已停用或删除")
+		sendErr = localize.Error("error.the_alarm_channel_is_disabled_or_deleted")
 	case sendErr != nil:
 		return sendErr
 	default:
@@ -335,9 +347,18 @@ func (m *Module) deliverQueued(ctx context.Context, row pendingDelivery) error {
 
 // 保留旧站点级规则，同时允许新规则跟踪单个绑定而不依赖证书 ID。
 func certificateAlertTarget(db *gorm.DB, targetID string) (string, time.Time, error) {
+	if id, ok := strings.CutPrefix(targetID, "folder:"); ok {
+		var cert store.Certificate
+		if err := db.Select("domains", "not_after").Take(&cert, "id = ?", id).Error; err != nil {
+			return "", time.Time{}, err
+		}
+		var domains []string
+		_ = json.Unmarshal([]byte(cert.Domains), &domains)
+		return strings.Join(domains, " · "), cert.NotAfter, nil
+	}
 	siteID, bindingID, hasBinding := strings.Cut(targetID, "/")
 	var site store.Website
-	missing := errors.New("站点未启用可检测的 HTTPS 证书")
+	missing := localize.Error("error.site_not_enabled_for_detectable_https_certificates")
 	if err := db.Select("id", "name", "certificate_id", "ssl_bindings").
 		Where("id = ? AND ssl_enabled = ?", siteID, true).Take(&site).Error; err != nil {
 		return "", time.Time{}, missing

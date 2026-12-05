@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import { Button, Input, Select, Space } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
@@ -33,10 +34,13 @@ export default function PluginEnvInput({
     const options =
       field.type === 'boolean'
         ? [
-            { value: 'true', label: '是' },
-            { value: 'false', label: '否' },
+            { value: 'true', label: translate('ui.yes') },
+            { value: 'false', label: translate('ui.no') },
           ]
-        : field.options?.map((option) => ({ value: option, label: option }));
+        : field.options?.map((option) => ({
+            value: option,
+            label: field.optionLabels?.[option] ?? option,
+          }));
     return (
       <Select
         id={id}
@@ -71,7 +75,11 @@ export default function PluginEnvInput({
             type="text"
           />
           <Button
-            aria-label={directory ? '选择目录' : '选择文件'}
+            aria-label={
+              directory
+                ? translate('ui.select_directory')
+                : translate('ui.select_file')
+            }
             icon={<FolderOpenOutlined />}
             onClick={() => setPicking(true)}
           />

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -52,14 +53,14 @@ type charset struct {
 func charsets(ctx context.Context, db *sql.DB) ([]charset, error) {
 	rows, e := db.QueryContext(ctx, "SELECT CHARACTER_SET_NAME,COLLATION_NAME FROM information_schema.COLLATIONS ORDER BY CHARACTER_SET_NAME,COLLATION_NAME")
 	if e != nil {
-		return nil, errors.New("字符集查询失败，请检查数据库权限")
+		return nil, localize.Error("error.character_set_query_failed_check_database_permissions")
 	}
 	defer rows.Close()
 	out := []charset{}
 	for rows.Next() {
 		var ch, co string
 		if e := rows.Scan(&ch, &co); e != nil {
-			return nil, errors.New("字符集读取失败")
+			return nil, localize.Error("error.character_set_reading_failed")
 		}
 		if len(out) == 0 || out[len(out)-1].Charset != ch {
 			out = append(out, charset{ch, []string{}})
@@ -98,7 +99,7 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 			args = append(args, window.keyword)
 		}
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.SCHEMATA"+where, args...).Scan(&total); err != nil {
-			return nil, 0, errors.New("数据库列表查询失败，请检查权限")
+			return nil, 0, localize.Error("error.database_list_query_failed_please_check_permissions")
 		}
 		if window.limit == 0 || window.offset >= total {
 			return nil, total, nil
@@ -111,21 +112,21 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 	}
 	rows, e := db.QueryContext(ctx, query, args...)
 	if e != nil {
-		return nil, 0, errors.New("数据库列表查询失败，请检查权限")
+		return nil, 0, localize.Error("error.database_list_query_failed_please_check_permissions")
 	}
 	out := []gin.H{}
 	for rows.Next() {
 		var name, ch, co string
 		if e = rows.Scan(&name, &ch, &co); e != nil {
 			rows.Close()
-			return nil, 0, errors.New("数据库列表读取失败")
+			return nil, 0, localize.Error("error.database_list_reading_failed")
 		}
 		out = append(out, gin.H{"name": name, "charset": ch, "collation": co, "system": protectedDB(name)})
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return nil, 0, errors.New("数据库列表读取失败")
+		return nil, 0, localize.Error("error.database_list_reading_failed")
 	}
 	if window == nil {
 		total = len(out)
@@ -146,7 +147,7 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 	stats := map[string]struct{ size, count int64 }{}
 	statRows, err := db.QueryContext(ctx, statsQuery+" GROUP BY TABLE_SCHEMA", statsArgs...)
 	if err != nil {
-		return nil, 0, errors.New("数据库统计失败，请检查权限")
+		return nil, 0, localize.Error("error.database_statistics_failed_check_permissions")
 	}
 	for statRows.Next() {
 		var name string
@@ -161,7 +162,7 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 	}
 	statRows.Close()
 	if err != nil {
-		return nil, 0, errors.New("数据库统计读取失败")
+		return nil, 0, localize.Error("error.database_statistics_reading_failed")
 	}
 	var metadata []store.DatabaseMetadata
 	meta := m.db.WithContext(ctx).Where("server_id = ?", sid)
@@ -173,7 +174,7 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 		recordsQuery = recordsQuery.Where("name IN ?", names)
 	}
 	if meta.Find(&metadata).Error != nil {
-		return nil, 0, errors.New("数据库备注及账号记录读取失败")
+		return nil, 0, localize.Error("error.database_notes_and_account_records_failed_to")
 	}
 	details := map[string]store.DatabaseMetadata{}
 	for _, item := range metadata {
@@ -184,7 +185,7 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 		Count    int64
 	}
 	if backup.Group("database").Scan(&counts).Error != nil {
-		return nil, 0, errors.New("备份数量读取失败")
+		return nil, 0, localize.Error("error.backup_number_reading_failed")
 	}
 	backups := map[string]int64{}
 	for _, count := range counts {
@@ -224,12 +225,12 @@ func (m *Module) mysqlDatabaseRows(ctx context.Context, db *sql.DB, sid string, 
 	return out, total, nil
 }
 
-var ErrDatabaseMissing = errors.New("目标数据库不存在或无权访问")
+var ErrDatabaseMissing = localize.Error("error.target_database_does_not_exist_or_is")
 
 func databaseExists(ctx context.Context, db *sql.DB, name string) error {
 	var n int
 	if e := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); e != nil {
-		return errors.New("目标数据库状态查询失败")
+		return localize.Error("error.target_database_status_query_failed")
 	}
 	if n != 1 {
 		return ErrDatabaseMissing
@@ -247,11 +248,11 @@ type mysqlDatabaseInput struct {
 	hosts     []string
 }
 
-var errInvalidDatabaseCollation = errors.New("字符集与排序规则组合无效")
+var errInvalidDatabaseCollation = localize.Error("error.invalid_character_set_with_sorting_rules")
 
 func (p *mysqlDatabaseInput) validate() error {
 	if !identifier.MatchString(p.Name) || protectedDB(p.Name) {
-		return errors.New("数据库名称无效或属于系统库")
+		return localize.Error("error.database_name_is_invalid_or_belongs_to")
 	}
 	if p.Charset == "" {
 		p.Charset = "utf8mb4"
@@ -264,7 +265,7 @@ func (p *mysqlDatabaseInput) validate() error {
 		return err
 	}
 	if !username.MatchString(p.Username) || protectedUser(p.Username) || len(p.Password) == 0 || len(p.Password) > 1024 || strings.ContainsRune(p.Password, 0) {
-		return errors.New("用户名、密码或访问权限无效")
+		return localize.Error("error.invalid_username_password_or_access_rights")
 	}
 	p.hosts = hosts
 	return nil
@@ -276,7 +277,7 @@ func (m *Module) createDatabase(c *gin.Context) {
 		return
 	}
 	if err := input.validate(); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
@@ -286,7 +287,7 @@ func (m *Module) createDatabase(c *gin.Context) {
 		}
 		if err := m.createMySQLDatabase(ctx, db, server, input); err != nil {
 			if errors.Is(err, errInvalidDatabaseCollation) {
-				response.Fail(c, response.Invalid, err.Error())
+				response.FailError(c, response.Invalid, err)
 				return nil
 			}
 			return err
@@ -307,12 +308,12 @@ func (m *Module) createMySQLDatabase(ctx context.Context, db *sql.DB, server sto
 	}
 	if p.Collation == "" {
 		if err := db.QueryRowContext(ctx, "SELECT DEFAULT_COLLATE_NAME FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = ?", p.Charset).Scan(&p.Collation); err != nil {
-			return errors.New("所选字符集不可用")
+			return localize.Error("error.the_selected_character_set_is_not_available")
 		}
 	}
 	var valid int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE CHARACTER_SET_NAME = ? AND COLLATION_NAME = ?", p.Charset, p.Collation).Scan(&valid); err != nil {
-		return errors.New("字符集查询失败")
+		return localize.Error("error.character_set_query_failed")
 	}
 	if valid != 1 || !identifier.MatchString(p.Charset) || !identifier.MatchString(p.Collation) {
 		return errInvalidDatabaseCollation
@@ -334,11 +335,11 @@ func (m *Module) createMySQLDatabase(ctx context.Context, db *sql.DB, server sto
 		}
 		grantName, err = dbGrantPattern(ctx, db, p.Name)
 		if err != nil {
-			return errors.New("无法确认授权匹配规则，未创建数据库")
+			return localize.Error("error.could_not_confirm_authorization_matching_rule_no")
 		}
 	}
 	if _, err := db.ExecContext(ctx, "CREATE DATABASE `"+p.Name+"` CHARACTER SET "+p.Charset+" COLLATE "+p.Collation); err != nil {
-		return errors.New("创建数据库失败，请检查重名、权限与字符集支持")
+		return localize.Error("error.failed_to_create_database_check_rename_permissions")
 	}
 	var created []string
 	cleanup := func(reason string) error {
@@ -352,9 +353,9 @@ func (m *Module) createMySQLDatabase(ctx context.Context, db *sql.DB, server sto
 		}
 		_, dbErr := db.ExecContext(recovery, "DROP DATABASE `"+p.Name+"`")
 		if userErr != nil || dbErr != nil {
-			return errors.New(reason + "；新建资源清理不完整，请检查数据库与账号")
+			return localize.Error("error.database_cleanup_incomplete", reason)
 		}
-		return errors.New(reason + "；本次创建的库及账号已清理")
+		return localize.Error("error.database_cleanup_done", reason)
 	}
 	if p.Username != "" {
 		for _, host := range accounts {
@@ -373,7 +374,7 @@ func (m *Module) createMySQLDatabase(ctx context.Context, db *sql.DB, server sto
 	}
 	record := databaseRecord{Engine: "mysql", ServerID: server.ID, Name: p.Name, CreatedAt: time.Now().UTC()}
 	if err := m.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&record).Error; err != nil {
-		return errors.New("数据库已创建，但创建时间保存失败，请刷新列表")
+		return localize.Error("error.database_created_but_creation_time_saved_failed")
 	}
 	return nil
 }
@@ -386,33 +387,33 @@ func (m *Module) users(c *gin.Context) {
 		}
 		rows, e := db.QueryContext(ctx, "SELECT User,Host FROM mysql.user ORDER BY User,Host")
 		if e != nil {
-			return errors.New("账号列表查询失败，需要读取mysql.user的权限")
+			return localize.Error("error.account_list_query_failed_to_read_mysql")
 		}
 		out := []gin.H{}
 		for rows.Next() {
 			var user, host string
 			if e = rows.Scan(&user, &host); e != nil {
 				rows.Close()
-				return errors.New("账号读取失败")
+				return localize.Error("error.account_reading_failed")
 			}
 			out = append(out, gin.H{"username": user, "host": host, "editable": account(user, host) && !protectedUser(user) && user != server.Username})
 		}
 		e = rows.Err()
 		rows.Close()
 		if e != nil {
-			return errors.New("账号读取失败")
+			return localize.Error("error.account_reading_failed")
 		}
 		for _, item := range out {
 			rows, e := db.QueryContext(ctx, "SHOW GRANTS FOR ?@?", item["username"], item["host"])
 			if e != nil {
-				return errors.New("读取账号授权失败，请检查权限")
+				return localize.Error("error.failed_to_read_account_authorization_check_permissions")
 			}
 			grants := []string{}
 			for rows.Next() {
 				var grant string
 				if e = rows.Scan(&grant); e != nil {
 					rows.Close()
-					return errors.New("授权读取失败")
+					return localize.Error("error.authorise_reading_failed")
 				}
 				upper := strings.ToUpper(grant)
 				if at := strings.Index(upper, " IDENTIFIED "); at >= 0 {
@@ -423,7 +424,7 @@ func (m *Module) users(c *gin.Context) {
 			e = rows.Err()
 			rows.Close()
 			if e != nil {
-				return errors.New("授权读取失败")
+				return localize.Error("error.authorise_reading_failed")
 			}
 			item["grants"] = grants
 		}
@@ -446,7 +447,7 @@ func readAccount(c *gin.Context) (userInput, bool) {
 		return p, false
 	}
 	if !account(p.Username, p.Host) || protectedUser(p.Username) || len(p.Password) > 1024 || strings.ContainsRune(p.Password, 0) {
-		response.Fail(c, response.Invalid, "账号或主机无效，内置账号禁止修改")
+		response.FailEvent(c, response.Invalid, "api.account_number_or_host_invalid_internal_account")
 		return p, false
 	}
 	return p, true
@@ -457,16 +458,16 @@ func (m *Module) createUser(c *gin.Context) {
 		return
 	}
 	if p.Privilege != "all" && p.Privilege != "readonly" {
-		response.Fail(c, response.Invalid, "授权类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_type_of_authorization")
 		return
 	}
 	if len(p.Databases) == 0 {
-		response.Fail(c, response.Invalid, "至少选择一个授权数据库")
+		response.FailEvent(c, response.Invalid, "api.select_at_least_one_authorized_database")
 		return
 	}
 	for _, name := range p.Databases {
 		if !identifier.MatchString(name) || protectedDB(name) {
-			response.Fail(c, response.Invalid, "不允许授权该数据库")
+			response.FailEvent(c, response.Invalid, "api.cannot_authorize_the_database")
 			return
 		}
 	}
@@ -482,17 +483,17 @@ func (m *Module) createUser(c *gin.Context) {
 			return err
 		}
 		if linked != 0 {
-			return errors.New("所选数据库已关联多 IP 账号，请从数据库列表修改访问权限")
+			return localize.Error("error.the_selected_database_has_many_ip_accounts")
 		}
 		// 库级GRANT默认将下划线视为通配符；partial_revokes开启时使用字面库名。
 		var variable, partial string
 		e := db.QueryRowContext(ctx, "SHOW VARIABLES LIKE 'partial_revokes'").Scan(&variable, &partial)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return errors.New("无法确认库级授权匹配规则，未创建账号")
+			return localize.Error("error.unable_to_confirm_library_level_authorization_matching_2")
 		}
 		literal := strings.EqualFold(partial, "ON") || partial == "1"
 		if _, e := db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", p.Username, p.Host, p.Password); e != nil {
-			return errors.New("创建账号失败，请检查重名、权限与密码策略")
+			return localize.Error("error.failed_to_create_account_check_rename_permissions")
 		}
 		priv := "ALL PRIVILEGES"
 		if p.Privilege == "readonly" {
@@ -506,9 +507,9 @@ func (m *Module) createUser(c *gin.Context) {
 			if _, e := db.ExecContext(ctx, "GRANT "+priv+" ON `"+grantName+"`.* TO ?@?", p.Username, p.Host); e != nil {
 				_, cleanupErr := db.ExecContext(ctx, "DROP USER ?@?", p.Username, p.Host)
 				if cleanupErr != nil {
-					return errors.New("授权失败且新账号清理失败，请手工检查账号")
+					return localize.Error("error.authorization_failed_and_new_account_cleanup_failed")
 				}
-				return errors.New("数据库授权失败，新账号已清理")
+				return localize.Error("error.database_authorization_failed_new_account_cleared")
 			}
 		}
 		encrypted := ""
@@ -516,13 +517,13 @@ func (m *Module) createUser(c *gin.Context) {
 			var err error
 			encrypted, err = store.Encrypt(m.cfg.AESKey, p.Password)
 			if err != nil {
-				return errors.New("账号已创建，但面板密码记录保存失败")
+				return localize.Error("error.account_created_but_panel_password_record_failed")
 			}
 		}
 		for _, name := range p.Databases {
 			row := store.DatabaseMetadata{ServerID: c.Param("sid"), Name: name, Username: p.Username, Host: p.Host, PasswordEnc: encrypted}
 			if m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "server_id"}, {Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"username", "host", "password_enc"})}).Create(&row).Error != nil {
-				return errors.New("账号及授权已创建，但面板账号记录保存失败，请勿重复创建")
+				return localize.Error("error.account_number_and_authorization_created_but_panel")
 			}
 		}
 		response.OK(c, gin.H{"username": p.Username, "host": p.Host})
@@ -540,7 +541,7 @@ func (m *Module) password(c *gin.Context) {
 			return err
 		}
 		if p.Username == server.Username {
-			return errors.New("服务器管理账号请通过管理密码入口修改")
+			return localize.Error("error.the_server_management_account_should_be_modified")
 		}
 		if err := m.checkSingleAccountChange(ctx, server.ID, p.Username); err != nil {
 			return err
@@ -549,14 +550,14 @@ func (m *Module) password(c *gin.Context) {
 		if p.Password != "" {
 			encrypted, err = store.Encrypt(m.cfg.AESKey, p.Password)
 			if err != nil {
-				return errors.New("密码加密失败，数据库账号未修改")
+				return localize.Error("error.password_encryption_failed_database_account_unmodified")
 			}
 		}
 		if _, e := db.ExecContext(ctx, "ALTER USER ?@? IDENTIFIED BY ?", p.Username, p.Host, p.Password); e != nil {
-			return errors.New("改密失败，请检查账号、权限与服务器兼容性")
+			return localize.Error("error.decryption_failed_check_account_numbers_permissions_and")
 		}
 		if m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND username = ? AND host = ?", c.Param("sid"), p.Username, p.Host).Update("password_enc", encrypted).Error != nil {
-			return errors.New("密码已修改，但面板记录更新失败")
+			return localize.Error("error.password_changed_but_panel_record_update_failed")
 		}
 		response.OK(c, nil)
 		return nil
@@ -572,7 +573,7 @@ func (m *Module) dropUser(c *gin.Context) {
 		return
 	}
 	if p.Username == server.Username {
-		response.Fail(c, response.Invalid, "不能删除当前服务器的管理账号")
+		response.FailEvent(c, response.Invalid, "api.you_cannot_delete_this_server_s_management")
 		return
 	}
 	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
@@ -580,10 +581,10 @@ func (m *Module) dropUser(c *gin.Context) {
 			return err
 		}
 		if _, e := db.ExecContext(ctx, "DROP USER ?@?", p.Username, p.Host); e != nil {
-			return errors.New("删除账号失败，请检查权限及账号是否存在")
+			return localize.Error("error.deleting_account_failed_check_if_access_and")
 		}
 		if m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND username = ? AND host = ?", c.Param("sid"), p.Username, p.Host).Updates(map[string]any{"username": "", "host": "", "password_enc": ""}).Error != nil {
-			return errors.New("账号已删除，但面板记录清理失败")
+			return localize.Error("error.account_deleted_but_panel_record_cleanup_failed")
 		}
 		response.OK(c, nil)
 		return nil
@@ -603,13 +604,13 @@ func (m *Module) CountDatabases(ctx context.Context) (int64, error) {
 		}
 		db, e := m.connect(ctx, server, false)
 		if e != nil {
-			return 0, errors.New("部分数据库服务器不可访问，无法统计业务库总数")
+			return 0, localize.Error("error.some_database_servers_are_not_accessible_and")
 		}
 		var count int64
 		e = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE LOWER(SCHEMA_NAME) NOT IN ('mysql','information_schema','performance_schema','sys')").Scan(&count)
 		db.Close()
 		if e != nil {
-			return 0, errors.New("部分服务器的业务库数量读取失败，请检查权限")
+			return 0, localize.Error("error.the_number_of_operations_libraries_on_some")
 		}
 		total += count
 	}

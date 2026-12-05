@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Button, Input, Modal, Space, Typography, Grid } from 'antd';
 import { RotateCw } from 'lucide-react';
@@ -38,7 +39,7 @@ export default function DatabaseTrash({
   });
   const expected =
     operation?.kind === 'empty'
-      ? '确认清空数据库回收站'
+      ? translate('ui.confirm_emptying_the_database_trash')
       : (operation?.row?.name ?? '');
   const begin = (kind: 'restore' | 'purge' | 'empty', row?: Entry) => {
     setConfirmation('');
@@ -49,7 +50,9 @@ export default function DatabaseTrash({
       <Alert
         type="info"
         showIcon
-        message="数据库回收站支持MySQL逻辑备份恢复。MongoDB、Redis暂不支持；远程MySQL需本机具备兼容的备份工具。"
+        message={translate(
+          'ui.the_databasebin_supports_mysql_logical_backup_restoration_mongodb',
+        )}
         style={{ marginBottom: 16 }}
       />
       <Space style={{ marginBottom: 16 }}>
@@ -58,10 +61,10 @@ export default function DatabaseTrash({
           disabled={!query.data?.total}
           onClick={() => begin('empty')}
         >
-          清空回收站
+          {translate('ui.empty_trash')}
         </Button>
         <Button
-          aria-label="刷新"
+          aria-label={translate('ui.refresh_2')}
           icon={<RotateCw size={16} strokeWidth={1.9} />}
           onClick={() => void query.refetch()}
         />
@@ -80,32 +83,42 @@ export default function DatabaseTrash({
           onChange: setPage,
         }}
         columns={[
-          { title: '数据库名', dataIndex: 'name', width: 180, ellipsis: true },
           {
-            title: '数据库位置',
+            title: translate('ui.database_name'),
+            dataIndex: 'name',
+            width: 180,
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.database_location'),
             dataIndex: 'serverName',
             width: 220,
             ellipsis: true,
           },
           {
-            title: '删除时间',
+            title: translate('ui.delete_time'),
             dataIndex: 'deletedAt',
             render: formatTime,
             width: 185,
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             render: (_, row) =>
               ({
-                recycled: '已回收',
-                importing: '导入中或已中断',
-                import_failed: '导入失败，请检查目标库',
-                registration_pending: 'SQL 已导入，待登记',
-              })[row.state] ?? '已备份，请检查原库',
+                recycled: translate('ui.in_trash'),
+                importing: translate('ui.import_in_progress_or_interrupted'),
+                import_failed: translate(
+                  'ui.import_failed_check_the_target_database',
+                ),
+                registration_pending: translate(
+                  'ui.sql_imported_registration_pending',
+                ),
+              })[row.state] ??
+              translate('ui.backup_saved_check_the_original_database'),
             width: 170,
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             fixed: fixedActions,
             width: 230,
             render: (_, row) => (
@@ -114,17 +127,19 @@ export default function DatabaseTrash({
                   type="link"
                   href={`/api/db/backups/${row.backupId}/download`}
                 >
-                  下载
+                  {translate('ui.download_3')}
                 </Button>
                 <Button
                   type="link"
                   disabled={!row.serverId}
                   onClick={() => begin('restore', row)}
                 >
-                  {row.state === 'registration_pending' ? '补登记' : '恢复'}
+                  {row.state === 'registration_pending'
+                    ? translate('ui.supplementary_registration')
+                    : translate('ui.restore_2')}
                 </Button>
                 <Button type="link" danger onClick={() => begin('purge', row)}>
-                  彻底删除
+                  {translate('ui.delete_permanently')}
                 </Button>
               </Space>
             ),
@@ -135,10 +150,10 @@ export default function DatabaseTrash({
         open={!!operation}
         title={
           operation?.kind === 'restore'
-            ? '恢复数据库'
+            ? translate('ui.restore_database')
             : operation?.kind === 'empty'
-              ? '清空数据库回收站'
-              : '彻底删除回收备份'
+              ? translate('ui.empty_database_trash')
+              : translate('ui.remove_recovery_backup_completely')
         }
         onCancel={() => setOperation(undefined)}
         confirmLoading={busy}
@@ -200,14 +215,14 @@ export default function DatabaseTrash({
         <Typography.Paragraph>
           {operation?.kind === 'restore'
             ? operation.row?.state === 'registration_pending'
-              ? 'SQL 已导入。本次只恢复面板登记。'
-              : '恢复至原服务器。已有同名库时会停止恢复。导入失败后请检查目标库，原备份会保留。'
-            : '将永久删除恢复备份，无法撤销。'}
+              ? translate('ui.sql_has_been_imported_this_time_only_the')
+              : translate('ui.restore_to_the_original_server_if_a_database')
+            : translate('ui.backup_will_be_permanently_deleted_and_cannot_be')}
         </Typography.Paragraph>
         <Input
-          aria-label="确认文案"
+          aria-label={translate('ui.confirm_the_file')}
           value={confirmation}
-          placeholder={`输入 ${expected} 确认`}
+          placeholder={translate('ui.input_confirmed', expected)}
           onChange={(e) => setConfirmation(e.target.value)}
         />
       </Modal>

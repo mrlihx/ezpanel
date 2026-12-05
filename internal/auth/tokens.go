@@ -56,10 +56,11 @@ func (s *Service) CheckAPIToken(raw string) (Session, error) {
 		return Session{}, ErrCredentials
 	}
 	usedAt := now.UTC()
-	tokenID := tok.ID
-	go func() {
-		_ = s.db.Model(&store.APIToken{}).Where("id = ?", tokenID).Update("last_used_at", usedAt).Error
-	}()
+	if tok.LastUsedAt == nil || usedAt.Sub(*tok.LastUsedAt) >= time.Minute {
+		_ = s.db.Model(&store.APIToken{}).
+			Where("id = ? AND (last_used_at IS NULL OR last_used_at <= ?)", tok.ID, usedAt.Add(-time.Minute)).
+			Update("last_used_at", usedAt).Error
+	}
 	var exp time.Time
 	if tok.ExpiresAt != nil {
 		exp = *tok.ExpiresAt
@@ -123,16 +124,16 @@ func (s *Service) createAPIToken(c *gin.Context) {
 	}
 	name := strings.TrimSpace(p.Name)
 	if name == "" || len([]rune(name)) > 64 {
-		response.Fail(c, response.Invalid, "令牌名称须为 1 至 64 个字符")
+		response.FailEvent(c, response.Invalid, "api.the_token_name_should_be_1_to")
 		return
 	}
 	if p.ExpiresInDays < 0 || p.ExpiresInDays > 3650 {
-		response.Fail(c, response.Invalid, "有效期天数无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_number_of_days_valid")
 		return
 	}
 	scopes, err := normalizePermissions(p.Scopes)
 	if err != nil || scopes == "" {
-		response.Fail(c, response.Invalid, "请选择有效的令牌权限范围；全部权限须单独使用 *")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_valid_token_permission_range")
 		return
 	}
 	plaintext, err := generatePlainAPIToken()
@@ -180,13 +181,13 @@ func (s *Service) createAPIToken(c *gin.Context) {
 func (s *Service) deleteAPIToken(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	if id == "" {
-		response.Fail(c, response.Invalid, "令牌 ID 无效")
+		response.FailEvent(c, response.Invalid, "api.assign_id_invalid")
 		return
 	}
 	var tok store.APIToken
 	if err := s.db.First(&tok, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "API 令牌不存在")
+			response.FailEvent(c, response.NotFound, "api.api_token_does_not_exist")
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
@@ -194,7 +195,7 @@ func (s *Service) deleteAPIToken(c *gin.Context) {
 	}
 	u := Current(c).User
 	if effectiveRole(u) != "admin" && tok.UserID != u.ID {
-		response.Fail(c, response.Forbidden, "无权吊销他人的 API 令牌")
+		response.FailEvent(c, response.Forbidden, "api.no_right_to_revoke_other_api_tokens")
 		return
 	}
 	if err := s.db.Delete(&tok).Error; err != nil {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -106,7 +107,7 @@ func (m *Module) findSQLiteEntry(id string) (sqliteEntry, error) {
 			return item, nil
 		}
 	}
-	return sqliteEntry{}, errors.New("SQLite 文件记录不存在")
+	return sqliteEntry{}, localize.Error("error.sqlite_file_does_not_exist")
 }
 
 func sqliteDSN(real string, busyTimeoutMs int) string {
@@ -138,11 +139,11 @@ func (m *Module) openSQLiteFile(path string) (*sql.DB, error) {
 	}
 	real, err := policy.Check(path, false)
 	if err != nil {
-		return nil, errors.New("该路径受保护或无效")
+		return nil, localize.Error("error.the_path_is_protected_or_invalid")
 	}
 	info, err := os.Stat(real)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("本地 SQLite 文件不存在或不是普通文件")
+		return nil, localize.Error("error.local_sqlite_file_does_not_exist_or")
 	}
 	db, err := sql.Open("sqlite", sqliteDSN(real, 5000))
 	if err != nil {
@@ -164,7 +165,7 @@ func verifySQLiteFile(path string) error {
 		return err
 	}
 	if n > 0 && string(header[:]) != "SQLite format 3\x00" {
-		return errors.New("所选文件不是有效的 SQLite 3 数据库文件")
+		return localize.Error("error.the_selected_file_is_not_a_valid")
 	}
 	return nil
 }
@@ -176,7 +177,7 @@ func (m *Module) sqliteListFiles(c *gin.Context) {
 	}
 	list, err := m.readSQLiteEntries()
 	if err != nil {
-		response.Fail(c, response.System, "读取 SQLite 列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_sqlite_list")
 		return
 	}
 	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
@@ -214,35 +215,35 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 		return
 	}
 	in.Path = strings.TrimSpace(in.Path)
-	policy, err := pathsafe.New(m.cfg.InstallDir)
+	policy, err := m.getSQLitePolicy()
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	real, err := policy.Check(in.Path, false)
 	if err != nil {
-		response.Fail(c, response.Invalid, "文件路径无效或属于受保护的系统目录")
+		response.FailEvent(c, response.Invalid, "api.file_path_is_invalid_or_belongs_to")
 		return
 	}
 	info, err := os.Stat(real)
 	if err != nil || !info.Mode().IsRegular() {
-		response.Fail(c, response.Invalid, "服务器本地文件不存在或不是普通文件")
+		response.FailEvent(c, response.Invalid, "api.the_server_local_file_does_not_exist")
 		return
 	}
 	if err := verifySQLiteFile(real); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	db, err := sql.Open("sqlite", sqliteDSN(real, 3000))
 	if err != nil {
-		response.Fail(c, response.Invalid, "无法打开 SQLite 文件")
+		response.FailEvent(c, response.Invalid, "api.could_not_open_sqlite_file")
 		return
 	}
 	var ver int
 	err = db.QueryRowContext(c.Request.Context(), "PRAGMA schema_version").Scan(&ver)
 	_ = db.Close()
 	if err != nil {
-		response.Fail(c, response.Invalid, "文件无法作为 SQLite 数据库读取："+response.Summary(err.Error()))
+		response.FailEvent(c, response.Invalid, "api.file_cannot_be_read_as_sqlite_database", response.Summary(err.Error()))
 		return
 	}
 
@@ -250,7 +251,7 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 	defer m.sqliteMu.Unlock()
 	list, err := m.readSQLiteEntries()
 	if err != nil {
-		response.Fail(c, response.System, "读取列表失败")
+		response.FailEvent(c, response.System, "api.reading_list_failed")
 		return
 	}
 	name := strings.TrimSpace(in.Name)
@@ -263,7 +264,7 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 			continue
 		}
 		if !existing.Removed {
-			response.Fail(c, response.Conflict, "该 SQLite 文件已导入")
+			response.FailEvent(c, response.Conflict, "api.the_sqlite_file_has_been_imported")
 			return
 		}
 		entry.ID = existing.ID
@@ -277,7 +278,7 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 		list = append(list, entry)
 	}
 	if err := m.saveSQLiteEntries(list); err != nil {
-		response.Fail(c, response.System, "保存 SQLite 记录失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_sqlite_records")
 		return
 	}
 	response.OK(c, entry)
@@ -288,7 +289,7 @@ func (m *Module) sqliteRemoveFile(c *gin.Context) {
 	defer m.sqliteMu.Unlock()
 	list, err := m.readSQLiteEntries()
 	if err != nil {
-		response.Fail(c, response.System, "读取列表失败")
+		response.FailEvent(c, response.System, "api.reading_list_failed")
 		return
 	}
 	for i := range list {
@@ -298,24 +299,24 @@ func (m *Module) sqliteRemoveFile(c *gin.Context) {
 		// 保留登记 ID，让重新添加同一路径时仍能找到原备份。
 		list[i].Removed = true
 		if err := m.saveSQLiteEntries(list); err != nil {
-			response.Fail(c, response.System, "移除记录失败")
+			response.FailEvent(c, response.System, "api.removal_of_records_failed")
 			return
 		}
 		response.OK(c, gin.H{"deleted": true})
 		return
 	}
-	response.Fail(c, response.NotFound, "记录不存在")
+	response.FailEvent(c, response.NotFound, "api.record_does_not_exist")
 }
 
 func (m *Module) sqliteTables(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -323,7 +324,7 @@ func (m *Module) sqliteTables(c *gin.Context) {
 	rows, err := db.QueryContext(c.Request.Context(),
 		`SELECT name, type, COALESCE(sql, '') FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	defer rows.Close()
@@ -361,7 +362,7 @@ type sqliteColInfo struct {
 func sqliteTableColumns(ctx context.Context, db *sql.DB, table string) ([]sqliteColInfo, bool, error) {
 	var exists int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?`, table).Scan(&exists); err != nil || exists == 0 {
-		return nil, false, errors.New("数据表不存在")
+		return nil, false, localize.Error("error.datasheet_does_not_exist")
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA table_info("+sqliteQuote(table)+")")
 	if err != nil {
@@ -402,12 +403,12 @@ func normalizeSQLiteValue(v any) any {
 func (m *Module) sqliteTableRows(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -415,7 +416,7 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 	table := c.Param("table")
 	cols, hasPK, err := sqliteTableColumns(c.Request.Context(), db, table)
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -437,7 +438,7 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 
 	keyColumns, err := sqliteKeyColumns(c.Request.Context(), db, table, cols)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	prefix, order := "", ""
@@ -449,7 +450,7 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 	query := fmt.Sprintf("SELECT %s* FROM %s%s LIMIT ? OFFSET ?", prefix, sqliteQuote(table), order)
 	rows, err := db.QueryContext(c.Request.Context(), query, pageSize, offset)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	defer rows.Close()
@@ -462,7 +463,7 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 			ptrs[i] = &raw[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			response.Fail(c, response.System, response.Summary(err.Error()))
+			response.FailError(c, response.System, err)
 			return
 		}
 		values := make(map[string]any, len(cols))
@@ -472,7 +473,7 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 		result = append(result, gin.H{"key": encodeSQLiteKey(raw[:len(keyColumns)]), "values": values})
 	}
 	if err := rows.Err(); err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"columns": cols, "hasPK": hasPK, "rows": result, "total": total, "page": page, "pageSize": pageSize})
@@ -481,12 +482,12 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 func (m *Module) sqliteInsertRow(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -494,7 +495,7 @@ func (m *Module) sqliteInsertRow(c *gin.Context) {
 	table := c.Param("table")
 	cols, _, err := sqliteTableColumns(c.Request.Context(), db, table)
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	validCols := map[string]bool{}
@@ -519,12 +520,12 @@ func (m *Module) sqliteInsertRow(c *gin.Context) {
 		args = append(args, v)
 	}
 	if len(names) == 0 {
-		response.Fail(c, response.Invalid, "没有有效的字段值")
+		response.FailEvent(c, response.Invalid, "api.no_valid_field_value")
 		return
 	}
 	query := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", sqliteQuote(table), strings.Join(names, ", "), strings.Join(placeholders, ", "))
 	if _, err := db.ExecContext(c.Request.Context(), query, args...); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"inserted": true})
@@ -593,7 +594,7 @@ func buildSQLiteWhere(ctx context.Context, db *sql.DB, table string, cols []sqli
 	}
 	var parts []sqliteKeyPart
 	if len(columns) == 0 || json.Unmarshal([]byte(key), &parts) != nil || len(parts) != len(columns) {
-		return "", nil, errors.New("当前记录没有有效的唯一行键")
+		return "", nil, localize.Error("error.there_is_no_valid_single_row_key")
 	}
 	clauses, args := make([]string, len(parts)), make([]any, len(parts))
 	for i, part := range parts {
@@ -608,10 +609,10 @@ func buildSQLiteWhere(ctx context.Context, db *sql.DB, table string, cols []sqli
 		case "text":
 			args[i] = part.Value
 		default:
-			return "", nil, errors.New("无效的唯一行键")
+			return "", nil, localize.Error("error.invalid_single_row_key")
 		}
 		if err != nil {
-			return "", nil, errors.New("无效的唯一行键")
+			return "", nil, localize.Error("error.invalid_single_row_key")
 		}
 		clauses[i] = columns[i] + " = ?"
 	}
@@ -633,7 +634,7 @@ func sqliteChangeRow(ctx context.Context, db *sql.DB, query string, args ...any)
 		return err
 	}
 	if count != 1 {
-		return errors.New("记录已变化或定位结果不唯一，请刷新后重试")
+		return localize.Error("error.recording_changed_or_location_not_unique_please")
 	}
 	return tx.Commit()
 }
@@ -641,12 +642,12 @@ func sqliteChangeRow(ctx context.Context, db *sql.DB, query string, args ...any)
 func (m *Module) sqliteUpdateRow(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -654,7 +655,7 @@ func (m *Module) sqliteUpdateRow(c *gin.Context) {
 	table := c.Param("table")
 	cols, _, err := sqliteTableColumns(c.Request.Context(), db, table)
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	validCols := map[string]bool{}
@@ -670,7 +671,7 @@ func (m *Module) sqliteUpdateRow(c *gin.Context) {
 	}
 	whereClause, whereArgs, err := buildSQLiteWhere(c.Request.Context(), db, table, cols, in.Key)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	sets := []string{}
@@ -683,13 +684,13 @@ func (m *Module) sqliteUpdateRow(c *gin.Context) {
 		args = append(args, v)
 	}
 	if len(sets) == 0 {
-		response.Fail(c, response.Invalid, "没有需要更新的字段")
+		response.FailEvent(c, response.Invalid, "api.no_fields_to_update")
 		return
 	}
 	args = append(args, whereArgs...)
 	query := fmt.Sprintf("UPDATE %s SET %s WHERE %s", sqliteQuote(table), strings.Join(sets, ", "), whereClause)
 	if err := sqliteChangeRow(c.Request.Context(), db, query, args...); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"affected": 1})
@@ -698,12 +699,12 @@ func (m *Module) sqliteUpdateRow(c *gin.Context) {
 func (m *Module) sqliteDeleteRow(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -711,7 +712,7 @@ func (m *Module) sqliteDeleteRow(c *gin.Context) {
 	table := c.Param("table")
 	cols, _, err := sqliteTableColumns(c.Request.Context(), db, table)
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	var in struct {
@@ -722,12 +723,12 @@ func (m *Module) sqliteDeleteRow(c *gin.Context) {
 	}
 	whereClause, whereArgs, err := buildSQLiteWhere(c.Request.Context(), db, table, cols, in.Key)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	query := fmt.Sprintf("DELETE FROM %s WHERE %s", sqliteQuote(table), whereClause)
 	if err := sqliteChangeRow(c.Request.Context(), db, query, whereArgs...); err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"affected": 1})
@@ -736,12 +737,12 @@ func (m *Module) sqliteDeleteRow(c *gin.Context) {
 func (m *Module) sqliteQuery(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -754,15 +755,16 @@ func (m *Module) sqliteQuery(c *gin.Context) {
 	}
 	sqlText := strings.TrimSpace(in.SQL)
 	if sqlText == "" {
-		response.Fail(c, response.Invalid, "请输入 SQL 语句")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_sql_statement")
 		return
 	}
 	upper := strings.ToUpper(strings.TrimLeft(sqlText, " \t\r\n("))
+	locale := localize.FromRequest(c.Request)
 	isQuery := strings.HasPrefix(upper, "SELECT") || strings.HasPrefix(upper, "PRAGMA") || strings.HasPrefix(upper, "EXPLAIN") || strings.HasPrefix(upper, "WITH")
 	if isQuery {
 		rows, err := db.QueryContext(c.Request.Context(), sqlText)
 		if err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		defer rows.Close()
@@ -783,22 +785,22 @@ func (m *Module) sqliteQuery(c *gin.Context) {
 			}
 			result = append(result, item)
 		}
-		response.OK(c, gin.H{"columns": cols, "rows": result, "message": fmt.Sprintf("查询返回 %d 行", len(result))})
+		response.OK(c, gin.H{"columns": cols, "rows": result, "message": locale.Render(localize.New("panel.rows_returned", fmt.Sprintf("%d", len(result))))})
 		return
 	}
 	res, err := db.ExecContext(c.Request.Context(), sqlText)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	affected, _ := res.RowsAffected()
-	response.OK(c, gin.H{"columns": []string{}, "rows": []map[string]any{}, "affected": affected, "message": fmt.Sprintf("执行成功，影响 %d 行", affected)})
+	response.OK(c, gin.H{"columns": []string{}, "rows": []map[string]any{}, "affected": affected, "message": locale.Render(localize.New("panel.statement_completed_rows_affected", fmt.Sprintf("%d", affected)))})
 }
 
 func (m *Module) sqliteBackupDir(id string) (string, error) {
 	safeID := pathsafe.BackupName(id)
 	if safeID == "" {
-		return "", errors.New("无效的数据库标识")
+		return "", localize.Error("error.invalid_database_identifier")
 	}
 	dir := filepath.Join(m.cfg.Current().BackupRoot, "database", "sqlite", safeID)
 	policy, err := pathsafe.New(m.cfg.InstallDir)
@@ -806,7 +808,7 @@ func (m *Module) sqliteBackupDir(id string) (string, error) {
 		return "", err
 	}
 	if _, err := policy.Check(dir, true); err != nil {
-		return "", errors.New("数据库备份目录不可用或指向受保护目录")
+		return "", localize.Error("error.database_backup_directory_is_not_available_or")
 	}
 	return dir, nil
 }
@@ -859,12 +861,12 @@ func (m *Module) sqliteListBackups(c *gin.Context) {
 	}
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	list, err := m.readSQLiteBackups(entry.ID)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	total := len(list)
@@ -877,23 +879,23 @@ func (m *Module) sqliteListBackups(c *gin.Context) {
 func (m *Module) sqliteCreateBackup(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
 
 	dir, err := m.sqliteBackupDir(entry.ID)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		response.Fail(c, response.System, "备份目录不可写")
+		response.FailEvent(c, response.System, "api.backup_directory_is_not_written")
 		return
 	}
 	loc, err := time.LoadLocation(m.cfg.Current().Timezone)
@@ -913,22 +915,22 @@ func (m *Module) sqliteCreateBackup(c *gin.Context) {
 	defer cancel()
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", partPath); err != nil {
 		_ = os.Remove(partPath)
-		response.Fail(c, response.System, "备份失败: "+response.Summary(err.Error()))
+		response.FailEvent(c, response.System, "api.backup_failed", response.Summary(err.Error()))
 		return
 	}
 	if err := os.Chmod(partPath, 0600); err != nil {
 		_ = os.Remove(partPath)
-		response.Fail(c, response.System, "设置备份文件权限失败")
+		response.FailEvent(c, response.System, "api.failed_to_set_backup_file_permissions")
 		return
 	}
 	if err := os.Rename(partPath, finalPath); err != nil {
 		_ = os.Remove(partPath)
-		response.Fail(c, response.System, "保存备份文件失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_backup_file")
 		return
 	}
 	info, err := os.Stat(finalPath)
 	if err != nil {
-		response.Fail(c, response.System, "读取备份文件信息失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_backup_file_information")
 		return
 	}
 	response.OK(c, sqliteBackupItem{
@@ -942,23 +944,23 @@ func (m *Module) sqliteCreateBackup(c *gin.Context) {
 func (m *Module) sqliteDownloadBackup(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	filename := c.Param("filename")
 	if !sqliteSafeBackupFilename(filename) {
-		response.Fail(c, response.Invalid, "无效的备份文件名")
+		response.FailEvent(c, response.Invalid, "api.invalid_backup_file_name")
 		return
 	}
 	dir, err := m.sqliteBackupDir(entry.ID)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	full := filepath.Join(dir, filename)
 	info, err := os.Stat(full)
 	if err != nil || !info.Mode().IsRegular() {
-		response.Fail(c, response.NotFound, "备份文件不存在")
+		response.FailEvent(c, response.NotFound, "api.backup_file_does_not_exist")
 		return
 	}
 	c.FileAttachment(full, filename)
@@ -967,22 +969,22 @@ func (m *Module) sqliteDownloadBackup(c *gin.Context) {
 func (m *Module) sqliteDeleteBackup(c *gin.Context) {
 	entry, err := m.findSQLiteEntry(c.Param("id"))
 	if err != nil {
-		response.Fail(c, response.NotFound, err.Error())
+		response.FailError(c, response.NotFound, err)
 		return
 	}
 	filename := c.Param("filename")
 	if !sqliteSafeBackupFilename(filename) {
-		response.Fail(c, response.Invalid, "无效的备份文件名")
+		response.FailEvent(c, response.Invalid, "api.invalid_backup_file_name")
 		return
 	}
 	dir, err := m.sqliteBackupDir(entry.ID)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	full := filepath.Join(dir, filename)
 	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-		response.Fail(c, response.System, "删除备份文件失败")
+		response.FailEvent(c, response.System, "api.failed_to_delete_backup_file")
 		return
 	}
 	response.OK(c, gin.H{"deleted": filename})

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { App, Badge, Button, Flex, Popover, Space, Typography } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { applicationService, databaseInstanceAction } from '../../api/software';
@@ -12,7 +13,11 @@ type Instance = {
   version?: string;
 };
 
-const actions = { start: '启动', stop: '停止', restart: '重启' };
+const actions = {
+  start: translate('ui.start'),
+  stop: translate('ui.stop'),
+  restart: translate('ui.restart'),
+};
 
 export default function DatabaseInstancesStatus({
   engine,
@@ -42,7 +47,9 @@ export default function DatabaseInstancesStatus({
           queryKey: ['database-instance', engine, instance.instanceId],
         });
       onChanged();
-      void message.success(`${instance.name}已${actions[action]}`);
+      void message.success(
+        translate('ui.already', instance.name, actions[action]),
+      );
     },
   });
   const running = instances.filter((instance) => instance.running).length;
@@ -50,14 +57,18 @@ export default function DatabaseInstancesStatus({
     if (action === 'start') control.mutate({ instance, action });
     else
       modal.confirm({
-        title: `${actions[action]}「${instance.name}」？`,
+        title: translate(
+          'ui.confirm_action_on_target',
+          actions[action],
+          instance.name,
+        ),
         onOk: () => control.mutateAsync({ instance, action }),
       });
   };
   return (
     <Popover
       trigger={['hover', 'click']}
-      title="数据库实例"
+      title={translate('ui.instances_of_databases')}
       content={
         <Flex
           vertical
@@ -82,10 +93,10 @@ export default function DatabaseInstancesStatus({
                   status={instance.running ? 'success' : 'default'}
                   text={
                     instance.running === undefined
-                      ? '远程连接'
+                      ? translate('ui.remote_connection')
                       : instance.running
-                        ? '运行中'
-                        : '已停止'
+                        ? translate('ui.running_2')
+                        : translate('ui.stopped')
                   }
                 />
               </Space>
@@ -98,14 +109,16 @@ export default function DatabaseInstancesStatus({
                       perform(instance, instance.running ? 'stop' : 'start')
                     }
                   >
-                    {instance.running ? '停止' : '启动'}
+                    {instance.running
+                      ? translate('ui.stop')
+                      : translate('ui.start')}
                   </Button>
                   <Button
                     size="small"
                     disabled={!instance.running || control.isPending}
                     onClick={() => perform(instance, 'restart')}
                   >
-                    重启
+                    {translate('ui.restart')}
                   </Button>
                   {instance.instanceId && (
                     <DatabaseInstanceControl
@@ -133,7 +146,7 @@ export default function DatabaseInstancesStatus({
       <Button loading={control.isPending}>
         <Badge
           status={running ? 'success' : 'default'}
-          text={`${instances.length} 个实例 · ${running} 个运行中`}
+          text={translate('ui.an_instance_running', instances.length, running)}
         />
       </Button>
     </Popover>

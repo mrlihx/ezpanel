@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Dropdown, Space, Typography } from 'antd';
 import {
   ClipboardPaste,
@@ -44,14 +45,22 @@ export default function FileBatchToolbar({
   onClearClipboard: () => void;
 }) {
   const selecting = count > 0 || mobileSelect;
-  const archiveLabel = archiveAction === 'extract' ? '解压' : '压缩';
+  const archiveLabel =
+    archiveAction === 'extract'
+      ? translate('ui.unpressure')
+      : translate('ui.compression');
   return (
-    <div className="file-toolbar-selection" aria-label="文件批量操作">
+    <div
+      className="file-toolbar-selection"
+      aria-label={translate('ui.file_batch_operations')}
+    >
       {selecting && (
         <div className="file-batch-files">
           <div className="file-batch-header">
             <Typography.Text className="file-selection-count" role="status">
-              已选 <strong>{count}</strong> 项
+              {translate('ui.selected')}
+              <strong>{count}</strong>
+              {translate('ui.item')}
             </Typography.Text>
             <Space size={4} className="file-batch-mobile-controls">
               <Button
@@ -60,10 +69,12 @@ export default function FileBatchToolbar({
                 disabled={!canSelect}
                 onClick={onSelectAll}
               >
-                {allSelected ? '取消全选' : '全选本页'}
+                {allSelected
+                  ? translate('ui.deselect_all')
+                  : translate('ui.select_all_pages')}
               </Button>
               <Button size="small" type="link" onClick={onClear}>
-                完成
+                {translate('ui.completed')}
               </Button>
             </Space>
           </div>
@@ -74,7 +85,7 @@ export default function FileBatchToolbar({
                 icon={<GitCompare size={14} />}
                 onClick={() => onAction('diff')}
               >
-                文件对比
+                {translate('ui.file_comparison')}
               </Button>
             )}
             <Button
@@ -83,7 +94,7 @@ export default function FileBatchToolbar({
               icon={<Copy size={14} />}
               onClick={() => onAction('copy')}
             >
-              复制
+              {translate('ui.copy_2')}
             </Button>
             <Button
               size="small"
@@ -91,7 +102,7 @@ export default function FileBatchToolbar({
               icon={<Scissors size={14} />}
               onClick={() => onAction('move')}
             >
-              剪切
+              {translate('ui.cut')}
             </Button>
             <Button
               size="small"
@@ -109,7 +120,7 @@ export default function FileBatchToolbar({
               icon={<Trash2 size={14} />}
               onClick={() => onAction('delete')}
             >
-              删除
+              {translate('ui.delete_3')}
             </Button>
             <div className="file-batch-mobile-controls">
               <Dropdown
@@ -118,7 +129,10 @@ export default function FileBatchToolbar({
                 menu={{
                   items: [
                     { key: archiveAction, label: archiveLabel },
-                    { key: 'permissions', label: '权限' },
+                    {
+                      key: 'permissions',
+                      label: translate('ui.permissions_2'),
+                    },
                   ],
                   onClick: ({ key }) => onAction(key as FileAction),
                 }}
@@ -128,7 +142,7 @@ export default function FileBatchToolbar({
                   icon={<Ellipsis size={14} />}
                   disabled={!count}
                 >
-                  更多
+                  {translate('ui.more')}
                 </Button>
               </Dropdown>
             </div>
@@ -138,7 +152,7 @@ export default function FileBatchToolbar({
               className="file-batch-desktop-action"
               onClick={onClear}
             >
-              取消选择
+              {translate('ui.unselect')}
             </Button>
             {count > 0 && pluginActions.length > 0 && (
               <Dropdown
@@ -151,7 +165,9 @@ export default function FileBatchToolbar({
                   onClick: ({ key }) => onPlugin(key),
                 }}
               >
-                <Button size="small">插件操作</Button>
+                <Button size="small">
+                  {translate('ui.plugin_operations')}
+                </Button>
               </Dropdown>
             )}
           </div>
@@ -160,20 +176,24 @@ export default function FileBatchToolbar({
       {clipboard && (
         <div className="file-batch-clipboard">
           <Typography.Text type="secondary">
-            待{clipboard.type === 'copy' ? '复制' : '移动'}{' '}
-            {clipboard.paths.length} 项
+            {translate('ui.wait')}
+            {clipboard.type === 'copy'
+              ? translate('ui.copy_2')
+              : translate('ui.move')}{' '}
+            {clipboard.paths.length}
+            {translate('ui.item')}
           </Typography.Text>
           <Button
             size="small"
             icon={<ClipboardPaste size={14} />}
             onClick={onPaste}
           >
-            粘贴到此处
+            {translate('ui.paste_here')}
           </Button>
           <Button
             type="text"
             size="small"
-            aria-label="清空剪贴板"
+            aria-label={translate('ui.empty_clipboard')}
             icon={<X size={14} />}
             onClick={onClearClipboard}
           />

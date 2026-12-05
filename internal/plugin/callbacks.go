@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
 )
@@ -35,16 +35,16 @@ func (m *Module) readyPlugin(id string) (*running, Manifest, error) {
 	var p store.Plugin
 	var manifest Manifest
 	if err := m.db.Select("manifest").Take(&p, "id = ? AND enabled = ? AND operation IS NULL", id, true).Error; err != nil {
-		return nil, manifest, errors.New("插件未启用")
+		return nil, manifest, localize.Error("error.plugin_not_enabled")
 	}
 	if err := json.Unmarshal([]byte(p.Manifest), &manifest); err != nil {
-		return nil, manifest, errors.New("插件清单无效")
+		return nil, manifest, localize.Error("error.the_plugin_list_is_invalid")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	run := m.runs[id]
 	if m.statuses[id] != "running" || run == nil {
-		return nil, manifest, errors.New("插件未运行")
+		return nil, manifest, localize.Error("error.plugin_not_running")
 	}
 	return run, manifest, nil
 }
@@ -75,12 +75,12 @@ func invokePlugin(ctx context.Context, run *running, id, route string, input any
 	client := &http.Client{Transport: sharedPluginProxyTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return result, errors.New("插件回调中断或超时")
+		return result, localize.Error("error.interrupted_or_timed_out_plugin")
 	}
 	defer resp.Body.Close()
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 32<<10)).Decode(&result)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return result, fmt.Errorf("插件回调返回 HTTP %d", resp.StatusCode)
+		return result, localize.Error("error.plugin_callback_returns_http", fmt.Sprintf("%d", resp.StatusCode))
 	}
 	return result, nil
 }
@@ -92,7 +92,7 @@ func (m *Module) submitJob(id, jobID, user, ip, expression, trigger string, para
 	}
 	idx := slices.IndexFunc(manifest.Jobs, func(job Job) bool { return job.ID == jobID })
 	if idx < 0 {
-		return "", errors.New("插件未声明此任务")
+		return "", localize.Error("error.plugin_does_not_declare_this_task")
 	}
 	if err := m.checkPermission(id, manifest, "jobs.run"); err != nil {
 		return "", err
@@ -102,7 +102,7 @@ func (m *Module) submitJob(id, jobID, user, ip, expression, trigger string, para
 			return "", err
 		}
 		if !manifest.Jobs[idx].Webhook {
-			return "", errors.New("任务未启用 Webhook")
+			return "", localize.Error("error.job_not_enabled_webhook")
 		}
 	}
 	values := make(map[string]string, len(manifest.Jobs[idx].Params))
@@ -112,19 +112,19 @@ func (m *Module) submitJob(id, jobID, user, ip, expression, trigger string, para
 			value = field.Default
 		}
 		if len(value) > 512 || strings.ContainsRune(value, 0) || field.Required && value == "" || validateEnvValue(field, value) != nil {
-			return "", errors.New("任务参数无效：" + field.Label)
+			return "", localize.Error("error.invalid_task_parameter", field.Label)
 		}
 		values[field.Key] = value
 	}
 	for key := range params {
 		if _, ok := values[key]; !ok {
-			return "", errors.New("包含未声明的任务参数")
+			return "", localize.Error("error.include_undeclared_task_parameters")
 		}
 	}
 	if expression != "" {
 		grant, err := m.grant(id)
 		if err != nil || grant.Schedules[jobID] != expression {
-			return "", errors.New("计划已更改")
+			return "", localize.Error("error.changed_plan")
 		}
 	}
 	return m.tasks.Submit(task.Meta{Module: "plugin:" + id, Action: "job", Target: manifest.Jobs[idx].Title, ResourceID: jobID, Username: user, IP: ip, LockKey: "plugin-job:" + id + ":" + jobID}, func(ctx context.Context, log *task.Log) (any, error) {
@@ -137,7 +137,7 @@ func (m *Module) submitJob(id, jobID, user, ip, expression, trigger string, para
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		log.Secrets(run.log.secretValues()...)
-		log.Line("执行插件任务 " + jobID)
+		log.Event(localize.New("task.execute_plugin_tasks", jobID))
 		m.mu.Lock()
 		if run.jobLogs == nil {
 			run.jobLogs = map[string]*task.Log{}
@@ -151,7 +151,7 @@ func (m *Module) submitJob(id, jobID, user, ip, expression, trigger string, para
 		}()
 		for _, step := range steps {
 			if step != "" {
-				log.Line("执行步骤 " + step)
+				log.Event(localize.New("task.implementation_steps", step))
 			}
 			stepCtx, done := context.WithTimeout(ctx, 2*time.Minute)
 			reply, err := invokePlugin(stepCtx, run, id, jobCallback, map[string]any{"jobId": jobID, "taskId": log.TaskID(), "trigger": trigger, "params": values, "step": step})
@@ -199,7 +199,7 @@ func (m *Module) replaceSchedules(id string, manifest Manifest, grant capability
 		}
 		stop, err := m.services.Cron.AddPluginSchedule(expression, func() { _, _ = m.submitJob(id, job.ID, "system", "", expression, "schedule", nil) })
 		if err != nil {
-			slog.Warn("无法加载插件计划", "plugin", id, "job", job.ID, "error", err)
+			slog.Warn("runtime.could_not_load_plugin_schedule", "plugin", id, "job", job.ID, "error", err)
 			continue
 		}
 		m.schedules[id+":"+job.ID] = stop

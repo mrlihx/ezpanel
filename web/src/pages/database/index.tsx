@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import {
   useLocation,
@@ -155,13 +157,13 @@ function MySQLPage() {
     database: Database & { _serverId?: string };
   }>();
   const columnOptions = [
-    { value: 'name', label: '数据库名' },
-    { value: 'username', label: '用户名' },
-    { value: 'password', label: '密码' },
-    { value: 'backups', label: '备份' },
-    { value: 'location', label: '数据库位置' },
-    { value: 'remark', label: '备注' },
-    { value: 'actions', label: '操作', disabled: true },
+    { value: 'name', label: translate('ui.database_name') },
+    { value: 'username', label: translate('ui.username') },
+    { value: 'password', label: translate('ui.password') },
+    { value: 'backups', label: translate('ui.backup_2') },
+    { value: 'location', label: translate('ui.database_location') },
+    { value: 'remark', label: translate('ui.notes') },
+    { value: 'actions', label: translate('ui.actions_2'), disabled: true },
   ];
   const columns = useQuery({
     queryKey: ['database-columns'],
@@ -384,13 +386,15 @@ function MySQLPage() {
   const openBatch = () => {
     if (!selectedDatabases.length || !batchServerId) return;
     if (selectedDatabases.length > 100) {
-      message.error('每批最多操作100个数据库');
+      message.error(translate('ui.select_up_to_100_databases_per_operation'));
       return;
     }
     if (
       selectedDatabases.some((database) => database._serverId !== batchServerId)
     ) {
-      void message.warning('请选中同一 MySQL 实例下的数据库');
+      void message.warning(
+        translate('ui.please_select_a_database_under_the_same_mysql'),
+      );
       return;
     }
     if (batchAction !== 'backup') {
@@ -404,8 +408,11 @@ function MySQLPage() {
       return;
     }
     modal.confirm({
-      title: `备份选中的 ${selectedDatabases.length} 个数据库？`,
-      content: '按顺序创建本地备份，完成后可在各数据库的备份列表查看。',
+      title: translate(
+        'ui.back_up_the_selected_databases',
+        selectedDatabases.length,
+      ),
+      content: translate('ui.creates_a_local_backup_in_order_which_can'),
       onOk: () =>
         perform(async () => {
           const result = await request<{ taskId: string }>(
@@ -417,7 +424,10 @@ function MySQLPage() {
               },
             },
           );
-          setTask({ id: result.taskId, title: '批量备份数据库' });
+          setTask({
+            id: result.taskId,
+            title: translate('ui.batch_backup_database'),
+          });
           setSelectedDBs([]);
         }),
     });
@@ -425,14 +435,14 @@ function MySQLPage() {
   const databaseColumns: TableColumnsType<DatabaseRow> = [
     {
       key: 'name',
-      title: '数据库名',
+      title: translate('ui.database_name'),
       dataIndex: 'name',
       width: 180,
       ellipsis: true,
     },
     {
       key: 'username',
-      title: '用户名',
+      title: translate('ui.username'),
       dataIndex: 'username',
       width: 150,
       ellipsis: true,
@@ -441,7 +451,7 @@ function MySQLPage() {
           <Typography.Text
             title={
               row.localAccess
-                ? `${value}（本地服务器）`
+                ? translate('ui.local_server', value)
                 : `${value}@${(row.userHosts ?? [row.userHost]).join('、')}`
             }
             copyable
@@ -449,12 +459,12 @@ function MySQLPage() {
             {value}
           </Typography.Text>
         ) : (
-          '未记录'
+          translate('ui.not_recorded')
         ),
     },
     {
       key: 'password',
-      title: '密码',
+      title: translate('ui.password'),
       width: 210,
       render: (_, row) => {
         const rowSid = (row as DatabaseRow)._serverId ?? id!;
@@ -470,7 +480,7 @@ function MySQLPage() {
     },
     {
       key: 'backups',
-      title: '备份',
+      title: translate('ui.backup_2'),
       width: 160,
       render: (_, row) => {
         const rowSid = row._serverId ?? id;
@@ -484,7 +494,9 @@ function MySQLPage() {
               disabled={row.system}
               onClick={() => setTab('backups', row.name, rowSid)}
             >
-              {row.backupCount > 0 ? `${row.backupCount}份备份` : '无备份'}
+              {row.backupCount > 0
+                ? translate('ui.backup', row.backupCount)
+                : translate('ui.no_backup')}
             </Button>
             {!row.system && rowSrv && (
               <>
@@ -502,7 +514,7 @@ function MySQLPage() {
                     })
                   }
                 >
-                  导入
+                  {translate('ui.import_2')}
                 </Button>
               </>
             )}
@@ -512,7 +524,7 @@ function MySQLPage() {
     },
     {
       key: 'location',
-      title: '数据库位置',
+      title: translate('ui.database_location'),
       width: 190,
       ellipsis: true,
       render: (_, row) =>
@@ -521,16 +533,16 @@ function MySQLPage() {
     },
     {
       key: 'remark',
-      title: '备注',
+      title: translate('ui.notes'),
       width: 200,
       render: (_, row) => {
         const rowSid = (row as DatabaseRow)._serverId ?? id;
         return row.system ? (
-          '系统数据库'
+          translate('ui.system_database')
         ) : (
           <InlineRemark
             value={row.remark || ''}
-            label={`编辑${row.name}备注`}
+            label={translate('ui.edit_remarks', row.name)}
             maxLength={512}
             onSave={async (value) => {
               await request(
@@ -550,7 +562,7 @@ function MySQLPage() {
     },
     {
       key: 'actions',
-      title: '操作',
+      title: translate('ui.actions_2'),
       width: 220,
       fixed: fixedActions,
       render: (_, row) => {
@@ -566,7 +578,7 @@ function MySQLPage() {
                 setDatabaseSettings({ kind: 'access', database: row })
               }
             >
-              权限
+              {translate('ui.permissions_2')}
             </Button>
             <Button
               type="link"
@@ -576,7 +588,7 @@ function MySQLPage() {
                 setDatabaseSettings({ kind: 'password', database: row })
               }
             >
-              改密
+              {translate('ui.change_password_2')}
             </Button>
             <Button
               type="link"
@@ -586,7 +598,7 @@ function MySQLPage() {
                 setTableBackupTarget({ serverId: rowSid, database: row.name })
               }
             >
-              表级备份
+              {translate('ui.table_backup')}
             </Button>
             <Button
               type="link"
@@ -595,7 +607,7 @@ function MySQLPage() {
               disabled={row.system}
               onClick={() => setDeleting({ name: row.name, serverId: rowSid })}
             >
-              删除
+              {translate('ui.delete_3')}
             </Button>
             <ResourceActions items={pluginActions(rowSid, row.name, 'mysql')} />
           </Space>
@@ -620,9 +632,11 @@ function MySQLPage() {
           showIcon
           type="error"
           message={
-            queryError instanceof Error ? queryError.message : '读取失败'
+            queryError instanceof Error
+              ? queryError.message
+              : translate('ui.could_not_read')
           }
-          action={<Button onClick={refresh}>重试</Button>}
+          action={<Button onClick={refresh}>{translate('ui.retry')}</Button>}
         />
       )}
       {needsInstallation ? (
@@ -630,13 +644,23 @@ function MySQLPage() {
           name="MySQL"
           install={
             activeInstallTask
-              ? () => setTask({ id: activeInstallTask, title: '安装 MySQL' })
+              ? () =>
+                  setTask({
+                    id: activeInstallTask,
+                    title: translate('ui.install_mysql'),
+                  })
               : 'mysql'
           }
-          installText={activeInstallTask ? '查看安装进度' : undefined}
+          installText={
+            activeInstallTask
+              ? translate('ui.view_installation_progress')
+              : undefined
+          }
           onDetect={refresh}
           extra={
-            <Button onClick={() => setRemoteOpen(true)}>添加远程数据库</Button>
+            <Button onClick={() => setRemoteOpen(true)}>
+              {translate('ui.add_remote_database')}
+            </Button>
           }
         />
       ) : (
@@ -652,7 +676,7 @@ function MySQLPage() {
                     openOperation({ kind: 'database' });
                   }}
                 >
-                  添加数据库
+                  {translate('ui.add_database')}
                 </Button>
                 <Button
                   disabled={
@@ -663,15 +687,17 @@ function MySQLPage() {
                   }
                   onClick={() => setCredentials(true)}
                 >
-                  ROOT密码
+                  {translate('ui.root_password')}
                 </Button>
 
-                <Button onClick={() => setRemoteOpen(true)}>远程数据库</Button>
+                <Button onClick={() => setRemoteOpen(true)}>
+                  {translate('ui.remote_database_2')}
+                </Button>
                 <Button
                   icon={<Trash2 size={15} strokeWidth={1.9} />}
                   onClick={() => setTrashOpen(true)}
                 >
-                  回收站
+                  {translate('ui.trash')}
                 </Button>
                 {allMode && list.data && list.data.length > 1 ? (
                   <DatabaseInstancesStatus
@@ -720,27 +746,27 @@ function MySQLPage() {
                     onClick={() =>
                       setTask({
                         id: env.data!.activeTaskId!,
-                        title: '数据库安装任务',
+                        title: translate('ui.database_installer_task'),
                       })
                     }
                   >
-                    查看安装任务
+                    {translate('ui.view_installation_tasks')}
                   </Button>
                 )}
               </Space>
               <Space wrap>
                 <Select
-                  placeholder="选择 MySQL 实例"
+                  placeholder={translate('ui.select_mysql_instance')}
                   style={{
                     width: LAYOUT.databaseSelectWidth,
                     maxWidth: '100%',
                   }}
                   value={allMode ? '__all__' : id}
                   options={[
-                    { value: '__all__', label: '全部' },
+                    { value: '__all__', label: translate('ui.all_2') },
                     ...(list.data?.map((s) => ({
                       value: s.id,
-                      label: `${mysqlLabel(s)}${s.running === false ? '（已停止）' : ''}`,
+                      label: `${mysqlLabel(s)}${s.running === false ? translate('ui.stopped_2') : ''}`,
                     })) ?? []),
                   ]}
                   onChange={(v) => {
@@ -759,7 +785,7 @@ function MySQLPage() {
                 />
                 <Input.Search
                   allowClear
-                  placeholder="请输入数据库名"
+                  placeholder={translate('ui.please_enter_a_database_name')}
                   onSearch={(value) => {
                     setKeyword(value);
                     setPage(1);
@@ -767,16 +793,16 @@ function MySQLPage() {
                   }}
                   style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
                 />
-                <Tooltip title="刷新">
+                <Tooltip title={translate('ui.refresh_2')}>
                   <Button
-                    aria-label="刷新"
+                    aria-label={translate('ui.refresh_2')}
                     icon={<RotateCw size={16} strokeWidth={1.9} />}
                     onClick={refresh}
                   />
                 </Tooltip>
                 <Popover
                   trigger="click"
-                  title="显示列"
+                  title={translate('ui.show_columns')}
                   content={
                     <Space direction="vertical">
                       {columns.error && (
@@ -817,8 +843,8 @@ function MySQLPage() {
                   }
                 >
                   <Button
-                    aria-label="显示列"
-                    title="显示列"
+                    aria-label={translate('ui.show_columns')}
+                    title={translate('ui.show_columns')}
                     icon={<Settings size={16} strokeWidth={1.9} />}
                   />
                 </Popover>
@@ -827,13 +853,17 @@ function MySQLPage() {
           </Card>
           {!allMode && selected?.running === false ? (
             <Card>
-              <Empty description="所选实例已停止" />
+              <Empty description={translate('ui.selected_instance_stopped')} />
             </Card>
           ) : !selected && !allMode ? (
             <Card>
-              <Empty description="正在识别数据库，若加载失败请刷新重试">
+              <Empty
+                description={translate(
+                  'ui.identifying_database_retrying_if_loading_failed',
+                )}
+              >
                 <Button type="primary" onClick={() => setServerForm({})}>
-                  添加远程数据库
+                  {translate('ui.add_remote_database')}
                 </Button>
               </Empty>
             </Card>
@@ -843,9 +873,9 @@ function MySQLPage() {
                 <ContentSizedTable<DatabaseRow>
                   fillColumn={[
                     'name',
-                    '数据库名',
+                    translate('ui.database_name'),
                     'location',
-                    '数据库位置',
+                    translate('ui.database_location'),
                     'username',
                     'remark',
                   ]}
@@ -878,19 +908,28 @@ function MySQLPage() {
                         disabled={busy}
                       />
                       <Select
-                        aria-label="批量操作类型"
+                        aria-label={translate('ui.batch_operations_type')}
                         value={batchAction}
                         style={{ width: 144, maxWidth: '100%' }}
                         onChange={setBatchAction}
                         options={[
-                          { value: 'access', label: '设置权限' },
-                          { value: 'password', label: '修改密码' },
+                          {
+                            value: 'access',
+                            label: translate('ui.set_permissions'),
+                          },
+                          {
+                            value: 'password',
+                            label: translate('ui.change_password'),
+                          },
                           {
                             value: 'backup',
-                            label: '备份数据库',
+                            label: translate('ui.backup_database'),
                             disabled: !canBackup,
                           },
-                          { value: 'delete', label: '删除数据库' },
+                          {
+                            value: 'delete',
+                            label: translate('ui.delete_database'),
+                          },
                         ]}
                       />
                       <Button
@@ -901,7 +940,9 @@ function MySQLPage() {
                         }
                         onClick={openBatch}
                       >
-                        批量操作（已选{selectedDatabases.length}项）
+                        {translate('ui.batch_operations_selected')}
+                        {selectedDatabases.length}
+                        {translate('ui.item_4')}
                       </Button>
                     </Flex>
                   )}
@@ -918,7 +959,7 @@ function MySQLPage() {
       )}
       <Modal
         open={tab === 'users' && !!id}
-        title="数据库用户"
+        title={translate('ui.database_users')}
         width={LAYOUT.trashModalWidth}
         onCancel={() => setTab('databases')}
         footer={null}
@@ -928,7 +969,7 @@ function MySQLPage() {
             type="primary"
             onClick={() => openOperation({ kind: 'user' })}
           >
-            创建用户
+            {translate('ui.create_user')}
           </Button>
           <ContentSizedTable<DBUser>
             fillColumn="username"
@@ -937,16 +978,16 @@ function MySQLPage() {
             dataSource={users.data}
             loading={users.isLoading}
             columns={[
-              { title: '用户名', dataIndex: 'username' },
-              { title: '主机', dataIndex: 'host' },
+              { title: translate('ui.username'), dataIndex: 'username' },
+              { title: translate('ui.host'), dataIndex: 'host' },
               {
-                title: '授权',
+                title: translate('ui.permissions'),
                 render: (_, u) => (
                   <Button
                     type="link"
                     onClick={() =>
                       modal.info({
-                        title: `${u.username}@${u.host} 的授权`,
+                        title: translate('ui.mandates', u.username, u.host),
                         width: LAYOUT.logDrawerWidth,
                         content: (
                           <Descriptions
@@ -962,12 +1003,12 @@ function MySQLPage() {
                       })
                     }
                   >
-                    查看授权
+                    {translate('ui.view_permissions')}
                   </Button>
                 ),
               },
               {
-                title: '操作',
+                title: translate('ui.actions_2'),
                 render: (_, u) => (
                   <Space>
                     <Button
@@ -977,7 +1018,7 @@ function MySQLPage() {
                         openOperation({ kind: 'password', user: u })
                       }
                     >
-                      改密
+                      {translate('ui.change_password_2')}
                     </Button>
                     <Button
                       type="link"
@@ -985,7 +1026,7 @@ function MySQLPage() {
                       disabled={!u.editable}
                       onClick={() =>
                         modal.confirm({
-                          title: `删除 ${u.username}@${u.host}？`,
+                          title: translate('ui.delete_6', u.username, u.host),
                           onOk: () =>
                             perform(async () => {
                               await request(`/api/db/servers/${id}/users`, {
@@ -1010,9 +1051,11 @@ function MySQLPage() {
                         })
                       }
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
-                    {!u.editable && <Tag>只读账号</Tag>}
+                    {!u.editable && (
+                      <Tag>{translate('ui.read_account_only')}</Tag>
+                    )}
                   </Space>
                 ),
               },
@@ -1025,8 +1068,12 @@ function MySQLPage() {
           key={`${backupServerId}:${backupFilter ?? ''}`}
           title={
             backupFilter
-              ? `[${backupFilter}] 数据库备份${backupServer ? ` · ${mysqlLabel(backupServer)}` : ''}`
-              : '数据库备份'
+              ? translate(
+                  'ui.back_up_of_database',
+                  backupFilter,
+                  backupServer ? ` · ${mysqlLabel(backupServer)}` : '',
+                )
+              : translate('ui.database_backup_2')
           }
           scope={{
             kind: 'database',
@@ -1036,13 +1083,17 @@ function MySQLPage() {
           allowCreate={!!backupFilter && canCreateBackup}
           createDisabledReason={
             !backupServer
-              ? '当前备份的数据库实例不可用'
+              ? translate(
+                  'ui.the_database_instance_for_this_backup_is_unavailable',
+                )
               : backupFilter
-                ? '请先安装数据库备份客户端'
-                : '请从数据库备份列选择需要手动备份的数据库'
+                ? translate('ui.install_the_database_backup_client_first')
+                : translate('ui.use_the_backup_column_to_select_the_database')
           }
           onClose={() => setTab('databases')}
-          onStarted={(taskId) => setTask({ id: taskId, title: '备份数据库' })}
+          onStarted={(taskId) =>
+            setTask({ id: taskId, title: translate('ui.backup_database') })
+          }
         />
       )}
       {importDatabase && (
@@ -1051,14 +1102,18 @@ function MySQLPage() {
           serverName={importDatabase.serverName}
           database={importDatabase.name}
           onClose={() => setImportDatabase(undefined)}
-          onTask={(id) => setTask({ id, title: '导入数据库' })}
+          onTask={(id) =>
+            setTask({ id, title: translate('ui.import_database') })
+          }
         />
       )}
       {credentials && id && (
         <RootPasswordModal
           serverId={id}
           local={selected?.local && !dockerInstance}
-          onTask={(id) => setTask({ id, title: '重置ROOT密码' })}
+          onTask={(id) =>
+            setTask({ id, title: translate('ui.reset_root_password') })
+          }
           onClose={() => setCredentials(false)}
           onSaved={refresh}
         />
@@ -1072,9 +1127,9 @@ function MySQLPage() {
           onEdit={(server) => setServerForm({ server })}
           onDelete={(server) =>
             confirm(
-              '删除远程数据库',
+              t('ui.remove_remote_database'),
               server.name,
-              '仅移除连接记录，保留服务器数据。关联计划停用，回收站将无法自动恢复。',
+              t('ui.server_data_is_kept_removing_this_connection_disables'),
               () =>
                 perform(async () => {
                   await request(`/api/db/servers/${server.id}`, {
@@ -1108,7 +1163,7 @@ function MySQLPage() {
               createdAt={delRow?.createdAt}
               location={
                 delSrv?.local && !delSrv.instanceId
-                  ? '本地数据库'
+                  ? t('ui.local_database')
                   : `${delSrv?.name}（${delSrv?.host}:${delSrv?.port}）`
               }
               url={`/api/db/servers/${deleting.serverId}/databases/${encodeURIComponent(deleting.name)}`}
@@ -1118,7 +1173,7 @@ function MySQLPage() {
                 if (result.taskId) {
                   setTask({
                     id: result.taskId,
-                    title: '删除数据库',
+                    title: translate('ui.delete_database'),
                     removedDatabase: deleting,
                   });
                 } else {
@@ -1139,7 +1194,7 @@ function MySQLPage() {
           initialTab="database"
           onClose={() => setTrashOpen(false)}
           refresh={refresh}
-          onTask={(id) => setTask({ id, title: '回收站任务' })}
+          onTask={(id) => setTask({ id, title: translate('ui.trash_tasks') })}
         />
       )}
       {serverForm && (
@@ -1150,7 +1205,7 @@ function MySQLPage() {
             setSid(v);
             setServerForm(undefined);
             refresh();
-            message.success('连接已保存');
+            message.success(translate('ui.connection_saved'));
           }}
         />
       )}
@@ -1184,7 +1239,10 @@ function MySQLPage() {
           {...batchModal}
           onClose={() => setBatchModal(undefined)}
           onStarted={(taskId) => {
-            setTask({ id: taskId, title: '数据库批量操作' });
+            setTask({
+              id: taskId,
+              title: translate('ui.database_batch_operations'),
+            });
             setSelectedDBs([]);
           }}
         />
@@ -1201,10 +1259,10 @@ function MySQLPage() {
       <Modal
         title={
           op?.kind === 'database'
-            ? '创建数据库'
+            ? translate('ui.create_database')
             : op?.kind === 'password'
-              ? '修改密码'
-              : '创建数据库用户'
+              ? translate('ui.change_password')
+              : translate('ui.create_database_user')
         }
         open={!!op && op.kind !== 'database'}
         onCancel={() => setOp(undefined)}
@@ -1224,15 +1282,15 @@ function MySQLPage() {
               <>
                 <Form.Item
                   name="username"
-                  label="用户名"
+                  label={translate('ui.username')}
                   rules={[{ required: true, pattern: /^[a-zA-Z0-9_]{1,32}$/ }]}
                 >
                   <Input />
                 </Form.Item>
                 <Form.Item
                   name="host"
-                  label="访问权限"
-                  extra="填写 localhost、主机名、IP 或 %"
+                  label={translate('ui.access_rights')}
+                  extra={translate('ui.fill_in_localhost_hostname_ip_or')}
                   rules={[{ required: true }]}
                 >
                   <Input />
@@ -1241,7 +1299,7 @@ function MySQLPage() {
             )}
             <Form.Item
               name="password"
-              label="密码"
+              label={translate('ui.password')}
               rules={[{ required: true }]}
             >
               <Input.Password autoComplete="new-password" />
@@ -1250,7 +1308,7 @@ function MySQLPage() {
               <>
                 <Form.Item
                   name="databases"
-                  label="授权数据库"
+                  label={translate('ui.authorized_database')}
                   rules={[{ required: true }]}
                 >
                   <Select
@@ -1261,16 +1319,21 @@ function MySQLPage() {
                       .map((d) => ({ value: d.name }))}
                   />
                 </Form.Item>
-                <Form.Item name="privilege" label="权限">
+                <Form.Item
+                  name="privilege"
+                  label={translate('ui.permissions_2')}
+                >
                   <Select
                     options={[
                       {
                         value: 'readonly',
-                        label: '只读：SELECT / SHOW VIEW',
+                        label: translate('ui.read_only_select_show_view'),
                       },
                       {
                         value: 'all',
-                        label: '指定库全部权限（无 GRANT OPTION）',
+                        label: translate(
+                          'ui.specifies_all_library_privileges_no_grant_option',
+                        ),
                       },
                     ]}
                   />
@@ -1298,7 +1361,9 @@ function MySQLPage() {
       >
         <Alert type="warning" message={confirmation?.warning} />
         <Typography.Paragraph>
-          输入名称「{confirmation?.name}」确认
+          {translate('ui.enter_name')}
+          {confirmation?.name}
+          {translate('ui.reconfirmed')}
         </Typography.Paragraph>
         <Input
           value={confirmName}
@@ -1315,7 +1380,7 @@ function MySQLPage() {
       )}
       <TaskDrawer
         taskId={task?.id ?? null}
-        title={task?.title ?? '数据库任务'}
+        title={task?.title ?? translate('ui.database_tasks')}
         open={!!task}
         onClose={() => setTask(undefined)}
         onSettled={(finished) => {

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -68,7 +69,7 @@ export default function Sites() {
       updateMonitorSite(siteId, { enabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['monitor-sites'] });
-      void message.success('已更新站点监控状态');
+      void message.success(translate('ui.site_monitoring_status_updated'));
     },
   });
 
@@ -82,7 +83,7 @@ export default function Sites() {
           queryKey: ['website-log-cdn', siteId],
         }),
       ]);
-      void message.success('已更新 CDN 来源 IP 设置');
+      void message.success(translate('ui.updated_cdn_source_ip_settings'));
     },
     onError: (error) => void message.error(error.message),
   });
@@ -93,7 +94,7 @@ export default function Sites() {
     onSuccess: () => {
       setEditing(null);
       void queryClient.invalidateQueries({ queryKey: ['monitor-sites'] });
-      void message.success('站点监控设置已保存');
+      void message.success(translate('ui.site_monitoring_settings_saved'));
     },
   });
 
@@ -101,7 +102,7 @@ export default function Sites() {
     mutationFn: repairMonitorCollection,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['monitor-sites'] });
-      void message.success('已重载采集引擎并刷新数据');
+      void message.success(translate('ui.reloading_and_updating_of_data'));
     },
   });
 
@@ -138,10 +139,10 @@ export default function Sites() {
                 setPage(1);
               }}
               options={[
-                { label: '今日', value: 'today' },
-                { label: '昨日', value: 'yesterday' },
-                { label: '近7天', value: '7d' },
-                { label: '近30天', value: '30d' },
+                { label: translate('ui.today'), value: 'today' },
+                { label: translate('ui.yesterday'), value: 'yesterday' },
+                { label: translate('ui.almost_seven_days'), value: '7d' },
+                { label: translate('ui.almost_30_days'), value: '30d' },
               ]}
             />
             <DatePicker
@@ -150,10 +151,14 @@ export default function Sites() {
                 setDate(d ? d.format('YYYY-MM-DD') : '');
                 setPage(1);
               }}
-              placeholder="指定日期"
+              placeholder={translate('ui.specific_date')}
             />
-            <Button onClick={() => shiftDate(-1)}>前一天</Button>
-            <Button onClick={() => shiftDate(1)}>后一天</Button>
+            <Button onClick={() => shiftDate(-1)}>
+              {translate('ui.the_day_before')}
+            </Button>
+            <Button onClick={() => shiftDate(1)}>
+              {translate('ui.the_day_after_that')}
+            </Button>
           </Space>
 
           <Space>
@@ -163,7 +168,7 @@ export default function Sites() {
               loading={repairMutation.isPending}
               onClick={() => repairMutation.mutate()}
             >
-              重载收集引擎
+              {translate('ui.reload_collection_engine')}
             </Button>
             <Button
               icon={<RefreshCw size={14} />}
@@ -177,12 +182,15 @@ export default function Sites() {
       <Card size="small">
         <Row gutter={[SPACING.md, SPACING.md]}>
           {[
-            { label: '浏览量(PV)', val: summary.pv },
-            { label: '访客数(UV)', val: summary.uv },
-            { label: 'IP数', val: summary.ips },
-            { label: '请求', val: summary.requests },
-            { label: '流量', val: formatBytes(summary.traffic) },
-            { label: '蜘蛛数量', val: summary.spiders },
+            { label: translate('ui.browser_pv'), val: summary.pv },
+            { label: translate('ui.number_of_visitors_uv'), val: summary.uv },
+            { label: translate('ui.number_of_ip'), val: summary.ips },
+            { label: translate('ui.request'), val: summary.requests },
+            {
+              label: translate('ui.traffic'),
+              val: formatBytes(summary.traffic),
+            },
+            { label: translate('ui.number_of_spiders'), val: summary.spiders },
             { label: 'QPS', val: summary.qps },
           ].map((it) => (
             <Col xs={12} sm={8} md={3} key={it.label}>
@@ -201,14 +209,20 @@ export default function Sites() {
         <Table
           rowKey="siteId"
           loading={isLoading}
-          dataSource={data?.items ?? []}
-          locale={{ emptyText: <Empty description="暂无网站" /> }}
+          dataSource={data?.list ?? []}
+          locale={{
+            emptyText: (
+              <Empty
+                description={translate('ui.no_website_available_at_this_time')}
+              />
+            ),
+          }}
           pagination={{
             current: page,
             pageSize: 10,
             total: data?.total ?? 0,
             showSizeChanger: false,
-            showTotal: (t) => `共 ${t} 条`,
+            showTotal: (t) => translate('ui.entries', t),
           }}
           onChange={(pagination, _, sorter, extra) => {
             if (extra.action === 'sort' && !Array.isArray(sorter)) {
@@ -221,7 +235,7 @@ export default function Sites() {
           scroll={{ x: 1070 }}
           columns={[
             {
-              title: '网站',
+              title: translate('ui.websites'),
               dataIndex: 'name',
               render: (v: string, row) => (
                 <Button
@@ -238,31 +252,31 @@ export default function Sites() {
               ),
             },
             {
-              title: '浏览量',
+              title: translate('ui.browse'),
               dataIndex: 'pv',
               sorter: true,
               sortOrder: pvOrder === 'asc' ? 'ascend' : 'descend',
               sortDirections: ['descend', 'ascend', 'descend'],
             },
-            { title: '访客数', dataIndex: 'uv' },
-            { title: 'IP数', dataIndex: 'ips' },
+            { title: translate('ui.number_of_visitors'), dataIndex: 'uv' },
+            { title: translate('ui.number_of_ip'), dataIndex: 'ips' },
             {
-              title: '总流量',
+              title: translate('ui.total_flows'),
               dataIndex: 'traffic',
               render: (v: number) => formatBytes(v),
             },
             {
-              title: '实时流量',
+              title: translate('ui.real_time_flows'),
               dataIndex: 'realtimeTraffic',
               render: (v: number) => formatTrafficRate(v),
             },
             { title: 'QPS', dataIndex: 'qps' },
-            { title: '请求数', dataIndex: 'requests' },
-            { title: '慢请求', dataIndex: 'slowRequests' },
-            { title: '错误数', dataIndex: 'errors' },
-            { title: '蜘蛛数量', dataIndex: 'spiders' },
+            { title: translate('ui.number_requested'), dataIndex: 'requests' },
+            { title: translate('ui.slow_request'), dataIndex: 'slowRequests' },
+            { title: translate('ui.errors'), dataIndex: 'errors' },
+            { title: translate('ui.number_of_spiders'), dataIndex: 'spiders' },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               dataIndex: 'enabled',
               render: (v: boolean, row) => (
                 <Switch
@@ -279,11 +293,11 @@ export default function Sites() {
               ),
             },
             {
-              title: 'CDN 来源 IP',
+              title: translate('ui.cdn_source_ip'),
               width: 110,
               render: (_, row) => (
                 <Switch
-                  aria-label={`${row.name} CDN 来源 IP`}
+                  aria-label={translate('ui.cdn_source_ip_2', row.name)}
                   size="small"
                   checked={row.cdnEnabled}
                   disabled={!isAdmin || cdnMutation.isPending}
@@ -302,7 +316,7 @@ export default function Sites() {
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 110,
               render: (_, row) => (
                 <Space size={8}>
@@ -316,7 +330,7 @@ export default function Sites() {
                       )
                     }
                   >
-                    日志
+                    {translate('ui.logs')}
                   </Button>
                   <Button
                     type="link"
@@ -330,7 +344,7 @@ export default function Sites() {
                       });
                     }}
                   >
-                    设置
+                    {translate('ui.settings_2')}
                   </Button>
                 </Space>
               ),
@@ -341,7 +355,7 @@ export default function Sites() {
 
       <Modal
         open={!!editing}
-        title={`站点监控设置：${editing?.name ?? ''}`}
+        title={translate('ui.site_monitoring_settings', editing?.name ?? '')}
         onCancel={() => setEditing(null)}
         onOk={() => form.submit()}
         confirmLoading={saveSiteMutation.isPending}
@@ -355,13 +369,16 @@ export default function Sites() {
           onFinish={(vals) => saveSiteMutation.mutate(vals)}
         >
           <Form.Item
-            label="启用站点监控"
+            label={translate('ui.enable_site_monitoring')}
             name="enabled"
             valuePropName="checked"
           >
             <Switch />
           </Form.Item>
-          <Form.Item label="慢请求阈值 (ms)" name="slowThresholdMs">
+          <Form.Item
+            label={translate('ui.slow_request_threshold_ms')}
+            name="slowThresholdMs"
+          >
             <InputNumber min={50} max={60000} style={{ width: '100%' }} />
           </Form.Item>
         </Form>

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Badge, Button, Input, Modal, Space } from 'antd';
@@ -62,7 +63,7 @@ export default function DatabaseInstances({
     try {
       await fetchAppReleases(app.id, true);
       refresh();
-      void message.success(`已检查 ${app.name} 可用更新`);
+      void message.success(translate('ui.checked_available_updates', app.name));
     } finally {
       setCheckingVersion(false);
     }
@@ -70,18 +71,20 @@ export default function DatabaseInstances({
   function remove(instance: DatabaseInstance) {
     let name = '';
     modal.confirm({
-      title: `卸载「${instance.name}」？`,
+      title: translate('ui.uninstall_4', instance.name),
       content: (
         <Space direction="vertical">
           <span>
             {app.id === 'memcached'
-              ? '将移除该实例的容器，配置会保留。'
+              ? translate('ui.the_container_of_the_instance_will_be_removed')
               : app.id === 'redis'
-                ? '请在实例运行时清空所有逻辑库中的键，再卸载实例。'
-                : '请在实例运行时删除全部用户数据库，再卸载实例。'}
+                ? translate('ui.please_empty_all_the_keys_in_the_logical')
+                : translate(
+                    'ui.please_remove_all_user_databases_while_the_instance',
+                  )}
           </span>
           <Input
-            placeholder={`输入 ${instance.name} 确认`}
+            placeholder={translate('ui.input_confirmed', instance.name)}
             onChange={(event) => {
               name = event.target.value;
             }}
@@ -91,12 +94,14 @@ export default function DatabaseInstances({
       okButtonProps: { danger: true },
       onOk: async () => {
         if (name !== instance.name) {
-          void message.error('请输入完整实例名称');
-          throw new Error('实例名称不符');
+          void message.error(
+            translate('ui.please_enter_the_full_instance_name'),
+          );
+          throw new Error(translate('ui.instances_name_does_not_match'));
         }
         await databaseInstanceAction(app.id, instance.id, 'remove');
         refresh();
-        void message.success('实例已卸载');
+        void message.success(translate('ui.instance_uninstalled'));
       },
     });
   }
@@ -104,21 +109,23 @@ export default function DatabaseInstances({
     <Modal
       open
       centered
-      title={`${app.name} 实例管理`}
+      title={translate('ui.case_management', app.name)}
       width={LAYOUT.databaseModalWidth}
       onCancel={onClose}
       footer={null}
     >
       <Space direction="vertical" style={{ width: '100%' }}>
         <Button type="primary" disabled={busy} onClick={onCreate}>
-          新建实例
+          {translate('ui.new_instance')}
         </Button>
         {instances.error && (
           <Alert
             type="error"
             message={instances.error.message}
             action={
-              <Button onClick={() => void instances.refetch()}>重试</Button>
+              <Button onClick={() => void instances.refetch()}>
+                {translate('ui.retry')}
+              </Button>
             }
           />
         )}
@@ -127,7 +134,9 @@ export default function DatabaseInstances({
           rowKey="id"
           loading={instances.isPending}
           dataSource={rows}
-          locale={{ emptyText: '暂无已部署实例' }}
+          locale={{
+            emptyText: translate('ui.no_instances_of_deployment_at_this_time'),
+          }}
           pagination={{
             current: page,
             pageSize: size,
@@ -139,9 +148,9 @@ export default function DatabaseInstances({
             },
           }}
           columns={[
-            { title: '实例名称', dataIndex: 'name' },
+            { title: translate('ui.instance_name'), dataIndex: 'name' },
             {
-              title: '版本',
+              title: translate('ui.version'),
               dataIndex: 'version',
               render: (version: string, row) => (
                 <Button
@@ -149,7 +158,7 @@ export default function DatabaseInstances({
                   size="small"
                   style={{ padding: 0 }}
                   loading={checkingVersion}
-                  title="点击检查更新"
+                  title={translate('ui.click_to_check_for_updates')}
                   onClick={() => void checkVersion()}
                 >
                   {version}
@@ -158,26 +167,30 @@ export default function DatabaseInstances({
               ),
             },
             {
-              title: '本机端口',
+              title: translate('ui.port_of_this_machine'),
               dataIndex: 'port',
               render: (port: number) => port || '—',
             },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               key: 'status',
               render: (_, row) => (
                 <Badge
                   status={row.running ? 'success' : 'default'}
-                  text={row.running ? '运行中' : '已停止'}
+                  text={
+                    row.running
+                      ? translate('ui.running_2')
+                      : translate('ui.stopped')
+                  }
                 />
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               render: (_, row) => (
                 <Space size={8} wrap>
                   <Button type="link" onClick={() => setConnectionId(row.id)}>
-                    连接信息
+                    {translate('ui.connection_details')}
                   </Button>
                   <DatabaseInstanceControl
                     link
@@ -194,7 +207,7 @@ export default function DatabaseInstances({
                       disabled={busy}
                       onClick={() => onUpdate(row)}
                     >
-                      升级
+                      {translate('ui.upgrade')}
                     </Button>
                   )}
                   <Button
@@ -204,7 +217,7 @@ export default function DatabaseInstances({
                     disabled={busy}
                     onClick={() => remove(row)}
                   >
-                    卸载
+                    {translate('ui.uninstall')}
                   </Button>
                 </Space>
               ),
@@ -216,7 +229,7 @@ export default function DatabaseInstances({
         <Modal
           open
           centered
-          title={`${connection.name} · 连接信息`}
+          title={translate('ui.connect_information', connection.name)}
           footer={null}
           onCancel={() => setConnectionId(undefined)}
         >

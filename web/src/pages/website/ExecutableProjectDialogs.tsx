@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Form, Modal } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import SiteForm, { type SiteFormValues } from './SiteForm';
@@ -17,7 +18,7 @@ export function executableProjectDialogs(
     const [form] = Form.useForm<SiteFormValues>();
     return (
       <Modal
-        title={`添加${label}项目`}
+        title={translate('ui.add_item', label)}
         open
         width={LAYOUT.databaseModalWidth}
         centered
@@ -26,7 +27,7 @@ export function executableProjectDialogs(
           if (!pending) onClose();
         }}
         onOk={() => form.submit()}
-        okText="创建项目"
+        okText={translate('ui.create_item_2')}
         confirmLoading={pending}
         closable={!pending}
         cancelButtonProps={{ disabled: pending }}
@@ -38,18 +39,21 @@ export function executableProjectDialogs(
   }
 
   function SettingsModal(props: ProjectSettingsProps) {
-    const dialog = useSettingsDialog(props, `${label}项目设置`);
+    const dialog = useSettingsDialog(
+      props,
+      translate('ui.item_settings', label),
+    );
     const sections = [
       { key: 'runtime' },
-      { key: 'domains', label: '域名管理' },
+      { key: 'domains', label: translate('ui.domain_name_management') },
       { key: 'rewrite' },
       { key: 'ssl' },
       { key: 'redirect' },
       { key: 'extras' },
       { key: 'runtime-load' },
       { key: 'runtime-service' },
-      { key: 'runtime-logs', label: '项目日志' },
-      { key: 'logs', label: '网站日志' },
+      { key: 'runtime-logs', label: translate('ui.project_log') },
+      { key: 'logs', label: translate('ui.website_logs') },
       { key: 'snapshots' },
       { key: 'clone' },
       ...(runtime === 'go' && !dialog.content.site.data?.runtimeVersion

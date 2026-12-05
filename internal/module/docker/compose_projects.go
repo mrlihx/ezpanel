@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -57,7 +57,7 @@ func validExistingComposeName(name string) bool {
 func composeNameParam(c *gin.Context) (string, bool) {
 	name := c.Param("name")
 	if !validExistingComposeName(name) {
-		response.Fail(c, response.Invalid, "Compose 项目名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_compose_project_name")
 		return "", false
 	}
 	return name, true
@@ -69,7 +69,7 @@ func (m *Module) composeProjectRoot() string {
 
 func (m *Module) composePath(path string, write bool) (string, error) {
 	if strings.ContainsAny(path, "\x00\r\n") {
-		return "", errors.New("Compose 路径含有无效字符")
+		return "", localize.Error("error.the_compose_path_contains_invalid_characters")
 	}
 	policy, err := pathsafe.NewFileManager(m.cfg.InstallDir)
 	if err != nil {
@@ -248,7 +248,7 @@ func (m *Module) getComposeProject(ctx context.Context, name string) (composePro
 		return project, nil
 	}
 	if discoveryErr != nil {
-		return composeProjectView{}, fmt.Errorf("无法读取 Docker Compose 项目：%w", discoveryErr)
+		return composeProjectView{}, localize.Wrap("error.could_not_read_the_docker_compose_project", 0, discoveryErr)
 	}
 	if project, ok := discovered[name]; ok {
 		return project, nil
@@ -263,7 +263,7 @@ func (m *Module) composeProjectFromRequest(c *gin.Context) (composeProjectView, 
 	}
 	project, err := m.getComposeProject(c.Request.Context(), name)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "Compose 项目不存在")
+		response.FailEvent(c, response.NotFound, "api.compose_project_does_not_exist")
 	} else if err != nil {
 		fail(c, err)
 	}

@@ -8,13 +8,17 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"github.com/jlaffaye/ftp"
 	"github.com/pkg/sftp"
@@ -31,10 +35,10 @@ type channelTarget struct {
 func (s *channelStorage) target(ctx context.Context, id string, uploading bool) (channelTarget, error) {
 	var row backupChannel
 	if err := s.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
-		return channelTarget{}, errors.New("远程备份渠道不存在")
+		return channelTarget{}, localize.Error("error.remote_backup_channel_does_not_exist")
 	}
 	if uploading && !row.Enabled {
-		return channelTarget{}, errors.New("远程备份渠道已停用")
+		return channelTarget{}, localize.Error("error.remote_backup_channel_disabled")
 	}
 	return s.openTarget(row)
 }
@@ -45,11 +49,11 @@ func (s *channelStorage) openTarget(row backupChannel) (channelTarget, error) {
 	}
 	address, err := url.Parse(row.Endpoint)
 	if err != nil {
-		return channelTarget{}, errors.New("远程备份渠道地址无效")
+		return channelTarget{}, localize.Error("error.remote_backup_channel_address_invalid")
 	}
 	password, err := store.Decrypt(s.key, row.Secret)
 	if err != nil {
-		return channelTarget{}, errors.New("无法读取远程备份渠道凭据")
+		return channelTarget{}, localize.Error("error.could_not_read_credentials_for_the_remote")
 	}
 	return channelTarget{backupChannel: row, url: address, password: password, storage: s}, nil
 }
@@ -80,11 +84,11 @@ func (target channelTarget) ftp(ctx context.Context) (*ftp.ServerConn, error) {
 		return backupDial(ctx, network, address)
 	}))
 	if err != nil {
-		return nil, errors.New("无法连接 FTP 备份服务器")
+		return nil, localize.Error("error.could_not_connect_to_ftp_backup_server")
 	}
 	if err := conn.Login(target.Username, target.password); err != nil {
 		_ = conn.Quit()
-		return nil, errors.New("FTP 登录失败")
+		return nil, localize.Error("error.ftp_login_failed")
 	}
 	return conn, nil
 }
@@ -93,7 +97,7 @@ func (target channelTarget) sftp(ctx context.Context) (*sftp.Client, error) {
 	address := target.address("22")
 	conn, err := backupDial(ctx, "tcp", address)
 	if err != nil {
-		return nil, errors.New("无法连接 SFTP 备份服务器")
+		return nil, localize.Error("error.could_not_connect_to_sftp_backup_server")
 	}
 	fingerprint := ""
 	config := &ssh.ClientConfig{
@@ -101,7 +105,7 @@ func (target channelTarget) sftp(ctx context.Context) (*sftp.Client, error) {
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			fingerprint = ssh.FingerprintSHA256(key)
 			if target.Fingerprint != "" && fingerprint != target.Fingerprint {
-				return errors.New("SFTP 服务器公钥已变化，确认服务器后请重新填写密码并保存渠道")
+				return localize.Error("error.sftp_server_public_key_changed_please_refill")
 			}
 			return nil
 		},
@@ -110,13 +114,13 @@ func (target channelTarget) sftp(ctx context.Context) (*sftp.Client, error) {
 	session, channels, requests, err := ssh.NewClientConn(conn, address, config)
 	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("SFTP 认证失败：%w", err)
+		return nil, localize.Wrap("error.sftp_authentication_failed", 0, err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	client, err := sftp.NewClient(ssh.NewClient(session, channels, requests))
 	if err != nil {
 		_ = session.Close()
-		return nil, errors.New("SFTP 子系统不可用")
+		return nil, localize.Error("error.sftp_subsystem_not_available")
 	}
 	// 首次认证成功后自动记录主机公钥，后续连接校验服务器身份。
 	if target.Fingerprint == "" && target.storage != nil {
@@ -125,13 +129,78 @@ func (target channelTarget) sftp(ctx context.Context) (*sftp.Client, error) {
 			Update("fingerprint", fingerprint)
 		if result.Error != nil || result.RowsAffected == 0 {
 			_ = client.Close()
-			return nil, errors.New("无法记录 SFTP 服务器公钥，请重新连接")
+			return nil, localize.Error("error.could_not_record_sftp_server_public_key")
 		}
 	}
 	return client, nil
 }
 
-var webDAVClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var webDAVClient = newWebDAVClient(func() config.Config { return config.Config{} }, nil)
+
+func newWebDAVClient(configSnapshot func() config.Config, extraPorts func() []int) *http.Client {
+	dialer := net.Dialer{Timeout: 10 * time.Second}
+	return &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				host, port, err := net.SplitHostPort(address)
+				if err != nil {
+					return nil, err
+				}
+				ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+				if err != nil || len(ips) == 0 {
+					return nil, localize.Error("error.url_domain_resolution_failed")
+				}
+				cfg := configSnapshot()
+				origin := cfg.PanelOrigin("")
+				if cfg.Port > 0 && strings.EqualFold(origin.Hostname(), host) &&
+					(origin.Port() == port || origin.Port() == "" && (port == "443" && origin.Scheme == "https" || port == "80" && origin.Scheme == "http")) {
+					return nil, localize.Error("error.disable_access_to_this_panel_host_api")
+				}
+				for _, raw := range ips {
+					ip := raw.Unmap()
+					if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() ||
+						ip == netip.MustParseAddr("100.100.100.200") || ip == netip.MustParseAddr("fd00:ec2::254") {
+						return nil, localize.Error("error.disable_access_to_links_local_or_cloud")
+					}
+				}
+				managementPort := port == strconv.Itoa(cfg.Port)
+				if extraPorts != nil {
+					for _, p := range extraPorts() {
+						managementPort = managementPort || port == strconv.Itoa(p)
+					}
+				}
+				if managementPort {
+					local, err := net.InterfaceAddrs()
+					if err != nil {
+						return nil, err
+					}
+					for _, raw := range ips {
+						ip := raw.Unmap()
+						if ip.IsLoopback() {
+							return nil, localize.Error("error.disable_access_to_this_panel_host_api")
+						}
+						for _, addr := range local {
+							if prefix, err := netip.ParsePrefix(addr.String()); err == nil && ip == prefix.Addr().Unmap() {
+								return nil, localize.Error("error.disable_access_to_this_panel_host_api")
+							}
+						}
+					}
+				}
+				var dialErr error
+				for _, ip := range ips {
+					conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+					if err == nil {
+						return conn, nil
+					}
+					dialErr = err
+				}
+				return nil, dialErr
+			},
+		},
+	}
+}
 
 func (target channelTarget) webdav(ctx context.Context, method, key string, body io.Reader) (io.ReadCloser, error) {
 	address := *target.url
@@ -159,16 +228,20 @@ func (target channelTarget) webdav(ctx context.Context, method, key string, body
 			request.ContentLength = info.Size()
 		}
 	}
-	res, err := webDAVClient.Do(request)
+	client := webDAVClient
+	if target.storage != nil && target.storage.webDAVClient != nil {
+		client = target.storage.webDAVClient
+	}
+	res, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("WebDAV 连接失败：%w", err)
+		return nil, localize.Wrap("error.webdav_connection_failed", 0, err)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		alreadyExists := method == "MKCOL" && res.StatusCode == http.StatusMethodNotAllowed
 		alreadyGone := method == http.MethodDelete && res.StatusCode == http.StatusNotFound
 		if !alreadyExists && !alreadyGone {
 			res.Body.Close()
-			return nil, fmt.Errorf("WebDAV 返回 HTTP %d", res.StatusCode)
+			return nil, localize.Error("error.webdav_returns_http", fmt.Sprintf("%d", res.StatusCode))
 		}
 	}
 	return res.Body, nil
@@ -183,7 +256,7 @@ func (target channelTarget) test(ctx context.Context) error {
 		}
 		defer client.Quit()
 		if err = client.ChangeDir(target.remotePath("")); err != nil {
-			return errors.New("无法访问 FTP 备份目录，请检查路径与权限")
+			return localize.Error("error.could_not_access_ftp_backup_directory_check")
 		}
 	case "sftp":
 		client, err := target.sftp(ctx)
@@ -193,7 +266,7 @@ func (target channelTarget) test(ctx context.Context) error {
 		defer client.Close()
 		info, err := client.Stat(target.remotePath(""))
 		if err != nil || !info.IsDir() {
-			return errors.New("无法访问 SFTP 备份目录，请检查路径与权限")
+			return localize.Error("error.unable_to_access_sftp_backup_directory_check")
 		}
 	case "webdav":
 		const props = `<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>`
@@ -210,7 +283,7 @@ func (target channelTarget) test(ctx context.Context) error {
 			} `xml:"response>propstat"`
 		}
 		if err := xml.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&result); err != nil {
-			return errors.New("服务器未返回有效的 WebDAV 目录信息")
+			return localize.Error("error.server_does_not_return_valid_webdav_directory")
 		}
 		for _, prop := range result.Props {
 			status := strings.Fields(prop.Status)
@@ -218,9 +291,9 @@ func (target channelTarget) test(ctx context.Context) error {
 				return nil
 			}
 		}
-		return errors.New("无法访问 WebDAV 备份目录，请检查路径与权限")
+		return localize.Error("error.could_not_access_webdav_backup_directory_check")
 	default:
-		return errors.New("备份渠道类型无效")
+		return localize.Error("error.backup_channel_type_invalid")
 	}
 	return nil
 }
@@ -232,7 +305,7 @@ func (s *channelStorage) Upload(ctx context.Context, id, key string, source io.R
 	}
 	if key == "" || key == "." || key == ".." || path.IsAbs(key) || path.Clean(key) != key ||
 		strings.HasPrefix(key, "../") || strings.Contains(key, "\\") || strings.IndexFunc(key, unicode.IsControl) >= 0 {
-		return "", errors.New("备份相对路径无效")
+		return "", localize.Error("error.backup_relative_path_invalid")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
@@ -256,12 +329,12 @@ func (s *channelStorage) Upload(ctx context.Context, id, key string, source io.R
 			dir := target.remotePath(strings.Join(parents[:i+1], "/"))
 			if err = client.MakeDir(dir); err != nil {
 				if err = client.ChangeDir(dir); err != nil {
-					return "", fmt.Errorf("FTP 创建备份目录 %s 失败: %w", dir, err)
+					return "", localize.Wrap("error.ftp_create_backup_directory_failed", 1, fmt.Sprintf("%s", dir), err)
 				}
 			}
 		}
 		if err = client.Stor(target.remotePath(key), source); err != nil {
-			return "", fmt.Errorf("FTP 上传失败：%w", err)
+			return "", localize.Wrap("error.ftp_upload_failed", 0, err)
 		}
 	case "sftp":
 		client, err := target.sftp(ctx)
@@ -271,7 +344,7 @@ func (s *channelStorage) Upload(ctx context.Context, id, key string, source io.R
 		defer client.Close()
 		if len(parents) > 0 {
 			if err := client.MkdirAll(target.remotePath(path.Dir(key))); err != nil {
-				return "", fmt.Errorf("SFTP 创建备份目录失败: %w", err)
+				return "", localize.Wrap("error.failed_to_create_sftp_backup_directory", 0, err)
 			}
 		}
 		file, err := client.OpenFile(target.remotePath(key), os.O_WRONLY|os.O_CREATE|os.O_EXCL)
@@ -288,7 +361,7 @@ func (s *channelStorage) Upload(ctx context.Context, id, key string, source io.R
 			dir := strings.Join(parents[:i+1], "/")
 			res, err := target.webdav(ctx, "MKCOL", dir, nil)
 			if err != nil {
-				return "", fmt.Errorf("WebDAV 创建备份目录 %s 失败: %w", dir, err)
+				return "", localize.Wrap("error.webdav_create_backup_directory_failed", 1, fmt.Sprintf("%s", dir), err)
 			}
 			res.Close()
 		}

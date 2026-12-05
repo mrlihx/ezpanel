@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"ezpanel/internal/localize"
 )
 
 type FRPConfig struct {
@@ -62,7 +64,7 @@ func (m *Manager) FRPConfig(role string) (FRPConfig, error) {
 		return FRPConfig{}, err
 	}
 	if len(b) > 1<<20 {
-		return FRPConfig{}, errors.New("配置超过 1 MiB，请使用文件管理编辑")
+		return FRPConfig{}, localize.Error("error.configure_more_than_1_mib_please_edit")
 	}
 	hash := sha256.Sum256(b)
 	out := FRPConfig{Settings: Settings{Path: path, Content: string(b), Revision: hex.EncodeToString(hash[:])}}
@@ -73,7 +75,7 @@ func (m *Manager) FRPConfig(role string) (FRPConfig, error) {
 func (m *Manager) verifyFRP(ctx context.Context, binary, path string) error {
 	result, err := m.Run(ctx, 20*time.Second, nil, binary, "verify", "-c", path)
 	if err != nil {
-		return fmt.Errorf("Frp 配置校验失败：%s: %w", strings.TrimSpace(result.Stderr+" "+result.Stdout), err)
+		return localize.Wrap("error.frp_configuration_verification_failed", 1, fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+" "+result.Stdout)), err)
 	}
 	return nil
 }
@@ -93,7 +95,7 @@ func patchFRP(role string, config map[string]any, patch map[string]json.RawMessa
 	}
 	for key, raw := range patch {
 		if !allowed[key] {
-			return fmt.Errorf("不支持的 Frp 可视化配置项 %s", key)
+			return localize.Error("error.unsupported_frp_visual_configuration", fmt.Sprintf("%s", key))
 		}
 		var value any
 		var err error
@@ -121,7 +123,7 @@ func patchFRP(role string, config map[string]any, patch map[string]json.RawMessa
 		case key == "proxies":
 			var proxies []FRPProxy
 			if err = json.Unmarshal(raw, &proxies); err != nil {
-				return errors.New("代理列表格式无效")
+				return localize.Error("error.invalid_proxy_list_format")
 			}
 			originals := map[string]map[string]any{}
 			old, _ := config["proxies"].([]any)
@@ -141,7 +143,7 @@ func patchFRP(role string, config map[string]any, patch map[string]json.RawMessa
 			}
 			for _, proxy := range proxies {
 				if !contains([]string{"tcp", "udp", "http", "https"}, proxy.Type) {
-					return errors.New("不支持的可视化代理类型")
+					return localize.Error("error.unsupported_visual_agent_type")
 				}
 				row := originals[proxy.OriginalName]
 				if row == nil {
@@ -160,7 +162,7 @@ func patchFRP(role string, config map[string]any, patch map[string]json.RawMessa
 			value = result
 		}
 		if err != nil {
-			return fmt.Errorf("配置项 %s 格式无效", key)
+			return localize.Error("error.configure_item_format_invalid", fmt.Sprintf("%s", key))
 		}
 		parts := strings.Split(key, ".")
 		parent := config
@@ -198,7 +200,7 @@ func (m *Manager) SaveFRPConfig(ctx context.Context, role string, input FRPConfi
 			return err
 		}
 		if current.Revision != input.Revision {
-			return errors.New("配置已被修改，请重新加载后保存")
+			return localize.Error("error.configuration_modified_save_after_reloading")
 		}
 		var content []byte
 		if input.Content != nil {
@@ -213,16 +215,16 @@ func (m *Manager) SaveFRPConfig(ctx context.Context, role string, input FRPConfi
 			}
 		}
 		if len(content) > 1<<20 {
-			return errors.New("配置不能超过 1 MiB")
+			return localize.Error("error.cannot_configure_more_than_1_mib")
 		}
 		var values, before map[string]any
 		if err = toml.Unmarshal(content, &values); err != nil {
-			return fmt.Errorf("TOML 配置无效：%w", err)
+			return localize.Wrap("error.toml_configuration_invalid", 0, err)
 		}
 		before = current.Values
 		logs, _ := values["log"].(map[string]any)
 		if logs["to"] != filepath.Join(m.layout().AppLogDir("frp"), role+".log") {
-			return errors.New("请保留 log.to 为当前服务的统一日志文件路径")
+			return localize.Error("error.please_maintain_log_to_for_the_current")
 		}
 		f, err := os.CreateTemp(filepath.Dir(current.Path), ".verify-*.toml")
 		if err != nil {
@@ -244,7 +246,7 @@ func (m *Manager) SaveFRPConfig(ctx context.Context, role string, input FRPConfi
 		for _, row := range rows {
 			if row.Role == role {
 				if !row.Installed {
-					return errors.New("请先安装此服务")
+					return localize.Error("error.please_install_this_service_first")
 				}
 				running = row.Running
 			}
@@ -279,7 +281,7 @@ func (m *Manager) SaveFRPConfig(ctx context.Context, role string, input FRPConfi
 					defer cancel()
 					restoreErr = apply(restoreCtx)
 				}
-				return errors.Join(fmt.Errorf("应用配置失败，已恢复原配置：%w", err), restoreErr)
+				return errors.Join(localize.Wrap("error.application_configuration_failed_original_configuration_restored", 0, err), restoreErr)
 			}
 		}
 		return nil

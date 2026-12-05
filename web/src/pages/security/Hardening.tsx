@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -40,47 +42,50 @@ import {
 import './hardening.css';
 
 const categories: Record<HardeningCategory, string> = {
-  service: '服务与启动项',
-  environment: '环境与登录配置',
-  account: '用户与权限',
-  critical: '关键文件与目录',
-  schedule: '计划任务',
+  service: translate('ui.services_and_start_up'),
+  environment: translate('ui.environment_and_login_configuration'),
+  account: translate('ui.users_and_permissions'),
+  critical: translate('ui.key_files_and_directories'),
+  schedule: translate('ui.scheduled_tasks'),
 };
 const modes: Record<HardeningMode, string> = {
-  monitor: '监测',
-  immutable: '禁止修改',
-  append: '仅允许追加',
+  monitor: translate('ui.monitoring'),
+  immutable: translate('ui.ban_changes'),
+  append: translate('ui.only_add'),
 };
 const states: Record<
   HardeningRule['status'],
   { label: string; status: 'default' | 'success' | 'warning' | 'error' }
 > = {
-  off: { label: '总开关已关闭', status: 'default' },
-  disabled: { label: '规则已停用', status: 'default' },
-  monitoring: { label: '监测中', status: 'success' },
-  protected: { label: '已保护', status: 'success' },
-  changed: { label: '发现变化', status: 'warning' },
-  missing: { label: '路径不存在', status: 'warning' },
-  unsupported: { label: '不支持保护', status: 'warning' },
-  error: { label: '执行失败', status: 'error' },
-  paused: { label: '临时暂停', status: 'default' },
+  off: { label: translate('ui.the_total_switch_is_off'), status: 'default' },
+  disabled: { label: translate('ui.rules_are_disabled'), status: 'default' },
+  monitoring: { label: translate('ui.monitoring_2'), status: 'success' },
+  protected: { label: translate('ui.protected_2'), status: 'success' },
+  changed: { label: translate('ui.change_detected'), status: 'warning' },
+  missing: { label: translate('ui.path_does_not_exist'), status: 'warning' },
+  unsupported: {
+    label: translate('ui.do_not_support_protection'),
+    status: 'warning',
+  },
+  error: { label: translate('ui.implementation_failed'), status: 'error' },
+  paused: { label: translate('ui.temporary_suspension'), status: 'default' },
 };
 const actionNames: Record<string, string> = {
-  enable: '开启加固',
-  disable: '关闭加固',
-  create: '添加规则',
-  save: '保存规则',
-  check: '检查发现异常',
-  update: '修改规则',
-  delete: '移除规则',
-  baseline: '更新基线',
-  pause: '暂停保护',
-  resume: '恢复保护',
-  scan: '执行检查',
-  changed: '发现变化',
-  error: '执行失败',
-  protect: '施加保护',
-  restore: '解除保护',
+  enable: translate('ui.open_for_reinforcement'),
+  disable: translate('ui.close_and_reinforce'),
+  create: translate('ui.add_rules'),
+  save: translate('ui.save_rules'),
+  check: translate('ui.checked_and_found_anomalies'),
+  update: translate('ui.modification_of_rules'),
+  delete: translate('ui.remove_rules'),
+  baseline: translate('ui.update_of_baseline'),
+  pause: translate('ui.pause_protection'),
+  resume: translate('ui.restoring_protection'),
+  scan: translate('ui.execute_inspections'),
+  changed: translate('ui.change_detected'),
+  error: translate('ui.implementation_failed'),
+  protect: translate('ui.protection_2'),
+  restore: translate('ui.unprotected'),
 };
 const queryKey = ['security-hardening'];
 
@@ -157,7 +162,9 @@ export default function Hardening() {
       await perform(
         () =>
           saveHardeningRule(input, editing === 'new' ? undefined : editing?.id),
-        state?.enabled ? '规则已保存' : '规则已保存，总开关开启后生效',
+        state?.enabled
+          ? translate('ui.rules_saved')
+          : translate('ui.rules_are_saved_effective_when_the_switch_is'),
       );
       if (editing === 'new') {
         setPage(1);
@@ -168,14 +175,16 @@ export default function Hardening() {
     };
     if (input.enabled && input.mode !== 'monitor') {
       modal.confirm({
-        title: `对该对象设置“${modes[input.mode]}”？`,
+        title: translate('ui.setup_for_this_object', modes[input.mode]),
         content: (
           <Space direction="vertical">
             <Typography.Text className="hardening-path">
               {input.path}
             </Typography.Text>
             <Typography.Text>
-              此保护会影响文件或目录的编辑、删除及软件升级。维护前需要暂停或解除保护；总开关关闭时仅保存规则。
+              {translate(
+                'ui.this_protection_affects_the_editing_deletion_and_software',
+              )}
             </Typography.Text>
           </Space>
         ),
@@ -203,22 +212,22 @@ export default function Hardening() {
       perform(
         () => saveHardeningRule(input, row.id),
         changes.mode
-          ? '保护模式已更新'
+          ? translate('ui.protection_mode_updated')
           : input.enabled
-            ? '规则已启用'
-            : '规则已停用',
+            ? translate('ui.rules_enabled')
+            : translate('ui.rules_are_disabled'),
       );
     if (input.enabled && input.mode !== 'monitor' && state?.enabled)
       modal.confirm({
-        title: `启用“${modes[input.mode]}”保护？`,
-        content: '将限制该文件或目录的写入操作，维护前需要暂停或解除保护。',
+        title: translate('ui.enable_protection', modes[input.mode]),
+        content: translate('ui.the_writing_operation_of_the_file_or_directory'),
         onOk: submit,
       });
     else void submit();
   };
   const columns = [
     {
-      title: '保护对象',
+      title: translate('ui.protected_path'),
       key: 'path',
       render: (_: unknown, row: HardeningRule) => (
         <>
@@ -227,19 +236,21 @@ export default function Hardening() {
           </Typography.Text>
           <Typography.Text type="secondary" className="hardening-table-detail">
             {categories[row.category]}
-            {row.recursive ? ' · 包含子目录' : ''}
-            {row.exclusions ? ' · 已配置排除规则' : ''}
+            {row.recursive ? translate('ui.include_subdirectories') : ''}
+            {row.exclusions
+              ? translate('ui.rules_for_exclusions_are_in_place')
+              : ''}
             {row.remark ? ` · ${row.remark}` : ''}
           </Typography.Text>
         </>
       ),
     },
     {
-      title: '模式',
+      title: translate('ui.mode'),
       dataIndex: 'mode',
       render: (_: HardeningMode, row: HardeningRule) => (
         <Select
-          aria-label={`${row.path} 保护模式`}
+          aria-label={translate('ui.protection_mode', row.path)}
           value={row.mode}
           disabled={working}
           className="hardening-mode-select"
@@ -255,7 +266,7 @@ export default function Hardening() {
       ),
     },
     {
-      title: '权限',
+      title: translate('ui.permissions_2'),
       key: 'permission',
       render: (_: unknown, row: HardeningRule) => (
         <>
@@ -265,14 +276,15 @@ export default function Hardening() {
               type="secondary"
               className="hardening-table-detail"
             >
-              期望 {row.permission}
+              {translate('ui.expectations')}
+              {row.permission}
             </Typography.Text>
           )}
         </>
       ),
     },
     {
-      title: '实际状态',
+      title: translate('ui.status_2'),
       key: 'status',
       render: (_: unknown, row: HardeningRule) => (
         <>
@@ -293,19 +305,20 @@ export default function Hardening() {
               type="secondary"
               className="hardening-table-detail"
             >
-              {formatTime(row.pausedUntil)} 恢复
+              {formatTime(row.pausedUntil)}
+              {translate('ui.restore')}
             </Typography.Text>
           )}
         </>
       ),
     },
     {
-      title: '规则开关',
+      title: translate('ui.rule_switches_2'),
       key: 'enabled',
       render: (_: unknown, row: HardeningRule) => (
         <Switch
           size="small"
-          aria-label={`${row.path} 规则开关`}
+          aria-label={translate('ui.rule_switches', row.path)}
           checked={row.enabled}
           disabled={working}
           onChange={(enabled) => updateRule(row, { enabled })}
@@ -313,7 +326,7 @@ export default function Hardening() {
       ),
     },
     {
-      title: '操作',
+      title: translate('ui.actions_2'),
       key: 'actions',
       render: (_: unknown, row: HardeningRule) => (
         <Space size={12} wrap>
@@ -323,7 +336,7 @@ export default function Hardening() {
             disabled={working}
             onClick={() => openEditor(row)}
           >
-            编辑
+            {translate('ui.edit_3')}
           </Button>
           <Button
             type="link"
@@ -331,18 +344,21 @@ export default function Hardening() {
             disabled={working || !row.current}
             onClick={() =>
               modal.confirm({
-                title: '将当前状态设为可信基线？',
-                content:
-                  '确认这是合法变更后再更新。后续检查将与当前文件内容、权限及属主进行比较。',
+                title: translate(
+                  'ui.sets_the_current_state_as_a_credible_baseline',
+                ),
+                content: translate(
+                  'ui.this_is_confirmed_as_a_legal_change_and',
+                ),
                 onOk: () =>
                   perform(
                     () => hardeningRuleAction(row.id, 'baseline'),
-                    '可信基线已更新',
+                    t('ui.trusted_baseline_updated'),
                   ),
               })
             }
           >
-            更新基线
+            {translate('ui.update_of_baseline')}
           </Button>
           {row.enabled &&
             state?.enabled &&
@@ -354,11 +370,11 @@ export default function Hardening() {
                 onClick={() =>
                   void perform(
                     () => hardeningRuleAction(row.id, 'resume'),
-                    '规则已恢复',
+                    t('ui.rule_restored'),
                   )
                 }
               >
-                恢复
+                {translate('ui.restore_2')}
               </Button>
             ) : (
               <Button
@@ -370,7 +386,7 @@ export default function Hardening() {
                   setPausing(row);
                 }}
               >
-                临时暂停
+                {translate('ui.temporary_suspension')}
               </Button>
             ))}
           <Button
@@ -380,16 +396,20 @@ export default function Hardening() {
             disabled={working}
             onClick={() =>
               modal.confirm({
-                title: '移除这条保护规则？',
-                content:
-                  '仅移除规则并撤销本功能增加的文件保护，不删除文件，也不移除文件原有属性。',
+                title: translate('ui.remove_this_protection'),
+                content: translate(
+                  'ui.removes_only_the_rules_and_removes_the_file',
+                ),
                 okButtonProps: { danger: true },
                 onOk: () =>
-                  perform(() => deleteHardeningRule(row.id), '规则已移除'),
+                  perform(
+                    () => deleteHardeningRule(row.id),
+                    t('ui.rule_removed'),
+                  ),
               })
             }
           >
-            移除
+            {translate('ui.remove')}
           </Button>
         </Space>
       ),
@@ -397,23 +417,25 @@ export default function Hardening() {
   ];
   const eventsColumns = [
     {
-      title: '时间',
+      title: translate('ui.time_2'),
       dataIndex: 'time',
       render: (value: string) => formatTime(value),
     },
     {
-      title: '事件',
+      title: translate('ui.events'),
       dataIndex: 'action',
       render: (value: string) => actionNames[value] ?? value,
     },
     {
-      title: '对象',
+      title: translate('ui.object'),
       dataIndex: 'path',
       render: (value: string) => (
-        <span className="hardening-path">{value || '系统加固'}</span>
+        <span className="hardening-path">
+          {value || translate('ui.system_hardening')}
+        </span>
       ),
     },
-    { title: '详情', dataIndex: 'message' },
+    { title: translate('ui.details_2'), dataIndex: 'message' },
   ];
   return (
     <Card className="hardening-page">
@@ -421,39 +443,62 @@ export default function Hardening() {
         <Alert
           type="error"
           message={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void query.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <div className="hardening-switch-row">
         <div className="hardening-switch-copy">
           <div className="hardening-switch-title">
-            <Typography.Text strong>系统加固</Typography.Text>
+            <Typography.Text strong>
+              {translate('ui.system_hardening')}
+            </Typography.Text>
             <Badge
               status={state?.enabled ? 'success' : 'default'}
-              text={state?.enabled ? '已开启' : '已关闭'}
+              text={
+                state?.enabled
+                  ? translate('ui.enabled_3')
+                  : translate('ui.closed')
+              }
             />
           </div>
           <Typography.Text type="secondary">
             {state?.enabled
-              ? `按已启用规则保护文件，每 ${state.intervalSeconds} 秒检查一次。`
-              : '总开关关闭时不施加文件保护、不执行定时监测，规则设置保留。'}
+              ? translate(
+                  'ui.enabled_rules_protect_files_and_run_checks_every',
+                  state.intervalSeconds,
+                )
+              : translate(
+                  'ui.general_switches_are_closed_without_file_protection_without',
+                )}
           </Typography.Text>
         </div>
         <Switch
-          aria-label="系统加固总开关"
+          aria-label={translate('ui.system_strengthening_master_switch')}
           checked={state?.enabled ?? false}
           disabled={!state || working}
           loading={working}
           onChange={(enabled) =>
             modal.confirm({
-              title: enabled ? '开启系统加固？' : '关闭系统加固？',
+              title: enabled
+                ? translate('ui.enable_system_hardening')
+                : translate('ui.disable_system_hardening'),
               content: enabled
-                ? '将启用已开启的规则及定时检查。禁止修改和仅追加规则会限制对应文件的写入，可能影响编辑和软件升级。'
-                : '将停止定时监测，并解除本功能增加的文件保护。规则和可信基线保留，文件原有属性不变。',
+                ? translate(
+                    'ui.enables_open_rules_and_time_checks_prohibition_of',
+                  )
+                : translate(
+                    'ui.time_monitoring_will_be_discontinued_and_the_added',
+                  ),
               onOk: () =>
                 perform(
                   () => setHardeningEnabled(enabled),
-                  enabled ? '系统加固已开启' : '系统加固已关闭',
+                  enabled
+                    ? t('ui.system_hardening_enabled')
+                    : t('ui.system_hardening_disabled'),
                 ),
             })
           }
@@ -476,12 +521,13 @@ export default function Hardening() {
             items={[
               {
                 key: 'overview',
-                label: '概览',
+                label: translate('ui.overview_2'),
                 children: (
                   <>
                     <div className="hardening-summary">
                       <span>
-                        <strong>{rules.length}</strong>条规则
+                        <strong>{rules.length}</strong>
+                        {translate('ui.rule')}
                       </span>
                       <span>
                         <strong>
@@ -490,7 +536,7 @@ export default function Hardening() {
                               .length
                           }
                         </strong>
-                        个对象受保护
+                        {translate('ui.subject_protected')}
                       </span>
                       <span>
                         <strong>
@@ -499,32 +545,37 @@ export default function Hardening() {
                               .length
                           }
                         </strong>
-                        项监测中
+                        {translate('ui.under_monitoring')}
                       </span>
                       <span>
-                        <strong>{issues.length}</strong>项待处理
+                        <strong>{issues.length}</strong>
+                        {translate('ui.items_to_be_processed')}
                       </span>
                       <Typography.Text type="secondary">
-                        最近检查：
+                        {translate('ui.recent_inspections')}
                         {state.checkedAt
                           ? formatTime(state.checkedAt)
-                          : '尚未检查'}
+                          : translate('ui.not_yet_checked')}
                       </Typography.Text>
                     </div>
                     <div className="hardening-section-heading">
-                      <Typography.Text strong>待处理项目</Typography.Text>
+                      <Typography.Text strong>
+                        {translate('ui.pending_items')}
+                      </Typography.Text>
                       <Button
                         icon={<RotateCw size={14} />}
                         loading={working}
                         onClick={() =>
-                          void perform(scanHardening, '检查已完成')
+                          void perform(scanHardening, t('ui.check_completed'))
                         }
                       >
-                        立即检查
+                        {translate('ui.check_immediately')}
                       </Button>
                     </div>
                     <Typography.Paragraph type="secondary">
-                      总开关关闭时，手动检查不会开启总开关或施加文件保护。
+                      {translate(
+                        'ui.when_the_general_switch_is_closed_manual_checks',
+                      )}
                     </Typography.Paragraph>
                     {issues.length ? (
                       <ContentSizedTable<HardeningRule>
@@ -541,21 +592,34 @@ export default function Hardening() {
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
                           state.checkedAt
-                            ? '最近一次检查没有待处理项目'
-                            : '尚未检查，点击“立即检查”查看当前状态'
+                            ? translate(
+                                'ui.no_items_pending_at_the_latest_inspection',
+                              )
+                            : translate(
+                                'ui.not_checked_yet_click_check_now_to_see',
+                              )
                         }
                       />
                     )}
                     <div className="hardening-overview-notes">
                       <Typography.Paragraph type="secondary">
-                        监测用于发现内容、权限和属主变化；普通文件使用文件属性保护，目录使用内核实时保护，并按排除规则放行。
+                        {translate(
+                          'ui.monitoring_is_used_to_detect_changes_in_content',
+                        )}
                       </Typography.Paragraph>
                       <Typography.Paragraph type="secondary">
-                        事件记录显示本功能检查与操作结果。需要追踪系统命令时，可前往{' '}
-                        <Link to="/tools/audit">命令审计</Link> 配置 auditd。
+                        {translate(
+                          'ui.event_log_shows_this_function_check_and_results',
+                        )}{' '}
+                        <Link to="/tools/audit">
+                          {translate('ui.command_auditing')}
+                        </Link>
+                        {translate('ui.configure_auditd')}
                       </Typography.Paragraph>
                       <Typography.Paragraph>
-                        本机恢复命令（面板停止后执行，使用实际安装目录）：
+                        {translate(
+                          'ui.this_machine_restores_command_executs_the_panel_after',
+                        )}
                       </Typography.Paragraph>
                       <Typography.Paragraph code copyable>
                         {state.recoveryCommand ??
@@ -567,7 +631,7 @@ export default function Hardening() {
               },
               {
                 key: 'rules',
-                label: '保护规则',
+                label: translate('ui.rules_of_protection'),
                 children: (
                   <>
                     <div className="hardening-toolbar">
@@ -577,25 +641,28 @@ export default function Hardening() {
                         onClick={() => openEditor('new')}
                         disabled={working}
                       >
-                        添加规则
+                        {translate('ui.add_rules')}
                       </Button>
                       <Select
-                        aria-label="规则分类"
+                        aria-label={translate('ui.rule_classification')}
                         value={category}
                         onChange={(value) => {
                           setCategory(value);
                           setPage(1);
                         }}
                         options={[
-                          { value: 'all', label: '全部分类' },
+                          {
+                            value: 'all',
+                            label: translate('ui.all_categories'),
+                          },
                           ...Object.entries(categories).map(
                             ([value, label]) => ({ value, label }),
                           ),
                         ]}
                       />
                       <Input
-                        aria-label="搜索保护规则"
-                        placeholder="搜索路径或备注"
+                        aria-label={translate('ui.search_and_protection_rules')}
+                        placeholder={translate('ui.search_path_or_comment')}
                         prefix={<Search size={14} />}
                         value={keyword}
                         allowClear
@@ -607,7 +674,9 @@ export default function Hardening() {
                     </div>
                     {!state.enabled && (
                       <Typography.Paragraph type="secondary">
-                        总开关已关闭，单条规则开关只保存启用意向；实际状态以检查结果为准。
+                        {translate(
+                          'ui.the_total_switch_has_been_closed_and_the',
+                        )}
                       </Typography.Paragraph>
                     )}
                     <ContentSizedTable<HardeningRule>
@@ -622,26 +691,32 @@ export default function Hardening() {
                         pageSize: 15,
                         hideOnSinglePage: true,
                       }}
-                      locale={{ emptyText: '暂无匹配的保护规则' }}
+                      locale={{
+                        emptyText: translate(
+                          'ui.there_are_no_matching_rules_for_protection',
+                        ),
+                      }}
                     />
                   </>
                 ),
               },
               {
                 key: 'events',
-                label: '事件记录',
+                label: translate('ui.event_log'),
                 children: (
                   <>
                     <div className="hardening-section-heading">
                       <Typography.Text type="secondary">
-                        保留最近 500 条检查与操作事件。
+                        {translate(
+                          'ui.keeps_the_most_recent_500_check_and_run',
+                        )}
                       </Typography.Text>
                       <Button
                         icon={<RotateCw size={14} />}
                         loading={query.isFetching}
                         onClick={() => void query.refetch()}
                       >
-                        刷新
+                        {translate('ui.refresh_2')}
                       </Button>
                     </div>
                     <ContentSizedTable<HardeningEvent>
@@ -650,7 +725,11 @@ export default function Hardening() {
                       dataSource={state.events}
                       columns={eventsColumns}
                       pagination={{ pageSize: 15, hideOnSinglePage: true }}
-                      locale={{ emptyText: '暂无加固事件' }}
+                      locale={{
+                        emptyText: translate(
+                          'ui.there_are_no_hardening_incidents',
+                        ),
+                      }}
                     />
                   </>
                 ),
@@ -661,7 +740,11 @@ export default function Hardening() {
       )}
       <Modal
         open={!!editing}
-        title={editing === 'new' ? '添加保护规则' : '编辑保护规则'}
+        title={
+          editing === 'new'
+            ? translate('ui.add_protection_rules')
+            : translate('ui.edit_protection_rules')
+        }
         width={640}
         onCancel={() => setEditing(undefined)}
         onOk={() => void save()}
@@ -675,28 +758,43 @@ export default function Hardening() {
         >
           <Form.Item
             name="path"
-            label="保护路径"
+            label={translate('ui.protect_path')}
             rules={[
-              { required: true, whitespace: true, message: '请输入完整路径' },
-              { pattern: /^\//, message: '请输入以 / 开头的绝对路径' },
+              {
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_a_full_path'),
+              },
+              {
+                pattern: /^\//,
+                message: translate(
+                  'ui.please_enter_an_absolute_path_starting_with',
+                ),
+              },
             ]}
           >
             <Input
               readOnly
-              placeholder="选择文件或目录"
+              placeholder={translate('ui.select_file_or_directory')}
               onClick={() => setPicking(true)}
               suffix={
                 <Button
                   type="text"
                   size="small"
                   icon={<FolderOpen size={16} />}
-                  aria-label="选择保护文件或目录"
+                  aria-label={translate(
+                    'ui.select_a_file_or_directory_to_protect',
+                  )}
                   onClick={() => setPicking(true)}
                 />
               }
             />
           </Form.Item>
-          <Form.Item name="category" label="分类" rules={[{ required: true }]}>
+          <Form.Item
+            name="category"
+            label={translate('ui.classification')}
+            rules={[{ required: true }]}
+          >
             <Select
               options={Object.entries(categories).map(([value, label]) => ({
                 value,
@@ -704,7 +802,11 @@ export default function Hardening() {
               }))}
             />
           </Form.Item>
-          <Form.Item name="mode" label="保护模式" rules={[{ required: true }]}>
+          <Form.Item
+            name="mode"
+            label={translate('ui.protection_mode_2')}
+            rules={[{ required: true }]}
+          >
             <Select
               options={Object.entries(modes).map(([value, label]) => ({
                 value,
@@ -716,9 +818,11 @@ export default function Hardening() {
           {mode === 'monitor' ? (
             <Form.Item
               name="recursive"
-              label="包含子目录"
+              label={translate('ui.include_subdirectories_2')}
               valuePropName="checked"
-              extra="目录默认检查直接子项的名称及元数据；开启后包含子目录。检查超出支持范围时会显示错误。"
+              extra={translate(
+                'ui.the_directory_defaults_to_check_the_name_and',
+              )}
             >
               <Switch />
             </Form.Item>
@@ -727,20 +831,26 @@ export default function Hardening() {
               type="warning"
               message={
                 mode === 'immutable'
-                  ? '支持文件及目录。目录内未排除的路径将实时禁止新建、修改、删除和重命名；维护前请暂停保护。'
-                  : '仅支持单个普通文件。启用后只能追加内容，会影响覆盖写入、截断及日志轮转。'
+                  ? translate(
+                      'ui.supports_files_and_directories_paths_that_are_not',
+                    )
+                  : translate(
+                      'ui.only_one_normal_file_is_supported_only_additions',
+                    )
               }
             />
           )}
           {!state?.supported && (
             <Typography.Paragraph type="secondary">
-              当前系统不支持文件属性保护，仍可使用监测模式。
+              {translate(
+                'ui.this_system_supports_monitoring_only_file_attribute_protection',
+              )}
             </Typography.Paragraph>
           )}
           <Form.Item
             name="exclusions"
-            label="排除规则"
-            extra="目录规则可用，一行一个。*.log 匹配任意层级文件名；uploads/** 匹配目录及其内容；支持 *、?、[]、**，同样适用于未来路径。"
+            label={translate('ui.exclusion_rules')}
+            extra={translate('ui.directory_rules_are_available_one_in_one_row')}
           >
             <Input.TextArea
               rows={4}
@@ -755,28 +865,35 @@ export default function Hardening() {
           )}
           <Form.Item
             name="permission"
-            label="期望权限"
-            extra="可选，仅检查，不修改文件权限。例如 644、600、755。"
+            label={translate('ui.desired_permission')}
+            extra={translate(
+              'ui.optional_check_only_without_modifying_document_privileges_e',
+            )}
             rules={[
               {
                 pattern: /^[0-7]{3,4}$/,
-                message: '请输入 3 或 4 位八进制权限',
+                message: translate('ui.enter_3_or_4_bit_octal_permissions'),
               },
             ]}
           >
-            <Input placeholder="留空使用可信基线中的权限" maxLength={4} />
+            <Input
+              placeholder={translate(
+                'ui.leave_space_for_access_to_credible_baselines',
+              )}
+              maxLength={4}
+            />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={translate('ui.notes')}>
             <Input maxLength={200} />
           </Form.Item>
           <Form.Item
             name="enabled"
-            label="启用这条规则"
+            label={translate('ui.enable_this_rule')}
             valuePropName="checked"
             extra={
               state?.enabled
-                ? '保存后按所选模式生效。'
-                : '总开关当前关闭，开启总开关后生效。'
+                ? translate('ui.after_saving_enters_into_force_in_the_selected')
+                : translate('ui.the_total_switch_is_currently_closed_and_is')
             }
           >
             <Switch />
@@ -785,7 +902,7 @@ export default function Hardening() {
       </Modal>
       {picking && (
         <FilePicker
-          title="选择保护文件或目录"
+          title={translate('ui.select_a_file_or_directory_to_protect')}
           allowDirectories
           initialPath={
             form.getFieldValue('path')?.replace(/\/[^/]+\/?$/, '') || '/'
@@ -799,14 +916,14 @@ export default function Hardening() {
       )}
       <Modal
         open={!!pausing}
-        title="临时暂停规则"
+        title={translate('ui.temporary_suspension_rules')}
         onCancel={() => setPausing(undefined)}
         confirmLoading={working}
         onOk={async () => {
           if (!pausing) return;
           await perform(
             () => hardeningRuleAction(pausing.id, 'pause', minutes),
-            '规则已临时暂停',
+            t('ui.rule_temporarily_paused'),
           );
           setPausing(undefined);
         }}
@@ -816,16 +933,18 @@ export default function Hardening() {
           {pausing?.path}
         </Typography.Paragraph>
         <Typography.Paragraph type="secondary">
-          暂停期间解除本功能增加的文件保护并停止该规则的定时监测，到期后自动恢复。维护造成的合法变化需另行更新可信基线。
+          {translate(
+            'ui.discharge_of_the_additional_document_protection_of_this',
+          )}
         </Typography.Paragraph>
         <Select
-          aria-label="暂停时长"
+          aria-label={translate('ui.timeout')}
           style={{ width: '100%' }}
           value={minutes}
           onChange={setMinutes}
           options={[5, 15, 30, 60].map((value) => ({
             value,
-            label: `${value} 分钟`,
+            label: translate('ui.min_2', value),
           }))}
         />
       </Modal>

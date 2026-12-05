@@ -3,56 +3,97 @@ package response
 import (
 	"encoding/json"
 	"errors"
-	"github.com/gin-gonic/gin"
 	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"ezpanel/internal/localize"
+	"github.com/gin-gonic/gin"
 )
 
 const (
-	Invalid      = 1001
-	Unauthorized = 1002
-	Forbidden    = 1003
-	NotFound     = 1004
-	Conflict     = 1005
-	TooLarge     = 1006
-	RateLimited  = 1007
-	System       = 2001
-	Internal     = 5000
+	Invalid               = 1001
+	Unauthorized          = 1002
+	Forbidden             = 1003
+	NotFound              = 1004
+	Conflict              = 1005
+	TooLarge              = 1006
+	RateLimited           = 1007
+	System                = 2001
+	PluginInvalid         = 3001
+	PluginConflict        = 3002
+	PluginOperationFailed = 3003
+	PluginUnavailable     = 3004
+	Internal              = 5000
 )
 
 var failHTTPStatus = map[int]int{
-	Invalid:      400,
-	Unauthorized: 401,
-	Forbidden:    403,
-	NotFound:     404,
-	Conflict:     409,
-	TooLarge:     413,
-	RateLimited:  429,
-	System:       500,
-	Internal:     500,
-	3001:         400,
-	3002:         409,
-	3003:         500,
-	3004:         503,
+	Invalid:               400,
+	Unauthorized:          401,
+	Forbidden:             403,
+	NotFound:              404,
+	Conflict:              409,
+	TooLarge:              413,
+	RateLimited:           429,
+	System:                500,
+	PluginInvalid:         400,
+	PluginConflict:        409,
+	PluginOperationFailed: 500,
+	PluginUnavailable:     503,
+	Internal:              500,
 }
+
+func IsV2(c *gin.Context) bool { return strings.HasPrefix(c.FullPath(), "/api/v2/") }
 
 func OK(c *gin.Context, data any) { c.JSON(200, gin.H{"code": 0, "msg": "ok", "data": data}) }
 func Fail(c *gin.Context, code int, msg string) {
+	fail(c, code, msg, localize.Event{})
+}
+
+func FailEvent(c *gin.Context, code int, name string, values ...any) {
+	fail(c, code, "", localize.New(name, values...))
+}
+
+func FailMessage(c *gin.Context, code int, event localize.Event) {
+	fail(c, code, "", event)
+}
+
+func FailError(c *gin.Context, code int, err error) {
+	if event, ok := localize.ErrorEvent(err); ok {
+		fail(c, code, "", event)
+		return
+	}
+	fail(c, code, err.Error(), localize.Event{})
+}
+
+func fail(c *gin.Context, code int, raw string, event localize.Event) {
 	status := failHTTPStatus[code]
 	if status == 0 {
 		status = 500
 		code = Internal
 	}
 	if code == Internal {
-		msg = "内部错误"
+		event = localize.New("api.internal_error")
 	}
 	c.Set("panel.errorCode", code)
-	c.AbortWithStatusJSON(status, gin.H{"code": code, "msg": Summary(msg), "data": nil})
+	msg := raw
+	if event.Code != "" {
+		msg = localize.FromRequest(c.Request).Render(event)
+	}
+	body := gin.H{"code": code, "msg": Summary(msg), "data": nil}
+	if IsV2(c) {
+		errorCode := event.Code
+		if errorCode == "" {
+			errorCode = "api.request_failed"
+		}
+		body["error"] = errorCode
+	}
+	c.AbortWithStatusJSON(status, body)
 }
+
 func Bind(c *gin.Context, dst any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
 	dec := json.NewDecoder(c.Request.Body)
@@ -64,16 +105,16 @@ func Bind(c *gin.Context, dst any) bool {
 			if trailing != nil {
 				e = trailing
 			} else {
-				e = errors.New("只允许一个JSON对象")
+				e = localize.Error("error.allow_only_one_json_object")
 			}
 		}
 	}
 	if e != nil {
 		var max *http.MaxBytesError
 		if errors.As(e, &max) {
-			Fail(c, TooLarge, "请求体超过4MiB")
+			FailEvent(c, TooLarge, "api.request_body_limit", 4)
 		} else {
-			Fail(c, Invalid, "JSON参数无效")
+			FailEvent(c, Invalid, "api.invalid_json")
 		}
 		return false
 	}
@@ -94,18 +135,18 @@ func Page(c *gin.Context, max, defaultSize int) (page, size int, ok bool) {
 		if s, exists := c.GetQuery(v.key); exists {
 			n, e := strconv.Atoi(s)
 			if e != nil || n < 1 {
-				Fail(c, Invalid, "分页参数无效")
+				FailEvent(c, Invalid, "api.page.invalid")
 				return 0, 0, false
 			}
 			*v.dst = n
 		}
 	}
 	if size > max {
-		Fail(c, Invalid, "分页大小超过上限")
+		FailEvent(c, Invalid, "api.page.size_limit")
 		return 0, 0, false
 	}
 	if page > math.MaxInt/size {
-		Fail(c, Invalid, "页码超过可用范围")
+		FailEvent(c, Invalid, "api.page.out_of_range")
 		return 0, 0, false
 	}
 	return page, size, true

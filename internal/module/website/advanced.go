@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -176,7 +177,7 @@ func normalizeTLSProtocols(list []string) ([]string, error) {
 	for _, item := range list {
 		v := strings.TrimSpace(item)
 		if !slices.Contains(validTLSProtocols, v) {
-			return nil, errors.New("不支持的 TLS 协议版本：" + v)
+			return nil, localize.Error("error.unsupported_tls_version", v)
 		}
 		seen[v] = true
 	}
@@ -186,7 +187,7 @@ func normalizeTLSProtocols(list []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("至少保留一个 TLS 协议版本")
+		return nil, localize.Error("error.keep_at_least_one_tls_version")
 	}
 	return out, nil
 }
@@ -283,7 +284,7 @@ func (m *Module) renderStopped(row store.Website) string {
 		}
 		fmt.Fprintf(&b, ";\n    server_name %s;\n", strings.Join(server.Hosts, " "))
 		if server.SSL {
-			cert, key := m.certPaths(row.ID)
+			cert, key := m.bindingCertPaths(row.ID, server.BindingID)
 			fmt.Fprintf(&b, "    ssl_certificate \"%s\";\n    ssl_certificate_key \"%s\";\n    ssl_protocols %s;\n", cert, key, tlsStr)
 		}
 		fmt.Fprintf(&b, "    root %s;\n    location / {\n        return 503;\n    }\n    error_page 503 /stopped.html;\n    location = /stopped.html {\n        internal;\n        root %s;\n    }\n}\n", m.pagesDir(), m.pagesDir())
@@ -301,7 +302,7 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 			return pkgmgr.ErrUnsupported
 		}
 		if err := m.ensureDefaultPages(); err != nil {
-			return errors.New("默认页面目录初始化失败")
+			return localize.Error("error.default_page_directory_initialization_failed")
 		}
 		worker := "nobody"
 		if err := m.inspectConfiguration(store.Website{}, true, &worker); err != nil {
@@ -368,7 +369,7 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 		}
 		for _, p := range paths {
 			if err := applyFile(p, changes[p]); err != nil {
-				return restore(errors.New("写入 OpenResty 配置失败"))
+				return restore(localize.Error("error.writing_to_openresty_configuration_failed"))
 			}
 		}
 		if err := m.openRestyTest(ctx); err != nil {
@@ -418,7 +419,7 @@ func (m *Module) saveDefaultPage(c *gin.Context) {
 	kind := c.Param("kind")
 	filename, ok := defaultPageFiles[kind]
 	if !ok {
-		response.Fail(c, response.Invalid, "默认页面类型无效")
+		response.FailEvent(c, response.Invalid, "api.default_page_type_invalid")
 		return
 	}
 	var in struct {
@@ -433,15 +434,15 @@ func (m *Module) saveDefaultPage(c *gin.Context) {
 		content = defaultPageTemplates[kind]
 	}
 	if len(content) > 256<<10 || strings.ContainsRune(content, 0) {
-		response.Fail(c, response.Invalid, "页面内容不能超过 256KiB 或包含空字符")
+		response.FailEvent(c, response.Invalid, "api.page_content_cannot_exceed_256_kib_or")
 		return
 	}
 	if err := m.ensureDefaultPages(); err != nil {
-		failure(c, errors.New("默认页面目录创建失败"))
+		failure(c, localize.Error("error.default_page_directory_creation_failed"))
 		return
 	}
 	if err := atomicWrite(filepath.Join(m.pagesDir(), filename), []byte(content), 0644); err != nil {
-		failure(c, errors.New("默认页面保存失败"))
+		failure(c, localize.Error("error.default_page_save_failed"))
 		return
 	}
 	response.OK(c, gin.H{"kind": kind, "content": content})
@@ -459,14 +460,14 @@ func (m *Module) saveDefaultSite(c *gin.Context) {
 		var site store.Website
 		if err := m.db.First(&site, "id = ?", siteID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				response.Fail(c, response.NotFound, "所选站点不存在")
+				response.FailEvent(c, response.NotFound, "api.the_selected_site_does_not_exist")
 				return
 			}
 			failure(c, errStorage)
 			return
 		}
 		if !site.Enabled {
-			response.Fail(c, response.Invalid, "已停用的站点不能设为默认站点，请先启用该站点")
+			response.FailEvent(c, response.Invalid, "api.the_disabled_site_cannot_be_set_as")
 			return
 		}
 	}
@@ -490,7 +491,7 @@ func (m *Module) saveTLSProtocols(c *gin.Context) {
 	}
 	protocols, err := normalizeTLSProtocols(in.Protocols)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	joined := strings.Join(protocols, " ")

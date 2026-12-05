@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Modal, Space, Grid } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
 type Remote = {
@@ -26,13 +27,13 @@ export default function RemoteDatabases<T extends Remote>({
   return (
     <Modal
       open
-      title={`${label} · 远程数据库`}
+      title={translate('ui.remote_databases', label)}
       width={920}
       footer={null}
       onCancel={onClose}
     >
       <Button type="primary" onClick={onAdd} style={{ marginBottom: 16 }}>
-        添加远程数据库
+        {translate('ui.add_remote_database')}
       </Button>
       <ContentSizedTable<T>
         fillColumn="host"
@@ -40,30 +41,34 @@ export default function RemoteDatabases<T extends Remote>({
         dataSource={rows}
         columns={[
           {
-            title: '服务器地址',
+            title: translate('ui.server_address'),
             dataIndex: 'host',
             width: 220,
             ellipsis: true,
           },
-          { title: '数据库端口', dataIndex: 'port', width: 110 },
           {
-            title: '管理员名称',
+            title: translate('ui.database_port'),
+            dataIndex: 'port',
+            width: 110,
+          },
+          {
+            title: translate('ui.administrator_s_name'),
             dataIndex: 'username',
             width: 160,
             ellipsis: true,
           },
-          { title: '备注', dataIndex: 'name', width: 200 },
+          { title: translate('ui.notes'), dataIndex: 'name', width: 200 },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 140,
             fixed: fixedActions,
             render: (_, row) => (
               <Space>
                 <Button type="link" onClick={() => onEdit(row)}>
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button type="link" danger onClick={() => onDelete(row)}>
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

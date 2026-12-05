@@ -3,9 +3,9 @@ package certificate
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -39,7 +39,7 @@ func (m *Module) retryDeployment(c *gin.Context) {
 		return
 	}
 	if !row.AutoDeploy || row.CertificateID == "" || row.Status != "failed" {
-		response.Fail(c, response.Invalid, "仅已签发且部署失败的自动续签订单可以重试部署")
+		response.FailEvent(c, response.Invalid, "api.only_automatic_renewal_orders_issued_and_deployed")
 		return
 	}
 	m.submitOrder(c, row, true)
@@ -47,19 +47,19 @@ func (m *Module) retryDeployment(c *gin.Context) {
 
 func (m *Module) deployIssued(ctx context.Context, row store.CertificateOrder, log *task.Log) error {
 	if m.deployRenewal == nil {
-		return errors.New("证书自动部署未接入")
+		return localize.Error("error.certificate_autodeployment_not_accessed")
 	}
 	if err := m.db.Model(&store.CertificateOrder{}).Where("id = ?", row.ID).Updates(map[string]any{"status": "issuing", "task_id": log.TaskID(), "updated_at": time.Now().UTC()}).Error; err != nil {
 		return err
 	}
-	log.Line("证书已签发，开始部署至仍绑定此证书的站点和面板")
+	log.Event(localize.New("task.certificates_issued_and_deployed_to_sites_and"))
 	if err := m.deployRenewal(ctx, row.CertificateID); err != nil {
-		return fmt.Errorf("证书已保存，自动部署失败，可重试部署：%w", err)
+		return localize.Wrap("error.certificate_saved_automatic_deployment_failed_re_deployable", 0, err)
 	}
 	if err := m.db.Model(&store.CertificateOrder{}).Where("id = ?", row.ID).Updates(map[string]any{"status": "valid", "error": "", "updated_at": time.Now().UTC()}).Error; err != nil {
 		return err
 	}
-	log.Line("证书自动部署完成")
+	log.Event(localize.New("task.certificate_autodeployment_complete"))
 	return nil
 }
 
@@ -97,10 +97,10 @@ func (m *Module) RenewDue(ctx context.Context, days int, log *task.Log) (any, er
 		result.Results = append(result.Results, item)
 	}
 	if result.FailedCount > 0 {
-		return result, errors.New("部分证书续签或部署失败，请查看逐项结果")
+		return result, localize.Error("error.partial_certificate_renewal_or_deployment_failed_see")
 	}
 	if len(rows) == 0 {
-		log.Line("没有进入续签窗口的证书")
+		log.Event(localize.New("task.no_certificates_are_due_for_renewal"))
 	}
 	return result, nil
 }

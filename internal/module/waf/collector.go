@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
+	"ezpanel/internal/logview"
 	"ezpanel/internal/store"
 	"golang.org/x/sys/unix"
 	"gorm.io/gorm"
@@ -46,7 +48,7 @@ func (m *Module) Run(ctx context.Context) {
 	m.restoreFirewallBans(ctx)
 	// 启动时尝试同步一次引擎配置（开发模式下若无 /www 权限则静默跳过）
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		slog.Warn("WAF 启动同步配置失败", "error", err)
+		slog.Warn("runtime.waf_synchronisation_configuration_failed", "error", err)
 	}
 	go m.runCDNOriginRefresh(ctx)
 
@@ -65,15 +67,15 @@ func (m *Module) Run(ctx context.Context) {
 			return
 		case <-geoip.RegionChanges():
 			if err := m.SyncEngine(ctx, false); err != nil && ctx.Err() == nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-				slog.Warn("WAF 地域索引同步失败", "error", err)
+				slog.Warn("runtime.waf_geo_index_synchronization_failed", "error", err)
 			}
 		case <-tailTicker.C:
 			if err := m.collectOnce(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("WAF 日志采集失败", "error", err)
+				slog.Warn("runtime.waf_log_collection_failed", "error", err)
 			}
 		case <-rotateTicker.C:
 			if err := m.rotateEventLog(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("轮转 WAF 日志失败", "error", err)
+				slog.Warn("runtime.rotation_waf_log_failed", "error", err)
 			}
 		case <-cleanTicker.C:
 			m.cleanup(ctx)
@@ -84,35 +86,7 @@ func (m *Module) Run(ctx context.Context) {
 }
 
 func (m *Module) rotateEventLog(ctx context.Context) error {
-	eventLog := m.wafEventLog()
-	marker := eventLog + ".reload"
-	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-		info, err := os.Stat(eventLog)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if info.Size() < 64<<20 {
-			return nil
-		}
-		if err := os.WriteFile(marker, nil, 0600); err != nil {
-			return err
-		}
-		rotated := eventLog + "." + time.Now().UTC().Format("20060102T150405.000000000")
-		if err := os.Rename(eventLog, rotated); err != nil {
-			return errors.Join(err, os.Remove(marker))
-		}
-	} else if err != nil {
-		return err
-	}
-
-	// 工作进程继承旧日志句柄。平滑重载让新进程打开新文件，采集端继续读取旧文件。
-	if err := m.SyncEngine(ctx, true); err != nil {
-		return err
-	}
-	return os.Remove(marker)
+	return logview.RotateCollectorLog(m.wafEventLog(), 64<<20, func() error { return m.SyncEngine(ctx, true) })
 }
 
 func (m *Module) collectOnce(ctx context.Context) error {
@@ -124,7 +98,7 @@ func (m *Module) collectOnce(ctx context.Context) error {
 	var collectErr error
 	for _, path := range rotated {
 		if err := m.collectFile(ctx, path); err != nil {
-			collectErr = errors.Join(collectErr, fmt.Errorf("采集 %s：%w", filepath.Base(path), err))
+			collectErr = errors.Join(collectErr, localize.Wrap("error.collection", 1, fmt.Sprintf("%s", filepath.Base(path)), err))
 		}
 	}
 	return errors.Join(collectErr, m.collectFile(ctx, eventLog))
@@ -390,14 +364,14 @@ func (m *Module) syncCCBans(ctx context.Context, ccEvents map[siteIPKey]Event) {
 			CreatedAt: ev.OccurredAt,
 		}
 		if err := m.saveBan(ctx, &ban); err != nil {
-			slog.Warn("同步 CC 封禁记录失败", "ip", ip, "siteId", siteID, "error", err)
+			slog.Warn("runtime.sync_cc_ban_record_failed", "ip", ip, "siteId", siteID, "error", err)
 			continue
 		}
 		changed = true
 	}
 	if changed {
 		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-			slog.Warn("CC 封禁同步引擎失败", "error", err)
+			slog.Warn("runtime.cc_ban_sync_engine_failed", "error", err)
 		}
 	}
 }
@@ -466,12 +440,14 @@ func (m *Module) evaluateAttackAlert(ctx context.Context, targets map[siteIPKey]
 		title := fmt.Sprintf("WAF 攻击告警 [%s]：近 %d 秒拦截 %d 次恶意请求", siteLabel, alertCfg.WindowSeconds, count)
 		msg := fmt.Sprintf("站点 %s 的 WAF 防火墙在最近 %d 秒内已触发 %d 次拦截（告警阈值 %d 次），请及时登录面板查看攻击日志与封禁状态。", siteLabel, alertCfg.WindowSeconds, count, alertCfg.Threshold)
 		if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-alert", alertCfg.ChannelIDs, title, msg); err != nil {
-			slog.Warn("发送 WAF 攻击告警失败", "siteId", siteID, "error", err)
+			slog.Warn("runtime.send_waf_attack_alarm_failed", "siteId", siteID, "error", err)
 		}
 	}
 }
 
 func (m *Module) evaluateAutoBan(ctx context.Context, targets map[siteIPKey]struct{}) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	globalCfg, err := m.loadGlobalConfig(ctx)
 	if err != nil {
 		return
@@ -545,23 +521,23 @@ func (m *Module) evaluateAutoBan(ctx context.Context, targets map[siteIPKey]stru
 			CreatedAt: now,
 		}
 		if err := m.saveBan(ctx, &ban); err != nil {
-			slog.Warn("自动封禁保存失败", "ip", ip, "siteId", siteID, "error", err)
+			slog.Warn("runtime.auto_enhancement_saved_failed", "ip", ip, "siteId", siteID, "error", err)
 			continue
 		}
 		changed = true
 	}
 	if globalDenyChanged {
 		if err := m.persistGlobalConfig(ctx, &globalCfg); err != nil {
-			slog.Warn("自动永久封禁写入 IP 黑名单失败", "error", err)
+			slog.Warn("runtime.automatically_and_permanently_blocked_writing_to_ip", "error", err)
 		} else if m.firewall != nil {
 			if err := m.firewall.SyncWAFDenyIPs(ctx, globalCfg.DenyIPs); err != nil {
-				slog.Warn("自动永久封禁同步系统防火墙失败", "error", err)
+				slog.Warn("runtime.automatically_and_permanently_blocking_the_synchronous_system", "error", err)
 			}
 		}
 	}
-	if changed {
+	if changed && !globalDenyChanged {
 		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-			slog.Warn("自动封禁同步引擎失败", "error", err)
+			slog.Warn("runtime.auto_enhancement_sync_engine_failed", "error", err)
 		}
 	}
 }
@@ -572,18 +548,18 @@ func (m *Module) restoreFirewallBans(ctx context.Context) {
 	}
 	var ips []string
 	if err := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("nft_synced = ?", true).Distinct("ip").Pluck("ip", &ips).Error; err != nil {
-		slog.Warn("读取 WAF 联动封禁失败", "error", err)
+		slog.Warn("runtime.reading_waf_link_ban_failed", "error", err)
 		return
 	}
 	for _, ip := range ips {
 		if err := m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			return m.reconcileFirewallBan(ctx, tx, ip)
 		}); err != nil {
-			slog.Warn("恢复 WAF 防火墙联动失败", "ip", ip, "error", err)
+			slog.Warn("runtime.resume_waf_firewall_failure", "ip", ip, "error", err)
 		}
 	}
 	if cfg, err := m.loadGlobalConfig(ctx); err == nil && len(cfg.DenyIPs) > 0 {
-		m.syncDenyIPsFirewall(ctx, nil, cfg.DenyIPs, cfg.ListRemarks["deny_ip"])
+		m.syncDenyIPsFirewall(ctx, nil, cfg.DenyIPs)
 	}
 }
 
@@ -592,7 +568,7 @@ func (m *Module) cleanup(ctx context.Context) {
 	expired := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("(status = '' OR status = 'active') AND expires_at > 0 AND expires_at <= ?", now)
 	var ips []string
 	if err := expired.Distinct("ip").Pluck("ip", &ips).Error; err != nil {
-		slog.Warn("查询到期 WAF 封禁失败", "error", err)
+		slog.Warn("runtime.query_due_waf_ban_failed", "error", err)
 	}
 	changed := false
 	for _, ip := range ips {
@@ -607,7 +583,7 @@ func (m *Module) cleanup(ctx context.Context) {
 			}
 			return m.reconcileFirewallBan(ctx, tx, ip)
 		}); err != nil {
-			slog.Warn("更新到期 WAF 封禁状态失败", "ip", ip, "error", err)
+			slog.Warn("runtime.update_due_waf_containment_failed", "ip", ip, "error", err)
 		} else {
 			changed = true
 		}

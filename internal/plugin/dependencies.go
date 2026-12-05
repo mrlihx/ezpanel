@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
@@ -14,22 +15,22 @@ func (m *Module) checkDependencies(manifest Manifest, running bool) error {
 	visit = func(current Manifest) error {
 		for id, minimum := range current.Dependencies {
 			if stack[id] {
-				return fmt.Errorf("发现循环依赖：%s", id)
+				return localize.Error("error.circulation_dependency_found", fmt.Sprintf("%s", id))
 			}
 			var row store.Plugin
 			if err := m.db.First(&row, "id = ?", id).Error; err != nil {
-				return fmt.Errorf("请先安装依赖插件 %s（至少 %s）", id, minimum)
+				return localize.Error("error.please_install_a_dependency_plugin_first_at", fmt.Sprintf("%s", id), fmt.Sprintf("%s", minimum))
 			}
 			if cmp, err := CompareVersion(row.Version, minimum); err != nil || cmp < 0 {
-				return fmt.Errorf("依赖插件 %s 至少需要版本 %s", id, minimum)
+				return localize.Error("error.reliance_plugins_at_least_we_need_a", fmt.Sprintf("%s", id), fmt.Sprintf("%s", minimum))
 			}
 			if running && (!row.Enabled || m.status(row) != "running") {
-				return fmt.Errorf("请先启动依赖插件 %s", id)
+				return localize.Error("error.please_start_the_dependent_plugin_first", fmt.Sprintf("%s", id))
 			}
 			if !checked[id] {
 				var next Manifest
 				if err := json.Unmarshal([]byte(row.Manifest), &next); err != nil {
-					return fmt.Errorf("依赖插件 %s 的清单无法读取", id)
+					return localize.Error("error.could_not_read_the_manifest_for_dependency", fmt.Sprintf("%s", id))
 				}
 				stack[id] = true
 				if err := visit(next); err != nil {
@@ -57,7 +58,7 @@ func (m *Module) checkDependents(id, version string) error {
 		if minimum, ok := mf.Dependencies[id]; ok {
 			cmp, _ := CompareVersion(version, minimum)
 			if version == "" || cmp < 0 {
-				return fmt.Errorf("插件 %s 依赖 %s（至少 %s），请先停用 %s", row.ID, id, minimum, row.ID)
+				return localize.Error("error.plugin_dependency_at_least_disable_it_please", fmt.Sprintf("%s", row.ID), fmt.Sprintf("%s", id), fmt.Sprintf("%s", minimum), fmt.Sprintf("%s", row.ID))
 			}
 		}
 	}

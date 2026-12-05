@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
@@ -63,7 +64,7 @@ func normalizeAccessHost(raw string) (string, error) {
 			return normalized, nil
 		}
 	}
-	return "", errors.New("请选择本地服务器、所有人或填写有效IP地址或IPv4网段（如 192.168.1.0/24）")
+	return "", localize.Error("error.please_select_a_local_server_owner_or")
 }
 
 func normalizeAccessHosts(raw string) ([]string, error) {
@@ -78,7 +79,7 @@ func normalizeAccessHosts(raw string) ([]string, error) {
 		}
 		host, err := normalizeAccessHost(line)
 		if err != nil || host == "%" || host == "localhost" {
-			return nil, fmt.Errorf("第 %d 行请输入有效的 IP 地址或 IPv4 网段", i+1)
+			return nil, localize.Error("error.i_don_t_think_so_line_enter", fmt.Sprintf("%d", i+1))
 		}
 		if !slices.Contains(hosts, host) {
 			hosts = append(hosts, host)
@@ -102,7 +103,7 @@ func (m *Module) containerLocalSubnet(ctx context.Context, s store.DBServer) (st
 	}
 	subnet, err := m.packages.ManagedNetworkSubnet(ctx)
 	if err != nil {
-		return "", true, errors.New("无法读取容器内网网段，请确认 Docker 与 ezpanel-network 正常")
+		return "", true, localize.Error("error.could_not_read_inside_container_make_sure")
 	}
 	return subnet, true, nil
 }
@@ -141,7 +142,7 @@ func dbGrantPattern(ctx context.Context, db *sql.DB, dbName string) (string, err
 	var variable, partial string
 	err := db.QueryRowContext(ctx, "SHOW VARIABLES LIKE 'partial_revokes'").Scan(&variable, &partial)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("无法确认库级授权匹配规则")
+		return "", localize.Error("error.unable_to_confirm_library_level_authorization_matching")
 	}
 	if !strings.EqualFold(partial, "ON") && partial != "1" {
 		return strings.ReplaceAll(dbName, "_", "\\_"), nil
@@ -153,22 +154,22 @@ func dbGrantPattern(ctx context.Context, db *sql.DB, dbName string) (string, err
 func ensureCompanionUser(ctx context.Context, db *sql.DB, user, companionHost, password, grantName string) error {
 	exists, err := mysqlUserExists(ctx, db, user, companionHost)
 	if err != nil {
-		return errors.New("检查容器内网伴生账号失败")
+		return localize.Error("error.failed_to_check_account_number_of_the")
 	}
 	if !exists {
 		if password == "" {
-			return errors.New("面板未保存该账号密码，请先重设数据库密码后再修改访问权限")
+			return localize.Error("error.panel_does_not_save_the_account_password_2")
 		}
 		if _, err := db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", user, companionHost, password); err != nil {
-			return errors.New("创建容器内网伴生账号失败，请检查数据库权限与密码策略")
+			return localize.Error("error.failed_to_create_a_web_in_container")
 		}
 	} else if password != "" {
 		if _, err := db.ExecContext(ctx, "ALTER USER ?@? IDENTIFIED BY ?", user, companionHost, password); err != nil {
-			return errors.New("同步容器内网伴生账号密码失败")
+			return localize.Error("error.synchronization_of_network_account_codes_failed")
 		}
 	}
 	if _, err := db.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", user, companionHost); err != nil {
-		return errors.New("容器内网伴生账号授权失败")
+		return localize.Error("error.failed_to_authorize_the_internal_network_account")
 	}
 	return nil
 }

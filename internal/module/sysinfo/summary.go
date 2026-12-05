@@ -3,12 +3,12 @@ package sysinfo
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -33,16 +33,16 @@ func (m *Module) summary(c *gin.Context) {
 		func() (int64, error) {
 			var n int64
 			if m.db == nil {
-				return 0, errors.New("网站统计未配置")
+				return 0, localize.Error("error.website_statistics_not_configured")
 			}
 			if e := m.db.WithContext(ctx).Model(&store.Website{}).Count(&n).Error; e != nil {
-				return 0, errors.New("网站数量读取失败")
+				return 0, localize.Error("error.number_of_websites_read_failed")
 			}
 			return n, nil
 		},
 		func() (int64, error) {
 			if m.countDatabases == nil {
-				return 0, errors.New("数据库统计未配置")
+				return 0, localize.Error("error.database_statistics_not_configured")
 			}
 			return m.countDatabases(ctx)
 		},
@@ -50,10 +50,10 @@ func (m *Module) summary(c *gin.Context) {
 		func() (int64, error) {
 			var n int64
 			if m.db == nil {
-				return 0, errors.New("计划任务统计未配置")
+				return 0, localize.Error("error.planned_task_statistics_not_configured")
 			}
 			if e := m.db.WithContext(ctx).Model(&store.CronJob{}).Count(&n).Error; e != nil {
-				return 0, errors.New("计划任务数量读取失败")
+				return 0, localize.Error("error.failed_to_schedule_number_of_tasks_read")
 			}
 			return n, nil
 		},
@@ -81,19 +81,19 @@ func dockerCount(ctx context.Context) (int64, error) {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json?all=1", nil)
 	if e != nil {
-		return 0, errors.New("Docker统计请求创建失败")
+		return 0, localize.Error("error.docker_statistical_request_failed_to_create")
 	}
 	res, e := client.Do(req)
 	if e != nil {
-		return 0, errors.New("本机Docker不可访问或读取超时")
+		return 0, localize.Error("error.docker_cannot_access_or_read_timeout")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return 0, errors.New("本机Docker容器列表读取失败")
+		return 0, localize.Error("error.failed_to_read_list_of_docker_containers")
 	}
 	var containers []json.RawMessage
 	if json.NewDecoder(res.Body).Decode(&containers) != nil || containers == nil {
-		return 0, errors.New("本机Docker返回的容器列表无效")
+		return 0, localize.Error("error.the_container_list_returned_by_this_machine")
 	}
 	return int64(len(containers)), nil
 }

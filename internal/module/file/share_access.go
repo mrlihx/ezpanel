@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -73,8 +74,13 @@ func (m *Module) migrateShareCodes() error {
 	}
 	return m.db.Transaction(func(tx *gorm.DB) error {
 		for _, share := range legacy {
+			encrypted, err := store.Encrypt(m.cfg.Current().AESKey, share.Code)
+			if err != nil {
+				return err
+			}
 			if err := tx.Model(&FileShare{}).Where("token = ?", share.Token).Updates(map[string]any{
 				"code_hash": m.shareMAC("code", share.Token, share.Code),
+				"code_enc":  encrypted,
 				"code":      "",
 			}).Error; err != nil {
 				return err
@@ -115,13 +121,13 @@ func (m *Module) unlockShare(c *gin.Context) {
 	now := time.Now()
 	if !m.shareControl.allowAttempt(now, share.Token, ip) {
 		c.Header("Retry-After", "60")
-		renderShareMessage(c, http.StatusTooManyRequests, "尝试过多", "请稍后再输入提取码。")
+		renderShareMessage(c, http.StatusTooManyRequests, "share.too_many_attempts", "share.retry_access_code")
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
 	code := strings.TrimSpace(c.PostForm("code"))
 	if len(code) > 32 || !hmac.Equal([]byte(m.shareMAC("code", share.Token, code)), []byte(share.CodeHash)) {
-		renderShareCodeForm(c, share.displayName(), share.Token, share.IsDir, "提取码错误，请重新输入。")
+		renderShareCodeForm(c, share.displayName(), share.Token, share.IsDir, "share.invalid_access_code")
 		return
 	}
 
@@ -147,11 +153,11 @@ func (m *Module) consumeShareDownload(c *gin.Context, token string) bool {
 		Where("expires_at IS NULL OR expires_at > ?", time.Now().UTC())
 	result := query.UpdateColumn("download_count", gorm.Expr("download_count + 1"))
 	if result.Error != nil {
-		renderShareMessage(c, http.StatusInternalServerError, "下载失败", "更新下载计数失败。")
+		renderShareMessage(c, http.StatusInternalServerError, "share.download_failed", "share.download_count_update_failed")
 		return false
 	}
 	if result.RowsAffected != 1 {
-		renderShareMessage(c, http.StatusGone, "无法下载", "分享已撤销、过期或达到最大下载次数。")
+		renderShareMessage(c, http.StatusGone, "share.download_unavailable", "share.share_unavailable")
 		return false
 	}
 	return true

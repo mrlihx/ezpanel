@@ -18,12 +18,14 @@ import (
 	"math/rand/v2"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -40,6 +42,7 @@ type Module struct {
 	prepareHTTP     func(context.Context, string, []string) (string, func(), error)
 	deployRenewal   func(context.Context, string) error
 	renewalFinished func(certID, siteID, taskID, status string)
+	removeAlerts    func(*gorm.DB, string) error
 	dnsProviders    DNSProviders
 }
 
@@ -52,6 +55,9 @@ func (m *Module) SetRenewalDeployer(deploy func(context.Context, string) error) 
 }
 func (m *Module) SetRenewalFinished(fn func(certID, siteID, taskID, status string)) {
 	m.renewalFinished = fn
+}
+func (m *Module) SetAlertCleanup(remove func(*gorm.DB, string) error) {
+	m.removeAlerts = remove
 }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/certificates")
@@ -81,12 +87,12 @@ func fail(c *gin.Context, err error) {
 	if errors.Is(err, task.ErrBusy) {
 		code = response.Conflict
 	}
-	response.Fail(c, code, response.Summary(err.Error()))
+	response.FailError(c, code, err)
 }
 func view(row store.Certificate) gin.H {
 	var domains []string
 	_ = json.Unmarshal([]byte(row.Domains), &domains)
-	return gin.H{"id": row.ID, "domains": domains, "issuer": row.Issuer, "notBefore": row.NotBefore, "notAfter": row.NotAfter, "source": row.Source, "algorithm": certificateAlgorithm(row), "validationMethod": row.ValidationMethod, "email": row.Email, "createdAt": row.CreatedAt}
+	return gin.H{"id": row.ID, "domains": domains, "issuer": row.Issuer, "notBefore": row.NotBefore, "notAfter": row.NotAfter, "source": row.Source, "canRenew": certificateCanRenew(row), "algorithm": certificateAlgorithm(row), "validationMethod": row.ValidationMethod, "email": row.Email, "createdAt": row.CreatedAt}
 }
 
 func keyAlgorithm(key any) string {
@@ -133,11 +139,11 @@ func certificateAlgorithm(row store.Certificate) string {
 func Store(db *gorm.DB, cfg config.Config, cert, key, source, method, email, replaceID string) (store.Certificate, error) {
 	var row store.Certificate
 	if len(cert) > 1<<20 || len(key) > 64<<10 {
-		return row, fmt.Errorf("%w: 证书或私钥过大", errInvalidCertificate)
+		return row, localize.Wrap("error.certificate_or_private_key_too_large", 0, errInvalidCertificate)
 	}
 	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
 	if err != nil || len(pair.Certificate) == 0 {
-		return row, fmt.Errorf("%w: 证书与私钥不匹配或格式无效", errInvalidCertificate)
+		return row, localize.Wrap("error.certificate_does_not_match_the_private_key", 0, errInvalidCertificate)
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
@@ -145,7 +151,7 @@ func Store(db *gorm.DB, cfg config.Config, cert, key, source, method, email, rep
 	}
 	now := time.Now().UTC()
 	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
-		return row, fmt.Errorf("%w: 证书尚未生效或已过期", errInvalidCertificate)
+		return row, localize.Wrap("error.certificate_not_yet_in_force_or_expired", 0, errInvalidCertificate)
 	}
 	fingerprint := sha256.Sum256(leaf.Raw)
 	digest := hex.EncodeToString(fingerprint[:])
@@ -158,7 +164,7 @@ func Store(db *gorm.DB, cfg config.Config, cert, key, source, method, email, rep
 	}
 	if replaceID != "" {
 		if existingErr == nil && row.ID != replaceID {
-			return row, errors.New("签发证书已登记在其他记录中")
+			return row, localize.Error("error.certificates_issued_are_registered_in_other_records")
 		}
 		if err = db.First(&row, "id = ?", replaceID).Error; err != nil {
 			return row, err
@@ -211,7 +217,7 @@ func (m *Module) list(c *gin.Context) {
 	}
 	if source := c.Query("source"); source != "" {
 		if source != "import" && source != "letsencrypt" {
-			response.Fail(c, response.Invalid, "证书来源无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_certificate_source")
 			return
 		}
 		q = q.Where("source = ?", source)
@@ -226,9 +232,45 @@ func (m *Module) list(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	out := []gin.H{}
+	out := make([]gin.H, 0, len(rows))
+	management := c.Query("view") == "management"
+	var orders []store.CertificateOrder
+	var sites []store.Website
+	if management && len(rows) > 0 {
+		db := m.db.WithContext(c.Request.Context())
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		if err := db.Select("id", "certificate_id", "renewal_id", "status").Where("certificate_id IN ? OR renewal_id IN ?", ids, ids).
+			Order("created_at DESC, id DESC").Find(&orders).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		if err := db.Select("id", "name", "certificate_id", "ssl_bindings").Where("ssl_enabled = ?", true).
+			Order("name, id").Find(&sites).Error; err != nil {
+			fail(c, err)
+			return
+		}
+	}
 	for _, row := range rows {
-		out = append(out, view(row))
+		item := view(row)
+		if management {
+			deployed := []string{}
+			for _, site := range sites {
+				if websiteUsesCertificate(site, row.ID) {
+					deployed = append(deployed, site.Name)
+				}
+			}
+			item["deployedSites"] = deployed
+			for _, order := range orders {
+				if order.CertificateID == row.ID || order.RenewalID == row.ID {
+					item["orderStatus"] = order.Status
+					break
+				}
+			}
+		}
+		out = append(out, item)
 	}
 	response.OK(c, gin.H{"list": out, "total": total})
 }
@@ -271,6 +313,18 @@ func (m *Module) detail(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	response.OK(c, out)
 }
+func websiteUsesCertificate(site store.Website, id string) bool {
+	if site.CertificateID == id {
+		return true
+	}
+	for _, binding := range site.SSLBindings {
+		if binding.CertificateID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Module) delete(c *gin.Context) {
 	row, ok := m.row(c)
 	if !ok {
@@ -282,13 +336,17 @@ func (m *Module) delete(c *gin.Context) {
 		return
 	}
 	defer release()
-	var count int64
-	if err = m.db.Model(&store.Website{}).Where("certificate_id = ?", row.ID).Count(&count).Error; err != nil {
+	var sites []store.Website
+	if err = m.db.Select("certificate_id", "ssl_bindings").
+		Where("certificate_id = ? OR (ssl_bindings IS NOT NULL AND ssl_bindings <> '[]')", row.ID).
+		Find(&sites).Error; err != nil {
 		fail(c, err)
 		return
 	}
-	if count > 0 || m.cfg.Current().PanelCertificateID == row.ID {
-		response.Fail(c, response.Conflict, "证书已部署，请先更换或关闭对应的SSL配置")
+	if m.cfg.Current().PanelCertificateID == row.ID || slices.ContainsFunc(sites, func(site store.Website) bool {
+		return websiteUsesCertificate(site, row.ID)
+	}) {
+		response.FailEvent(c, response.Conflict, "api.certificate_deployed_please_replace_or_close_the")
 		return
 	}
 	var pending int64
@@ -297,10 +355,17 @@ func (m *Module) delete(c *gin.Context) {
 		return
 	}
 	if pending > 0 {
-		response.Fail(c, response.Conflict, "证书正在申请续签，请先完成申请")
+		response.FailEvent(c, response.Conflict, "api.the_certificate_is_being_renewed_please_complete")
 		return
 	}
-	if err = m.db.Delete(&row).Error; err != nil {
+	if err = m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if m.removeAlerts != nil {
+			if err := m.removeAlerts(tx, row.ID); err != nil {
+				return err
+			}
+		}
+		return tx.Delete(&row).Error
+	}); err != nil {
 		fail(c, err)
 		return
 	}
@@ -316,7 +381,10 @@ func (m *Module) download(c *gin.Context) {
 	}
 	name := "certificate"
 	var site store.Website
-	query := m.db.Where("certificate_id = ?", row.ID).Order("id")
+	query := m.db.Where(`certificate_id = ? OR EXISTS (
+		SELECT 1 FROM json_each(ssl_bindings) AS binding
+		WHERE json_extract(binding.value, '$.certificateId') = ?
+	)`, row.ID, row.ID).Order("id")
 	if id := c.Query("siteId"); id != "" {
 		query = query.Where("id = ?", id)
 	}

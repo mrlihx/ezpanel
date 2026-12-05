@@ -2,13 +2,7 @@ package sysinfo
 
 import (
 	"context"
-	"ezpanel/internal/auth"
-	"ezpanel/internal/config"
-	"ezpanel/internal/server"
-	"ezpanel/internal/store"
-	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
-	"github.com/shirou/gopsutil/v3/disk"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +12,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ezpanel/internal/auth"
+	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
+	"ezpanel/internal/server"
+	"ezpanel/internal/store"
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/shirou/gopsutil/v3/disk"
 )
 
 func TestRate(t *testing.T) {
@@ -62,7 +65,7 @@ func TestDashboardNetworkListKeepsPIDDetailRestricted(t *testing.T) {
 		networkCache:   networkSnapshot{list: []NetworkProcess{{PID: 21, Name: "example"}}},
 	}
 	filter := dashboardNetworkFilter{Page: 1, PageSize: 20, PID: 21, Started: 10, DetailPage: 1, DetailPageSize: 20}
-	got := m.dashboardNetwork(t.Context(), filter, false)
+	got := m.dashboardNetwork(t.Context(), filter, false, localize.Chinese)
 	if got.List["total"] != 1 || got.Detail != nil || got.DetailError == "" {
 		t.Fatalf("restricted dashboard subscription returned an unexpected result: %+v", got)
 	}
@@ -77,7 +80,7 @@ func TestSharedWebSocketAndAuthentication(t *testing.T) {
 	}
 	sql, _ := db.DB()
 	defer sql.Close()
-	user := store.User{Username: "admin", PasswordHash: "unused", AuthVersion: 1}
+	user := store.User{Username: "admin", PasswordHash: "unused", AuthVersion: 1, Role: "admin"}
 	db.Create(&user)
 	a, _ := auth.New(db, cfg)
 	token, _ := a.Issue(user)
@@ -159,10 +162,11 @@ func TestSharedWebSocketAndAuthentication(t *testing.T) {
 	defer dashboard.Close()
 	_ = dashboard.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var frame dashboardFrame
-	if e := dashboard.ReadJSON(&frame); e != nil || frame.Point == nil || frame.Overview == nil || len(frame.Top) != 2 {
+	if e := dashboard.ReadJSON(&frame); e != nil || frame.Point == nil || frame.Overview == nil || len(frame.Top["cpu"]) == 0 || len(frame.Top["mem"]) == 0 {
 		t.Fatalf("dashboard snapshot missing: %v", e)
 	}
-	if e := dashboard.WriteJSON(dashboardSubscription{Processes: &dashboardProcessFilter{Sort: "mem", Keyword: "unlikely-process-example"}}); e != nil {
+	filter := dashboardProcessFilter{Sort: "mem", Keyword: strconv.Itoa(os.Getpid())}
+	if e := dashboard.WriteJSON(dashboardSubscription{Processes: &filter}); e != nil {
 		t.Fatal(e)
 	}
 	_ = dashboard.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -172,8 +176,37 @@ func TestSharedWebSocketAndAuthentication(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if frame.Processes.Filter.Sort != "mem" || frame.Processes.Filter.Keyword != "unlikely-process-example" {
+	if frame.Processes.Filter != filter {
 		t.Fatal(frame.Processes.Filter)
+	}
+	var current Process
+	for _, p := range frame.Processes.List {
+		if p.PID == int32(os.Getpid()) && p.Name != "" && p.MemoryBytes != nil && *p.MemoryBytes > 0 {
+			current = p
+			break
+		}
+	}
+	if current.Started == 0 {
+		t.Fatal("dashboard process subscription omitted the current process or its memory")
+	}
+	req := httptest.NewRequest(http.MethodGet, origin+"/api/sysinfo/processes?sort=mem&limit=1", nil)
+	req.AddCookie(entry)
+	req.AddCookie(&http.Cookie{Name: "panel_token", Value: token})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	var page struct{ Data []Process }
+	if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != http.StatusOK || err != nil || len(page.Data) != 1 {
+		t.Fatalf("HTTP process list returned %d: %s", w.Code, w.Body.String())
+	}
+	path := origin + "/api/sysinfo/processes/" + filter.Keyword + "?started=" + strconv.FormatInt(current.Started, 10)
+	req = httptest.NewRequest(http.MethodGet, path, nil)
+	req.AddCookie(entry)
+	req.AddCookie(&http.Cookie{Name: "panel_token", Value: token})
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	var detail struct{ Data Process }
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); w.Code != http.StatusOK || err != nil || detail.Data.PID != current.PID {
+		t.Fatalf("HTTP process detail returned %d for PID %d: %v", w.Code, current.PID, err)
 	}
 	if os.Getenv("PANEL_TEST_WS_REVOCATION") == "1" {
 		db.Model(&user).Update("auth_version", 2)
@@ -214,10 +247,21 @@ func TestFirstSampleAndSlowSubscriber(t *testing.T) {
 	if m.point.CPU != nil || m.point.NetUp != nil || m.point.NetDown != nil || m.point.DiskRead != nil || m.point.DiskWrite != nil {
 		t.Fatal("first sample must not invent rates")
 	}
-	for _, p := range m.processes["cpu"] {
+	rows, err := m.sampleProcesses(t.Context())
+	if err != nil || len(rows["cpu"]) == 0 {
+		t.Fatal("first process sample must contain running processes")
+	}
+	for _, p := range rows["cpu"] {
 		if p.CPU != nil {
 			t.Fatal("first process CPU must be unknown")
 		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	m.processAt = time.Now().Add(-3 * time.Second)
+	last, err := m.sampleProcesses(ctx)
+	if err == nil || len(last["cpu"]) != len(rows["cpu"]) {
+		t.Fatal("cancelled sampling replaced the previous process list")
 	}
 	if m.overview.Hostname == "" {
 		t.Fatal("real host not collected")
@@ -250,5 +294,32 @@ func TestParseLoadProcs(t *testing.T) {
 	}
 	if r, tot := readLoadProcs(filepath.Join(t.TempDir(), "missing")); r != 0 || tot != 0 {
 		t.Fatalf("missing file returned %d/%d, want 0/0", r, tot)
+	}
+}
+
+func TestHistoryRingBuffer(t *testing.T) {
+	var h compactHistory
+	base := time.Now().UTC().Truncate(time.Second)
+	cpuVal := 42.5
+	upVal := 1024.0
+	readVal := 512.0
+	for i := 0; i < historyCapacity+50; i++ {
+		p := Point{
+			TS:       base.Add(time.Duration(i) * historySampleInterval),
+			CPU:      &cpuVal,
+			Networks: []Network{{Name: "eth0", Up: &upVal, Sent: uint64(i)}},
+			Disks:    []DiskIO{{Name: "vda", Read: &readVal}},
+		}
+		if i%2 == 0 {
+			p.Load1 = &cpuVal
+		}
+		h.push(p)
+	}
+	if h.count != historyCapacity {
+		t.Fatalf("expected count=%d, got %d", historyCapacity, h.count)
+	}
+	last := h.unpack(h.slots[(h.head+h.count-1)%historyCapacity])
+	if last.CPU == nil || *last.CPU != cpuVal || len(last.Networks) != 1 || last.Networks[0].Name != "eth0" || *last.Networks[0].Up != upVal || len(last.Disks) != 1 || last.Disks[0].Name != "vda" || *last.Disks[0].Read != readVal {
+		t.Fatalf("unpacked point mismatch: %+v", last)
 	}
 }

@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { Alert, Modal, Select } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -5,11 +6,11 @@ import type { PanelResourceKind } from '../../../sdk/ts/panel-sdk';
 import { request } from '../api/client';
 
 const labels: Record<PanelResourceKind, string> = {
-  sites: '网站',
-  containers: '容器',
-  databases: '数据库实例',
-  certificates: '证书',
-  channels: '通知渠道',
+  sites: translate('ui.websites'),
+  containers: translate('ui.containers_2'),
+  databases: translate('ui.instances_of_databases'),
+  certificates: translate('ui.certificate'),
+  channels: translate('ui.channel_of_notification'),
 };
 
 export default function ResourcePicker({
@@ -34,7 +35,7 @@ export default function ResourcePicker({
   return (
     <Modal
       open
-      title={`选择${labels[kind]}`}
+      title={translate('ui.selection_3', labels[kind])}
       onCancel={() => onFinish(null)}
       onOk={() => onFinish(value ?? null)}
       okButtonProps={{ disabled: !value || options.isError }}
@@ -43,7 +44,7 @@ export default function ResourcePicker({
         <Alert type="error" message={options.error.message} />
       ) : (
         <Select
-          aria-label={`选择${labels[kind]}`}
+          aria-label={translate('ui.selection_3', labels[kind])}
           showSearch
           optionFilterProp="label"
           value={value}

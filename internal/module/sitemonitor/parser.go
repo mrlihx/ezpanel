@@ -25,6 +25,9 @@ func getCompiledSpiderRegex(pattern string) *regexp.Regexp {
 		return nil
 	}
 	spiderRegexMu.Lock()
+	if len(spiderRegexCache) >= 512 {
+		clear(spiderRegexCache)
+	}
 	spiderRegexCache[pattern] = compiled
 	spiderRegexMu.Unlock()
 	return compiled

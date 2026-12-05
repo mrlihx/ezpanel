@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"fmt"
@@ -33,8 +34,8 @@ const (
 	passwordLockDuration   = time.Hour
 )
 
-var ErrCredentials = errors.New("用户名或密码错误")
-var ErrLocked = errors.New("尝试次数过多，已锁定 1 小时")
+var ErrCredentials = localize.Error("error.incorrect_username_or_password")
+var ErrLocked = localize.Error("error.too_many_attempts_sign_in_is_locked")
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{2,31}$`)
 
 type Claims struct {
@@ -78,10 +79,11 @@ func (s *Service) userProfile(u store.User) gin.H {
 	info["role"] = effectiveRole(u)
 	info["permissions"] = effectivePermissions(u)
 	info["isSystem"] = u.IsSystem
+	info["language"] = u.Language
 	return info
 }
 
-func (s *Service) sendLoginAlert(eventKey, title, message string) {
+func (s *Service) sendLoginAlert(eventKey string, title, message localize.Event) {
 	sender := s.alertSender
 	if sender == nil {
 		return
@@ -89,7 +91,7 @@ func (s *Service) sendLoginAlert(eventKey, title, message string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = sender.SendSystemNotice(ctx, eventKey, nil, title, message)
+		_ = sender.SendSystemNotice(ctx, eventKey, nil, localize.Chinese.Render(title), localize.Chinese.Render(message))
 	}()
 }
 
@@ -103,8 +105,8 @@ func (s *Service) trackLoginIP(u store.User, ip string) {
 	if err == nil && prev.Value != "" && prev.Value != ip {
 		s.sendLoginAlert(
 			fmt.Sprintf("auth.login.new_ip.%d", u.ID),
-			"面板新 IP 登录提醒",
-			fmt.Sprintf("账号 %s 从新 IP %s 登录面板（上次登录 IP：%s，时间：%s）", u.Username, ip, prev.Value, s.now().Format("2006-01-02 15:04:05")),
+			localize.New("auth.notice.login_new_ip_title"),
+			localize.New("auth.notice.login_new_ip", u.Username, ip, prev.Value, s.now().Format("2006-01-02 15:04:05")),
 		)
 	}
 	_ = s.db.Save(&store.Setting{Key: key, Value: ip}).Error
@@ -135,7 +137,7 @@ func New(db *gorm.DB, cfg config.Config) (*Service, error) {
 }
 func ValidateUsername(username string) error {
 	if !usernamePattern.MatchString(username) {
-		return errors.New("账号须为3至32位字母、数字或_.-")
+		return localize.Error("error.the_account_number_shall_be_3_to")
 	}
 	return nil
 }
@@ -146,7 +148,7 @@ func ValidatePassword(p string) error {
 		digit = digit || unicode.IsDigit(r)
 	}
 	if !utf8.ValidString(p) || utf8.RuneCountInString(p) < 8 || len(p) > 72 || !letter || !digit {
-		return errors.New("密码至少8个字符，包含字母和数字，最多72个UTF-8字节")
+		return localize.Error("error.password_of_at_least_8_characters_with")
 	}
 	return nil
 }
@@ -226,8 +228,12 @@ func (s *Service) Auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if s.requestSession(c).Token == "" {
 			s.audit(c, "unauthenticated", false, 1002)
-			response.Fail(c, 1002, "未登录或会话过期")
+			response.FailEvent(c, 1002, "api.unlogged_in_or_expired_session")
 			return
+		}
+		session := Current(c)
+		if locale := localize.Locale(session.User.Language); !session.IsAPIToken && locale.Valid() {
+			c.Request = c.Request.WithContext(localize.WithLocale(c.Request.Context(), locale))
 		}
 		c.Next()
 	}
@@ -409,13 +415,13 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 			}
 		}
 		currentOrigin := cfg.PanelOrigin("")
-		hostOK := host == currentOrigin.Host && (scheme == currentOrigin.Scheme || cfg.Dev)
+		hostOK := strings.EqualFold(host, currentOrigin.Host) && (scheme == currentOrigin.Scheme || cfg.Dev)
 		if cfg.DirectIPAccess() {
 			currentOrigin = directRequestOrigin(cfg, c.Request)
 			hostOK = currentOrigin != nil
 		}
 		if !hostOK {
-			response.Fail(c, 1003, "请求来源不被允许")
+			response.FailEvent(c, 1003, "api.request_source_not_allowed")
 			return
 		}
 		allowed := currentOrigin.String()
@@ -430,8 +436,9 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 		shareUnlock := c.FullPath() == ShareUnlockPath && c.Request.Method == http.MethodPost
 		session := s.requestSession(c)
 		apiToken := session.IsAPIToken
-		if shareUnlock && origin != allowed || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook)) {
-			response.Fail(c, 1003, "请求来源不被允许")
+		sameOriginShare := origin == allowed || (origin == "" || origin == "null") && c.GetHeader("Sec-Fetch-Site") == "same-origin"
+		if shareUnlock && !sameOriginShare || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook)) {
+			response.FailEvent(c, 1003, "api.request_source_not_allowed")
 			return
 		}
 		c.Set("panel.origin", currentOrigin)
@@ -496,8 +503,8 @@ func (s *Service) recordLoginFailure(ip string) error {
 	if err == nil && count >= passwordAttemptLimit {
 		s.sendLoginAlert(
 			"auth.login.locked."+ip,
-			"面板登录异常锁定告警",
-			fmt.Sprintf("来源 IP %s 连续 %d 次登录失败，已自动锁定 1 小时（时间：%s）", ip, passwordAttemptLimit, now.Format("2006-01-02 15:04:05")),
+			localize.New("auth.notice.login_locked_title"),
+			localize.New("auth.notice.login_locked", ip, passwordAttemptLimit, now.Format("2006-01-02 15:04:05")),
 		)
 	}
 	if errors.Is(err, sql.ErrNoRows) || count >= passwordAttemptLimit {
@@ -530,7 +537,11 @@ func (s *Service) audit(c *gin.Context, action string, success bool, code int) {
 	if v := Current(c); v.User.ID != 0 {
 		username = &v.User.Username
 	}
-	_ = s.db.Create(&store.OpLog{Username: username, IP: s.ClientIP(c), UserAgent: response.Summary(c.Request.UserAgent()), Module: "auth", Action: action, Phase: "completed", Success: success, ErrorCode: code, CreatedAt: s.now().UTC()}).Error
+	target := ""
+	if strings.HasPrefix(action, "audit.") {
+		target = localize.Encode(localize.New(action))
+	}
+	_ = s.db.Create(&store.OpLog{Username: username, IP: s.ClientIP(c), UserAgent: response.Summary(c.Request.UserAgent()), Module: "auth", Action: action, Target: target, Phase: "completed", Success: success, ErrorCode: code, CreatedAt: s.now().UTC()}).Error
 }
 func (s *Service) Routes(g *gin.RouterGroup) {
 	g.POST("/api/auth/login", s.login)
@@ -551,9 +562,8 @@ func (s *Service) Routes(g *gin.RouterGroup) {
 	admin.PUT("/users/:id/permissions", s.updateUserPermissions)
 	admin.DELETE("/users/:id", s.deleteUser)
 	personal := g.Group("/api/auth", interactiveSession)
-	personal.GET("/me", func(c *gin.Context) {
-		response.OK(c, s.userProfile(Current(c).User))
-	})
+	personal.GET("/me", s.currentProfile)
+	personal.PUT("/language", s.saveLanguage)
 	personal.POST("/logout", s.logout)
 	personal.POST("/password", s.password)
 	personal.GET("/tokens", s.listAPITokens)
@@ -583,22 +593,20 @@ func (s *Service) login(c *gin.Context) {
 	ip := s.ClientIP(c)
 	e := s.checkPassword(ip, u, p.Password)
 	if e != nil {
-		code, message := response.Internal, ""
+		code := response.Internal
 		switch {
 		case errors.Is(e, ErrLocked):
 			code = 1003
-			message = e.Error()
 		case errors.Is(e, ErrCredentials):
 			code = 1002
-			message = e.Error()
 		}
 		s.audit(c, "login", false, code)
-		response.Fail(c, code, message)
+		response.FailError(c, code, e)
 		return
 	}
 	if u.Disabled {
 		s.audit(c, "login", false, response.Forbidden)
-		response.Fail(c, response.Forbidden, "该账号已被停用")
+		response.FailEvent(c, response.Forbidden, "api.the_account_number_is_disabled")
 		return
 	}
 	if cfg, err := s.totpSettings(c.Request.Context(), u.ID); err != nil {
@@ -611,23 +619,28 @@ func (s *Service) login(c *gin.Context) {
 			err = s.recordLoginFailure(ip)
 		}
 		if err != nil {
-			code, message := response.Internal, ""
+			code := response.Internal
 			if errors.Is(err, ErrLocked) {
-				code, message = response.Forbidden, err.Error()
+				code = response.Forbidden
 			} else if errors.Is(err, ErrCredentials) {
-				code, message = response.Unauthorized, "动态口令验证码错误或已使用，请等待新口令"
+				code = response.Unauthorized
+				err = localize.Error("auth.totp_invalid_or_used")
 			}
 			s.audit(c, "login-totp", false, code)
-			response.Fail(c, code, message)
+			response.FailError(c, code, err)
 			return
 		}
 	}
 	if err := s.clearLoginFailures(ip); err != nil {
 		if errors.Is(err, ErrLocked) {
-			response.Fail(c, response.Forbidden, err.Error())
+			response.FailError(c, response.Forbidden, err)
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
+		return
+	}
+	if e := s.initializeLanguage(c.Request, &u); e != nil {
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	raw, e := s.Issue(u)
@@ -661,13 +674,13 @@ func (s *Service) password(c *gin.Context) {
 		return
 	}
 	if e := ValidatePassword(p.NewPassword); e != nil {
-		response.Fail(c, 1001, e.Error())
+		response.FailError(c, 1001, e)
 		return
 	}
 	u := Current(c).User
 	if e := s.ConfirmPassword(s.ClientIP(c), u, p.OldPassword); e != nil {
 		s.audit(c, "password", false, 1003)
-		response.Fail(c, 1003, e.Error())
+		response.FailError(c, 1003, e)
 		return
 	}
 	h, e := bcrypt.GenerateFromPassword([]byte(p.NewPassword), bcrypt.DefaultCost)
@@ -686,7 +699,8 @@ func (s *Service) password(c *gin.Context) {
 	s.cookie(c, "panel_token", "", -1)
 	s.cookie(c, "panel_entry", "", -1)
 	s.audit(c, "password", true, 0)
-	response.OK(c, nil)
+	c.Header("Cache-Control", "no-store")
+	response.OK(c, gin.H{"loginUrl": "/" + s.cfg.Current().Entry})
 }
 
 // Audit 记录已注册模块的写操作；记录路由模板及处理器确认的资源标识，不采集查询串、正文和实际文件路径。
@@ -730,9 +744,12 @@ func (s *Service) auditModule(module string) gin.HandlerFunc {
 		if skip {
 			return
 		}
-		target = response.Summary(target)
-		if detail := c.GetString("panel.auditDetail"); detail != "" {
-			target += "\n" + strings.ToValidUTF8(detail, "�")
+		event, _ := c.Get("panel.auditEvent")
+		if detail, ok := event.(localize.Event); ok {
+			target = localize.Encode(detail)
+		}
+		if value, exists := c.Get("panel.auditDetails"); exists {
+			target = localize.AppendDetails(target, value.([]localize.Event))
 		}
 		if value := c.GetString("panel.auditModule"); value != "" {
 			auditModule = value

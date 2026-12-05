@@ -2,16 +2,16 @@ package cron
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 
@@ -45,19 +45,19 @@ func (settings *urlSettings) validate() error {
 			p := &settings.Params[i]
 			p.Name = strings.TrimSpace(p.Name)
 			if p.Name == "" {
-				return errors.New("POST 参数名不能为空")
+				return localize.Error("error.post_parameter_name_cannot_be_empty")
 			}
 			size += len(p.Name) + len(p.Value)
 		}
 		if len(settings.Params) > 100 || size > 64<<10 {
-			return errors.New("POST 参数最多 100 项，合计不超过 64 KiB")
+			return localize.Error("error.post_parameters_up_to_100_items_total")
 		}
 	default:
-		return errors.New("请求方式只支持 GET 或 POST")
+		return localize.Error("error.request_mode_only_supports_get_or_post")
 	}
 	settings.UserAgent = strings.TrimSpace(settings.UserAgent)
 	if len(settings.UserAgent) > 1024 || strings.IndexFunc(settings.UserAgent, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
-		return errors.New("User-Agent 须为 1024 字节以内的单行文本")
+		return localize.Error("error.user_agent_shall_be_a_single_line")
 	}
 	return nil
 }
@@ -77,7 +77,7 @@ func (m *Module) testURL(c *gin.Context) {
 		return
 	}
 	if err := settings.validate(); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	result, err := m.requestURL(c.Request.Context(), settings, true)
@@ -90,12 +90,12 @@ func (m *Module) testURL(c *gin.Context) {
 func parseURL(raw string) (*url.URL, error) {
 	u, e := url.Parse(raw)
 	if e != nil || len(raw) > 8192 || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Fragment != "" || strings.Contains(u.Hostname(), "%") {
-		return nil, errors.New("URL须为无账号密码的HTTP/HTTPS地址")
+		return nil, localize.Error("error.url_is_a_http_https_address_without")
 	}
 	if p := u.Port(); p != "" {
 		n, e := strconv.Atoi(p)
 		if e != nil || n < 1 || n > 65535 {
-			return nil, errors.New("URL端口无效")
+			return nil, localize.Error("error.url_port_invalid")
 		}
 	}
 	return u, nil
@@ -113,10 +113,10 @@ func safeURL(raw string) string {
 func (m *Module) visitURL(ctx context.Context, settings urlSettings, log *task.Log) (any, error) {
 	result, err := m.requestURL(ctx, settings, false)
 	if result.StatusCode != 0 {
-		log.Line(fmt.Sprintf("HTTP %d，耗时 %d ms，响应 %d 字节", result.StatusCode, result.DurationMs, result.ResponseBytes))
+		log.Event(localize.New("task.http_in_ms_response_bytes", fmt.Sprintf("%d", result.StatusCode), fmt.Sprintf("%d", result.DurationMs), fmt.Sprintf("%d", result.ResponseBytes)))
 	}
 	if err == nil && (result.StatusCode < 200 || result.StatusCode >= 300) {
-		err = errors.New("URL返回非2xx状态")
+		err = localize.Error("error.url_returns_non_2x_state")
 	}
 	return result, err
 }
@@ -130,82 +130,29 @@ func (m *Module) requestURL(parent context.Context, settings urlSettings, previe
 	defer func() { result.DurationMs = time.Since(started).Milliseconds() }()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, portText, e := net.SplitHostPort(address)
-		if e != nil {
-			return nil, errors.New("URL目标地址无效")
-		}
-		port, e := strconv.Atoi(portText)
-		if e != nil {
-			return nil, e
-		}
-		ips, e := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if e != nil || len(ips) == 0 {
-			return nil, errors.New("URL域名解析失败")
-		}
-		addrs, e := net.InterfaceAddrs()
-		if e != nil {
-			return nil, errors.New("本机地址读取失败，拒绝未知管理目标")
-		}
-		local := []net.IP{}
-		for _, a := range addrs {
-			ip, _, e := net.ParseCIDR(a.String())
-			if e == nil {
-				local = append(local, ip)
-			}
-		}
-		m.mu.Lock()
-		portsFn := m.blockedPorts
-		m.mu.Unlock()
-		currentCfg := m.cfg.Current()
-		ports := append([]int{currentCfg.Port}, portsFn()...)
-		if public, e := url.Parse(currentCfg.PublicURL); e == nil && public.Host != "" {
-			port := 443
-			if public.Scheme == "http" {
-				port = 80
-			}
-			if value := public.Port(); value != "" {
-				if n, e := strconv.Atoi(value); e == nil {
-					port = n
-				}
-			}
-			ports = append(ports, port)
-		}
-		for _, resolved := range ips {
-			ip := resolved.IP
-			if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254")) {
-				return nil, errors.New("禁止访问链路本地或云元数据地址")
-			}
-			isLocal := ip.IsLoopback()
-			for _, own := range local {
-				if ip.Equal(own) {
-					isLocal = true
-					break
-				}
-			}
-			if isLocal {
-				for _, p := range ports {
-					if port == p {
-						return nil, errors.New("禁止访问本机面板、Host API或插件监听端口")
-					}
-				}
-			}
-		}
-		var last error
-		for _, resolved := range ips {
-			conn, e := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), portText))
-			if e == nil {
-				return conn, nil
-			}
-			last = e
-		}
-		return nil, last
-	}}
+	m.mu.Lock()
+	portsFn := m.blockedPorts
+	m.mu.Unlock()
+	currentCfg := m.cfg.Current()
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DisableKeepAlives:     true,
+		ResponseHeaderTimeout: 30 * time.Second,
+		DialContext: pathsafe.NewSSRFDialContext(pathsafe.SSRFOptions{
+			DialTimeout:       5 * time.Second,
+			PanelPort:         currentCfg.Port,
+			PublicURL:         currentCfg.PublicURL,
+			ExtraBlockedPorts: portsFn(),
+			InvalidAddrError:  "error.url_address_invalid",
+			ResolveFailError:  "error.url_domain_resolution_failed",
+			LinkLocalError:    "error.disable_access_to_links_local_or_cloud",
+			ManagementError:   "error.disable_access_to_this_panel_host_api",
+		}),
+	}
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 5 {
-			return errors.New("重定向超过5次")
+			return localize.Error("error.redirecting_more_than_five_times")
 		}
 		_, e := parseURL(req.URL.String())
 		if e == nil && req.Method == http.MethodPost && (req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme) {
@@ -227,7 +174,7 @@ func (m *Module) requestURL(parent context.Context, settings urlSettings, previe
 	}
 	request, e := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if e != nil {
-		return result, errors.New("URL请求创建失败")
+		return result, localize.Error("error.url_requested_to_create_failed")
 	}
 	if method == http.MethodPost {
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -237,7 +184,7 @@ func (m *Module) requestURL(parent context.Context, settings urlSettings, previe
 	}
 	res, e := client.Do(request)
 	if e != nil {
-		return result, errors.New("URL访问失败，请检查地址、安全限制、TLS或超时")
+		return result, localize.Error("error.url_access_failed_check_address_security_limit")
 	}
 	defer res.Body.Close()
 	result.StatusCode = res.StatusCode
@@ -252,7 +199,7 @@ func (m *Module) requestURL(parent context.Context, settings urlSettings, previe
 		result.ResponseBytes, e = io.Copy(io.Discard, res.Body)
 	}
 	if e != nil {
-		return result, errors.New("响应未完整读取或已超时")
+		return result, localize.Error("error.response_incomplete_or_timed_out")
 	}
 	return result, nil
 }

@@ -11,7 +11,7 @@ import (
 func (m *Module) resourceActions(c *gin.Context) {
 	kind := c.Param("kind")
 	if !slices.Contains([]string{"sites", "containers", "databases", "certificates"}, kind) {
-		response.Fail(c, response.Invalid, "未知资源菜单")
+		response.FailEvent(c, response.Invalid, "api.unknown_resource_menu")
 		return
 	}
 	var rows []struct{ ID, Manifest, Value string }
@@ -19,7 +19,7 @@ func (m *Module) resourceActions(c *gin.Context) {
 		Select("plugins.id, plugins.manifest, COALESCE(settings.value, '{}') AS value").
 		Joins("LEFT JOIN settings ON settings.key = ? || plugins.id", grantPrefix).
 		Where("plugins.enabled = ?", true).Order("plugins.name, plugins.id").Find(&rows).Error; err != nil {
-		response.Fail(c, response.System, "无法读取插件资源菜单")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_resource_menu")
 		return
 	}
 	items := []gin.H{}

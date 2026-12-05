@@ -17,9 +17,11 @@ import (
 
 	"github.com/shirou/gopsutil/v3/process"
 	"golang.org/x/sys/unix"
+
+	"ezpanel/internal/localize"
 )
 
-const networkNotice = "仅显示面板当前网络命名空间内、可读取归属的 TCP/UDP socket；连接数不含监听和未连接 UDP，IP 数为去重远端 IP。速度为两次采样间持续存在的 TCP socket 的内核 bytes_acked/bytes_received 差值（B/s），不含 UDP、重传流量及采样间已退出的短连接；首次或不可读取时显示未知。共享 socket 会列在各持有进程下，不宜跨进程相加；数据最多每两秒更新。"
+const networkNotice = "network.shows_tcp_and_udp_sockets_with_identifiable"
 
 type networkSocket struct {
 	NetworkConnection
@@ -29,20 +31,21 @@ type networkSocket struct {
 }
 
 func collectNetwork(ctx context.Context, previous networkSnapshot) (networkSnapshot, error) {
-	next := networkSnapshot{at: time.Now().UTC(), list: []NetworkProcess{}, connections: map[int32][]NetworkConnection{}, counters: map[string]networkCounter{}, notice: networkNotice}
+	next := networkSnapshot{at: time.Now().UTC(), list: []NetworkProcess{}, connections: map[int32][]NetworkConnection{}, counters: map[string]networkCounter{}, notice: localize.Encode(localize.New(networkNotice))}
 	sockets := []networkSocket{}
+	ipv6Unavailable := false
 	for _, family := range []uint8{unix.AF_INET, unix.AF_INET6} {
 		for _, protocol := range []uint8{unix.IPPROTO_TCP, unix.IPPROTO_UDP} {
 			if err := ctx.Err(); err != nil {
-				return next, errors.New("网络连接采样超时或已取消")
+				return next, localize.Error("error.network_connection_sampling_timed_or_cancelled")
 			}
 			rows, err := dumpNetworkSockets(ctx, family, protocol)
 			if err != nil {
 				if family == unix.AF_INET6 && (errors.Is(err, unix.EAFNOSUPPORT) || errors.Is(err, unix.EPROTONOSUPPORT)) {
-					next.notice += " IPv6 inet_diag 不受当前系统支持，未包含 IPv6。"
+					ipv6Unavailable = true
 					continue
 				}
-				return next, fmt.Errorf("无法读取 Linux inet_diag（需内核支持与相应权限）：%w", err)
+				return next, localize.Wrap("error.could_not_read_linux_inet_diag_required", 0, err)
 			}
 			sockets = append(sockets, rows...)
 		}
@@ -63,7 +66,7 @@ func collectNetwork(ctx context.Context, previous networkSnapshot) (networkSnaps
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return next, fmt.Errorf("无法读取进程 socket 归属：%w", err)
+		return next, localize.Wrap("error.could_not_determine_the_process_that_owns", 0, err)
 	}
 	unreadable := 0
 	for _, entry := range entries {
@@ -72,7 +75,7 @@ func collectNetwork(ctx context.Context, previous networkSnapshot) (networkSnaps
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return next, errors.New("网络连接采样超时或已取消")
+			return next, localize.Error("error.network_connection_sampling_timed_or_cancelled")
 		}
 		fdRoot := filepath.Join("/proc", entry.Name(), "fd")
 		fds, err := os.ReadDir(fdRoot)
@@ -149,7 +152,7 @@ func collectNetwork(ctx context.Context, previous networkSnapshot) (networkSnaps
 		}
 		sort.Strings(item.ListenIPs)
 		sort.Strings(item.Ports)
-		item.RateNote = fmt.Sprintf("仅汇总 %d/%d 条连续可采样 TCP 连接；UDP、新连接及采样间已退出的连接不计入，单位 B/s", measured, tcpCount)
+		item.RateNote = localize.Encode(localize.New("network.rates_sampled_tcp_connections", measured, tcpCount))
 		if measured > 0 {
 			item.Upload, item.Download = &up, &down
 		}
@@ -175,8 +178,15 @@ func collectNetwork(ctx context.Context, previous networkSnapshot) (networkSnaps
 		}
 		return next.list[i].PID < next.list[j].PID
 	})
+	var notices []localize.Event
+	if ipv6Unavailable {
+		notices = append(notices, localize.New("network.ipv6_diag_unavailable"))
+	}
 	if unreadable > 0 {
-		next.notice += fmt.Sprintf(" 有 %d 个进程的归属或名称受权限限制，结果可能不完整。", unreadable)
+		notices = append(notices, localize.New("network.process_details_unreadable", unreadable))
+	}
+	if len(notices) != 0 {
+		next.notice = localize.AppendDetails(next.notice, notices)
 	}
 	return next, nil
 }
@@ -220,20 +230,20 @@ func dumpNetworkSockets(ctx context.Context, family, protocol uint8) ([]networkS
 		}
 		address, ok := sender.(*unix.SockaddrNetlink)
 		if !ok || address.Pid != 0 || flags&unix.MSG_TRUNC != 0 {
-			return nil, errors.New("inet_diag 返回了无效或截断的数据")
+			return nil, localize.Error("error.inet_diag_returned_invalid_or_cut_data")
 		}
 		for offset := 0; offset < n; {
 			if n-offset < 16 {
-				return nil, errors.New("inet_diag 消息头不完整")
+				return nil, localize.Error("error.inet_diag_header_incomplete")
 			}
 			header := buffer[offset:n]
 			length := int(binary.NativeEndian.Uint32(header[0:4]))
 			if length < 16 || length > len(header) || binary.NativeEndian.Uint32(header[8:12]) != 1 {
-				return nil, errors.New("inet_diag 消息长度或序号无效")
+				return nil, localize.Error("error.inet_diag_message_length_or_serial_number")
 			}
 			kind := binary.NativeEndian.Uint16(header[4:6])
 			if binary.NativeEndian.Uint16(header[6:8])&unix.NLM_F_DUMP_INTR != 0 {
-				return nil, errors.New("inet_diag 采样被内核中断，请稍后重试")
+				return nil, localize.Error("error.inet_diag_sample_interrupted_by_kernel_please")
 			}
 			data := header[16:length]
 			if kind == unix.NLMSG_ERROR || kind == unix.NLMSG_DONE {
@@ -243,14 +253,14 @@ func dumpNetworkSockets(ctx context.Context, family, protocol uint8) ([]networkS
 						return nil, unix.Errno(-code)
 					}
 				} else if kind == unix.NLMSG_ERROR {
-					return nil, errors.New("inet_diag 错误响应不完整")
+					return nil, localize.Error("error.inet_diag_error_response_incomplete")
 				}
 				if kind == unix.NLMSG_DONE {
 					return rows, nil
 				}
 			} else if kind == unix.SOCK_DIAG_BY_FAMILY {
 				if len(data) < 72 || data[0] != family {
-					return nil, errors.New("inet_diag socket 数据不完整")
+					return nil, localize.Error("error.inet_diag_socket_data_incomplete")
 				}
 				inode := binary.NativeEndian.Uint32(data[68:72])
 				if inode != 0 {
@@ -275,11 +285,11 @@ func dumpNetworkSockets(ctx context.Context, family, protocol uint8) ([]networkS
 					}
 					for attrs := data[72:]; len(attrs) > 0; {
 						if len(attrs) < 4 {
-							return nil, errors.New("inet_diag 属性头不完整")
+							return nil, localize.Error("error.inet_diag_attribute_incomplete")
 						}
 						attrLength := int(binary.NativeEndian.Uint16(attrs[:2]))
 						if attrLength < 4 || attrLength > len(attrs) {
-							return nil, errors.New("inet_diag 属性长度无效")
+							return nil, localize.Error("error.inet_diag_attribute_length_invalid")
 						}
 						if protocol == unix.IPPROTO_TCP && binary.NativeEndian.Uint16(attrs[2:4]) == 2 && attrLength >= 4+136 {
 							// tcp_info 含位域；按 Linux UAPI 固定偏移取 uint64，避免 Go 结构体对齐差异。
@@ -288,14 +298,14 @@ func dumpNetworkSockets(ctx context.Context, family, protocol uint8) ([]networkS
 						}
 						aligned := (attrLength + 3) &^ 3
 						if aligned > len(attrs) {
-							return nil, errors.New("inet_diag 属性对齐无效")
+							return nil, localize.Error("error.inet_diag_attribute_invalid")
 						}
 						attrs = attrs[aligned:]
 					}
 					rows = append(rows, row)
 				}
 			} else if kind == unix.NLMSG_OVERRUN {
-				return nil, errors.New("inet_diag 接收缓冲区溢出")
+				return nil, localize.Error("error.inet_diag_receiving_buffer_spills")
 			}
 			offset += (length + 3) &^ 3
 		}

@@ -1,12 +1,14 @@
 package auth
 
 import (
+	"ezpanel/internal/localize"
+	"ezpanel/internal/response"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
-// classifyAudit maps raw route + HTTP method into a clean module category and human-readable Chinese detail.
+// classifyAudit 根据路由和动作选审计事件，资源名称作为参数。
 // Returns skip=true when the route should not be recorded in operation logs.
 func classifyAudit(c *gin.Context, module, method, action, name string) (auditModule, target string, skip bool) {
 	path := c.FullPath()
@@ -16,13 +18,13 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	if module == "cron" {
 		switch {
 		case method == "POST" && (path == "/api/crons" || path == "/api/crons/"):
-			return "cron", withBracket("新增计划任务", name), false
+			return "cron", withBracket("audit.add_planned_tasks", name), false
 		case method == "PUT" && path == "/api/crons/:id":
-			return "cron", withBracket("修改计划任务", firstNonEmpty(name, c.Param("id"))), false
+			return "cron", withBracket("audit.modify_planned_tasks", firstNonEmpty(name, c.Param("id"))), false
 		case method == "DELETE" && path == "/api/crons/:id":
-			return "cron", withBracket("删除计划任务", firstNonEmpty(name, c.Param("id"))), false
+			return "cron", withBracket("audit.delete_scheduled_tasks", firstNonEmpty(name, c.Param("id"))), false
 		case method == "POST" && path == "/api/crons/:id/run":
-			return "cron", withBracket("执行计划任务", firstNonEmpty(name, c.Param("id"))), false
+			return "cron", withBracket("audit.implementation_of_the_plan_s_mandate", firstNonEmpty(name, c.Param("id"))), false
 		default:
 			return "cron", "", true
 		}
@@ -39,95 +41,98 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		appName := firstNonEmpty(name, c.Param("id"))
 		switch {
 		case strings.HasSuffix(path, "/install"):
-			return "software", withBracket("安装应用", appName), false
+			return "software", withBracket("audit.install_application", appName), false
 		case strings.HasSuffix(path, "/uninstall"):
-			return "software", withBracket("卸载应用", appName), false
+			return "software", withBracket("audit.uninstall_app", appName), false
 		case strings.HasSuffix(path, "/update"):
-			return "software", withBracket("更新应用", appName), false
+			return "software", withBracket("audit.update_application", appName), false
 		case strings.HasSuffix(path, "/service") || strings.Contains(path, "/instances/:instance/action"):
-			return "software", withBracket("控制应用服务", appName), false
+			return "software", withBracket("audit.control_application_services", appName), false
 		case strings.HasSuffix(path, "/check-updates"):
-			return "software", "检查应用更新", false
+			return "software", localize.Encode(localize.New("audit.check_for_application_updates")), false
 		default:
-			return "software", withBracket(defaultVerb(method)+"应用", appName), false
+			return "software", withBracket(defaultAuditCode(method, "audit.create_application", "audit.edit_application", "audit.delete_application", "audit.manage_application"), appName), false
 		}
 	}
 
 	// 4. 网站管理
 	if module == "website" {
 		site := firstNonEmpty(name, c.Param("id"))
+		if strings.HasPrefix(action, "audit.website.") {
+			return "website", withBracket(action, site), false
+		}
 		switch {
 		case method == "POST" && path == "/api/websites":
-			return "website", withBracket("创建网站", site), false
+			return "website", withBracket("audit.create_a_website", site), false
 		case method == "DELETE" && path == "/api/websites/:id":
-			return "website", withBracket("删除网站", site), false
+			return "website", withBracket("audit.delete_website", site), false
 		case method == "PUT" && path == "/api/websites/:id":
-			return "website", withBracket("修改网站基础设置", site), false
+			return "website", withBracket("audit.modify_web_foundation_settings", site), false
 		case strings.HasSuffix(path, "/remark"):
-			return "website", withBracket("修改网站备注", site), false
+			return "website", withBracket("audit.modify_the_site_note", site), false
 		case strings.HasSuffix(path, "/enable"):
-			return "website", withBracket("启用网站", site), false
+			return "website", withBracket("audit.enable_website", site), false
 		case strings.HasSuffix(path, "/disable"):
-			return "website", withBracket("停用网站", site), false
+			return "website", withBracket("audit.disable_site", site), false
 		case strings.HasSuffix(path, "/start"):
-			return "website", withBracket("启动网站", site), false
+			return "website", withBracket("audit.launch_the_website", site), false
 		case strings.HasSuffix(path, "/stop"):
-			return "website", withBracket("停止网站", site), false
+			return "website", withBracket("audit.stop_website", site), false
 		case strings.HasSuffix(path, "/restart"):
-			return "website", withBracket("重启网站", site), false
+			return "website", withBracket("audit.restart_website", site), false
 		case strings.HasSuffix(path, "/runtime-restart"):
-			return "website", withBracket("重启项目运行环境", site), false
+			return "website", withBracket("audit.restart_the_project_runtime", site), false
 		case strings.HasSuffix(path, "/runtime-registry"):
-			return "website", withBracket("修改项目镜像源配置", site), false
+			return "website", withBracket("audit.modify_project_mirror_source_configuration", site), false
 		case strings.HasSuffix(path, "/python-packages"):
-			return "website", withBracket("管理 Python 依赖包", site), false
+			return "website", withBracket("audit.manage_python_dependent_packages", site), false
 		case strings.HasSuffix(path, "/node-packages"):
-			return "website", withBracket("管理 Node.js 依赖包", site), false
+			return "website", withBracket("audit.manage_node_js_relying_packages", site), false
 		case strings.HasSuffix(path, "/ssl") && method == "DELETE":
-			return "website", withBracket("关闭网站 SSL", site), false
+			return "website", withBracket("audit.close_website_ssl", site), false
 		case strings.HasSuffix(path, "/ssl/check"):
-			return "website", withBracket("检测网站 SSL 证书", site), false
+			return "website", withBracket("audit.test_website_ssl_certificates", site), false
 		case strings.Contains(path, "/ssl/bindings"):
-			return "website", withBracket(defaultVerb(method)+"网站 SSL 证书绑定", site), false
+			return "website", withBracket(defaultAuditCode(method, "audit.create_site_tls_certificate_binding", "audit.edit_site_tls_certificate_binding", "audit.delete_site_tls_certificate_binding", "audit.manage_site_tls_certificate_binding"), site), false
 		case strings.HasSuffix(path, "/ssl") || strings.Contains(path, "/ssl/"):
-			return "website", withBracket("配置网站 SSL", site), false
+			return "website", withBracket("audit.configure_website_ssl", site), false
 		case strings.HasSuffix(path, "/rewrite"):
-			return "website", withBracket("修改网站伪静态规则", site), false
+			return "website", withBracket("audit.change_the_website_s_pseudo_static_rule", site), false
 		case strings.HasSuffix(path, "/redirect"):
-			return "website", withBracket("修改网站重定向规则", site), false
+			return "website", withBracket("audit.change_website_re_direction_rules", site), false
 		case strings.HasSuffix(path, "/extras"):
-			return "website", withBracket("修改网站高级与维护设置", site), false
+			return "website", withBracket("audit.modify_website_advanced_and_maintenance_settings", site), false
 		case strings.HasSuffix(path, "/fix-permissions"):
-			return "website", withBracket("修复网站目录权限", site), false
+			return "website", withBracket("audit.fix_site_directory_privileges", site), false
 		case strings.HasSuffix(path, "/logs") && method == "DELETE":
-			return "website", withBracket("清空网站日志", site), false
+			return "website", withBracket("audit.empty_website_log", site), false
 		case strings.HasSuffix(path, "/clone"):
-			return "website", withBracket("克隆网站", site), false
+			return "website", withBracket("audit.cloning_website", site), false
 		case strings.Contains(path, "/snapshots") && strings.HasSuffix(path, "/restore"):
-			return "website", withBracket("恢复网站配置快照", site), false
+			return "website", withBracket("audit.restore_the_configuration_snapshot", site), false
 		case strings.Contains(path, "/snapshots"):
-			return "website", withBracket("创建网站配置快照", site), false
+			return "website", withBracket("audit.create_a_website_configuration_snapshot", site), false
 		case strings.Contains(path, "/advanced/pages"):
-			return "website", withBracket("修改网站默认页配置", firstNonEmpty(name, c.Param("kind"))), false
+			return "website", withBracket("audit.modify_the_website_default_page_configuration", firstNonEmpty(name, c.Param("kind"))), false
 		case strings.HasSuffix(path, "/advanced/default-site"):
-			return "website", "修改默认站点配置", false
+			return "website", localize.Encode(localize.New("audit.modify_default_site_configuration")), false
 		case strings.HasSuffix(path, "/advanced/tls"):
-			return "website", "修改全局 TLS 协议设置", false
+			return "website", localize.Encode(localize.New("audit.modify_global_tls_protocol_settings")), false
 		case strings.HasSuffix(path, "/nginx/reload"):
-			return "website", "重载 OpenResty/Nginx 配置", false
+			return "website", localize.Encode(localize.New("audit.reload_openresty_nginx_configuration")), false
 		case strings.HasSuffix(path, "/columns"):
-			return "website", "保存网站列表显示列", false
+			return "website", localize.Encode(localize.New("audit.saves_the_list_of_web_sites_display")), false
 		case strings.HasSuffix(path, "/proxy") || strings.Contains(path, "/proxy/"):
-			return "website", withBracket("修改网站反向代理", site), false
+			return "website", withBracket("audit.modify_website_reverse_agent", site), false
 		case strings.HasSuffix(path, "/php"):
-			return "website", withBracket("切换网站 PHP 版本", site), false
+			return "website", withBracket("audit.switch_website_php_version", site), false
 		case strings.HasSuffix(path, "/waf"):
-			return "waf", withBracket("修改站点 WAF 配置", site), false
+			return "waf", withBracket("audit.modify_site_waf_configuration", site), false
 		default:
 			if !isHTTPMethod(action) && action != "" && name != "" {
-				return "website", action + "[" + name + "]", false
+				return "website", withBracket(action, name), false
 			}
-			return "website", withBracket(defaultVerb(method)+"网站配置", site), false
+			return "website", withBracket(defaultAuditCode(method, "audit.create_site_configuration", "audit.edit_site_configuration", "audit.delete_site_configuration", "audit.manage_site_configuration"), site), false
 		}
 	}
 
@@ -136,77 +141,77 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		dbName := firstNonEmpty(name, c.Param("name"), c.Param("table"), c.Param("database"), c.Param("id"))
 		switch {
 		case strings.Contains(path, "/sessions/") && strings.HasSuffix(path, "/kill"):
-			return "database", withBracket("终止数据库会话", firstNonEmpty(c.Param("pid"), dbName)), false
+			return "database", withBracket("audit.aborting_the_database_session", firstNonEmpty(c.Param("pid"), dbName)), false
 		case strings.HasSuffix(path, "/backup-tables"):
-			return "database", withBracket("按表备份数据库", dbName), false
+			return "database", withBracket("audit.backup_database_by_table", dbName), false
 		case strings.HasSuffix(path, "/trash/empty"):
-			return "database", "清空数据库回收站", false
+			return "database", localize.Encode(localize.New("audit.empty_database_trash")), false
 		case strings.Contains(path, "/trash/") && strings.HasSuffix(path, "/restore"):
-			return "database", withBracket("从回收站恢复数据库", dbName), false
+			return "database", withBracket("audit.restore_database_from_trash", dbName), false
 		case strings.Contains(path, "/trash/") && method == "DELETE":
-			return "database", withBracket("彻底删除回收站数据库", dbName), false
+			return "database", withBracket("audit.permanently_delete_the_database_from_trash", dbName), false
 		case strings.Contains(path, "/sqlite/files") && strings.Contains(path, "/backups"):
 			if method == "POST" && strings.HasSuffix(path, "/restore") {
-				return "database", withBracket("恢复 SQLite 备份", c.Param("filename")), false
+				return "database", withBracket("audit.restore_sqlite_backup", c.Param("filename")), false
 			}
 			if method == "DELETE" {
-				return "database", withBracket("删除 SQLite 备份", c.Param("filename")), false
+				return "database", withBracket("audit.remove_sqlite_backup", c.Param("filename")), false
 			}
-			return "database", withBracket("备份 SQLite 数据库", dbName), false
+			return "database", withBracket("audit.backup_sqlite_database", dbName), false
 		case strings.Contains(path, "/sqlite/files") && strings.HasSuffix(path, "/rows"):
-			return "database", withBracket(defaultVerb(method)+" SQLite 数据行", c.Param("table")), false
+			return "database", withBracket(defaultAuditCode(method, "audit.create_sqlite_row", "audit.edit_sqlite_row", "audit.delete_sqlite_row", "audit.manage_sqlite_row"), c.Param("table")), false
 		case strings.Contains(path, "/sqlite/files") && strings.HasSuffix(path, "/query"):
-			return "database", "执行 SQLite SQL 查询", false
+			return "database", localize.Encode(localize.New("audit.execute_sqlite_sql_query")), false
 		case path == "/api/db/sqlite/files" && method == "POST":
-			return "database", withBracket("添加 SQLite 数据库", dbName), false
+			return "database", withBracket("audit.add_sqlite_database", dbName), false
 		case path == "/api/db/sqlite/files/:id" && method == "DELETE":
-			return "database", withBracket("移除 SQLite 数据库", dbName), false
+			return "database", withBracket("audit.remove_sqlite_database", dbName), false
 		case strings.HasSuffix(path, "/backups/batch"):
-			return "database", "批量备份数据库", false
+			return "database", localize.Encode(localize.New("audit.batch_backup_database")), false
 		case strings.Contains(path, "/backups") && strings.HasSuffix(path, "/restore"):
-			return "database", withBracket("恢复数据库备份", dbName), false
+			return "database", withBracket("audit.restore_database_backup", dbName), false
 		case strings.Contains(path, "/backups"):
 			if method == "DELETE" {
-				return "database", withBracket("删除数据库备份", firstNonEmpty(c.Param("filename"), dbName)), false
+				return "database", withBracket("audit.remove_database_backup", firstNonEmpty(c.Param("filename"), dbName)), false
 			}
-			return "database", withBracket("备份数据库", dbName), false
+			return "database", withBracket("audit.backup_database", dbName), false
 		case strings.HasSuffix(path, "/password/reveal") || strings.HasSuffix(path, "/root-password/reveal"):
 			return "database", "", true
 		case strings.HasSuffix(path, "/root-password/reset"):
-			return "database", withBracket("重置数据库 Root 密码", dbName), false
+			return "database", withBracket("audit.reset_database_root_password", dbName), false
 		case strings.Contains(path, "/root-password"):
-			return "database", withBracket("修改数据库 Root 密码", dbName), false
+			return "database", withBracket("audit.modify_database_root_password", dbName), false
 		case strings.Contains(path, "/password"):
-			return "database", withBracket("修改数据库密码", dbName), false
+			return "database", withBracket("audit.modify_database_password", dbName), false
 		case strings.HasSuffix(path, "/metadata") || strings.HasSuffix(path, "/remark"):
-			return "database", withBracket("修改数据库备注", dbName), false
+			return "database", withBracket("audit.modify_database_remarks", dbName), false
 		case strings.HasSuffix(path, "/access"):
-			return "database", withBracket("修改数据库访问权限", dbName), false
+			return "database", withBracket("audit.modify_database_access_rights", dbName), false
 		case strings.HasSuffix(path, "/query"):
-			return "database", withBracket("执行 SQL 查询", dbName), false
+			return "database", withBracket("audit.execute_sql_query", dbName), false
 		case strings.HasSuffix(path, "/databases/batch"):
-			return "database", "批量操作数据库", false
+			return "database", localize.Encode(localize.New("audit.batch_operating_database")), false
 		case strings.HasSuffix(path, "/databases") && method == "POST":
-			return "database", withBracket("新建数据库", dbName), false
+			return "database", withBracket("audit.new_database", dbName), false
 		case (strings.HasSuffix(path, "/databases/:name") || strings.HasSuffix(path, "/databases/:database")) && method == "DELETE":
-			return "database", withBracket("删除数据库", dbName), false
+			return "database", withBracket("audit.delete_database", dbName), false
 		case strings.HasSuffix(path, "/users") && method == "POST":
-			return "database", withBracket("新建数据库用户", dbName), false
+			return "database", withBracket("audit.new_database_user", dbName), false
 		case strings.HasSuffix(path, "/users") && method == "DELETE":
-			return "database", withBracket("删除数据库用户", dbName), false
+			return "database", withBracket("audit.delete_database_user", dbName), false
 		case strings.HasSuffix(path, "/import/run") || strings.HasSuffix(path, "/run"):
-			return "database", withBracket("导入数据库文件", dbName), false
+			return "database", withBracket("audit.import_database_file", dbName), false
 		case strings.HasSuffix(path, "/servers/test"):
-			return "database", "测试远程数据库连接", false
+			return "database", localize.Encode(localize.New("audit.test_remote_database_connection")), false
 		case strings.HasSuffix(path, "/columns"):
-			return "database", "保存数据库列表显示列", false
+			return "database", localize.Encode(localize.New("audit.save_database_list_display_column")), false
 		case strings.Contains(path, "/servers"):
-			return "database", withBracket(defaultVerb(method)+"远程数据库配置", dbName), false
+			return "database", withBracket(defaultAuditCode(method, "audit.create_remote_database_configuration", "audit.edit_remote_database_configuration", "audit.delete_remote_database_configuration", "audit.manage_remote_database_configuration"), dbName), false
 		default:
 			if !isHTTPMethod(action) && action != "" && name != "" {
-				return "database", action + "[" + name + "]", false
+				return "database", withBracket(action, name), false
 			}
-			return "database", withBracket(defaultVerb(method)+"数据库", dbName), false
+			return "database", withBracket(defaultAuditCode(method, "audit.create_database", "audit.edit_database", "audit.delete_database", "audit.manage_database"), dbName), false
 		}
 	}
 
@@ -214,31 +219,31 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	if module == "file" {
 		switch {
 		case strings.HasSuffix(path, "/create"):
-			return "file", withBracket("新建文件/目录", name), false
+			return "file", withBracket("audit.new_file_directory", name), false
 		case strings.HasSuffix(path, "/content"):
-			return "file", withBracket("编辑保存文件", name), false
+			return "file", withBracket("audit.edit_save_file", name), false
 		case strings.HasSuffix(path, "/rename"):
-			return "file", withBracket("重命名文件", name), false
+			return "file", withBracket("audit.rename_file", name), false
 		case strings.HasSuffix(path, "/move"):
-			return "file", withBracket("移动文件", name), false
+			return "file", withBracket("audit.move_file", name), false
 		case strings.HasSuffix(path, "/copy"):
-			return "file", withBracket("复制文件", name), false
+			return "file", withBracket("audit.copy_file", name), false
 		case strings.HasSuffix(path, "/delete") || strings.Contains(path, "/trash"):
-			return "file", withBracket("删除/清理文件", name), false
+			return "file", withBracket("audit.delete_cleansing_files", name), false
 		case strings.HasSuffix(path, "/compress"):
-			return "file", withBracket("压缩文件", name), false
+			return "file", withBracket("audit.compress_file", name), false
 		case strings.HasSuffix(path, "/extract"):
-			return "file", withBracket("解压文件", name), false
+			return "file", withBracket("audit.depression_file", name), false
 		case strings.HasSuffix(path, "/chmod") || strings.HasSuffix(path, "/chown") || strings.Contains(path, "/permissions"):
-			return "file", withBracket("修改文件权限", name), false
+			return "file", withBracket("audit.modify_file_permissions", name), false
 		case strings.HasSuffix(path, "/remark"):
-			return "file", withBracket("修改文件备注", name), false
+			return "file", withBracket("audit.modify_document_remarks", name), false
 		case strings.Contains(path, "/upload"):
-			return "file", withBracket("上传文件", name), false
+			return "file", withBracket("audit.upload_file", name), false
 		case strings.HasSuffix(path, "/download"):
-			return "file", withBracket("下载文件", name), false
+			return "file", withBracket("audit.download_file", name), false
 		default:
-			return "file", withBracket(defaultVerb(method)+"文件", name), false
+			return "file", withBracket(defaultAuditCode(method, "audit.create_file", "audit.edit_file", "audit.delete_file", "audit.manage_file"), name), false
 		}
 	}
 
@@ -246,24 +251,24 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	if module == "settings" {
 		switch {
 		case strings.HasSuffix(path, "/basic"):
-			return "settings", "修改面板基础设置", false
+			return "settings", localize.Encode(localize.New("audit.modify_panel_foundation_settings")), false
 		case strings.HasSuffix(path, "/menus"):
-			return "settings", "修改面板菜单设置", false
+			return "settings", localize.Encode(localize.New("audit.change_panel_menu_settings")), false
 		case strings.HasSuffix(path, "/account"):
-			return "settings", "修改面板账号与安全设置", false
+			return "settings", localize.Encode(localize.New("audit.change_panel_account_and_security_settings")), false
 		case strings.HasSuffix(path, "/network"):
-			return "settings", "修改面板网络与端口设置", false
+			return "settings", localize.Encode(localize.New("audit.modify_panel_network_and_port_settings")), false
 		case strings.HasSuffix(path, "/terminal"):
-			return "settings", "修改面板终端设置", false
+			return "settings", localize.Encode(localize.New("audit.change_panel_terminal_settings")), false
 		case strings.HasSuffix(path, "/navigation"):
-			return "settings", "修改面板导航设置", false
+			return "settings", localize.Encode(localize.New("audit.modify_panel_navigation_settings")), false
 		case strings.Contains(path, "/security"):
-			return "settings", "修改面板安全设置", false
+			return "settings", localize.Encode(localize.New("audit.modify_panel_security_settings")), false
 		default:
 			if !isHTTPMethod(action) && action != "" {
 				return "settings", withBracket(action, name), false
 			}
-			return "settings", withBracket("修改面板设置", name), false
+			return "settings", withBracket("audit.modify_panel_settings", name), false
 		}
 	}
 
@@ -272,37 +277,37 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		targetID := firstNonEmpty(name, c.Param("id"))
 		switch {
 		case strings.Contains(path, "/users") && method == "POST":
-			return "auth", withBracket("新增面板用户", targetID), false
+			return "auth", withBracket("audit.add_panel_user", targetID), false
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/status"):
-			return "auth", withBracket("修改用户状态", targetID), false
+			return "auth", withBracket("audit.modify_user_status", targetID), false
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/password"):
-			if action == "修改面板账号" {
+			if action == "audit.edit_panel_user" {
 				return "auth", withBracket(action, targetID), false
 			}
-			return "auth", withBracket("重置用户密码", targetID), false
+			return "auth", withBracket("audit.reset_user_password", targetID), false
 		case strings.Contains(path, "/users") && strings.HasSuffix(path, "/permissions"):
-			return "auth", withBracket("修改用户模块权限", targetID), false
+			return "auth", withBracket("audit.modify_user_module_privileges", targetID), false
 		case strings.Contains(path, "/users") && method == "DELETE":
-			return "auth", withBracket("删除面板用户", targetID), false
+			return "auth", withBracket("audit.remove_panel_user", targetID), false
 		case strings.Contains(path, "/tokens") && method == "POST":
-			return "auth", withBracket("创建 API 访问令牌", targetID), false
+			return "auth", withBracket("audit.create_api_access_tokens", targetID), false
 		case strings.Contains(path, "/tokens") && method == "DELETE":
-			return "auth", withBracket("撤销 API 访问令牌", targetID), false
+			return "auth", withBracket("audit.undo_api_access_tokens", targetID), false
 		case strings.HasSuffix(path, "/totp/setup"):
-			return "auth", "初始化双因素认证(2FA)", false
+			return "auth", localize.Encode(localize.New("audit.initialization_of_dual_factor_authentication_2fa")), false
 		case strings.HasSuffix(path, "/totp/enable"):
-			return "auth", "启用双因素认证(2FA)", false
+			return "auth", localize.Encode(localize.New("audit.enable_dual_factor_authentication_2fa")), false
 		case strings.HasSuffix(path, "/totp/disable"):
-			return "auth", "关闭双因素认证(2FA)", false
+			return "auth", localize.Encode(localize.New("audit.close_double_factor_authentication_2fa")), false
 		case strings.Contains(path, "/sso/config"):
-			return "auth", "修改单点登录(SSO)配置", false
+			return "auth", localize.Encode(localize.New("audit.edit_single_sign_on_settings")), false
 		case strings.HasSuffix(path, "/password"):
-			return "auth", "修改当前账号密码", false
+			return "auth", localize.Encode(localize.New("audit.change_current_account_password")), false
 		default:
 			if !isHTTPMethod(action) && action != "" {
 				return "auth", withBracket(action, targetID), false
 			}
-			return "auth", withBracket(defaultVerb(method)+"账号安全配置", targetID), false
+			return "auth", withBracket(defaultAuditCode(method, "audit.create_account_security_settings", "audit.edit_account_security_settings", "audit.delete_account_security_settings", "audit.manage_account_security_settings"), targetID), false
 		}
 	}
 
@@ -311,47 +316,47 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		targetID := firstNonEmpty(name, c.Param("id"), c.Param("kind"))
 		switch {
 		case strings.HasSuffix(path, "/config/reset"):
-			return "waf", "重置 WAF 全局配置", false
+			return "waf", localize.Encode(localize.New("audit.reset_waf_global_configuration")), false
 		case strings.HasSuffix(path, "/config/import"):
-			return "waf", "导入 WAF 配置", false
+			return "waf", localize.Encode(localize.New("audit.import_waf_configuration")), false
 		case strings.HasSuffix(path, "/config"):
-			return "waf", "修改 WAF 全局配置", false
+			return "waf", localize.Encode(localize.New("audit.modify_waf_global_configuration")), false
 		case strings.Contains(path, "/lists/") && strings.HasSuffix(path, "/import"):
-			return "waf", withBracket("导入 WAF 名单", targetID), false
+			return "waf", withBracket("audit.import_waf_list", targetID), false
 		case strings.Contains(path, "/lists/") && method == "DELETE":
-			return "waf", withBracket("清空 WAF 名单", targetID), false
+			return "waf", withBracket("audit.clear_waf_list", targetID), false
 		case strings.Contains(path, "/lists/"):
-			return "waf", withBracket("修改 WAF 名单", targetID), false
+			return "waf", withBracket("audit.modify_waf_list", targetID), false
 		case strings.Contains(path, "/rules/builtin"):
-			return "waf", withBracket("修改 WAF 内置规则", targetID), false
+			return "waf", withBracket("audit.modify_waf_internal_rules", targetID), false
 		case strings.Contains(path, "/rules/custom"):
-			return "waf", withBracket(defaultVerb(method)+" WAF 自定义规则", targetID), false
+			return "waf", withBracket(defaultAuditCode(method, "audit.create_custom_waf_rule", "audit.edit_custom_waf_rule", "audit.delete_custom_waf_rule", "audit.manage_custom_waf_rule"), targetID), false
 		case strings.Contains(path, "/rules"):
-			return "waf", withBracket(defaultVerb(method)+" WAF 规则", targetID), false
+			return "waf", withBracket(defaultAuditCode(method, "audit.create_waf_rule", "audit.edit_waf_rule", "audit.delete_waf_rule", "audit.manage_waf_rule"), targetID), false
 		case strings.Contains(path, "/bans") && strings.HasSuffix(path, "/firewall"):
-			return "waf", withBracket("同步 WAF 封禁至防火墙", targetID), false
+			return "waf", withBracket("audit.sync_waf_ban_to_firewall", targetID), false
 		case strings.Contains(path, "/bans") && method == "DELETE":
-			return "waf", withBracket("解除 WAF IP 封禁", targetID), false
+			return "waf", withBracket("audit.unblock_waf_ip", targetID), false
 		case strings.Contains(path, "/bans"):
-			return "waf", withBracket("添加 WAF IP 封禁", targetID), false
+			return "waf", withBracket("audit.add_waf_ip_ban", targetID), false
 		case strings.Contains(path, "/events") && strings.HasSuffix(path, "/allow"):
-			return "waf", withBracket("从拦截日志添加 WAF 白名单", targetID), false
+			return "waf", withBracket("audit.add_waf_white_list_from_intercept_log", targetID), false
 		case strings.Contains(path, "/events") && method == "DELETE":
-			return "waf", "清空 WAF 拦截日志", false
+			return "waf", localize.Encode(localize.New("audit.clear_waf_intercept_log")), false
 		case strings.Contains(path, "/exemptions"):
-			return "waf", withBracket(defaultVerb(method)+" WAF 白名单", targetID), false
+			return "waf", withBracket(defaultAuditCode(method, "audit.create_waf_allowlist", "audit.edit_waf_allowlist", "audit.delete_waf_allowlist", "audit.manage_waf_allowlist"), targetID), false
 		case strings.Contains(path, "/sites"):
-			return "waf", withBracket("修改站点 WAF 策略", firstNonEmpty(name, c.Param("siteId"), c.Param("id"))), false
+			return "waf", withBracket("audit.modify_site_waf_policy", firstNonEmpty(name, c.Param("siteId"), c.Param("id"))), false
 		case strings.HasSuffix(path, "/engine/sync"):
-			return "waf", "同步 WAF 引擎配置", false
+			return "waf", localize.Encode(localize.New("audit.sync_waf_engine_configuration")), false
 		case strings.HasSuffix(path, "/geoip/sync"):
-			return "waf", "同步 WAF GeoIP 数据库", false
+			return "waf", localize.Encode(localize.New("audit.sync_waf_geoip_database")), false
 		case strings.HasSuffix(path, "/simulate"):
-			return "waf", "执行 WAF 规则模拟测试", false
+			return "waf", localize.Encode(localize.New("audit.execute_waf_rule_simulation_tests")), false
 		case strings.HasSuffix(path, "/digest/test"):
-			return "waf", "测试 WAF 摘要通知", false
+			return "waf", localize.Encode(localize.New("audit.testing_waf_summary_notifications")), false
 		default:
-			return "waf", withBracket(defaultVerb(method)+" WAF 配置", targetID), false
+			return "waf", withBracket(defaultAuditCode(method, "audit.create_waf_configuration", "audit.edit_waf_configuration", "audit.delete_waf_configuration", "audit.manage_waf_configuration"), targetID), false
 		}
 	}
 
@@ -361,59 +366,59 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		switch {
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/action"):
 			verbs := map[string]string{
-				"start": "启动容器", "stop": "停止容器", "restart": "重启容器",
-				"pause": "暂停容器", "unpause": "恢复容器", "kill": "强制终止容器",
+				"start": "audit.start_the_container", "stop": "audit.stop_the_container", "restart": "audit.restart_container",
+				"pause": "audit.stop_the_container_2", "unpause": "audit.restore_container", "kill": "audit.force_the_termination_of_the_container",
 			}
 			if verb := verbs[strings.ToLower(action)]; verb != "" {
 				return "docker", withBracket(verb, targetID), false
 			}
-			return "docker", withBracket("控制容器状态", targetID), false
+			return "docker", withBracket("audit.control_container_state", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/start"):
-			return "docker", withBracket("启动容器", targetID), false
+			return "docker", withBracket("audit.start_the_container", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/stop"):
-			return "docker", withBracket("停止容器", targetID), false
+			return "docker", withBracket("audit.stop_the_container", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/restart"):
-			return "docker", withBracket("重启容器", targetID), false
+			return "docker", withBracket("audit.restart_container", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/update"):
-			return "docker", withBracket("更新容器配置", targetID), false
+			return "docker", withBracket("audit.update_container_configuration", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/recreate"):
-			return "docker", withBracket("重建容器", targetID), false
+			return "docker", withBracket("audit.rebuild_containers", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/commit"):
-			return "docker", withBracket("提交容器为镜像", targetID), false
+			return "docker", withBracket("audit.submit_container_as_image", targetID), false
 		case strings.Contains(path, "/containers") && strings.HasSuffix(path, "/exec"):
-			return "docker", withBracket("在容器中执行命令", targetID), false
+			return "docker", withBracket("audit.execute_commands_in_containers", targetID), false
 		case strings.Contains(path, "/containers") && strings.Contains(path, "/files/"):
-			return "docker", withBracket("操作容器文件", targetID), false
+			return "docker", withBracket("audit.operating_container_file", targetID), false
 		case strings.Contains(path, "/containers") && method == "DELETE":
-			return "docker", withBracket("删除容器", targetID), false
+			return "docker", withBracket("audit.remove_container", targetID), false
 		case strings.Contains(path, "/containers") && method == "POST":
-			return "docker", withBracket("创建容器", targetID), false
+			return "docker", withBracket("audit.create_container", targetID), false
 		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/pull"):
-			return "docker", withBracket("拉取 Docker 镜像", targetID), false
+			return "docker", withBracket("audit.pull_docker_image", targetID), false
 		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/push"):
-			return "docker", withBracket("推送 Docker 镜像", targetID), false
+			return "docker", withBracket("audit.send_docker_image", targetID), false
 		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/load"):
-			return "docker", withBracket("导入 Docker 镜像", targetID), false
+			return "docker", withBracket("audit.import_docker_image", targetID), false
 		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/build"):
-			return "docker", withBracket("构建 Docker 镜像", targetID), false
+			return "docker", withBracket("audit.build_docker_image", targetID), false
 		case strings.Contains(path, "/images") && strings.HasSuffix(path, "/tag"):
-			return "docker", withBracket("标记 Docker 镜像", targetID), false
+			return "docker", withBracket("audit.mark_docker_image", targetID), false
 		case strings.Contains(path, "/images") && method == "DELETE":
-			return "docker", withBracket("删除 Docker 镜像", targetID), false
+			return "docker", withBracket("audit.remove_docker_image", targetID), false
 		case strings.Contains(path, "/networks") && strings.HasSuffix(path, "/connect"):
-			return "docker", withBracket("连接 Docker 网络", targetID), false
+			return "docker", withBracket("audit.connect_to_docker_network", targetID), false
 		case strings.Contains(path, "/networks"):
-			return "docker", withBracket(defaultVerb(method)+" Docker 网络", targetID), false
+			return "docker", withBracket(defaultAuditCode(method, "audit.create_docker_network", "audit.edit_docker_network", "audit.delete_docker_network", "audit.manage_docker_network"), targetID), false
 		case strings.Contains(path, "/volumes"):
-			return "docker", withBracket(defaultVerb(method)+" Docker 存储卷", targetID), false
+			return "docker", withBracket(defaultAuditCode(method, "audit.create_docker_volume", "audit.edit_docker_volume", "audit.delete_docker_volume", "audit.manage_docker_volume"), targetID), false
 		case strings.Contains(path, "/compose"):
-			return "docker", withBracket(defaultVerb(method)+" Compose 编排", targetID), false
+			return "docker", withBracket(defaultAuditCode(method, "audit.create_compose_project", "audit.edit_compose_project", "audit.delete_compose_project", "audit.manage_compose_project"), targetID), false
 		case strings.Contains(path, "/prune"):
-			return "docker", withBracket("清理闲置 Docker 资源", firstNonEmpty(c.Param("kind"), targetID)), false
+			return "docker", withBracket("audit.clear_idle_docker_resources", firstNonEmpty(c.Param("kind"), targetID)), false
 		case strings.Contains(path, "/appstore/deploy"):
-			return "docker", withBracket("部署 Docker 应用", targetID), false
+			return "docker", withBracket("audit.deploy_docker_applications", targetID), false
 		default:
-			return "docker", withBracket(defaultVerb(method)+" Docker 资源", targetID), false
+			return "docker", withBracket(defaultAuditCode(method, "audit.create_docker_resource", "audit.edit_docker_resource", "audit.delete_docker_resource", "audit.manage_docker_resource"), targetID), false
 		}
 	}
 
@@ -423,42 +428,42 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		switch {
 		case strings.Contains(path, "/hardening"):
 			labels := map[string]string{
-				"enable": "开启系统加固", "disable": "关闭系统加固", "scan": "检查系统加固",
-				"baseline": "更新加固基线", "pause": "临时解除加固保护", "resume": "恢复加固保护",
+				"enable": "audit.enable_system_hardening", "disable": "audit.disable_system_hardening", "scan": "audit.check_system_hardening",
+				"baseline": "audit.update_enhanced_baseline", "pause": "audit.temporary_release_of_reinforced_protection", "resume": "audit.restoring_reinforced_protection",
 			}
 			if label := labels[action]; label != "" {
 				if action == "enable" || action == "disable" || action == "scan" {
-					return "security", label, false
+					return "security", withBracket(label, ""), false
 				}
 				return "security", withBracket(label, targetID), false
 			}
-			return "security", withBracket(defaultVerb(method)+"加固规则", targetID), false
+			return "security", withBracket(defaultAuditCode(method, "audit.create_hardening_rule", "audit.edit_hardening_rule", "audit.delete_hardening_rule", "audit.manage_hardening_rule"), targetID), false
 		case strings.HasSuffix(path, "/firewall") && method == "PUT":
-			return "security", "修改防火墙全局设置", false
+			return "security", localize.Encode(localize.New("audit.modify_firewall_global_settings")), false
 		case strings.HasSuffix(path, "/firewall/rules/batch"):
-			return "security", "批量操作防火墙规则", false
+			return "security", localize.Encode(localize.New("audit.batch_operation_of_firewall_rules")), false
 		case strings.HasSuffix(path, "/firewall/import"):
-			return "security", "导入防火墙规则", false
+			return "security", localize.Encode(localize.New("audit.import_firewall_rules")), false
 		case strings.HasSuffix(path, "/firewall/ip-pools/update"):
-			return "security", "更新防火墙 IP 规则库", false
+			return "security", localize.Encode(localize.New("audit.update_firewall_ip_library")), false
 		case strings.Contains(path, "/firewall/rules") && method == "POST":
-			return "security", withBracket("添加防火墙规则", targetID), false
+			return "security", withBracket("audit.add_firewall_rules", targetID), false
 		case strings.Contains(path, "/firewall"):
-			return "security", withBracket(defaultVerb(method)+"防火墙规则", targetID), false
+			return "security", withBracket(defaultAuditCode(method, "audit.create_firewall_rule", "audit.edit_firewall_rule", "audit.delete_firewall_rule", "audit.manage_firewall_rule"), targetID), false
 		case strings.HasSuffix(path, "/ssh/service"):
-			return "security", "控制 SSH 服务状态", false
+			return "security", localize.Encode(localize.New("audit.control_ssh_service_state")), false
 		case strings.Contains(path, "/ssh/users") && strings.HasSuffix(path, "/password"):
-			return "security", withBracket("修改 SSH 用户密码", targetID), false
+			return "security", withBracket("audit.modify_ssh_user_password", targetID), false
 		case strings.Contains(path, "/ssh/users") && strings.HasSuffix(path, "/keys"):
-			return "security", withBracket("配置 SSH 公钥", targetID), false
+			return "security", withBracket("audit.configure_ssh_public_key", targetID), false
 		case strings.Contains(path, "/ssh/users"):
-			return "security", withBracket(defaultVerb(method)+" SSH 用户", targetID), false
+			return "security", withBracket(defaultAuditCode(method, "audit.create_ssh_user", "audit.edit_ssh_user", "audit.delete_ssh_user", "audit.manage_ssh_user"), targetID), false
 		case strings.Contains(path, "/ssh"):
-			return "security", "修改 SSH 安全设置", false
+			return "security", localize.Encode(localize.New("audit.modify_ssh_security_settings")), false
 		case strings.Contains(path, "/fail2ban"):
-			return "security", withBracket(defaultVerb(method)+" Fail2ban 规则", targetID), false
+			return "security", withBracket(defaultAuditCode(method, "audit.create_fail2ban_rule", "audit.edit_fail2ban_rule", "audit.delete_fail2ban_rule", "audit.manage_fail2ban_rule"), targetID), false
 		default:
-			return "security", withBracket(defaultVerb(method)+"安全设置", targetID), false
+			return "security", withBracket(defaultAuditCode(method, "audit.create_security_settings", "audit.edit_security_settings", "audit.delete_security_settings", "audit.manage_security_settings"), targetID), false
 		}
 	}
 
@@ -467,15 +472,15 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		certName := firstNonEmpty(name, c.Param("id"))
 		switch {
 		case strings.Contains(path, "/orders") || strings.Contains(path, "/apply"):
-			return "certificate", withBracket("申请 SSL 证书", certName), false
+			return "certificate", withBracket("audit.application_for_ssl_certificate", certName), false
 		case strings.Contains(path, "/renew"):
-			return "certificate", withBracket("续签 SSL 证书", certName), false
+			return "certificate", withBracket("audit.renew_ssl_certificates", certName), false
 		case strings.Contains(path, "/deploy"):
-			return "certificate", withBracket("部署 SSL 证书", certName), false
+			return "certificate", withBracket("audit.deployment_of_ssl_certificates", certName), false
 		case method == "DELETE":
-			return "certificate", withBracket("删除 SSL 证书", certName), false
+			return "certificate", withBracket("audit.delete_tls_certificate", certName), false
 		default:
-			return "certificate", withBracket(defaultVerb(method)+" SSL 证书", certName), false
+			return "certificate", withBracket(defaultAuditCode(method, "audit.create_tls_certificate", "audit.edit_tls_certificate", "audit.delete_tls_certificate", "audit.manage_tls_certificate"), certName), false
 		}
 	}
 
@@ -484,13 +489,13 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		targetID := firstNonEmpty(name, c.Param("id"))
 		switch {
 		case strings.Contains(path, "/channels") && strings.HasSuffix(path, "/test"):
-			return "alerts", withBracket("测试告警通道", targetID), false
+			return "alerts", withBracket("audit.test_the_alarm_tunnel", targetID), false
 		case strings.Contains(path, "/channels"):
-			return "alerts", withBracket(defaultVerb(method)+"告警通道", targetID), false
+			return "alerts", withBracket(defaultAuditCode(method, "audit.create_alert_channel", "audit.edit_alert_channel", "audit.delete_alert_channel", "audit.manage_alert_channel"), targetID), false
 		case strings.Contains(path, "/rules"):
-			return "alerts", withBracket(defaultVerb(method)+"告警规则", targetID), false
+			return "alerts", withBracket(defaultAuditCode(method, "audit.create_alert_rule", "audit.edit_alert_rule", "audit.delete_alert_rule", "audit.manage_alert_rule"), targetID), false
 		default:
-			return "alerts", withBracket(defaultVerb(method)+"告警配置", targetID), false
+			return "alerts", withBracket(defaultAuditCode(method, "audit.create_alert_settings", "audit.edit_alert_settings", "audit.delete_alert_settings", "audit.manage_alert_settings"), targetID), false
 		}
 	}
 
@@ -499,17 +504,17 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		pluginID := firstNonEmpty(name, c.Param("id"))
 		switch {
 		case strings.HasSuffix(path, "/enable"):
-			return "plugins", withBracket("启用插件", pluginID), false
+			return "plugins", withBracket("audit.enable_plugins", pluginID), false
 		case strings.HasSuffix(path, "/disable"):
-			return "plugins", withBracket("停用插件", pluginID), false
+			return "plugins", withBracket("audit.disable_plugin", pluginID), false
 		case strings.HasSuffix(path, "/config"):
-			return "plugins", withBracket("修改插件配置", pluginID), false
+			return "plugins", withBracket("audit.modify_plugin_configuration", pluginID), false
 		case method == "DELETE":
-			return "plugins", withBracket("卸载插件", pluginID), false
+			return "plugins", withBracket("audit.uninstall_plugin", pluginID), false
 		case method == "POST":
-			return "plugins", withBracket("安装插件", pluginID), false
+			return "plugins", withBracket("audit.install_plugins", pluginID), false
 		default:
-			return "plugins", withBracket(defaultVerb(method)+"插件", pluginID), false
+			return "plugins", withBracket(defaultAuditCode(method, "audit.create_plugin", "audit.edit_plugin", "audit.delete_plugin", "audit.manage_plugin"), pluginID), false
 		}
 	}
 
@@ -519,56 +524,56 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		switch {
 		case strings.Contains(path, "/systemd/services/") && strings.HasSuffix(path, "/action"):
 			verbs := map[string]string{
-				"start":   "启动 Systemd 服务",
-				"stop":    "停止 Systemd 服务",
-				"restart": "重启 Systemd 服务",
-				"reload":  "重载 Systemd 服务",
-				"enable":  "启用 Systemd 开机自启",
-				"disable": "禁用 Systemd 开机自启",
+				"start":   "audit.start_systemd_service",
+				"stop":    "audit.stop_systemsted_service",
+				"restart": "audit.restart_systemd_service",
+				"reload":  "audit.reload_systemstemd_service",
+				"enable":  "audit.enable_systemd_startup",
+				"disable": "audit.disablesystemd_startup",
 			}
 			if verb := verbs[strings.ToLower(action)]; verb != "" {
 				return "toolbox", withBracket(verb, tool), false
 			}
-			return "toolbox", withBracket("操作 Systemd 服务", tool), false
+			return "toolbox", withBracket("audit.operation_system_service", tool), false
 		case strings.Contains(path, "/swap"):
-			return "toolbox", "调整 Swap 虚拟内存", false
+			return "toolbox", localize.Encode(localize.New("audit.adjusting_swap_virtual_memory")), false
 		case strings.Contains(path, "/dns/test"):
-			return "toolbox", "测试系统 DNS 延迟", false
+			return "toolbox", localize.Encode(localize.New("audit.test_system_dns_delay")), false
 		case strings.Contains(path, "/dns"):
-			return "toolbox", "修改系统 DNS 设置", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_system_dns_settings")), false
 		case strings.Contains(path, "/timezone") || strings.Contains(path, "/time"):
-			return "toolbox", "修改系统时区/时间", false
+			return "toolbox", localize.Encode(localize.New("audit.change_system_time_zone_time")), false
 		case strings.Contains(path, "/hostname"):
-			return "toolbox", "修改主机名", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_hostname")), false
 		case strings.Contains(path, "/kernel"):
-			return "toolbox", "修改内核参数", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_kernel_parameters")), false
 		case strings.Contains(path, "/ip"):
-			return "toolbox", "修改系统网络 IP 设置", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_system_network_ip_settings")), false
 		case strings.Contains(path, "/mirrors"):
-			return "toolbox", "修改系统软件源镜像", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_the_system_software_source_image")), false
 		case strings.Contains(path, "/hosts"):
-			return "toolbox", "修改系统 Hosts 文件", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_system_hosts_files")), false
 		case strings.Contains(path, "/commands"):
-			return "toolbox", "修改常用命令", false
+			return "toolbox", localize.Encode(localize.New("audit.modify_common_commands")), false
 		case strings.Contains(path, "/disk") || strings.Contains(path, "/mount"):
-			return "toolbox", withBracket("磁盘挂载操作", tool), false
+			return "toolbox", withBracket("audit.disk_mount_operation", tool), false
 		case strings.Contains(path, "/cleanup/schedule"):
-			return "toolbox", "修改系统定时清理计划", false
+			return "toolbox", localize.Encode(localize.New("audit.update_scheduled_cleanup_settings")), false
 		case strings.Contains(path, "/clean"):
-			return "toolbox", "执行系统垃圾清理", false
+			return "toolbox", localize.Encode(localize.New("audit.run_disk_cleanup")), false
 		default:
-			return "toolbox", withBracket(defaultVerb(method)+"系统工具", tool), false
+			return "toolbox", withBracket(defaultAuditCode(method, "audit.create_system_tool", "audit.edit_system_tool", "audit.delete_system_tool", "audit.manage_system_tool"), tool), false
 		}
 	}
 
 	// 15. 默认回退
 	if !isHTTPMethod(action) && action != "" && name != "" {
-		return auditModule, action + "[" + name + "]", false
+		return auditModule, withBracket(action, name), false
 	}
 	if name != "" {
-		return auditModule, withBracket(defaultVerb(method)+"配置", name), false
+		return auditModule, withBracket(defaultAuditCode(method, "audit.create_configuration", "audit.edit_configuration", "audit.delete_configuration", "audit.manage_configuration"), name), false
 	}
-	return auditModule, path, false
+	return auditModule, localize.EncodeRaw(path), false
 }
 
 func isHTTPMethod(v string) bool {
@@ -603,50 +608,53 @@ func formatAppConfigTarget(c *gin.Context, method, path, name string) string {
 	appName := firstNonEmpty(name, c.Param("id"), c.Param("instance"))
 	switch {
 	case strings.Contains(path, "/frp/"):
-		return withBracket(defaultVerb(method)+" Frp 服务配置", firstNonEmpty(name, c.Param("role")))
+		return withBracket(defaultAuditCode(method, "audit.create_frp_service_configuration", "audit.edit_frp_service_configuration", "audit.delete_frp_service_configuration", "audit.manage_frp_service_configuration"), firstNonEmpty(name, c.Param("role")))
 	case strings.Contains(path, "/supervisor/"):
-		verb := "保存守护进程配置"
+		verb := "audit.save_daemon_configuration"
 		if strings.HasSuffix(path, "/log") {
-			verb = "清理守护进程日志"
+			verb = "audit.clear_daemon_log"
 			appName = firstNonEmpty(c.Query("name"), "Supervisor")
 		} else if strings.HasSuffix(path, "/action") {
 			switch c.GetString("panel.auditAction") {
 			case "start":
-				verb = "启动守护进程"
+				verb = "audit.start_the_daemon"
 			case "stop":
-				verb = "停止守护进程"
+				verb = "audit.stop_daemon"
 			case "restart":
-				verb = "重启守护进程"
+				verb = "audit.restart_daemon"
 			case "delete":
-				verb = "删除守护进程"
+				verb = "audit.remove_daemon"
 			}
 		}
 		return withBracket(verb, appName)
 	case strings.Contains(path, "/extensions"):
 		ext := firstNonEmpty(c.Param("name"), name)
 		if method == "DELETE" {
-			return withBracket("卸载应用扩展", ext)
+			return withBracket("audit.uninstall_application_extension", ext)
 		}
-		return withBracket("安装应用扩展", ext)
+		return withBracket("audit.install_application_extensions", ext)
 	case strings.HasSuffix(path, "/port"):
-		return withBracket("修改应用端口", appName)
+		return withBracket("audit.modify_application_port", appName)
 	case strings.HasSuffix(path, "/remote-access"):
-		return withBracket("修改远程访问设置", appName)
+		return withBracket("audit.modify_remote_access_settings", appName)
 	case strings.HasSuffix(path, "/options"):
-		return withBracket("调整应用性能参数", appName)
+		return withBracket("audit.adjust_applied_performance_parameters", appName)
 	case strings.HasSuffix(path, "/settings") || strings.Contains(path, "/config"):
-		return withBracket("修改应用配置文件", appName)
+		return withBracket("audit.modify_application_profile", appName)
 	default:
-		return withBracket(defaultVerb(method)+"应用设置", appName)
+		return withBracket(defaultAuditCode(method, "audit.create_application_settings", "audit.edit_application_settings", "audit.delete_application_settings", "audit.manage_application_settings"), appName)
 	}
 }
 
-func withBracket(verb, item string) string {
-	item = strings.TrimSpace(item)
-	if item == "" {
-		return verb
+func withBracket(code, item string) string {
+	item = response.Summary(strings.TrimSpace(item))
+	if strings.HasPrefix(code, "audit.") {
+		return localize.EncodeAudit(code, item)
 	}
-	return verb + "[" + item + "]"
+	if item != "" {
+		code += "[" + item + "]"
+	}
+	return localize.EncodeRaw(response.Summary(code))
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -658,15 +666,15 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func defaultVerb(method string) string {
+func defaultAuditCode(method, create, edit, delete, other string) string {
 	switch method {
 	case "POST":
-		return "新增"
+		return create
 	case "PUT", "PATCH":
-		return "修改"
+		return edit
 	case "DELETE":
-		return "删除"
+		return delete
 	default:
-		return "操作"
+		return other
 	}
 }

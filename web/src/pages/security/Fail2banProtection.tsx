@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import LogText from '../../components/LogText';
 import { useState } from 'react';
@@ -106,13 +107,19 @@ export function Fail2banRules() {
   const available = services.filter((service) => !rules[service]?.maxRetry);
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      {!running && <Alert type="info" showIcon message="Fail2ban 服务已停止" />}
+      {!running && (
+        <Alert
+          type="info"
+          showIcon
+          message={translate('ui.fail2ban_service_stopped')}
+        />
+      )}
       <Button
         type="primary"
         disabled={!available.length}
         onClick={() => setEditing('new')}
       >
-        创建规则
+        {translate('ui.create_rules')}
       </Button>
       <ContentSizedTable<Rule>
         rowKey="service"
@@ -122,24 +129,31 @@ export function Fail2banRules() {
         pagination={false}
         columns={[
           {
-            title: '保护服务',
+            title: translate('ui.protection_services'),
             dataIndex: 'service',
             render: (service: Service) => names[service],
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             render: (_, rule) => (
               <Tag color={rule.enabled && running ? 'success' : 'default'}>
-                {rule.enabled ? (running ? '已启用' : '服务已停止') : '已停用'}
+                {rule.enabled
+                  ? running
+                    ? translate('ui.enabled_2')
+                    : translate('ui.service_stopped')
+                  : translate('ui.disabled_2')}
               </Tag>
             ),
           },
-          { title: '最大重试次数', dataIndex: 'maxRetry' },
-          { title: '端口', dataIndex: 'port' },
-          { title: '周期（秒）', dataIndex: 'findTime' },
-          { title: '禁止时间（秒）', dataIndex: 'banTime' },
           {
-            title: '操作',
+            title: translate('ui.maximum_number_of_retries'),
+            dataIndex: 'maxRetry',
+          },
+          { title: translate('ui.port'), dataIndex: 'port' },
+          { title: translate('ui.period_seconds'), dataIndex: 'findTime' },
+          { title: translate('ui.ban_time_sec'), dataIndex: 'banTime' },
+          {
+            title: translate('ui.actions_2'),
             key: 'actions',
             render: (_, rule) => (
               <Space wrap>
@@ -148,24 +162,28 @@ export function Fail2banRules() {
                   size="small"
                   onClick={() => setEditing(rule)}
                 >
-                  修改
+                  {translate('ui.edit_2')}
                 </Button>
                 <Button
                   type="link"
                   size="small"
                   onClick={() => setLogs(rule.service)}
                 >
-                  日志
+                  {translate('ui.logs')}
                 </Button>
                 <Popconfirm
-                  title={'删除 ' + names[rule.service] + ' 保护规则？'}
+                  title={
+                    translate('ui.delete_4') +
+                    names[rule.service] +
+                    translate('ui.protection_rules')
+                  }
                   onConfirm={async () => {
                     await mutation.mutateAsync(() =>
                       request(root + '/rules/' + rule.service, {
                         method: 'DELETE',
                       }),
                     );
-                    message.success('规则已删除');
+                    message.success(translate('ui.rule_deleted'));
                   }}
                 >
                   <Button
@@ -174,7 +192,7 @@ export function Fail2banRules() {
                     danger
                     loading={mutation.isPending}
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Popconfirm>
               </Space>
@@ -190,7 +208,7 @@ export function Fail2banRules() {
           onSave={async (rule) => {
             await mutation.mutateAsync(() => saveRule(rule));
             setEditing(undefined);
-            message.success('规则已保存');
+            message.success(translate('ui.rules_saved'));
           }}
           saving={mutation.isPending}
         />
@@ -214,7 +232,11 @@ export function Fail2banIPList({ list }: { list: IPList }) {
       style={{ width: '100%', maxWidth: 550 }}
     >
       <Input.TextArea
-        aria-label={list === 'blacklist' ? 'IP 黑名单' : 'IP 白名单'}
+        aria-label={
+          list === 'blacklist'
+            ? translate('ui.ip_blacklist')
+            : translate('ui.ip_white_list')
+        }
         rows={10}
         value={draft ?? saved}
         placeholder={'192.0.2.1\n192.0.2.0/24\n2001:db8::/32'}
@@ -222,8 +244,8 @@ export function Fail2banIPList({ list }: { list: IPList }) {
       />
       <Typography.Text type="secondary">
         {list === 'blacklist'
-          ? '每行填写一个 IPv4、IPv6 或网段。名单生效后会阻断这些来源的入站流量。'
-          : '每行填写一个 IPv4、IPv6 或网段。白名单地址会跳过自动封禁和此处的黑名单。'}
+          ? translate('ui.enter_one_ipv4_ipv6_or_web_section_in')
+          : translate('ui.each_line_is_filled_with_an_ipv4_ipv6')}
       </Typography.Text>
       <Button
         type="primary"
@@ -239,10 +261,10 @@ export function Fail2banIPList({ list }: { list: IPList }) {
             }),
           );
           setDraft(undefined);
-          message.success('名单已保存');
+          message.success(translate('ui.list_saved'));
         }}
       >
-        保存
+        {translate('ui.save_2')}
       </Button>
     </Space>
   );
@@ -261,25 +283,33 @@ export function SSHProtection({ port }: { port: number }) {
   async function save(values: Rule) {
     await mutation.mutateAsync(() => saveRule(values));
     setEditing(false);
-    message.success('SSH安全防护已保存');
+    message.success(translate('ui.ssh_security_is_preserved'));
   }
   return (
-    <Card title="SSH安全防护" size="small" loading={query.isPending}>
+    <Card
+      title={translate('ui.ssh_safety')}
+      size="small"
+      loading={query.isPending}
+    >
       {query.error ? (
         <Alert type="error" message={query.error.message} />
       ) : query.data?.installed ? (
         <Space wrap size="middle">
           <Switch
-            aria-label="SSH安全防护"
+            aria-label={translate('ui.ssh_safety')}
             checked={enabled}
             loading={mutation.isPending}
             onChange={(checked) => void save({ ...rule, enabled: checked })}
           />
-          <Button onClick={() => setEditing(true)}>配置</Button>
-          <Button onClick={() => setLogs(true)}>日志</Button>
+          <Button onClick={() => setEditing(true)}>
+            {translate('ui.configuration')}
+          </Button>
+          <Button onClick={() => setLogs(true)}>{translate('ui.logs')}</Button>
         </Space>
       ) : (
-        <Link to="/apps?install=fail2ban">安装 Fail2ban</Link>
+        <Link to="/apps?install=fail2ban">
+          {translate('ui.install_fail2ban')}
+        </Link>
       )}
       {editing && (
         <RuleModal
@@ -321,13 +351,17 @@ function RuleModal({
     <Modal
       open
       title={
-        ssh ? 'SSH安全防护配置' : options ? '创建保护规则' : '修改保护规则'
+        ssh
+          ? translate('ui.ssh_security_configuration')
+          : options
+            ? translate('ui.create_protection_rules')
+            : translate('ui.modification_of_the_rules_of_protection')
       }
       onCancel={onClose}
       onOk={() => form.submit()}
       confirmLoading={saving}
-      okText="保存"
-      cancelText="取消"
+      okText={translate('ui.save_2')}
+      cancelText={translate('ui.cancel_2')}
     >
       <ApplicationSettingsForm<Rule>
         form={form}
@@ -337,7 +371,10 @@ function RuleModal({
       >
         {!ssh && (
           <>
-            <Form.Item name="service" label="保护服务">
+            <Form.Item
+              name="service"
+              label={translate('ui.protection_services')}
+            >
               <Select<Service>
                 disabled={!options}
                 options={(options ?? [service]).map((value) => ({
@@ -347,10 +384,18 @@ function RuleModal({
                 onChange={(value) => form.setFieldValue('port', ports[value])}
               />
             </Form.Item>
-            <Form.Item name="enabled" label="启用保护" valuePropName="checked">
+            <Form.Item
+              name="enabled"
+              label={translate('ui.enable_protection_2')}
+              valuePropName="checked"
+            >
               <Switch />
             </Form.Item>
-            <Form.Item name="port" label="端口" rules={[{ required: true }]}>
+            <Form.Item
+              name="port"
+              label={translate('ui.port')}
+              rules={[{ required: true }]}
+            >
               <InputNumber
                 min={1}
                 max={65535}
@@ -362,7 +407,7 @@ function RuleModal({
         )}
         <Form.Item
           name="maxRetry"
-          label="最大重试次数"
+          label={translate('ui.maximum_number_of_retries')}
           rules={[{ required: true }]}
         >
           <InputNumber
@@ -372,26 +417,36 @@ function RuleModal({
             style={{ width: '100%' }}
           />
         </Form.Item>
-        <Form.Item name="findTime" label="周期" rules={[{ required: true }]}>
+        <Form.Item
+          name="findTime"
+          label={translate('ui.cycle')}
+          rules={[{ required: true }]}
+        >
           <InputNumber
             min={1}
             precision={0}
-            addonAfter="秒"
+            addonAfter={translate('ui.sec_3')}
             style={{ width: '100%' }}
           />
         </Form.Item>
-        <Form.Item name="banTime" label="禁止时间" rules={[{ required: true }]}>
+        <Form.Item
+          name="banTime"
+          label={translate('ui.prohibited_time')}
+          rules={[{ required: true }]}
+        >
           <InputNumber
             min={1}
             precision={0}
-            addonAfter="秒"
+            addonAfter={translate('ui.sec_3')}
             style={{ width: '100%' }}
           />
         </Form.Item>
         {service === 'mysql' && !!mysqlInstances.data?.list.length && (
-          <Form.Item label="MySQL 实例">
+          <Form.Item label={translate('ui.mysql_instance')}>
             <Select
-              placeholder="选择实例，带入端口和日志路径"
+              placeholder={translate(
+                'ui.select_instance_bring_port_and_log_path',
+              )}
               options={mysqlInstances.data.list.map((item) => ({
                 value: item.id,
                 label: item.name + ' · ' + item.port,
@@ -413,8 +468,8 @@ function RuleModal({
         {service === 'mysql' && (
           <Form.Item
             name="logPath"
-            label="认证失败日志"
-            extra="填写宿主机上可读取的 MySQL 错误日志路径，并将 log_error_verbosity 设为 3。"
+            label={translate('ui.authentication_failed_log')}
+            extra={translate('ui.fills_in_the_readable_mysql_error_log_path')}
           >
             <Input placeholder="/var/log/mysql/error.log" />
           </Form.Item>
@@ -453,7 +508,7 @@ function RuleLogs({
       request(url + '/unban', { method: 'POST', data: { ip } }),
     onSuccess: async () => {
       await logs.refetch();
-      message.success('已解除封禁');
+      message.success(translate('ui.band'));
     },
   });
   if (service === 'sshd') {
@@ -461,12 +516,12 @@ function RuleLogs({
     return (
       <Modal
         open
-        title="防爆破日志"
+        title={translate('ui.blast_log')}
         onCancel={onClose}
         width={760}
         footer={
           <Button loading={logs.isFetching} onClick={() => void logs.refetch()}>
-            刷新
+            {translate('ui.refresh_2')}
           </Button>
         }
       >
@@ -480,14 +535,22 @@ function RuleLogs({
                 <Card size="small">
                   <Row gutter={[16, 16]} justify="center">
                     {[
-                      { title: '封锁总次数', value: stats?.totalBanned },
-                      { title: '连接失败总数', value: stats?.totalFailed },
                       {
-                        title: '当前封锁 IP 数',
+                        title: translate('ui.total_number_of_blockades'),
+                        value: stats?.totalBanned,
+                      },
+                      {
+                        title: translate(
+                          'ui.total_number_of_connections_failed',
+                        ),
+                        value: stats?.totalFailed,
+                      },
+                      {
+                        title: translate('ui.current_number_of_blocked_ips'),
                         value: stats?.currentlyBanned,
                       },
                       {
-                        title: '当前失败 IP 数',
+                        title: translate('ui.current_number_of_failed_ips'),
                         value: stats?.currentlyFailed,
                       },
                     ].map(({ title, value }) => (
@@ -511,18 +574,24 @@ function RuleLogs({
                   scroll={{ y: 320 }}
                   locale={{
                     emptyText: stats
-                      ? '当前没有封锁的 IP'
-                      : '当前无可用的 SSH 防护统计',
+                      ? translate('ui.no_currently_blocked_ip')
+                      : translate(
+                          'ui.currently_no_ssh_protection_statistics_available',
+                        ),
                   }}
                   columns={[
                     { title: 'IP', dataIndex: 'ip' },
                     {
-                      title: '操作',
+                      title: translate('ui.actions_2'),
                       key: 'action',
                       align: 'right',
                       render: (_, { ip }) => (
                         <Popconfirm
-                          title={'解除 ' + ip + ' 的封锁？'}
+                          title={
+                            translate('ui.disarm_2') +
+                            ip +
+                            translate('ui.the_blockade')
+                          }
                           onConfirm={() => unban.mutateAsync(ip)}
                         >
                           <Button
@@ -530,7 +599,7 @@ function RuleLogs({
                             size="small"
                             disabled={unban.isPending}
                           >
-                            解除封锁
+                            {translate('ui.unblock_2')}
                           </Button>
                         </Popconfirm>
                       ),
@@ -548,27 +617,30 @@ function RuleLogs({
   return (
     <Modal
       open
-      title={names[service] + ' 保护日志'}
+      title={names[service] + translate('ui.protect_log')}
       footer={null}
       onCancel={onClose}
       width={760}
     >
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <Button loading={logs.isFetching} onClick={() => void logs.refetch()}>
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
         {logs.error && <Alert type="error" message={logs.error.message} />}
         {!!logs.data?.ips?.length && (
           <Space wrap>
-            <Typography.Text strong>当前封禁</Typography.Text>
+            <Typography.Text strong>
+              {translate('ui.current_ban')}
+            </Typography.Text>
             {logs.data.ips.map((ip) => (
               <Popconfirm
                 key={ip}
-                title={'解除 ' + ip + ' 的封禁？'}
+                title={translate('ui.disarm_2') + ip + translate('ui.the_ban')}
                 onConfirm={() => unban.mutateAsync(ip)}
               >
                 <Button size="small" disabled={unban.isPending}>
-                  {ip} · 解除
+                  {ip}
+                  {translate('ui.disarm')}
                 </Button>
               </Popconfirm>
             ))}
@@ -592,7 +664,7 @@ function RuleLogs({
           !logs.error && (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无保护日志"
+              description={translate('ui.no_protection_log_for_now')}
             />
           )
         )}

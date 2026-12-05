@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import { Button, Modal, Space, Spin, Tooltip, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -65,14 +66,22 @@ export default function TerminalModal({
             title={cwd}
             style={{ flex: 1, minWidth: 0 }}
           >
-            {title ?? `终端 · ${cwd}`}
+            {title ?? translate('ui.terminal_2', cwd)}
           </Typography.Text>
           <Space size="small" style={{ flexShrink: 0 }}>
-            <Tooltip title={full ? '还原窗口' : '最大化'}>
+            <Tooltip
+              title={
+                full ? translate('ui.revert_window') : translate('ui.maximize')
+              }
+            >
               <Button
                 type="text"
                 size="small"
-                aria-label={full ? '还原终端窗口' : '最大化终端'}
+                aria-label={
+                  full
+                    ? translate('ui.revert_terminal_window')
+                    : translate('ui.maximize_terminal')
+                }
                 icon={
                   full ? <FullscreenExitOutlined /> : <FullscreenOutlined />
                 }
@@ -82,7 +91,7 @@ export default function TerminalModal({
             <Button
               type="text"
               size="small"
-              aria-label="关闭终端"
+              aria-label={translate('ui.close_terminal')}
               icon={<CloseOutlined />}
               onClick={onClose}
             />
@@ -130,10 +139,10 @@ export default function TerminalModal({
           A＋
         </Button>
         <Button size="small" onClick={() => setClearCount(clearCount + 1)}>
-          清屏
+          {translate('ui.clear_2')}
         </Button>
         <Typography.Text type="secondary">
-          拖动标题栏移动 · 右下角调整大小
+          {translate('ui.drag_the_titlebar_to_move_resize_the_bottom')}
         </Typography.Text>
       </Space>
       <Suspense fallback={<Spin />}>

@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -52,7 +53,10 @@ export default function ComposeLogsTab({
   const filters = { service, tail, since, timestamps, keyword };
   const serviceOptions = services.map((value) => ({ value, label: value }));
   if (service && !services.includes(service)) {
-    serviceOptions.push({ value: service, label: `${service}（暂无容器）` });
+    serviceOptions.push({
+      value: service,
+      label: translate('ui.not_available', service),
+    });
   }
   const queryKey = useMemo(
     () => [
@@ -125,7 +129,9 @@ export default function ComposeLogsTab({
       await downloadComposeProjectLogs(name, filters);
     } catch (error) {
       void message.error(
-        error instanceof Error ? error.message : '日志下载失败',
+        error instanceof Error
+          ? error.message
+          : translate('ui.log_download_failed'),
       );
     } finally {
       setDownloading(false);
@@ -136,39 +142,39 @@ export default function ComposeLogsTab({
     <Flex vertical gap={12}>
       <Space wrap>
         <Select
-          aria-label="服务"
+          aria-label={translate('ui.services_2')}
           style={{ minWidth: 140 }}
-          placeholder="全部服务"
+          placeholder={translate('ui.total_services')}
           allowClear
           value={service}
           options={serviceOptions}
           onChange={setService}
         />
         <Select
-          aria-label="日志行数"
+          aria-label={translate('ui.log_lines')}
           value={tail}
           options={[100, 500, 1000].map((value) => ({
             value,
-            label: `${value} 行`,
+            label: translate('ui.okay_2', value),
           }))}
           onChange={setTail}
         />
         <Select
-          aria-label="日志时间范围"
+          aria-label={translate('ui.log_time_range')}
           value={since}
           allowClear
-          placeholder="全部时间"
+          placeholder={translate('ui.all_time')}
           style={{ minWidth: 120 }}
           options={[
-            { value: '10m', label: '最近 10 分钟' },
-            { value: '1h', label: '最近 1 小时' },
-            { value: '24h', label: '最近 24 小时' },
+            { value: '10m', label: translate('ui.recent_10_minutes') },
+            { value: '1h', label: translate('ui.recent_1_hour') },
+            { value: '24h', label: translate('ui.recent_24_hours') },
           ]}
           onChange={setSince}
         />
         <Input.Search
-          aria-label="搜索日志关键字"
-          placeholder="过滤日志关键字"
+          aria-label={translate('ui.search_log_keys')}
+          placeholder={translate('ui.filter_log_key')}
           allowClear
           maxLength={256}
           onSearch={setKeyword}
@@ -177,13 +183,13 @@ export default function ComposeLogsTab({
           checked={timestamps}
           onChange={(event) => setTimestamps(event.target.checked)}
         >
-          时间戳
+          {translate('ui.timestamp')}
         </Checkbox>
         <Checkbox
           checked={live}
           onChange={(event) => setLive(event.target.checked)}
         >
-          实时跟踪
+          {translate('ui.real_time_tracking')}
         </Checkbox>
       </Space>
       <Space wrap>
@@ -194,14 +200,14 @@ export default function ComposeLogsTab({
             else void logs.refetch();
           }}
         >
-          刷新日志
+          {translate('ui.refresh_logs')}
         </Button>
         <Button
           loading={downloading}
           disabled={!logs.data?.text && !logs.data?.truncated}
           onClick={() => void download()}
         >
-          下载日志
+          {translate('ui.download_log')}
         </Button>
       </Space>
       {!live && logs.error && (
@@ -217,21 +223,29 @@ export default function ComposeLogsTab({
       {logs.data?.truncated && (
         <Alert
           type="warning"
-          message="预览达到大小上限，可下载更多日志"
+          message={translate(
+            'ui.preview_reached_maximum_size_and_more_logs_can',
+          )}
           showIcon
         />
       )}
       {!!logs.data?.unavailable && (
         <Alert
           type="warning"
-          message={`有 ${logs.data.unavailable} 个容器的日志无法读取`}
+          message={translate(
+            'ui.could_not_read_logs_for_containers',
+            logs.data.unavailable,
+          )}
           showIcon
         />
       )}
       {live && !!logs.data?.interrupted && (
         <Alert
           type="warning"
-          message={`有 ${logs.data.interrupted} 个容器的实时日志连接中断`}
+          message={translate(
+            'ui.yeah_the_real_time_log_connection_for_each',
+            logs.data.interrupted,
+          )}
           showIcon
         />
       )}
@@ -239,7 +253,7 @@ export default function ComposeLogsTab({
         <Skeleton active />
       ) : (
         <LogText key={streamURL} className="docker-container-log">
-          {logs.data?.text || '暂无日志'}
+          {logs.data?.text || translate('ui.no_logs')}
         </LogText>
       )}
     </Flex>

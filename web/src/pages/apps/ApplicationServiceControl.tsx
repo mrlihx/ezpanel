@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Button, Input, Modal, Popover, Space, theme } from 'antd';
 import { Pause, Play } from 'lucide-react';
@@ -33,7 +34,7 @@ export default function ApplicationServiceControl({
     setBusy(true);
     try {
       await applicationService(app.id, action);
-      void message.success('服务操作已完成');
+      void message.success(translate('ui.service_operation_completed'));
       onChanged();
     } finally {
       setBusy(false);
@@ -43,8 +44,10 @@ export default function ApplicationServiceControl({
     if (app.id === 'openresty' && (action === 'stop' || action === 'restart')) {
       setHover(false);
       modal.confirm({
-        title: `${action === 'stop' ? '停止' : '重启'} OpenResty？`,
-        content: '操作期间，站点访问可能中断。',
+        title: `${action === 'stop' ? translate('ui.stop') : translate('ui.restart')} OpenResty？`,
+        content: translate(
+          'ui.site_access_may_be_interrupted_during_operation',
+        ),
         onOk: () => control(action),
       });
       return;
@@ -64,7 +67,7 @@ export default function ApplicationServiceControl({
                 disabled={busy || disabled || !app.manageable}
                 onClick={() => serviceAction(app.running ? 'stop' : 'start')}
               >
-                {app.running ? '停止' : '启动'}
+                {app.running ? translate('ui.stop') : translate('ui.start')}
               </Button>
             )}
             <Button
@@ -72,7 +75,7 @@ export default function ApplicationServiceControl({
               disabled={busy || disabled || !app.manageable}
               onClick={() => serviceAction('restart')}
             >
-              重启
+              {translate('ui.restart')}
             </Button>
             {app.id === 'openresty' && (
               <Button
@@ -80,7 +83,7 @@ export default function ApplicationServiceControl({
                 disabled={busy || disabled || !app.manageable || !app.running}
                 onClick={() => serviceAction('reload')}
               >
-                重载配置
+                {translate('ui.reload_configuration')}
               </Button>
             )}
           </Space>
@@ -133,14 +136,18 @@ export default function ApplicationServiceControl({
       )}
       <Modal
         open={removing}
-        title={`卸载${app.name}`}
+        title={translate('ui.uninstall_3', app.name)}
         onCancel={() => setRemoving(false)}
         confirmLoading={busy}
         okButtonProps={{ danger: true, disabled: confirmation !== app.name }}
         onOk={async () => {
+          if (confirmation !== app.name) return;
           setBusy(true);
           try {
-            const result = await uninstallApplication(app.id, confirmation);
+            const result = await uninstallApplication(
+              app.id,
+              app.confirmationName ?? confirmation,
+            );
             setRemoving(false);
             setOpen(false);
             useMessageBox.getState().show(result.taskId);
@@ -151,8 +158,8 @@ export default function ApplicationServiceControl({
         }}
       >
         <Input
-          aria-label="确认软件名称"
-          placeholder={`输入 ${app.name} 确认卸载`}
+          aria-label={translate('ui.confirm_software_name')}
+          placeholder={translate('ui.input_confirm_uninstall', app.name)}
           value={confirmation}
           onChange={(e) => setConfirmation(e.target.value)}
         />

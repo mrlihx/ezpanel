@@ -3,8 +3,8 @@ import * as jsx from 'react/jsx-runtime';
 import * as jsxDev from 'react/jsx-dev-runtime';
 import * as reactDOM from 'react-dom';
 import * as reactDOMClient from 'react-dom/client';
-import * as antd from 'antd';
-import * as icons from '@ant-design/icons';
+import type * as antd from 'antd';
+import type * as icons from '@ant-design/icons';
 
 // 桥接模块只读取主应用实例，不再打包第二份 React 或组件库。
 const registry = {
@@ -13,12 +13,26 @@ const registry = {
   'react/jsx-dev-runtime': jsxDev,
   'react-dom': reactDOM,
   'react-dom/client': reactDOMClient,
-  antd,
-  '@ant-design/icons': icons,
 };
 
 declare global {
-  var __PANEL_SHARED__: typeof registry;
+  var __PANEL_SHARED__: typeof registry & {
+    antd: typeof antd;
+    '@ant-design/icons': typeof icons;
+  };
 }
-globalThis.__PANEL_SHARED__ = registry;
-export const sharedReady = Promise.resolve();
+let shared: Promise<void> | undefined;
+export function loadPluginShared(): Promise<void> {
+  return (shared ??= Promise.all([import('antd'), import('@ant-design/icons')])
+    .then(([antd, icons]) => {
+      globalThis.__PANEL_SHARED__ = {
+        ...registry,
+        antd,
+        '@ant-design/icons': icons,
+      };
+    })
+    .catch((err: unknown) => {
+      shared = undefined;
+      throw err;
+    }));
+}

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useParams } from 'react-router-dom';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
@@ -81,9 +83,9 @@ export default function SSH() {
     (success ? summary?.all.success : summary?.all.failed) ?? 0;
   const empty = { success: 0, failed: 0 };
   const periods = [
-    { name: '今日', ...(summary?.today ?? empty) },
-    { name: '昨日', ...(summary?.yesterday ?? empty) },
-    { name: '7天', ...(summary?.last7d ?? empty) },
+    { name: t('ui.today'), ...(summary?.today ?? empty) },
+    { name: t('ui.yesterday'), ...(summary?.yesterday ?? empty) },
+    { name: t('ui.last_7_days'), ...(summary?.last7d ?? empty) },
   ];
   if (route.invalid) return <RouteNotFound back="/security/ssh" />;
   return (
@@ -92,12 +94,16 @@ export default function SSH() {
         <Alert
           type="error"
           message={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void query.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <div className="security-ssh-summary">
         <Card
-          title="SSH服务"
+          title={translate('ui.ssh_services')}
           extra={
             <Switch
               checked={query.data?.running ?? false}
@@ -105,16 +111,20 @@ export default function SSH() {
               loading={working}
               onChange={(enabled) =>
                 modal.confirm({
-                  title: enabled ? '开启SSH服务？' : '关闭SSH服务？',
+                  title: enabled
+                    ? translate('ui.open_ssh_service')
+                    : translate('ui.shut_down_ssh_services'),
                   content: enabled
                     ? undefined
-                    : '将停止SSH监听，远程终端可能断开。请保留面板访问作为恢复入口。',
+                    : translate('ui.the_ssh_listening_will_be_stopped_and_the'),
                   onOk: async () => {
                     setWorking(true);
                     try {
                       await sshService(enabled);
                       await query.refetch();
-                      message.success('SSH服务状态已更新');
+                      message.success(
+                        translate('ui.ssh_service_status_updated'),
+                      );
                     } finally {
                       setWorking(false);
                     }
@@ -125,15 +135,17 @@ export default function SSH() {
           }
         >
           <Tag color={query.data?.running ? 'success' : 'default'}>
-            {query.data?.running ? 'SSH服务已启用' : 'SSH服务已停止'}
+            {query.data?.running
+              ? translate('ui.ssh_service_enabled')
+              : translate('ui.ssh_service_stopped')}
           </Tag>
           <Typography.Paragraph style={{ marginTop: 16, marginBottom: 0 }}>
-            当前状态：
+            {translate('ui.current_status_2')}
             {query.isPending
-              ? '读取中'
+              ? translate('ui.reading_3')
               : query.data?.running
-                ? '运行中'
-                : '已停止'}
+                ? translate('ui.running_2')
+                : translate('ui.stopped')}
           </Typography.Paragraph>
         </Card>
         <Card loading={logs.isPending}>
@@ -145,7 +157,9 @@ export default function SSH() {
                 key={String(success)}
                 className="security-ssh-total"
                 aria-label={
-                  success ? '查看SSH成功登录日志' : '查看SSH失败登录日志'
+                  success
+                    ? translate('ui.view_ssh_login_successfully')
+                    : translate('ui.view_ssh_login_failed')
                 }
                 onClick={() => {
                   setLogView((view) => ({
@@ -171,7 +185,9 @@ export default function SSH() {
                   {logs.data ? count(success) : '—'}
                 </Typography.Text>
                 <Typography.Text>
-                  {success ? 'SSH成功登录' : 'SSH失败尝试'}
+                  {success
+                    ? translate('ui.ssh_login_successfully')
+                    : translate('ui.ssh_failed_to_try')}
                 </Typography.Text>
               </button>
             ))}
@@ -209,7 +225,10 @@ export default function SSH() {
             </div>
           </div>
           <Typography.Text type="secondary">
-            统计范围：{logs.data?.scope ?? '最近5000条sshd记录中的登录事件'}。
+            {translate('ui.statistical_scope')}
+            {logs.data?.scope ??
+              translate('ui.sign_in_events_in_the_last_5_000')}
+            。
           </Typography.Text>
         </Card>
       </div>
@@ -221,7 +240,7 @@ export default function SSH() {
           items={[
             {
               key: 'settings',
-              label: '基础设置',
+              label: translate('ui.general_settings_2'),
               children: query.data && (
                 <BasicSettings
                   key={query.data.revision}
@@ -233,7 +252,7 @@ export default function SSH() {
             },
             {
               key: 'users',
-              label: 'SSH系统账号管理',
+              label: translate('ui.ssh_account_management'),
               children: (
                 <Accounts
                   onKeys={setKeys}
@@ -243,7 +262,7 @@ export default function SSH() {
             },
             {
               key: 'logs',
-              label: 'SSH登录日志',
+              label: translate('ui.ssh_login'),
               children: (
                 <SSHLogs
                   key={logView.id}
@@ -284,7 +303,7 @@ function BasicSettings({
     Form.useWatch('pubkey', form) ?? data.values.pubkeyauthentication === 'yes';
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <Card title="SSH基础设置" size="small">
+      <Card title={translate('ui.ssh_foundation_settings')} size="small">
         <Form
           form={form}
           layout="vertical"
@@ -296,10 +315,14 @@ function BasicSettings({
           }}
           onFinish={(values) =>
             modal.confirm({
-              title: '保存并应用SSH设置？',
+              title: translate('ui.save_and_apply_ssh_settings'),
               content: data.socketActivated
-                ? '当前使用socket激活，修改端口会重新启动SSH监听。请先确认外部防火墙/安全组已放行新端口。'
-                : '保存前检查配置，应用时重载SSH服务。',
+                ? translate(
+                    'ui.the_port_is_currently_activated_using_socket_and',
+                  )
+                : translate(
+                    'ui.checks_the_configuration_before_saving_and_reloads_ssh',
+                  ),
               onOk: async () => {
                 setSaving(true);
                 try {
@@ -309,7 +332,7 @@ function BasicSettings({
                   });
                   refresh();
                   if (result.keyGenerated) onKeys();
-                  message.success('SSH设置已保存');
+                  message.success(translate('ui.ssh_settings_saved'));
                 } finally {
                   setSaving(false);
                 }
@@ -321,7 +344,7 @@ function BasicSettings({
             <Col xs={24} md={12}>
               <Form.Item
                 name="password"
-                label="SSH密码登录"
+                label={translate('ui.ssh_password_login')}
                 valuePropName="checked"
               >
                 <Switch />
@@ -330,7 +353,7 @@ function BasicSettings({
             <Col xs={24} md={12}>
               <Form.Item
                 name="pubkey"
-                label="SSH密钥登录"
+                label={translate('ui.ssh_key_login')}
                 valuePropName="checked"
               >
                 <Switch />
@@ -339,8 +362,13 @@ function BasicSettings({
           </Row>
           <Form.Item
             name="port"
-            label="SSH端口"
-            rules={[{ required: true, message: '请输入SSH端口' }]}
+            label={translate('ui.ssh_port_2')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_ssh_port'),
+              },
+            ]}
           >
             <InputNumber
               min={1}
@@ -350,35 +378,42 @@ function BasicSettings({
           </Form.Item>
           <Form.Item
             name="rootLogin"
-            label="Root登录设置"
+            label={translate('ui.root_login_settings')}
             rules={[{ required: true }]}
           >
             <Select
               style={{ width: 400, maxWidth: '100%' }}
               options={[
-                { value: 'yes', label: 'yes - 允许密码和密钥登录' },
+                {
+                  value: 'yes',
+                  label: translate('ui.yes_allow_password_and_key_login'),
+                },
                 {
                   value: 'prohibit-password',
-                  label: 'prohibit-password - 只允许密钥登录',
+                  label: translate(
+                    'ui.prohibit_password_only_key_login_is_allowed',
+                  ),
                 },
                 {
                   value: 'forced-commands-only',
-                  label: 'forced-commands-only - 仅允许受限命令密钥',
+                  label: translate(
+                    'ui.forced_committees_only_allowed_restricted_command_keys_only',
+                  ),
                 },
-                { value: 'no', label: 'no - 禁止root登录' },
+                { value: 'no', label: translate('ui.no_no_root_login') },
               ]}
             />
           </Form.Item>
           <Space>
             <Button type="primary" htmlType="submit" loading={saving}>
-              保存设置
+              {translate('ui.save_settings')}
             </Button>
             <Button
               icon={<RotateCw size={15} strokeWidth={1.9} />}
               disabled={saving}
               onClick={refresh}
             >
-              刷新
+              {translate('ui.refresh_2')}
             </Button>
           </Space>
         </Form>
@@ -386,11 +421,13 @@ function BasicSettings({
           type="secondary"
           style={{ marginTop: 16, marginBottom: 0 }}
         >
-          开启密钥登录并保存时，自动生成Ed25519登录密钥。关闭密码登录前，请先下载密钥并验证登录。
+          {translate('ui.when_you_open_the_key_login_and_save')}
         </Typography.Paragraph>
       </Card>
-      <Card title="Root设置" size="small">
-        <Typography.Paragraph strong>Root密码</Typography.Paragraph>
+      <Card title={translate('ui.root_settings')} size="small">
+        <Typography.Paragraph strong>
+          {translate('ui.root_password_2')}
+        </Typography.Paragraph>
         <Space wrap style={{ width: '100%' }}>
           <Space.Compact style={{ width: 382, maxWidth: '100%' }}>
             <Input.Password
@@ -398,11 +435,13 @@ function BasicSettings({
               autoComplete="new-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="请输入新密码，至少8位字符"
+              placeholder={translate(
+                'ui.please_enter_a_new_password_at_least_8',
+              )}
             />
             <Button
               icon={<RotateCw size={15} strokeWidth={1.9} />}
-              aria-label="生成随机密码"
+              aria-label={translate('ui.generate_random_password')}
               onClick={() => setPassword(randomPassword())}
             />
           </Space.Compact>
@@ -411,33 +450,38 @@ function BasicSettings({
             disabled={password.length < 8}
             onClick={() => {
               if (password.length < 8) {
-                message.warning('密码至少需要8位字符');
+                message.warning(translate('ui.use_at_least_8_characters'));
                 return;
               }
               modal.confirm({
-                title: '确认修改 Root 密码？',
-                content:
-                  '将直接修改 Linux 系统 root 账号密码，请妥善保存新密码。',
-                okText: '确认修改',
-                cancelText: '取消',
+                title: translate('ui.confirm_changes_to_root_password'),
+                content: translate(
+                  'ui.the_linux_system_root_account_password_will_be',
+                ),
+                okText: translate('ui.confirm_changes'),
+                cancelText: translate('ui.cancel_2'),
                 onOk: async () => {
                   await changeSSHPassword('root', password);
                   setPassword('');
-                  message.success('Root 密码已修改，请保存新密码');
+                  message.success(
+                    translate('ui.root_password_changed_save_the_new_password'),
+                  );
                 },
               });
             }}
           >
-            重置
+            {translate('ui.reset_2')}
           </Button>
         </Space>
         {pubkeyEnabled && (
           <>
             <Divider />
-            <Typography.Paragraph strong>Root密钥</Typography.Paragraph>
+            <Typography.Paragraph strong>
+              {translate('ui.root_key')}
+            </Typography.Paragraph>
             <Space wrap>
               <Button type="primary" onClick={onKeys}>
-                查看密钥
+                {translate('ui.view_keys')}
               </Button>
               <Button
                 onClick={async () => {
@@ -446,14 +490,14 @@ function BasicSettings({
                   else onKeys();
                 }}
               >
-                下载
+                {translate('ui.download_3')}
               </Button>
             </Space>
             <Typography.Paragraph
               type="secondary"
               style={{ marginTop: 12, marginBottom: 0 }}
             >
-              Ed25519登录私钥，请妥善保存。重新生成后，旧的面板密钥将失效。
+              {translate('ui.ed25519_enters_the_private_key_and_saves_it')}
             </Typography.Paragraph>
           </>
         )}
@@ -493,11 +537,11 @@ function Accounts({
             setAdding(true);
           }}
         >
-          添加账号
+          {translate('ui.add_account')}
         </Button>
         <Button
           icon={<RotateCw size={15} strokeWidth={1.9} />}
-          aria-label="刷新SSH账号"
+          aria-label={translate('ui.refresh_ssh_account')}
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         />
@@ -511,12 +555,26 @@ function Accounts({
         dataSource={query.data?.list ?? []}
         loading={query.isLoading}
         columns={[
-          { title: '账号', dataIndex: 'name', width: 160, ellipsis: true },
-          { title: 'UID', dataIndex: 'uid', width: 72 },
-          { title: '主目录', dataIndex: 'home', ellipsis: true },
-          { title: 'Shell', dataIndex: 'shell', width: 160, ellipsis: true },
           {
-            title: '操作',
+            title: translate('ui.account_number'),
+            dataIndex: 'name',
+            width: 160,
+            ellipsis: true,
+          },
+          { title: 'UID', dataIndex: 'uid', width: 72 },
+          {
+            title: translate('ui.home_directory'),
+            dataIndex: 'home',
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.login_shell'),
+            dataIndex: 'shell',
+            width: 160,
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.actions_2'),
             key: 'actions',
             fixed: fixedActions,
             render: (_, row) => (
@@ -526,14 +584,14 @@ function Accounts({
                   size="small"
                   onClick={() => onPassword(row.name)}
                 >
-                  改密
+                  {translate('ui.change_password_2')}
                 </Button>
                 <Button
                   type="link"
                   size="small"
                   onClick={() => onKeys(row.name)}
                 >
-                  密钥
+                  {translate('ui.key')}
                 </Button>
                 {!row.system && (
                   <Button
@@ -544,11 +602,13 @@ function Accounts({
                       let confirmation = '';
                       let removeHome = false;
                       modal.confirm({
-                        title: `删除SSH账号 ${row.name}？`,
+                        title: translate('ui.delete_ssh_account', row.name),
                         content: (
                           <Space direction="vertical">
                             <Typography.Text>
-                              输入完整账号名确认。删除后该账号无法登录。
+                              {translate(
+                                'ui.enter_the_full_account_number_confirmation_the_account',
+                              )}
                             </Typography.Text>
                             <Input
                               onChange={(event) => {
@@ -557,8 +617,12 @@ function Accounts({
                               placeholder={row.name}
                             />
                             <Switch
-                              checkedChildren="删除主目录"
-                              unCheckedChildren="保留主目录"
+                              checkedChildren={translate(
+                                'ui.delete_home_directory',
+                              )}
+                              unCheckedChildren={translate(
+                                'ui.keep_home_directory',
+                              )}
                               onChange={(value) => {
                                 removeHome = value;
                               }}
@@ -567,8 +631,12 @@ function Accounts({
                         ),
                         onOk: async () => {
                           if (confirmation !== row.name) {
-                            void message.info('请输入完整账号名');
-                            throw new Error('账号名不匹配');
+                            void message.info(
+                              translate('ui.enter_the_full_account_name'),
+                            );
+                            throw new Error(
+                              translate('ui.the_account_name_does_not_match'),
+                            );
                           }
                           await deleteSSHUser(
                             row.name,
@@ -580,12 +648,12 @@ function Accounts({
                             ['security-ssh-users'],
                             (item) => item.name === row.name,
                           );
-                          message.success('账号已删除');
+                          message.success(translate('ui.account_deleted'));
                         },
                       });
                     }}
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 )}
               </Space>
@@ -595,7 +663,7 @@ function Accounts({
       />
       <Modal
         open={adding}
-        title="添加SSH系统账号"
+        title={translate('ui.add_ssh_account')}
         maskClosable={false}
         confirmLoading={working}
         onCancel={() => setAdding(false)}
@@ -606,7 +674,7 @@ function Accounts({
             await createSSHUser(values);
             setAdding(false);
             await query.refetch();
-            message.success('账号已创建');
+            message.success(translate('ui.account_created'));
           } finally {
             setWorking(false);
           }
@@ -615,12 +683,14 @@ function Accounts({
         <Form form={form} layout="vertical">
           <Form.Item
             name="name"
-            label="账号"
+            label={translate('ui.account_number')}
             rules={[
               { required: true },
               {
                 pattern: /^[a-z_][a-z0-9_-]{0,31}$/,
-                message: '使用小写字母、数字、下划线或短横线',
+                message: translate(
+                  'ui.use_lowercase_letters_numbers_underlineds_or_short_lines',
+                ),
               },
             ]}
           >
@@ -628,12 +698,18 @@ function Accounts({
           </Form.Item>
           <Form.Item
             name="password"
-            label="密码"
-            rules={[{ required: true, min: 8, message: '密码至少8位字符' }]}
+            label={translate('ui.password')}
+            rules={[
+              {
+                required: true,
+                min: 8,
+                message: translate('ui.password_at_least_8_characters'),
+              },
+            ]}
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
-          <Form.Item name="shell" label="Shell">
+          <Form.Item name="shell" label={translate('ui.login_shell')}>
             <Select
               options={[
                 { value: '/bin/bash', label: '/bin/bash' },
@@ -659,7 +735,7 @@ function PasswordModal({
   return (
     <Modal
       open
-      title={`重置 ${target.name} 密码`}
+      title={translate('ui.reset_password', target.name)}
       maskClosable={false}
       onCancel={onClose}
       confirmLoading={saving}
@@ -668,7 +744,11 @@ function PasswordModal({
         setSaving(true);
         try {
           await changeSSHPassword(target.name, value);
-          message.success('系统账号密码已修改，请保存新密码');
+          message.success(
+            translate(
+              'ui.system_account_password_changed_save_the_new_password',
+            ),
+          );
           onClose();
         } finally {
           setSaving(false);
@@ -676,7 +756,7 @@ function PasswordModal({
       }}
     >
       <Typography.Paragraph>
-        修改的是Linux系统账号密码。至少8位字符，不允许冒号和换行。
+        {translate('ui.changes_are_made_to_the_linux_system_account')}
       </Typography.Paragraph>
       <Space.Compact style={{ width: '100%' }}>
         <Input.Password
@@ -686,7 +766,7 @@ function PasswordModal({
         />
         <Button
           icon={<RotateCw size={15} strokeWidth={1.9} />}
-          aria-label="生成随机密码"
+          aria-label={translate('ui.generate_random_password')}
           onClick={() => setValue(randomPassword())}
         />
       </Space.Compact>
@@ -710,7 +790,9 @@ function KeysModal({ name, onClose }: { name: string; onClose: () => void }) {
     try {
       const result = await generateSSHKey(name, !!privateKey);
       setGeneratedKey(result.privateKey);
-      message.success('Ed25519密钥已生成，请下载保存');
+      message.success(
+        translate('ui.ed25519_key_generated_please_save_download'),
+      );
     } finally {
       setSaving(false);
     }
@@ -718,7 +800,7 @@ function KeysModal({ name, onClose }: { name: string; onClose: () => void }) {
   return (
     <Modal
       open
-      title={`${name === 'root' ? 'Root' : name} SSH密钥登录`}
+      title={translate('ui.ssh_key_login_2', name === 'root' ? 'Root' : name)}
       width={LAYOUT.shellWidth}
       maskClosable={false}
       onCancel={onClose}
@@ -730,12 +812,12 @@ function KeysModal({ name, onClose }: { name: string; onClose: () => void }) {
         style={{ fontFamily: MONO_FONT }}
         rows={12}
         readOnly
-        aria-label={`${name} Ed25519登录私钥`}
+        aria-label={translate('ui.ed25519_login_private_key', name)}
         value={privateKey}
         placeholder={
           query.isPending
-            ? '正在读取密钥…'
-            : '尚未生成面板管理的密钥，请点击生成密钥。'
+            ? translate('ui.reading_key')
+            : translate('ui.no_key_has_been_generated_for_the_panel')
         }
       />
       <Space wrap style={{ marginTop: 16 }}>
@@ -746,18 +828,20 @@ function KeysModal({ name, onClose }: { name: string; onClose: () => void }) {
             const area = input.current?.resizableTextArea?.textArea;
             if (!area) return;
             area.select();
-            if (document.execCommand('copy')) message.success('密钥已复制');
-            else message.info('请手动复制已选中的密钥');
+            if (document.execCommand('copy'))
+              message.success(translate('ui.secret_copied'));
+            else
+              message.info(translate('ui.copy_the_selected_secret_manually'));
           }}
         >
-          复制
+          {translate('ui.copy_2')}
         </Button>
         <Button
           type="primary"
           disabled={!privateKey || saving}
           onClick={() => downloadKeys(name, privateKey)}
         >
-          下载
+          {translate('ui.download_3')}
         </Button>
         <Button
           loading={saving}
@@ -766,14 +850,17 @@ function KeysModal({ name, onClose }: { name: string; onClose: () => void }) {
             if (!privateKey) void generate();
             else
               modal.confirm({
-                title: '重新生成Ed25519密钥？',
-                content:
-                  '旧的面板登录密钥将立即失效，其他已导入的公钥保持不变。',
+                title: translate('ui.regeneration_ed25519_key'),
+                content: translate(
+                  'ui.the_old_panel_login_key_will_expire_immediately',
+                ),
                 onOk: generate,
               });
           }}
         >
-          {privateKey ? '重新生成' : '生成密钥'}
+          {privateKey
+            ? translate('ui.regenerated')
+            : translate('ui.generate_keys')}
         </Button>
       </Space>
     </Modal>

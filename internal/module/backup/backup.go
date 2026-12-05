@@ -16,6 +16,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/database"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -55,12 +56,18 @@ type Module struct {
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service, remote RemoteStorage) *Module {
-	channels := &channelStorage{db: db, key: cfg.AESKey}
+	channels := &channelStorage{db: db, key: cfg.AESKey, webDAVClient: newWebDAVClient(cfg.Current, nil)}
 	if remote == nil {
 		remote = channels
 	}
 	return &Module{db: db, cfg: cfg, tasks: tasks, auth: a, remote: remote, channels: channels}
 }
+
+// SetManagementPorts 保护运行时绑定的面板管理服务。
+func (m *Module) SetManagementPorts(ports func() []int) {
+	m.channels.webDAVClient = newWebDAVClient(m.cfg.Current, ports)
+}
+
 func (m *Module) SetMigrationHooks(site func(store.Website) (store.Website, error), waf func(context.Context, bool) error) {
 	m.migrationSite, m.migrationWAF = site, waf
 }
@@ -68,7 +75,11 @@ func (m *Module) SetMigrationHooks(site func(store.Website) (store.Website, erro
 func (m *Module) Name() string { return "backup" }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/backups")
-	r.GET("/storages", func(c *gin.Context) { response.OK(c, m.StorageTargets()) })
+	r.GET("/storages", func(c *gin.Context) {
+		targets := m.StorageTargets()
+		targets[0].Name = localize.FromRequest(c.Request).Render(localize.New("backup.storage.local"))
+		response.OK(c, targets)
+	})
 	r.GET("/channels", m.listChannels)
 	r.GET("/channels/providers", m.listProviders)
 	r.POST("/channels", m.saveChannel)
@@ -88,7 +99,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 }
 
 func (m *Module) StorageTargets() []StorageTarget {
-	targets := []StorageTarget{{ID: "local", Name: "本地磁盘"}}
+	targets := []StorageTarget{{ID: "local", Name: localize.Chinese.Render(localize.New("backup.storage.local"))}}
 	if provider, ok := m.remote.(StorageTargetProvider); ok {
 		targets = append(targets, provider.StorageTargets()...)
 	}
@@ -114,7 +125,7 @@ func (m *Module) CheckStorage(id string) error {
 			return nil
 		}
 	}
-	return errors.New("备份存储目标不可用")
+	return localize.Error("error.backup_storage_target_not_available")
 }
 
 // MoveToStorage 将中转归档上传并更新备份记录。
@@ -135,15 +146,15 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 		defer func() {
 			cleanup := os.Remove(row.FilePath)
 			if cleanup != nil && !os.IsNotExist(cleanup) {
-				err = errors.Join(err, fmt.Errorf("本地中转文件清理失败: %w", cleanup))
+				err = errors.Join(err, localize.Wrap("error.failed_to_clean_up_the_local_staging", 0, cleanup))
 			} else {
-				log.Line("│ 已清理本地中转文件")
+				log.Event(localize.New("task.removed_local_staging_files"))
 			}
 			err = errors.Join(err, m.db.Table(table).Where("id = ? AND storage_type = ?", id, "local").Delete(&record{}).Error)
 		}()
 	}
 	if m.remote == nil {
-		return errors.New("远程备份存储不可用")
+		return localize.Error("error.remote_backup_storage_not_available")
 	}
 	if backupRoot == "" {
 		backupRoot = m.cfg.Current().BackupRoot
@@ -167,7 +178,7 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 		}
 		name = protocol + " 存储「" + name + "」"
 	}
-	log.Line(fmt.Sprintf("│ 正在上传 %s 到 %s", relative, name))
+	log.Event(localize.New("task.zilong_uploading_present", fmt.Sprintf("%s", relative), fmt.Sprintf("%s", name)))
 	started := time.Now()
 	key, err := m.remote.Upload(ctx, storageID, relative, file)
 	if err != nil {
@@ -179,7 +190,7 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 	if endpoint, err := url.Parse(channel.Endpoint); err == nil && endpoint.Host != "" {
 		destination = path.Join("/", endpoint.Path, key)
 	}
-	log.Line(fmt.Sprintf("│ 上传成功，存储位置 %s %s，耗时 %.2f 秒，平均速度 %.2f MiB/s", name, destination, elapsed.Seconds(), speed))
+	log.Event(localize.New("task.uploaded_to_in_seconds_mib_s_average", fmt.Sprintf("%s", name), fmt.Sprintf("%s", destination), fmt.Sprintf("%.2f", elapsed.Seconds()), fmt.Sprintf("%.2f", speed)))
 	fields := map[string]any{"storage_type": "remote", "storage_id": storageID, "remote_key": key}
 	if !keepLocal {
 		fields["file_path"] = ""
@@ -189,7 +200,7 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 		return err
 	}
 	if keepLocal {
-		log.Line("│ 已保留本地备份 " + row.FilePath)
+		log.Event(localize.New("task.local_backup_retained", row.FilePath))
 	}
 	return nil
 }
@@ -214,7 +225,7 @@ func fail(c *gin.Context, err error) {
 	if errors.Is(err, task.ErrBusy) {
 		code = response.Conflict
 	}
-	response.Fail(c, code, response.Summary(err.Error()))
+	response.FailError(c, code, err)
 }
 func (m *Module) query(c *gin.Context) (*gorm.DB, string, bool) {
 	switch c.Param("kind") {
@@ -225,7 +236,7 @@ func (m *Module) query(c *gin.Context) (*gorm.DB, string, bool) {
 	case "database":
 		return m.db.Table("db_backups").Where("id NOT IN (SELECT backup_id FROM database_trash)"), "db_backups", true
 	default:
-		response.Fail(c, response.Invalid, "备份类型无效")
+		response.FailEvent(c, response.Invalid, "api.backup_type_invalid")
 		return nil, "", false
 	}
 }
@@ -296,7 +307,7 @@ func (m *Module) download(c *gin.Context) {
 	reader, size, err := m.openBackup(c.Request.Context(), row)
 	if err != nil {
 		if errors.Is(err, errRemoteUnavailable) {
-			response.Fail(c, response.Forbidden, err.Error())
+			response.FailError(c, response.Forbidden, err)
 		} else {
 			fail(c, err)
 		}
@@ -307,7 +318,7 @@ func (m *Module) download(c *gin.Context) {
 	c.DataFromReader(http.StatusOK, size, "application/octet-stream", reader, nil)
 }
 
-var errRemoteUnavailable = errors.New("远程备份存储插件不可用，备份记录已保留")
+var errRemoteUnavailable = localize.Error("error.remote_backup_storage_plugin_not_available_backup")
 
 func (m *Module) openBackup(ctx context.Context, row record) (io.ReadCloser, int64, error) {
 	var err error
@@ -318,7 +329,7 @@ func (m *Module) openBackup(ctx context.Context, row record) (io.ReadCloser, int
 			var info os.FileInfo
 			info, err = f.Stat()
 			if err == nil && !info.Mode().IsRegular() {
-				err = errors.New("备份文件不是普通文件")
+				err = localize.Error("error.backup_file_is_not_a_normal_file")
 			}
 			if err != nil {
 				f.Close()
@@ -350,7 +361,7 @@ func (m *Module) RemoveFile(ctx context.Context, meta store.BackupFile, path str
 	var err error
 	if meta.StorageType == "remote" {
 		if m.remote == nil {
-			return errors.New("远程备份存储插件不可用，备份记录已保留")
+			return localize.Error("error.remote_backup_storage_plugin_not_available_backup")
 		}
 		err = m.remote.Delete(ctx, meta.StorageID, meta.RemoteKey)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -406,7 +417,7 @@ func (m *Module) batchDelete(c *gin.Context) {
 		return
 	}
 	if len(in.IDs) < 1 || len(in.IDs) > 100 {
-		response.Fail(c, response.Invalid, "每批可删除1至100份备份")
+		response.FailEvent(c, response.Invalid, "api.1_to_100_backups_can_be_deleted")
 		return
 	}
 	q, table, ok := m.query(c)
@@ -424,14 +435,15 @@ func (m *Module) batchDelete(c *gin.Context) {
 	}
 	deleted := []string{}
 	failures := []gin.H{}
+	locale := localize.FromRequest(c.Request)
 	for _, id := range in.IDs {
 		row, found := indexed[id]
 		if !found {
-			failures = append(failures, gin.H{"id": id, "message": "备份不存在或已移至数据库回收站"})
+			failures = append(failures, gin.H{"id": id, "message": locale.Render(localize.New("panel.the_backup_was_not_found_or_has"))})
 			continue
 		}
 		if err := m.remove(c.Request.Context(), table, row); err != nil {
-			failures = append(failures, gin.H{"id": id, "message": response.Summary(err.Error())})
+			failures = append(failures, gin.H{"id": id, "message": response.Summary(locale.RenderError(err))})
 			continue
 		}
 		deleted = append(deleted, id)

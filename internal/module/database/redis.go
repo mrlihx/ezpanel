@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"fmt"
@@ -24,14 +25,14 @@ type redisConnection struct {
 
 func readRESP(r *bufio.Reader, depth int) (any, error) {
 	if depth > 8 {
-		return nil, errors.New("Redis响应嵌套过深")
+		return nil, localize.Error("error.redis_responded_too_deeply_to_the_nesting")
 	}
 	line, err := r.ReadString('\n')
 	if err != nil {
 		return nil, err
 	}
 	if len(line) < 3 {
-		return nil, errors.New("Redis响应格式无效")
+		return nil, localize.Error("error.the_redis_response_format_is_not_valid")
 	}
 	value := strings.TrimSuffix(line[1:], "\r\n")
 	switch line[0] {
@@ -44,7 +45,7 @@ func readRESP(r *bufio.Reader, depth int) (any, error) {
 	case '$':
 		n, err := strconv.Atoi(value)
 		if err != nil || n < -1 || n > 1<<20 {
-			return nil, errors.New("Redis值超过显示限制或格式无效")
+			return nil, localize.Error("error.redis_values_exceeding_display_limits_or_invalid")
 		}
 		if n == -1 {
 			return nil, nil
@@ -57,7 +58,7 @@ func readRESP(r *bufio.Reader, depth int) (any, error) {
 	case '*':
 		n, err := strconv.Atoi(value)
 		if err != nil || n < -1 || n > 10000 {
-			return nil, errors.New("Redis列表超过显示限制")
+			return nil, localize.Error("error.redis_list_exceeding_display_limit")
 		}
 		out := []any{}
 		for i := 0; i < n; i++ {
@@ -69,7 +70,7 @@ func readRESP(r *bufio.Reader, depth int) (any, error) {
 		}
 		return out, nil
 	}
-	return nil, errors.New("Redis响应类型无效")
+	return nil, localize.Error("error.redis_response_type_invalid")
 }
 
 type redisReplyError string
@@ -112,7 +113,7 @@ func (r *redisConnection) cmd(args ...string) (any, error) {
 }
 func (m *Module) withRedis(c *gin.Context, fn func(*redisConnection) error) {
 	if c.Param("engine") != "redis" {
-		response.Fail(c, response.Invalid, "仅用于Redis")
+		response.FailEvent(c, response.Invalid, "api.for_redis_only")
 		return
 	}
 	v, password, err := m.noSQLConnection(c)
@@ -123,11 +124,12 @@ func (m *Module) withRedis(c *gin.Context, fn func(*redisConnection) error) {
 	database := c.DefaultQuery("database", "0")
 	n, err := strconv.Atoi(database)
 	if err != nil || n < 0 || n > 65535 {
-		response.Fail(c, response.Invalid, "逻辑库编号无效")
+		response.FailEvent(c, response.Invalid, "api.logical_library_number_invalid")
 		return
 	}
 	if err = withRedisConnection(c.Request.Context(), v, password, database, fn); err != nil {
-		failure(c, errors.New("Redis操作失败："+response.Summary(err.Error(), password)))
+		rendered := localize.FromRequest(c.Request).RenderError(err)
+		failure(c, localize.Error("error.redis_operation_failed", response.Summary(rendered, password)))
 	}
 }
 func withRedisConnection(parent context.Context, v noSQLConnection, password, database string, fn func(*redisConnection) error) error {
@@ -143,7 +145,7 @@ func withRedisConnection(parent context.Context, v noSQLConnection, password, da
 		conn, err = dialer.DialContext(ctx, "tcp", address)
 	}
 	if err != nil {
-		return errors.New("Redis连接失败，请检查地址和TLS配置")
+		return localize.Error("error.redis_connection_failed_please_check_address_and")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -157,7 +159,7 @@ func withRedisConnection(parent context.Context, v noSQLConnection, password, da
 		}
 		args = append(args, password)
 		if _, err = r.cmd(args...); err != nil {
-			return errors.New("Redis认证失败")
+			return localize.Error("error.redis_authentication_failed")
 		}
 	}
 	if _, err = r.cmd("SELECT", database); err != nil {
@@ -174,7 +176,7 @@ func (m *Module) redisDatabases(c *gin.Context) {
 		}
 		text, ok := value.(string)
 		if !ok {
-			return errors.New("Redis逻辑库响应无效")
+			return localize.Error("error.the_redis_logical_library_response_is_invalid")
 		}
 		counts := map[int]int64{}
 		highest := 0
@@ -231,7 +233,7 @@ func (m *Module) redisDatabases(c *gin.Context) {
 func (m *Module) redisKeyList(c *gin.Context) {
 	cursor := c.DefaultQuery("cursor", "0")
 	if _, err := strconv.ParseUint(cursor, 10, 64); err != nil {
-		response.Fail(c, response.Invalid, "Redis 扫描游标无效")
+		response.FailEvent(c, response.Invalid, "api.redis_scan_cursor_invalid")
 		return
 	}
 	pattern := c.DefaultQuery("pattern", "*")
@@ -246,20 +248,20 @@ func (m *Module) redisKeyList(c *gin.Context) {
 			}
 			scan, ok := result.([]any)
 			if !ok || len(scan) != 2 {
-				return errors.New("Redis扫描结果无效")
+				return localize.Error("error.the_results_of_the_redis_scan_are")
 			}
 			cursor, ok = scan[0].(string)
 			if !ok {
-				return errors.New("Redis扫描游标无效")
+				return localize.Error("error.the_redis_scan_cursor_is_invalid")
 			}
 			keys, ok := scan[1].([]any)
 			if !ok {
-				return errors.New("Redis键列表无效")
+				return localize.Error("error.invalid_list_of_redis_keys")
 			}
 			for _, raw := range keys {
 				name, ok := raw.(string)
 				if !ok {
-					return errors.New("Redis键名无效")
+					return localize.Error("error.the_redis_key_name_is_invalid")
 				}
 				if !names[name] {
 					names[name] = true
@@ -336,7 +338,7 @@ func (m *Module) redisKeys(c *gin.Context) {
 	pattern := c.DefaultQuery("pattern", "*")
 	cursor := c.DefaultQuery("cursor", "0")
 	if _, err := strconv.ParseUint(cursor, 10, 64); err != nil {
-		response.Fail(c, response.Invalid, "游标无效")
+		response.FailEvent(c, response.Invalid, "api.cursor_invalid")
 		return
 	}
 	m.withRedis(c, func(r *redisConnection) error {
@@ -351,7 +353,7 @@ func (m *Module) redisKeys(c *gin.Context) {
 func (m *Module) redisValue(c *gin.Context) {
 	key := c.Query("key")
 	if key == "" || len(key) > 1024 {
-		response.Fail(c, response.Invalid, "键名无效")
+		response.FailEvent(c, response.Invalid, "api.keyname_invalid")
 		return
 	}
 	m.withRedis(c, func(r *redisConnection) error {
@@ -375,7 +377,7 @@ func (m *Module) redisValue(c *gin.Context) {
 		case "zset":
 			args = []string{"ZRANGE", key, "0", "99", "WITHSCORES"}
 		default:
-			response.OK(c, gin.H{"type": kind, "notice": "此类型请使用原生客户端查看"})
+			response.OK(c, gin.H{"type": kind, "notice": localize.FromRequest(c.Request).Render(localize.New("panel.use_a_native_redis_client_to_inspect"))})
 			return nil
 		}
 		value, err := r.cmd(args...)
@@ -400,7 +402,7 @@ func (m *Module) setRedisValue(c *gin.Context) {
 		return
 	}
 	if in.Key == "" || len(in.Key) > 1024 || len(in.Value) > 1<<20 || in.TTL < 0 {
-		response.Fail(c, response.Invalid, "键值或过期时间无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_key_value_or_expiry_time")
 		return
 	}
 	m.withRedis(c, func(r *redisConnection) error {
@@ -423,7 +425,7 @@ func (m *Module) deleteRedisValue(c *gin.Context) {
 		return
 	}
 	if in.Key == "" || len(in.Key) > 1024 {
-		response.Fail(c, response.Invalid, "键名无效")
+		response.FailEvent(c, response.Invalid, "api.keyname_invalid")
 		return
 	}
 	m.withRedis(c, func(r *redisConnection) error {
@@ -444,12 +446,12 @@ func (m *Module) deleteRedisKeys(c *gin.Context) {
 		return
 	}
 	if len(in.Keys) == 0 || len(in.Keys) > 500 {
-		response.Fail(c, response.Invalid, "请选择1至500个键")
+		response.FailEvent(c, response.Invalid, "api.select_between_1_and_500_keys")
 		return
 	}
 	for _, key := range in.Keys {
 		if key == "" || len(key) > 1024 {
-			response.Fail(c, response.Invalid, "键名无效")
+			response.FailEvent(c, response.Invalid, "api.keyname_invalid")
 			return
 		}
 	}
@@ -461,7 +463,7 @@ func (m *Module) deleteRedisKeys(c *gin.Context) {
 	database := c.DefaultQuery("database", "0")
 	n, err := strconv.Atoi(database)
 	if err != nil || n < 0 || n > 65535 {
-		response.Fail(c, response.Invalid, "逻辑库编号无效")
+		response.FailEvent(c, response.Invalid, "api.logical_library_number_invalid")
 		return
 	}
 	session := auth.Current(c)
@@ -470,7 +472,7 @@ func (m *Module) deleteRedisKeys(c *gin.Context) {
 		err := withRedisConnection(ctx, v, password, database, func(r *redisConnection) error {
 			for _, key := range in.Keys {
 				_, err := r.cmd("UNLINK", key)
-				item := task.ItemResult{Target: key, Msg: "删除完成"}
+				item := task.ItemResult{Target: key, Msg: localize.Encode(localize.New("task.deletion_completed"))}
 				if err != nil {
 					item.Code = response.System
 					item.Msg = response.Summary(err.Error(), password)
@@ -490,7 +492,7 @@ func (m *Module) deleteRedisKeys(c *gin.Context) {
 			return nil
 		})
 		if err == nil && result.FailedCount > 0 {
-			err = errors.New("部分Redis键删除失败，请查看逐项结果")
+			err = localize.Error("error.part_of_redis_key_deleted_failed_see")
 		}
 		return result, err
 	})

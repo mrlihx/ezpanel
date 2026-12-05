@@ -300,3 +300,62 @@ checks:
 credentialSlots:
   - id: demo-api-key
     title: 示例外部 API 密钥
+
+# 插件维护自己的清单语言包，面板按当前语言选择。
+translations:
+  en:
+    name: EzPanel Demo Plugin
+    description: Official SDK 1 / Host v1 demo covering frontend isolation, the Linux systemd sandbox, Host APIs, providers, scheduled jobs and webhooks, event subscriptions, and resource menus.
+    menu.title: EzPanel Demo Plugin
+    siteAction.title: Check site in demo
+    fileAction.title: Inspect in demo
+    backupProvider.name: Demo private storage
+    dashboard.title: EzPanel Demo Plugin
+    notificationProvider.title: Demo notification inbox
+    dnsProvider.title: Demo DNS records
+    ssoProvider.title: Demo enterprise SSO
+    menu.children.overview.title: Overview and SDK
+    menu.children.resources.title: Resources
+    menu.children.files.title: Files and storage
+    menu.children.automation.title: Jobs and events
+    menu.children.providers.title: Providers and hooks
+    menu.children.security.title: Credentials and audit
+    resourceActions.sites: View site in demo
+    resourceActions.containers: View container in demo
+    resourceActions.databases: View database in demo
+    resourceActions.certificates: View certificate in demo
+    checks.runtime-health.title: Plugin health
+    checks.custom-probe.title: Configurable demo probe
+    credentialSlots.demo-api-key.title: Example external API key
+    jobs.quick-inspect.title: Quick check with parameters
+    jobs.staged-workflow.title: Multi-step check with webhook support
+    env.WEBHOOK_SECRET.label: Webhook signing secret
+    env.WEBHOOK_SECRET.help: Required for jobs.webhook. Use a random secret of at least 32 bytes for HMAC-SHA256. Leave blank to keep the saved secret, or select the checkbox to clear it.
+    env.DEMO_TOKEN.label: Example third-party token
+    env.DEMO_TOKEN.help: Demonstrates encrypted storage. The UI shows only the token length and the first 12 characters of its SHA-256 fingerprint. Leave blank to keep the saved token, or select the checkbox to clear it.
+    env.GREETING.label: Greeting
+    env.GREETING.help: Text shown on the Overview and SDK page.
+    env.HISTORY_LIMIT.label: History entries to keep
+    env.HISTORY_LIMIT.help: Maximum number of local job, event, and provider records in state.json. Enter an integer from 5 to 200. The default is 50.
+    env.AUTO_NOTIFY.label: Notify when a job finishes
+    env.AUTO_NOTIFY.help: Send a panel notification with Host.Notify when a quick check finishes.
+    env.INSPECT_MODE.label: Inspection mode
+    env.INSPECT_MODE.help: Choose standard, strict, or verbose to control the detail in the inspection summary.
+    env.SAMPLE_FILE.label: Sample file path
+    env.SAMPLE_FILE.help: Select an absolute file path on the server. File access is still limited to fsRoots.
+    env.WORK_DIR.label: Default working directory
+    env.WORK_DIR.help: Choose an absolute path for the Files and storage page. The default is /tmp.
+    backupProvider.fields.folder.label: Storage subdirectory (relative to the plugin's data directory)
+    backupProvider.fields.access-token.label: Access token (stored encrypted)
+    backupProvider.fields.quota-mb.label: Maximum file size in MiB (leave blank for no limit)
+    backupProvider.fields.storage-tier.label: Storage tier
+    jobs.quick-inspect.params.TARGET_LABEL.label: Check label
+    jobs.quick-inspect.params.TARGET_LABEL.help: Add a label to identify this check in task logs and run history.
+    jobs.quick-inspect.params.SAMPLE_COUNT.label: Sample count
+    jobs.quick-inspect.params.SAMPLE_COUNT.help: Enter an integer of at least 1 to set the number of simulated samples.
+    jobs.quick-inspect.params.SEND_NOTICE.label: Send summary
+    jobs.quick-inspect.params.SEND_NOTICE.help: Send a notification with Host.Notify when the job finishes if a notification channel is authorized.
+    jobs.quick-inspect.params.LEVEL.label: Inspection depth
+    jobs.quick-inspect.params.LEVEL.help: Choose normal or deep inspection.
+    jobs.staged-workflow.params.NOTE.label: Run note
+    jobs.staged-workflow.params.NOTE.help: Provide a note when running the job manually, from a Cron schedule, or through a webhook.

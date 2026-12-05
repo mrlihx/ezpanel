@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { request } from './client';
 import { waitForTask } from './task';
 export type FileEntry = {
@@ -165,7 +166,9 @@ export async function directorySize(path: string, signal: AbortSignal) {
     typeof result.size === 'number'
   )
     return { size: result.size };
-  throw new Error(task.errorMsg || '目录大小计算失败');
+  throw new Error(
+    task.errorMsg || translate('ui.directory_size_calculation_failed'),
+  );
 }
 export const saveFileRemark = (path: string, remark: string) =>
   files<{ remark: string }>('/remark', {
@@ -253,11 +256,20 @@ export const listFileShares = (
   page: number,
   path?: string,
   signal?: AbortSignal,
+  activeOnly = false,
 ) =>
   files<{ list: FileShare[]; total: number }>('/shares', {
-    params: { page, page_size: 8, path },
+    params: {
+      page,
+      page_size: activeOnly ? 1 : 8,
+      path,
+      active: activeOnly || undefined,
+    },
     signal,
   });
+
+export const getFileShare = (token: string, signal?: AbortSignal) =>
+  files<FileShare>(`/shares/${encodeURIComponent(token)}`, { signal });
 
 export const createFileShare = (data: {
   path: string;
@@ -269,7 +281,10 @@ export const createFileShare = (data: {
 }) => files<FileShare>('/shares', { method: 'POST', data });
 
 export const deleteFileShare = (token: string) =>
-  files<null>(`/shares/${encodeURIComponent(token)}`, { method: 'DELETE' });
+  files<{ filePath: string; shared: boolean }>(
+    `/shares/${encodeURIComponent(token)}`,
+    { method: 'DELETE' },
+  );
 
 export type FileOpLog = {
   id: number;
@@ -290,4 +305,7 @@ export const listFileOpLogs = (params: {
   page?: number;
   size?: number;
   keyword?: string;
-}) => files<{ list: FileOpLog[]; total: number }>('/oplogs', { params });
+}) =>
+  files<{ list: FileOpLog[]; total: number; warning?: string }>('/oplogs', {
+    params,
+  });

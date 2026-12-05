@@ -22,7 +22,7 @@ func (m *Module) projectLoad(c *gin.Context) {
 		return
 	}
 	if !pkgmgr.IsProjectRuntime(row.ProjectType) || row.RuntimeEnvironment == "" {
-		response.Fail(c, response.Invalid, "该项目没有可读取的运行环境")
+		response.FailEvent(c, response.Invalid, "api.the_project_has_no_readable_runtime")
 		return
 	}
 	var pid int64
@@ -30,7 +30,7 @@ func (m *Module) projectLoad(c *gin.Context) {
 		var err error
 		pid, err = strconv.ParseInt(raw, 10, 32)
 		if err != nil || pid < 1 {
-			response.Fail(c, response.Invalid, "进程 PID 无效")
+			response.FailEvent(c, response.Invalid, "api.process_pid_invalid")
 			return
 		}
 	}
@@ -48,7 +48,7 @@ func (m *Module) projectService(c *gin.Context) {
 		return
 	}
 	if !pkgmgr.IsProjectRuntime(row.ProjectType) || row.RuntimeEnvironment == "" {
-		response.Fail(c, response.Invalid, "该站点没有项目运行环境")
+		response.FailEvent(c, response.Invalid, "api.there_is_no_project_running_environment_at")
 		return
 	}
 	data, err := m.packages.ProjectService(c.Request.Context(), row.ID)
@@ -61,7 +61,7 @@ func (m *Module) projectService(c *gin.Context) {
 
 func (m *Module) StartProjectsOnBoot(ctx context.Context) {
 	if err := m.recoverWebsiteAssets(ctx); err != nil && !errors.Is(err, pkgmgr.ErrUnsupported) {
-		slog.Warn("恢复 OpenResty 站点扩展文件失败", "error", err)
+		slog.Warn("runtime.failed_to_restore_openresty_site_extension", "error", err)
 	}
 	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
@@ -74,12 +74,12 @@ func (m *Module) StartProjectsOnBoot(ctx context.Context) {
 	}
 	var enabled []store.Website
 	if err := m.db.Where("enabled = ? AND runtime_auto_start = ? AND runtime_command <> ''", true, true).Find(&enabled).Error; err != nil {
-		slog.Error("查询开机启动项目失败", "error", err)
+		slog.Error("runtime.failed_to_query_start_up_project", "error", err)
 		return
 	}
 	// 同一次开机仅调度一次，面板重启和应用异常退出均不触发重试。
 	if err := atomicWrite(marker, bootID, 0600); err != nil {
-		slog.Error("记录项目开机启动批次失败", "error", err)
+		slog.Error("runtime.failed_to_record_project_startup_batch", "error", err)
 		return
 	}
 	for _, site := range enabled {
@@ -95,7 +95,7 @@ func (m *Module) StartProjectsOnBoot(ctx context.Context) {
 				return nil, nil
 			}
 			if err := m.prepareProjectImage(ctx, &row, log.Line); err != nil {
-				log.Line(response.Summary(err.Error()))
+				log.Error(err)
 				return nil, err
 			}
 			m.mu.Lock()
@@ -105,7 +105,7 @@ func (m *Module) StartProjectsOnBoot(ctx context.Context) {
 			return nil, m.changeProject(ctx, &row, old, false, func() error { return m.saveProjectState(&row) })
 		})
 		if err != nil {
-			slog.Warn("提交项目开机启动任务失败", "site", site.Name, "error", err)
+			slog.Warn("runtime.failed_to_submit_project_startup", "site", site.Name, "error", err)
 		}
 	}
 }

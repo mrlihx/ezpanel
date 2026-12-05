@@ -2,9 +2,9 @@ package toolbox
 
 import (
 	"context"
-	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"os"
@@ -63,7 +63,7 @@ func (m *Module) saveDNS(ctx context.Context, servers []string) error {
 		return e
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("DNS 由其他网络服务管理，请在对应服务中配置；不会覆盖其符号链接")
+		return localize.Error("error.dns_managed_by_other_network_services_please")
 	}
 	b, e := os.ReadFile("/etc/resolv.conf")
 	if e != nil {
@@ -174,7 +174,7 @@ func (m *Module) saveRAM(ctx context.Context, size int) error {
 		f := strings.Fields(line)
 		if len(f) > 2 && f[1] == ramPath {
 			if f[2] != "tmpfs" || f[0] != "ezpanel-tmpfs" {
-				return errors.New("目标不是内存盘，不允许接管")
+				return localize.Error("error.the_target_is_not_a_memory_disk")
 			}
 			mounted = true
 		}
@@ -198,7 +198,7 @@ func (m *Module) saveRAM(ctx context.Context, size int) error {
 			return err
 		}
 		if len(entries) > 0 {
-			return errors.New("挂载目录非空，不能遮盖已有文件")
+			return localize.Error("error.mount_directory_is_not_empty_and_cannot")
 		}
 		_, e = command(ctx, "mount", "-t", "tmpfs", "-o", "size="+strconv.Itoa(size)+"M,mode=0755,nodev,nosuid", "ezpanel-tmpfs", ramPath)
 	}
@@ -243,7 +243,7 @@ func (m *Module) setupAudit(c *gin.Context) {
 			name = bin
 			args = []string{"-y", "install", "audit"}
 		} else {
-			return nil, errors.New("当前系统不支持自动安装 auditd")
+			return nil, localize.Error("error.automatic_auditd_installation_is_unavailable_on_this")
 		}
 		_, e := executor.Stream(ctx, 15*time.Minute, append(executor.DefaultEnv(), "DEBIAN_FRONTEND=noninteractive"), log.Line, name, args...)
 		if e != nil {

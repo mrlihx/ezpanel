@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -145,7 +147,7 @@ export default function SiteForm({
                 projectType === 'proxy'
                   ? [
                       {
-                        name: '默认代理',
+                        name: t('ui.default_proxy'),
                         path: '/',
                         target: proxyTarget ?? '',
                         host: '$host',
@@ -170,9 +172,13 @@ export default function SiteForm({
         {runtime && (
           <Form.Item
             name="name"
-            label="项目名称"
+            label={translate('ui.project_name')}
             rules={[
-              { required: true, whitespace: true, message: '请输入项目名称' },
+              {
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_the_name_of_the_item'),
+              },
             ]}
           >
             <Input maxLength={255} />
@@ -180,15 +186,15 @@ export default function SiteForm({
         )}
         <Form.Item
           name="domains"
-          label="域名"
+          label={translate('ui.domain_name')}
           rules={[
             {
               required: !runtime,
               whitespace: true,
-              message: '请输入域名或 IP，每行一个',
+              message: translate('ui.please_enter_a_domain_name_or_ip_one'),
             },
           ]}
-          extra="每行一个，支持域名、IPv4、[IPv6]及端口，如 example.com:8080、[2001:db8::1]:8080；默认 HTTP 80。IP 按请求 Host 匹配，不用于指定监听网卡。"
+          extra={translate('ui.each_row_supports_domain_names_ipv4_ipv6_and')}
         >
           <Input.TextArea
             autoSize={{ minRows: 4, maxRows: 8 }}
@@ -221,33 +227,50 @@ export default function SiteForm({
         {projectType === 'proxy' ? (
           <Form.Item
             name="proxyTarget"
-            label="代理目标"
+            label={translate('ui.proxy_targets')}
             rules={[{ required: true }]}
-            extra="http/https 地址，可含端口和路径，不接受账号、查询参数或片段。"
+            extra={translate(
+              'ui.http_https_address_which_contains_port_and_path',
+            )}
           >
             <Input placeholder="http://127.0.0.1:3000" />
           </Form.Item>
         ) : (
           <>
             <Form.Item
-              label={runtime ? '项目目录' : '根目录'}
+              label={
+                runtime
+                  ? translate('ui.catalogue_of_items')
+                  : translate('ui.root_directory')
+              }
               required
               extra={
                 runtime
-                  ? '目录不存在时会自动创建。上传代码后，在运行设置中保存启动配置。'
-                  : '修改目录不会移动、复制或删除旧目录。'
+                  ? translate(
+                      'ui.the_directory_is_created_automatically_when_it_does',
+                    )
+                  : translate(
+                      'ui.modifying_directories_does_not_move_copy_or_delete',
+                    )
               }
             >
               <Space.Compact style={{ width: '100%' }}>
                 <Form.Item
                   name="root"
                   noStyle
-                  rules={[{ required: true, message: '请输入站点根目录' }]}
+                  rules={[
+                    {
+                      required: true,
+                      message: translate(
+                        'ui.please_enter_a_site_root_directory',
+                      ),
+                    },
+                  ]}
                 >
                   <Input placeholder={`${siteRoot}/example.com`} />
                 </Form.Item>
                 <Button
-                  aria-label="选择根目录"
+                  aria-label={translate('ui.select_root_directory')}
                   icon={<FolderOpenOutlined />}
                   onClick={() => setDirectoryOpen(true)}
                 />
@@ -256,10 +279,13 @@ export default function SiteForm({
             {runtime && <RuntimeFields runtime={runtime} />}
             {!runtime && (
               <>
-                <Form.Item name="databaseMode" label="数据库">
+                <Form.Item
+                  name="databaseMode"
+                  label={translate('ui.databases_2')}
+                >
                   <Select
                     options={[
-                      { value: 'none', label: '不创建' },
+                      { value: 'none', label: translate('ui.do_not_create') },
                       { value: 'create', label: 'MySQL' },
                     ]}
                     onChange={(value) => {
@@ -282,17 +308,19 @@ export default function SiteForm({
                   <>
                     <Form.Item
                       name={['database', 'serverId']}
-                      label="数据库服务器"
+                      label={translate('ui.database_server')}
                       rules={[
                         {
                           required: true,
-                          message: '请选择已登记的数据库服务器',
+                          message: translate(
+                            'ui.please_select_the_registered_database_server',
+                          ),
                         },
                       ]}
                     >
                       <Select
                         loading={dbServers.isFetching}
-                        placeholder="选择已登记服务器"
+                        placeholder={translate('ui.select_registered_server')}
                         options={dbServers.data?.map((server) => ({
                           value: server.id,
                           label: server.name,
@@ -301,23 +329,36 @@ export default function SiteForm({
                     </Form.Item>
                     <Form.Item
                       name={['database', 'name']}
-                      label="数据库名"
+                      label={translate('ui.database_name')}
                       rules={[
                         {
                           required: true,
                           pattern: /^[a-zA-Z0-9_]{1,64}$/,
-                          message:
-                            '请输入1至64位字母、数字或下划线；域名含其它字符时请修改数据库名',
+                          message: translate(
+                            'ui.enter_1_to_64_bit_letters_numbers_or_2',
+                          ),
                         },
                       ]}
-                      extra="自动创建对应账号（最多32位）。"
+                      extra={translate(
+                        'ui.automatically_creates_the_corresponding_account_number_up_to',
+                      )}
                     >
-                      <Input placeholder="字母、数字或下划线" maxLength={64} />
+                      <Input
+                        placeholder={translate(
+                          'ui.letters_numbers_or_underlined',
+                        )}
+                        maxLength={64}
+                      />
                     </Form.Item>
                     <Form.Item
                       name={['database', 'charset']}
-                      label="字符集"
-                      rules={[{ required: true, message: '请选择字符集' }]}
+                      label={translate('ui.character_set')}
+                      rules={[
+                        {
+                          required: true,
+                          message: translate('ui.select_character_set'),
+                        },
+                      ]}
                     >
                       <Select
                         disabled={!serverId}
@@ -329,9 +370,14 @@ export default function SiteForm({
                     </Form.Item>
                     <Form.Item
                       name={['database', 'password']}
-                      label="数据库密码"
+                      label={translate('ui.database_password')}
                       rules={[
-                        { required: true, message: '请输入数据库密码' },
+                        {
+                          required: true,
+                          message: translate(
+                            'ui.please_enter_your_database_password',
+                          ),
+                        },
                         { max: 1024 },
                       ]}
                     >
@@ -342,7 +388,9 @@ export default function SiteForm({
                             type="text"
                             size="small"
                             icon={<ReloadOutlined />}
-                            aria-label="生成随机数据库密码"
+                            aria-label={translate(
+                              'ui.generate_random_database_password',
+                            )}
                             onClick={() =>
                               form.setFieldValue(
                                 ['database', 'password'],
@@ -357,7 +405,9 @@ export default function SiteForm({
                       <Form.Item label=" ">
                         <Alert
                           type="error"
-                          message="数据库选项读取失败"
+                          message={translate(
+                            'ui.database_options_reading_failed',
+                          )}
                           action={
                             <Button
                               onClick={() => {
@@ -365,7 +415,7 @@ export default function SiteForm({
                                 if (serverId) void charsets.refetch();
                               }}
                             >
-                              重试
+                              {translate('ui.retry')}
                             </Button>
                           }
                         />
@@ -379,16 +429,18 @@ export default function SiteForm({
               <>
                 <Form.Item
                   name="phpVersion"
-                  label="PHP 版本"
-                  extra="选择已安装且运行中的 PHP；纯静态站点不执行 PHP。"
+                  label={translate('ui.php_version')}
+                  extra={translate(
+                    'ui.select_the_installed_and_running_php_pure_static',
+                  )}
                 >
                   <Select
                     loading={php.isFetching}
                     options={[
-                      { value: '', label: '纯静态' },
+                      { value: '', label: translate('ui.pure_static') },
                       ...installedPhp.map((item) => ({
                         value: item.version,
-                        label: `PHP ${item.version}${item.running ? '' : '（已停止）'}`,
+                        label: `PHP ${item.version}${item.running ? '' : translate('ui.stopped_2')}`,
                         disabled: !item.running,
                       })),
                       ...(phpVersion &&
@@ -396,7 +448,10 @@ export default function SiteForm({
                         ? [
                             {
                               value: phpVersion,
-                              label: `PHP ${phpVersion}（不可用）`,
+                              label: translate(
+                                'ui.php_not_available',
+                                phpVersion,
+                              ),
                               disabled: true,
                             },
                           ]
@@ -408,9 +463,11 @@ export default function SiteForm({
                   <Form.Item label=" ">
                     <Alert
                       type="error"
-                      message="PHP 版本读取失败"
+                      message={translate('ui.php_version_failed_to_read')}
                       action={
-                        <Button onClick={() => void php.refetch()}>重试</Button>
+                        <Button onClick={() => void php.refetch()}>
+                          {translate('ui.retry')}
+                        </Button>
                       }
                     />
                   </Form.Item>

@@ -7,7 +7,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -20,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -67,15 +67,15 @@ func (z *zstdReadCloser) Close() error {
 }
 
 var (
-	errArchivePassword    = errors.New("解压密码缺失或不正确")
-	errArchiveAlgorithm   = errors.New("压缩包使用了不支持的压缩算法")
-	errArchiveFormat      = errors.New("压缩包格式无效或已损坏")
-	errArchiveChecksum    = errors.New("压缩包校验失败，文件可能已损坏")
-	errArchiveEncoding    = errors.New("文件名编码无效，请选择正确编码")
-	errArchivePath        = errors.New("压缩条目路径无效")
-	errArchiveEscape      = errors.New("压缩条目越界")
-	errArchiveSpecial     = errors.New("压缩包不能包含链接或特殊文件")
-	errArchiveToolMissing = errors.New("解压该格式需要安装服务器的7zip软件包")
+	errArchivePassword    = localize.Error("error.the_depressor_password_is_missing_or_incorrect")
+	errArchiveAlgorithm   = localize.Error("error.compressor_packages_use_unsupported_compression_algorithms")
+	errArchiveFormat      = localize.Error("error.the_compression_package_format_is_invalid_or")
+	errArchiveChecksum    = localize.Error("error.compressor_package_verification_failed_the_file_may")
+	errArchiveEncoding    = localize.Error("error.the_filename_is_not_coded_please_select")
+	errArchivePath        = localize.Error("error.invalid_path_for_compressed_entry")
+	errArchiveEscape      = localize.Error("error.compressed_entry_across_borders")
+	errArchiveSpecial     = localize.Error("error.compressor_package_cannot_contain_links_or_special")
+	errArchiveToolMissing = localize.Error("error.unpress_this_format_requires_the_installation_of")
 )
 
 func findSevenZip() string {
@@ -158,11 +158,11 @@ func (m *Module) extract(c *gin.Context) {
 	}
 	kind, _, supportsPassword, _ := archiveKind(source)
 	if kind == "" {
-		response.Fail(c, response.Invalid, "不支持的压缩包格式")
+		response.FailEvent(c, response.Invalid, "api.unsupported_compression_package_format")
 		return
 	}
 	if (kind == "7z" || kind == "rar") && findSevenZip() == "" {
-		response.Fail(c, response.Invalid, errArchiveToolMissing.Error())
+		response.FailError(c, response.Invalid, errArchiveToolMissing)
 		return
 	}
 	info, err := os.Stat(source)
@@ -171,7 +171,7 @@ func (m *Module) extract(c *gin.Context) {
 		return
 	}
 	if !info.Mode().IsRegular() {
-		response.Fail(c, response.Invalid, "请选择普通压缩文件")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_normal_compression_file")
 		return
 	}
 	if in.Encoding == "" {
@@ -182,18 +182,18 @@ func (m *Module) extract(c *gin.Context) {
 	}
 	mode, err := strconv.ParseUint(in.DirMode, 8, 9)
 	if err != nil || len(in.DirMode) != 3 || (in.Encoding != "UTF-8" && in.Encoding != "GB18030" && in.Encoding != "GBK") || len(in.Password) > 1024 || strings.ContainsRune(in.Password, 0) {
-		response.Fail(c, response.Invalid, "编码、目录权限或密码无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_encoding_directory_permissions_or_password")
 		return
 	}
 	if !supportsPassword && in.Password != "" {
-		response.Fail(c, response.Invalid, "当前压缩格式不支持解压密码，请留空")
+		response.FailEvent(c, response.Invalid, "api.leave_the_password_blank_this_archive_format")
 		return
 	}
 	opts := extraction{Password: in.Password, Encoding: in.Encoding, DirMode: os.FileMode(mode), UID: -1, GID: -1, Overwrite: in.Overwrite, Smart: in.Smart}
 	if in.Owner != "" {
 		owner, e := user.Lookup(in.Owner)
 		if e != nil {
-			response.Fail(c, response.Invalid, "所有者不存在")
+			response.FailEvent(c, response.Invalid, "api.owner_does_not_exist")
 			return
 		}
 		opts.UID, err = strconv.Atoi(owner.Uid)
@@ -201,11 +201,11 @@ func (m *Module) extract(c *gin.Context) {
 			opts.GID, err = strconv.Atoi(owner.Gid)
 		}
 		if err != nil {
-			response.Fail(c, response.Invalid, "所有者ID无效")
+			response.FailEvent(c, response.Invalid, "api.owner_id_is_invalid")
 			return
 		}
 	}
-	setAudit(c, "extract", fmt.Sprintf("解压文件 %s 到 %s", source, dest))
+	setAudit(c, "extract", "audit.file.extracted", source, dest)
 	m.submit(c, "extract", []string{source}, func(ctx context.Context, _ string) error { return m.extractWithOptions(ctx, source, dest, opts) })
 }
 
@@ -829,7 +829,7 @@ func (m *Module) extractWithOptions(ctx context.Context, src, dest string, opts 
 		for _, link := range links {
 			if !link.hard {
 				if _, err := root.Stat(link.name); err != nil {
-					return errors.New("归档链接目标无法在站点内解析")
+					return localize.Error("error.archiving_link_target_cannot_be_parsed_within")
 				}
 			}
 		}

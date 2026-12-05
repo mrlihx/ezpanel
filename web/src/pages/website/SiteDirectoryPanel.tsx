@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import SiteDirectoryFields from './SiteDirectoryFields';
 import { App, Button, Form, Space } from 'antd';
@@ -41,7 +42,7 @@ export default function SiteDirectoryPanel({
             loading={pending}
             disabled={!manageable}
           >
-            保存
+            {translate('ui.save_2')}
           </Button>
           {showRoot && site.root && (
             <Button
@@ -52,14 +53,18 @@ export default function SiteDirectoryPanel({
                 try {
                   const res = await fixWebsitePermissions(site.id);
                   void message.success(
-                    `目录权限已修复为 ${res.owner} (${res.mode})`,
+                    translate(
+                      'ui.directory_permissions_restored_to',
+                      res.owner,
+                      res.mode,
+                    ),
                   );
                 } finally {
                   setFixing(false);
                 }
               }}
             >
-              修复目录权限
+              {translate('ui.fix_directory_permissions')}
             </Button>
           )}
         </Space>

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -35,39 +36,39 @@ const EXCLUDE_META: {
 }[] = [
   {
     key: 'excludeUris',
-    title: '排除 URI',
-    placeholder: '每行一个 URI 前缀，如 /healthz',
+    title: translate('ui.exclude_uri'),
+    placeholder: translate('ui.one_uri_prefix_per_line_as_healthz'),
   },
   {
     key: 'excludeMethods',
-    title: '排除请求类型',
-    placeholder: '每行一个 HTTP 方法，如 OPTIONS',
+    title: translate('ui.exclusion_of_type_of_request'),
+    placeholder: translate('ui.one_http_method_per_row_e_g_options'),
   },
   {
     key: 'excludeStatusCodes',
-    title: '排除响应状态码',
-    placeholder: '每行一个状态码，如 404',
+    title: translate('ui.exclude_response_status_code'),
+    placeholder: translate('ui.one_status_code_for_each_line_like_404'),
     isNumber: true,
   },
   {
     key: 'excludeExtensions',
-    title: '排除资源后缀',
-    placeholder: '每行一个后缀（不含点），如 css、js、png',
+    title: translate('ui.exclude_resource_suffix'),
+    placeholder: translate('ui.one_suffix_without_dots_per_line_e_g'),
   },
   {
     key: 'excludeUas',
-    title: '排除 User-Agent',
-    placeholder: '每行一个 UA 关键词，如 ELB-HealthChecker',
+    title: translate('ui.exclude_user_agent'),
+    placeholder: translate('ui.one_ua_keyword_per_row_e_g_eb'),
   },
   {
     key: 'excludeHosts',
-    title: '排除 Host',
-    placeholder: '每行一个域名，如 internal.example.com',
+    title: translate('ui.exclude_host'),
+    placeholder: translate('ui.one_domain_name_per_row_e_g_international'),
   },
   {
     key: 'excludeIps',
-    title: '排除 IP',
-    placeholder: '每行一个源站连接 IP，如 127.0.0.1',
+    title: translate('ui.exclude_ip'),
+    placeholder: translate('ui.connect_one_source_station_per_row_with_ip'),
   },
 ];
 
@@ -94,7 +95,7 @@ export default function Settings() {
     mutationFn: saveMonitorSettings,
     onSuccess: (next) => {
       queryClient.setQueryData(['monitor-settings'], next);
-      void message.success('网站监控全局设置已保存');
+      void message.success(translate('ui.site_monitor_global_settings_saved'));
     },
   });
 
@@ -135,7 +136,7 @@ export default function Settings() {
       <Col xs={24} lg={12}>
         <Card
           size="small"
-          title="日志设置"
+          title={translate('ui.log_settings')}
           style={{ height: '100%' }}
           extra={
             <Button
@@ -145,7 +146,7 @@ export default function Settings() {
               loading={saveMut.isPending}
               onClick={() => logForm.submit()}
             >
-              保存设置
+              {translate('ui.save_settings')}
             </Button>
           }
         >
@@ -161,19 +162,19 @@ export default function Settings() {
             }}
           >
             <Form.Item
-              label="访问日志保存天数"
+              label={translate('ui.access_log_days')}
               name="accessRetentionDays"
               style={{ marginBottom: 12 }}
             >
               <InputNumber
                 min={1}
                 max={3650}
-                addonAfter="天"
+                addonAfter={translate('ui.days_3')}
                 style={{ width: '100%' }}
               />
             </Form.Item>
             <Form.Item
-              label="访问日志存储上限"
+              label={translate('ui.access_log_storage_limit')}
               name="accessMaxSizeGB"
               style={{ marginBottom: 16 }}
             >
@@ -186,19 +187,19 @@ export default function Settings() {
             </Form.Item>
 
             <Form.Item
-              label="慢日志保存天数"
+              label={translate('ui.slow_log_saving_days')}
               name="slowRetentionDays"
               style={{ marginBottom: 12 }}
             >
               <InputNumber
                 min={1}
                 max={3650}
-                addonAfter="天"
+                addonAfter={translate('ui.days_3')}
                 style={{ width: '100%' }}
               />
             </Form.Item>
             <Form.Item
-              label="慢日志存储上限"
+              label={translate('ui.slow_log_storage_limit')}
               name="slowMaxSizeMB"
               style={{ marginBottom: 12 }}
             >
@@ -210,7 +211,7 @@ export default function Settings() {
               />
             </Form.Item>
             <Form.Item
-              label="慢请求时间"
+              label={translate('ui.slow_request_time')}
               name="slowThresholdMs"
               style={{ marginBottom: 16 }}
             >
@@ -223,19 +224,19 @@ export default function Settings() {
             </Form.Item>
 
             <Form.Item
-              label="会话日志保存天数"
+              label={translate('ui.session_logs_saved_days')}
               name="sessionRetentionDays"
               style={{ marginBottom: 12 }}
             >
               <InputNumber
                 min={1}
                 max={3650}
-                addonAfter="天"
+                addonAfter={translate('ui.days_3')}
                 style={{ width: '100%' }}
               />
             </Form.Item>
             <Form.Item
-              label="会话日志存储上限"
+              label={translate('ui.session_log_storage_limit')}
               name="sessionMaxSizeMB"
               style={{ marginBottom: 16 }}
             >
@@ -248,19 +249,19 @@ export default function Settings() {
             </Form.Item>
 
             <Form.Item
-              label="错误日志保存天数"
+              label={translate('ui.error_log_saving_days')}
               name="errorRetentionDays"
               style={{ marginBottom: 12 }}
             >
               <InputNumber
                 min={1}
                 max={3650}
-                addonAfter="天"
+                addonAfter={translate('ui.days_3')}
                 style={{ width: '100%' }}
               />
             </Form.Item>
             <Form.Item
-              label="错误日志存储上限"
+              label={translate('ui.error_log_storage_cap')}
               name="errorMaxSizeMB"
               style={{ marginBottom: 0 }}
             >
@@ -277,7 +278,11 @@ export default function Settings() {
 
       {/* 右侧：排除规则设置 */}
       <Col xs={24} lg={12}>
-        <Card size="small" title="排除规则设置" style={{ height: '100%' }}>
+        <Card
+          size="small"
+          title={translate('ui.exclude_rule_settings')}
+          style={{ height: '100%' }}
+        >
           <Flex vertical gap={0}>
             {EXCLUDE_META.map((item, idx) => {
               const items = data.excludeRules[item.key] ?? [];
@@ -305,14 +310,16 @@ export default function Settings() {
                     justify="end"
                   >
                     <Tag style={{ marginRight: 0 }}>
-                      已配置 {items.length} 项
+                      {translate('ui.configured_2')}
+                      {items.length}
+                      {translate('ui.item')}
                     </Tag>
                     <Button
                       size="small"
                       icon={<SettingsIcon size={13} />}
                       onClick={() => openExcludeModal(item.key)}
                     >
-                      设置
+                      {translate('ui.settings_2')}
                     </Button>
                   </Flex>
                 </Flex>
@@ -324,7 +331,11 @@ export default function Settings() {
 
       <Modal
         open={!!excludeModal}
-        title={activeMeta ? `设置${activeMeta.title}` : '设置'}
+        title={
+          activeMeta
+            ? translate('ui.settings_3', activeMeta.title)
+            : translate('ui.settings_2')
+        }
         onCancel={() => setExcludeModal(null)}
         onOk={saveExcludeModal}
         confirmLoading={saveMut.isPending}
@@ -342,7 +353,7 @@ export default function Settings() {
               placeholder={activeMeta?.placeholder}
             />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              每行填写一条规则，保存后自动生效。
+              {translate('ui.a_rule_is_entered_in_each_line_and')}
             </Typography.Text>
           </Space>
         </Flex>

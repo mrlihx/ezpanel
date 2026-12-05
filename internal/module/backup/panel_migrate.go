@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/alerts"
 	"ezpanel/internal/module/waf"
 	"ezpanel/internal/response"
@@ -323,32 +324,32 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 		}
 		fileHeader, err := c.FormFile("file")
 		if err != nil {
-			response.Fail(c, response.Invalid, "请上传 JSON 配置文件")
+			response.FailEvent(c, response.Invalid, "api.please_upload_the_json_profile")
 			return
 		}
 		if fileHeader.Size > maxPanelImportBytes {
-			response.Fail(c, response.Invalid, "配置文件大小超过 20 MB 限制")
+			response.FailEvent(c, response.Invalid, "api.profile_size_above_20_mb_limit")
 			return
 		}
 		f, err := fileHeader.Open()
 		if err != nil {
-			response.Fail(c, response.Invalid, "读取上传文件失败")
+			response.FailEvent(c, response.Invalid, "api.failed_to_read_upload_file")
 			return
 		}
 		defer f.Close()
 		raw, err := io.ReadAll(io.LimitReader(f, maxPanelImportBytes+1))
 		if err != nil || int64(len(raw)) > maxPanelImportBytes {
-			response.Fail(c, response.Invalid, "配置文件过大或读取失败")
+			response.FailEvent(c, response.Invalid, "api.configuration_file_too_large_or_reading_failed")
 			return
 		}
 		if err := json.Unmarshal(raw, &bundle); err != nil {
-			response.Fail(c, response.Invalid, "配置文件不是有效的 JSON 格式")
+			response.FailEvent(c, response.Invalid, "api.profile_is_not_a_valid_json_format")
 			return
 		}
 	} else {
 		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxPanelImportBytes+1))
 		if err != nil || int64(len(raw)) > maxPanelImportBytes {
-			response.Fail(c, response.Invalid, "请求体过大或读取失败")
+			response.FailEvent(c, response.Invalid, "api.request_too_big_or_read_failed")
 			return
 		}
 		var wrapper struct {
@@ -357,7 +358,7 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 			Bundle    *panelConfigBundle `json:"bundle"`
 		}
 		if err := json.Unmarshal(raw, &wrapper); err != nil {
-			response.Fail(c, response.Invalid, "请求体不是有效的 JSON 格式")
+			response.FailEvent(c, response.Invalid, "api.requester_is_not_a_valid_json_format")
 			return
 		}
 		if wrapper.Overwrite != nil {
@@ -371,13 +372,13 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 		if wrapper.Bundle != nil {
 			bundle = *wrapper.Bundle
 		} else if err := json.Unmarshal(raw, &bundle); err != nil {
-			response.Fail(c, response.Invalid, "配置包 JSON 格式无效")
+			response.FailEvent(c, response.Invalid, "api.profile_json_format_invalid")
 			return
 		}
 	}
 
 	if bundle.Version != panelConfigBackupVersion && bundle.Version != legacyConfigBackupVersion {
-		response.Fail(c, response.Invalid, "配置包版本不受支持")
+		response.FailEvent(c, response.Invalid, "api.package_version_not_supported")
 		return
 	}
 
@@ -430,7 +431,7 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 			sites = append(sites, row)
 		}
 	}
-	previewRollback := errors.New("仅预检")
+	previewRollback := localize.Error("error.precheck_only")
 
 	err := m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if wantSection("settings") {
@@ -712,7 +713,7 @@ func migrationJobConfig(job store.CronJob) (string, error) {
 	cfg := map[string]json.RawMessage{}
 	if job.Config != "" {
 		if err := json.Unmarshal([]byte(job.Config), &cfg); err != nil || cfg == nil {
-			return "", errors.New("计划任务配置无效")
+			return "", localize.Error("error.invalid_scheduled_task_configuration")
 		}
 	}
 	delete(cfg, "scriptPath")
@@ -740,7 +741,7 @@ func (item panelWebsiteRecord) site() (store.Website, error) {
 	}
 	row := decoded.Website
 	if decoded.ProxyRoutes != "" && json.Unmarshal([]byte(decoded.ProxyRoutes), &row.ProxyRoutes) != nil {
-		return row, errors.New("反向代理规则无效")
+		return row, localize.Error("error.the_reverse_agent_rule_is_invalid")
 	}
 	return row, nil
 }

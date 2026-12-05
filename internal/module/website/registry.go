@@ -1,6 +1,7 @@
 package website
 
 import (
+	"ezpanel/internal/localize"
 	"net/url"
 	"strings"
 	"unicode"
@@ -20,7 +21,7 @@ func (m *Module) runtimeRegistry(c *gin.Context) {
 		return
 	}
 	if !hasProjectRegistry(row.ProjectType) {
-		response.Fail(c, response.Invalid, "仅 Python 和 Node.js 项目支持设置依赖源")
+		response.FailEvent(c, response.Invalid, "api.python_and_node_js_projects_only_support")
 		return
 	}
 	response.OK(c, projectRegistry{URL: row.RuntimeRegistry})
@@ -37,7 +38,7 @@ func (m *Module) saveRuntimeRegistry(c *gin.Context) {
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
 			u.ForceQuery || u.RawQuery != "" || strings.Contains(in.URL, "#") || len(in.URL) > 2048 ||
 			strings.IndexFunc(in.URL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-			response.Fail(c, response.Invalid, "请输入不含登录信息、查询参数和片段的 HTTPS 镜像地址")
+			response.FailEvent(c, response.Invalid, "api.please_enter_an_https_image_address_that")
 			return
 		}
 		in.URL = u.String()
@@ -55,10 +56,10 @@ func (m *Module) saveRuntimeRegistry(c *gin.Context) {
 		return
 	}
 	if !hasProjectRegistry(row.ProjectType) {
-		response.Fail(c, response.Invalid, "仅 Python 和 Node.js 项目支持设置依赖源")
+		response.FailEvent(c, response.Invalid, "api.python_and_node_js_projects_only_support")
 		return
 	}
-	auditSite(c, "", "镜像源 "+auditValue(row.RuntimeRegistry)+" → "+auditValue(in.URL))
+	auditSite(c, "", localize.New("audit.website.registry", auditValue(row.RuntimeRegistry), auditValue(in.URL)))
 	if in.URL != row.RuntimeRegistry {
 		updates := map[string]any{"runtime_registry": in.URL}
 		// 临时依赖任务直接读取新地址，运行容器随下次启动应用配置。

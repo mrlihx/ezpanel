@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/task"
 )
 
@@ -35,7 +36,7 @@ func (m *Module) ComposeDeploymentHook(ctx context.Context, project, phase, stat
 			cancel()
 		}
 		if err != nil {
-			failure := fmt.Errorf("插件 %s 的 %s 部署钩子失败：%w", row.ID, phase, err)
+			failure := localize.Wrap("error.plugin_it_s_deployment_of_hooks_failed", 2, fmt.Sprintf("%s", row.ID), fmt.Sprintf("%s", phase), err)
 			if phase == "before" {
 				return failure
 			}

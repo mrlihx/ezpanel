@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"ezpanel/internal/localize"
 )
 
 const (
@@ -18,7 +20,7 @@ const (
 )
 
 var storeVolumeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-var errStoreImageTagUnavailable = errors.New("该应用模板不支持自定义镜像版本")
+var errStoreImageTagUnavailable = localize.Error("error.this_application_template_does_not_support_custom")
 
 type storeImageSelection struct {
 	reference string
@@ -170,7 +172,7 @@ func storeComposeStorage(source, volumeDir, zoneFile string, selection storeImag
 			continue
 		}
 		if !storeVolumeName.MatchString(name) {
-			return "", false, fmt.Errorf("应用卷名称无效：%s", name)
+			return "", false, localize.Error("error.application_volume_name_invalid", fmt.Sprintf("%s", name))
 		}
 		// 保留 Docker 数据卷的镜像初始化行为，实际文件落在宿主机项目目录。
 		mount := struct {
@@ -223,7 +225,7 @@ func prepareStoreStorage(workDir, text string) error {
 				}
 				st, err := os.Lstat(dir)
 				if err != nil || !st.IsDir() {
-					return fmt.Errorf("应用数据路径须为真实目录：%s", dir)
+					return localize.Error("error.the_application_path_shall_be_a_true", fmt.Sprintf("%s", dir))
 				}
 			}
 		}

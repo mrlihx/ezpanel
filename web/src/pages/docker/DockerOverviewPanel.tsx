@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   Card,
   Col,
@@ -37,34 +38,34 @@ export default function DockerOverviewPanel({
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         {[
           {
-            label: '容器数量',
+            label: translate('ui.number_of_containers'),
             value: overview.data.info.Containers,
             bytes: containerBytes,
-            caption: '可写层占用',
+            caption: translate('ui.writing_layer_occupations'),
           },
           {
-            label: '运行中',
+            label: translate('ui.running_2'),
             value: overview.data.info.ContainersRunning,
           },
           {
-            label: '已停止',
+            label: translate('ui.stopped'),
             value: overview.data.info.ContainersStopped,
           },
           {
-            label: '镜像数量',
+            label: translate('ui.number_of_images'),
             value: overview.data.info.Images,
             bytes: usage?.LayersSize,
-            caption: '镜像层占用',
+            caption: translate('ui.image_layer_occupation'),
           },
           {
-            label: '网络数量',
+            label: translate('ui.number_of_networks'),
             value: networkList.data?.length ?? '—',
           },
           {
-            label: '存储卷数量',
+            label: translate('ui.number_of_storage_volumes'),
             value: usage?.Volumes?.length ?? '—',
             bytes: volumeBytes,
-            caption: '数据占用',
+            caption: translate('ui.data_occupancy'),
           },
         ].map((item) => (
           <Col xs={12} md={8} xl={4} key={item.label}>
@@ -90,24 +91,24 @@ export default function DockerOverviewPanel({
         items={[
           {
             key: 'dockerVersion',
-            label: 'Docker版本',
+            label: translate('ui.docker_version'),
             children:
               overview.data.version?.Version ??
               overview.data.info.ServerVersion,
           },
           {
             key: 'apiVersion',
-            label: 'API版本',
+            label: translate('ui.api_version'),
             children: overview.data.version?.ApiVersion ?? '—',
           },
           {
             key: 'name',
-            label: '主机',
+            label: translate('ui.host'),
             children: overview.data.info.Name,
           },
           {
             key: 'os',
-            label: '操作系统',
+            label: translate('ui.operating_systems'),
             children: overview.data.info.OperatingSystem,
           },
           {
@@ -117,33 +118,37 @@ export default function DockerOverviewPanel({
           },
           {
             key: 'mem',
-            label: '内存',
+            label: translate('ui.memory'),
             children: formatSize(overview.data.info.MemTotal),
           },
           {
             key: 'root',
-            label: '数据目录',
+            label: translate('ui.data_directory'),
             children: overview.data.info.DockerRootDir,
           },
           {
             key: 'driver',
-            label: '存储驱动',
+            label: translate('ui.storage_drive'),
             children: overview.data.info.Driver,
           },
           {
             key: 'arch',
-            label: '架构',
+            label: translate('ui.structure'),
             children: overview.data.info.Architecture,
           },
           {
             key: 'size',
-            label: '镜像层占用',
+            label: translate('ui.image_layer_occupation'),
             children: formatSize(overview.data.usage?.LayersSize ?? 0),
           },
         ]}
       />
     </>
   ) : (
-    <Empty description="安装并启动Docker后查看总览" />
+    <Empty
+      description={translate(
+        'ui.view_the_overview_after_installing_and_starting_docker',
+      )}
+    />
   );
 }

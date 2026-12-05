@@ -6,7 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"ezpanel/internal/localize"
 	"io"
 	"net/http"
 	"os"
@@ -32,7 +32,7 @@ type fileNote struct {
 
 func (fileNote) TableName() string { return "file_notes" }
 
-func (m *Module) loadRemarks(rows []Entry) error {
+func (m *Module) loadRemarks(rows []Entry, locale localize.Locale) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -52,7 +52,7 @@ func (m *Module) loadRemarks(rows []Entry) error {
 		rows[i].Remark = byPath[rows[i].Path]
 		if rows[i].IsDir || rows[i].LinkIsDir {
 			if remark, ok := builtinRemarks[rows[i].Path]; ok {
-				rows[i].Remark = remark
+				rows[i].Remark = locale.Render(localize.New(remark))
 				rows[i].RemarkReadonly = true
 			}
 		}
@@ -68,7 +68,7 @@ func (m *Module) saveRemark(c *gin.Context) {
 		return
 	}
 	if !utf8.ValidString(input.Remark) || utf8.RuneCountInString(input.Remark) > 500 || strings.ContainsRune(input.Remark, 0) {
-		response.Fail(c, response.Invalid, "备注最多500字，不能包含空字符")
+		response.FailEvent(c, response.Invalid, "api.a_maximum_of_500_words_cannot_contain")
 		return
 	}
 	path, err := m.policy.CheckLink(input.Path, false)
@@ -77,7 +77,7 @@ func (m *Module) saveRemark(c *gin.Context) {
 		return
 	}
 	if _, readonly := builtinRemarks[path]; readonly {
-		response.Fail(c, response.Forbidden, "系统内置目录备注不能修改")
+		response.FailEvent(c, response.Forbidden, "api.cannot_modify_directory_notes")
 		return
 	}
 	if _, err = os.Lstat(path); err != nil {
@@ -94,7 +94,7 @@ func (m *Module) saveRemark(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	setAudit(c, "remark", fmt.Sprintf("修改备注 %s", path))
+	setAudit(c, "remark", "audit.file.changed_remark", path)
 	response.OK(c, gin.H{"remark": note.Remark})
 }
 
@@ -132,13 +132,14 @@ func (m *Module) properties(c *gin.Context) {
 	}
 	out := statMetadata(info)
 	out["entry"] = m.entry(path, info)
+	locale := localize.FromRequest(c.Request)
 	kind := strings.TrimPrefix(filepath.Ext(info.Name()), ".")
 	if info.IsDir() {
-		kind = "文件夹"
+		kind = locale.Render(localize.New("file.type.directory"))
 	} else if info.Mode()&os.ModeSymlink != 0 {
-		kind = "符号链接"
+		kind = locale.Render(localize.New("file.type.symlink"))
 	} else if kind == "" {
-		kind = "文件"
+		kind = locale.Render(localize.New("file.type.file"))
 	}
 	out["type"] = kind
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -166,7 +167,7 @@ func (m *Module) properties(c *gin.Context) {
 			md5Hash, sha1Hash := md5.New(), sha1.New()
 			if _, err = io.Copy(io.MultiWriter(md5Hash, sha1Hash), contextReader{ctx: ctx, r: f}); err != nil {
 				if errors.Is(err, context.DeadlineExceeded) {
-					response.Fail(c, response.System, "文件摘要计算超过30秒，请下载后计算")
+					response.FailEvent(c, response.System, "api.the_file_summary_calculation_exceeds_30_seconds")
 				} else {
 					fail(c, err)
 				}
@@ -181,7 +182,7 @@ func (m *Module) properties(c *gin.Context) {
 func (m *Module) directorySize(c *gin.Context) {
 	path := c.Query("path")
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
-		response.Fail(c, response.Invalid, "路径必须为绝对路径")
+		response.FailEvent(c, response.Invalid, "api.the_path_must_be_absolute")
 		return
 	}
 	path = filepath.Clean(path)
@@ -191,7 +192,7 @@ func (m *Module) directorySize(c *gin.Context) {
 		return
 	}
 	if !info.IsDir() {
-		response.Fail(c, response.Invalid, "请选择文件夹，符号链接不展开")
+		response.FailEvent(c, response.Invalid, "api.please_select_a_folder_the_symbol_link")
 		return
 	}
 	if c.Request.Method == http.MethodPost {
@@ -204,7 +205,7 @@ func (m *Module) directorySize(c *gin.Context) {
 	size, err := treeSize(ctx, path)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			response.Fail(c, response.System, "目录较大，30秒内未完成计算，请缩小目录后重试")
+			response.FailEvent(c, response.System, "api.the_directory_is_larger_the_calculation_is")
 		} else {
 			fail(c, err)
 		}
@@ -227,13 +228,13 @@ func (m *Module) submitDirectorySize(c *gin.Context, path string) {
 		defer cancel()
 		size, err := treeSize(ctx, path)
 		if err != nil {
-			log.Line(err.Error())
+			log.Error(err)
 			return nil, err
 		}
 		return gin.H{"size": size}, nil
 	})
 	if errors.Is(err, task.ErrBusy) {
-		response.Fail(c, response.Conflict, "此目录正在计算大小")
+		response.FailEvent(c, response.Conflict, "api.this_directory_is_calculating_size")
 		return
 	}
 	if err != nil {

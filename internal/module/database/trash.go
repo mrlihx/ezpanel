@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -32,13 +32,13 @@ func (m *Module) dropDatabase(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	if !identifier.MatchString(name) || protectedDB(name) || (in.ConfirmName != name || in.Confirmation != "删除数据库") {
-		response.Fail(c, response.Invalid, "请输入业务数据库名称确认删除")
+	if !identifier.MatchString(name) || protectedDB(name) || (in.ConfirmName != name || !localize.ValidConfirmation(in.Confirmation, "confirm.database")) {
+		response.FailEvent(c, response.Invalid, "api.please_enter_the_name_of_the_business")
 		return
 	}
 	if !in.Permanent {
 		if _, err := clientExecutable(s, true); err != nil {
-			response.Fail(c, response.Invalid, "缺少备份客户端，不支持回收；请安装客户端或明确选择永久删除")
+			response.FailEvent(c, response.Invalid, "api.no_backup_client_is_available_recovery_is")
 			return
 		}
 	}
@@ -62,7 +62,7 @@ func (m *Module) deleteDatabase(ctx context.Context, s store.DBServer, name stri
 	if !permanent {
 		trash = store.DatabaseTrash{ID: store.ID(), ServerID: &s.ID, ServerName: s.Name, DatabaseName: name, State: "backed_up", DeletedAt: time.Now().UTC()}
 		if err = db.QueryRowContext(ctx, "SELECT DEFAULT_CHARACTER_SET_NAME,DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&trash.Charset, &trash.Collation); err != nil {
-			return nil, errors.New("读取原库字符集失败，未删除")
+			return nil, localize.Error("error.reading_original_library_charset_failed_not_deleted")
 		}
 		var metadata store.DatabaseMetadata
 		if err = m.db.First(&metadata, "server_id = ? AND name = ?", s.ID, name).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -81,11 +81,11 @@ func (m *Module) deleteDatabase(ctx context.Context, s store.DBServer, name stri
 		}
 		trash.BackupID = backup.ID
 		if err = m.db.Create(&trash).Error; err != nil {
-			return nil, errors.New("回收站登记失败，备份已保留，未删除原库")
+			return nil, localize.Error("error.could_not_add_the_database_to_the")
 		}
 	}
 	if _, err = db.ExecContext(ctx, "DROP DATABASE `"+name+"`"); err != nil {
-		return nil, errors.New("删除失败，原库及已生成备份请在列表中检查")
+		return nil, localize.Error("error.failed_to_delete_source_library_and_generated")
 	}
 	err = m.db.Transaction(func(tx *gorm.DB) error {
 		if trash.ID != "" {
@@ -102,9 +102,9 @@ func (m *Module) deleteDatabase(ctx context.Context, s store.DBServer, name stri
 		return tx.Where("server_id = ? AND name = ?", s.ID, name).Delete(&store.DatabaseMetadata{}).Error
 	})
 	if err != nil {
-		return nil, errors.New("原库已删除，面板记录更新失败；恢复备份仍保留")
+		return nil, localize.Error("error.the_original_library_was_deleted_and_panel")
 	}
-	log.Line("数据库已删除；数据库账号及授权保留")
+	log.Event(localize.New("task.database_deleted_database_account_number_and_authorized"))
 	return gin.H{"trashId": trash.ID, "permanent": permanent}, nil
 }
 
@@ -143,7 +143,7 @@ func (m *Module) restoreTrash(c *gin.Context) {
 		return
 	}
 	if row.ServerID == nil {
-		response.Fail(c, response.Invalid, "原服务器连接已删除，无法自动恢复；备份仍保留")
+		response.FailEvent(c, response.Invalid, "api.the_original_server_connection_was_deleted_and")
 		return
 	}
 	var in struct {
@@ -153,7 +153,7 @@ func (m *Module) restoreTrash(c *gin.Context) {
 		return
 	}
 	if in.ConfirmName != row.DatabaseName {
-		response.Fail(c, response.Invalid, "请输入数据库名称确认恢复")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_database_name_to_confirm")
 		return
 	}
 	sid := *row.ServerID
@@ -173,9 +173,9 @@ func (m *Module) restoreTrash(c *gin.Context) {
 			err = databaseExists(ctx, db, row.DatabaseName)
 			db.Close()
 			if err != nil {
-				return nil, fmt.Errorf("无法确认已导入的数据库，未执行登记：%w", err)
+				return nil, localize.Wrap("error.could_not_verify_the_imported_database_registration", 0, err)
 			}
-			log.Line("SQL 已导入，继续恢复面板登记")
+			log.Event(localize.New("task.sql_imported_resume_panel_registration"))
 		} else if err := m.restore(ctx, row.BackupID, &row, log); err != nil {
 			return nil, err
 		}
@@ -196,9 +196,9 @@ func (m *Module) restoreTrash(c *gin.Context) {
 			return tx.Delete(&row).Error
 		})
 		if err != nil {
-			return nil, errors.New("SQL 已导入，但面板登记失败；再次恢复只会重试登记")
+			return nil, localize.Error("error.sql_imported_but_panel_registration_failed_re")
 		}
-		log.Line("原库已恢复，备份保留在历史记录中；原计划任务保持停用")
+		log.Event(localize.New("task.original_library_restored_backups_kept_in_historical"))
 		return gin.H{"database": row.DatabaseName}, nil
 	})
 	if err != nil {
@@ -223,7 +223,7 @@ func (m *Module) purgeDatabaseTrash(row store.DatabaseTrash) error {
 		return err
 	}
 	if err = os.Remove(backup.FilePath); err != nil && !os.IsNotExist(err) {
-		return errors.New("回收备份文件删除失败，记录保留")
+		return localize.Error("error.recover_backup_file_deleted_failed_record_kept")
 	}
 	return m.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Delete(&row).Error; err != nil {
@@ -245,7 +245,7 @@ func (m *Module) purgeTrash(c *gin.Context) {
 		return
 	}
 	if in.ConfirmName != row.DatabaseName {
-		response.Fail(c, response.Invalid, "请输入数据库名称确认彻底删除")
+		response.FailEvent(c, response.Invalid, "api.please_enter_the_name_of_the_database")
 		return
 	}
 	if err := m.purgeDatabaseTrash(row); err != nil {
@@ -262,7 +262,7 @@ func (m *Module) emptyTrash(c *gin.Context) {
 		return
 	}
 	if in.Confirmation != "确认清空数据库回收站" {
-		response.Fail(c, response.Invalid, "请输入确认清空数据库回收站")
+		response.FailEvent(c, response.Invalid, "api.please_enter_an_empty_database_repository")
 		return
 	}
 	var rows []store.DatabaseTrash

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -49,9 +50,9 @@ export default function DatabaseTuningModal({
   const redisUnavailable = redis && (!redisUsed || !Number.isFinite(used));
   const redisLowLimit = redis && Number(values.maxmemory) < used * 1.2;
   const error = redisUnavailable
-    ? '启动 Redis 并取得当前内存用量后，才能应用模板。'
+    ? translate('ui.apply_the_template_only_when_redis_is_started')
     : redisLowLimit
-      ? '建议上限低于当前内存用量与预留空间，请保留现有配置或手动调整。'
+      ? translate('ui.it_is_proposed_that_the_ceiling_be_below')
       : undefined;
   const changes = Object.fromEntries(
     Object.entries(values).filter(([key, next]) => current[key] !== next),
@@ -71,11 +72,13 @@ export default function DatabaseTuningModal({
 
   return (
     <>
-      <Button onClick={() => setOpen(true)}>一键调优</Button>
+      <Button onClick={() => setOpen(true)}>
+        {translate('ui.one_click_to_one')}
+      </Button>
       <Modal
         open={open}
-        title={`性能调优 · ${name ?? id}`}
-        okText="应用模板并保存"
+        title={translate('ui.performance_improvements', name ?? id)}
+        okText={translate('ui.apply_templates_and_save_them')}
         confirmLoading={saving}
         okButtonProps={{
           disabled:
@@ -96,7 +99,7 @@ export default function DatabaseTuningModal({
               message={query.error.message}
               action={
                 <Button size="small" onClick={() => void query.refetch()}>
-                  重试
+                  {translate('ui.retry')}
                 </Button>
               }
             />
@@ -108,31 +111,39 @@ export default function DatabaseTuningModal({
                 column={1}
                 items={[
                   {
-                    label: '宿主机内存',
+                    label: translate('ui.host_memory'),
                     children: formatSize(query.data.hostMemory),
                   },
                   {
-                    label: '当前可用内存',
+                    label: translate('ui.current_available_memory'),
                     children: formatSize(query.data.available),
                   },
                   {
-                    label: '容器内存限额',
+                    label: translate('ui.containment_memory_limits'),
                     children: query.data.instanceLimit
                       ? formatSize(query.data.instanceLimit)
-                      : '未单独设置',
+                      : translate('ui.not_separately_set'),
                   },
                   ...(redis && !redisUnavailable
-                    ? [{ label: 'Redis 当前使用', children: formatSize(used) }]
+                    ? [
+                        {
+                          label: translate('ui.redis_is_currently_used'),
+                          children: formatSize(used),
+                        },
+                      ]
                     : []),
                 ]}
               />
               {profiles.length ? (
                 <>
                   <Segmented
-                    aria-label="调优模板"
+                    aria-label={translate('ui.embedding_templates')}
                     value={profile.id}
                     options={profiles.map(({ id }) => ({
-                      label: id === 'conservative' ? '保守' : '均衡',
+                      label:
+                        id === 'conservative'
+                          ? translate('ui.conservative')
+                          : translate('ui.balance'),
                       value: id,
                     }))}
                     onChange={setSelected}
@@ -147,12 +158,12 @@ export default function DatabaseTuningModal({
                     }))}
                     columns={[
                       {
-                        title: '参数',
+                        title: translate('ui.parameters'),
                         dataIndex: 'key',
                         render: (key: string) => <code>{key}</code>,
                       },
                       {
-                        title: '当前配置',
+                        title: translate('ui.current_configuration'),
                         render: (_, row) => {
                           const raw = current[row.key];
                           if (raw === undefined) return '—';
@@ -162,7 +173,7 @@ export default function DatabaseTuningModal({
                         },
                       },
                       {
-                        title: '建议',
+                        title: translate('ui.recommendations'),
                         dataIndex: 'next',
                         render: (next: string) => formatSize(Number(next)),
                       },
@@ -175,7 +186,14 @@ export default function DatabaseTuningModal({
                     <Alert
                       type="info"
                       showIcon
-                      message={`保存后在下次启动或重启此实例时应用。${redis ? '现有内存淘汰策略会保留。' : ''}`}
+                      message={translate(
+                        'ui.saves_after_application_when_this_instance_is_next',
+                        redis
+                          ? translate(
+                              'ui.existing_memory_phase_out_strategies_will_be_retained',
+                            )
+                          : '',
+                      )}
                     />
                   )}
                 </>
@@ -183,7 +201,9 @@ export default function DatabaseTuningModal({
                 <Alert
                   type="warning"
                   showIcon
-                  message="当前可用内存不足以生成调优建议。"
+                  message={translate(
+                    'ui.there_is_too_little_available_memory_to_generate',
+                  )}
                 />
               )}
             </>

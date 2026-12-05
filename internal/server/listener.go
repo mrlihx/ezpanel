@@ -81,9 +81,18 @@ func (m *Listener) Apply(c config.Config) error {
 	srv, ln, e := m.open(c, pair)
 	if e != nil {
 		if rebind {
+			var restorePair *tls.Certificate
+			if oldConfig.TLSCert != "" {
+				if loaded, loadErr := tls.LoadX509KeyPair(oldConfig.TLSCert, oldConfig.TLSKey); loadErr == nil {
+					restorePair = &loaded
+				}
+			}
 			var restore error
-			m.server, m.listener, restore = m.open(oldConfig, nil)
+			m.server, m.listener, restore = m.open(oldConfig, restorePair)
 			e = errors.Join(e, restore)
+			if old != nil && old != m.server {
+				go closeHTTPServer(old)
+			}
 		}
 		return e
 	}
@@ -92,19 +101,26 @@ func (m *Listener) Apply(c config.Config) error {
 	}
 	m.server, m.listener, m.cfg = srv, ln, c
 	if old != nil {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = old.Shutdown(ctx)
-		}()
+		go closeHTTPServer(old)
 	}
 	return nil
 }
+
+func closeHTTPServer(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if srv.Shutdown(ctx) != nil {
+		_ = srv.Close()
+	}
+}
 func (m *Listener) Close(ctx context.Context) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.server != nil {
-		return m.server.Shutdown(ctx)
+	srv := m.server
+	m.mu.Unlock()
+	if srv != nil {
+		if err := srv.Shutdown(ctx); err != nil {
+			return errors.Join(err, srv.Close())
+		}
 	}
 	return nil
 }

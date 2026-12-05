@@ -2,7 +2,7 @@ package main
 
 import (
 	"archive/zip"
-	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/plugin"
 	"flag"
 	"fmt"
@@ -83,7 +83,7 @@ func pack(dir, customOut string, force, dev bool) (string, int, int64, error) {
 			return e
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("web 不允许符号链接")
+			return localize.Error("error.symbolic_links_are_not_allowed_under_web")
 		}
 		if !d.IsDir() && p != result && filepath.Base(p) != ".DS_Store" {
 			name, e := filepath.Rel(dir, p)
@@ -98,7 +98,7 @@ func pack(dir, customOut string, force, dev bool) (string, int, int64, error) {
 		return "", 0, 0, e
 	}
 	if name, err := filepath.Rel(dir, result); err == nil && (files[name] || result == filepath.Join(dir, manifest.UI)) {
-		return "", 0, 0, errors.New("输出路径与插件输入文件冲突")
+		return "", 0, 0, localize.Error("error.the_output_path_conflicts_with_a_plugin")
 	}
 	if len(files) > 5000 {
 		return "", 0, 0, plugin.ErrLimit
@@ -123,7 +123,7 @@ func pack(dir, customOut string, force, dev bool) (string, int, int64, error) {
 			return result, 0, 0, e
 		}
 		if !info.Mode().IsRegular() || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
-			return result, 0, 0, errors.New("声明路径必须为无特殊权限的普通文件")
+			return result, 0, 0, localize.Error("error.the_declared_path_must_point_to_a")
 		}
 		if info.Size() > plugin.MaxUpload {
 			return result, 0, 0, plugin.ErrLimit

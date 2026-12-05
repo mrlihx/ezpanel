@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/backup"
 	"ezpanel/internal/module/database"
 	"ezpanel/internal/response"
@@ -47,7 +48,7 @@ func (m *Module) executeWithRetryAndAlert(ctx context.Context, r store.CronJob, 
 	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
 			wait := backoffFn(attempt)
-			log.Line(fmt.Sprintf("执行失败（%s），等待 %v 后进行第 %d/%d 次重试...", err.Error(), wait, attempt, retries))
+			log.Event(localize.New("task.execution_failed_1_wait_then_we_ll", err, wait, fmt.Sprintf("%d", attempt), fmt.Sprintf("%d", retries)))
 			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
@@ -67,12 +68,13 @@ func (m *Module) executeWithRetryAndAlert(ctx context.Context, r store.CronJob, 
 		sender := m.alertSender
 		m.mu.Unlock()
 		if sender != nil {
-			title := fmt.Sprintf("计划任务执行失败：%s", r.Name)
-			body := fmt.Sprintf("任务「%s」（类型：%s）在尝试 %d 次后仍然失败：%s", r.Name, r.Type, retries+1, err.Error())
+			locale := localize.InContext(ctx)
+			title := locale.Render(localize.New("cron.alert.failed_title", r.Name))
+			body := locale.Render(localize.New("cron.alert.failed", r.Name, r.Type, retries+1, err))
 			if alertErr := sender.SendAlert(ctx, title, body); alertErr != nil {
-				log.Line("失败告警发送失败：" + alertErr.Error())
+				log.Event(localize.New("task.failed_alarm_failed", alertErr))
 			} else {
-				log.Line("已发送失败告警通知")
+				log.Event(localize.New("task.sended_failed_alarm_notification"))
 			}
 		}
 	}
@@ -87,7 +89,7 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		}
 		dir, err := os.MkdirTemp(m.cfg.Layout().TempDir(), "cron-backup-")
 		if err != nil {
-			return nil, fmt.Errorf("无法创建备份中转目录: %w", err)
+			return nil, localize.Wrap("error.could_not_create_the_backup_staging_directory", 0, err)
 		}
 		defer os.RemoveAll(dir)
 		cfg.BackupDirectory = dir
@@ -108,20 +110,20 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		restart := m.restartProject
 		m.mu.Unlock()
 		if restart == nil {
-			return nil, errors.New("项目服务尚未就绪")
+			return nil, localize.Error("error.project_services_are_not_ready")
 		}
-		log.Line("重启项目 " + cfg.TargetName)
+		log.Event(localize.New("task.restart_item", cfg.TargetName))
 		return nil, restart(ctx, cfg.TargetID, log.Line)
 	case "shell":
 		script, err := os.ReadFile(cfg.ScriptPath)
 		if err != nil {
-			return nil, errors.New("计划脚本无法读取")
+			return nil, localize.Error("error.schedule_script_not_readable")
 		}
 		// 文件是新的输入边界，旧任务和外部编辑后的脚本也执行同一限制。
 		if err = m.checkShell(string(script)); err != nil {
 			return nil, err
 		}
-		log.Line("执行管理员脚本；请勿在脚本输出中打印秘密")
+		log.Event(localize.New("task.executing_administrator_scripts_do_not_print_secrets"))
 		result, e := executor.Stream(ctx, time.Duration(cfg.TimeoutSec)*time.Second, nil, log.Line, "/bin/bash", cfg.ScriptPath)
 		log.ExitCode(result.ExitCode)
 		return nil, e
@@ -129,7 +131,7 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		if !cfg.AllDatabases {
 			id, err := m.backupDatabase(ctx, r, cfg, cfg.TargetName, remoteOnly, log)
 			if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, database.ErrDatabaseMissing) {
-				m.disableInvalid(r.ID, "数据库目标已删除或不可访问")
+				m.disableInvalid(r.ID, "cron.disabled.database_target_missing")
 			}
 			if id == "" {
 				return nil, err
@@ -139,34 +141,34 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		names, err := m.databases.BackupDatabaseNames(ctx, cfg.TargetID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				m.disableInvalid(r.ID, "数据库服务器已删除")
+				m.disableInvalid(r.ID, "cron.disabled.database_server_missing")
 			}
 			return nil, err
 		}
 		if len(names) == 0 {
-			return nil, errors.New("没有可备份的业务数据库")
+			return nil, localize.Error("error.no_backup_business_database")
 		}
-		log.Line(fmt.Sprintf("共 %d 个业务数据库，按库依次备份", len(names)))
+		log.Event(localize.New("task.total_business_database_back_up_by_library", fmt.Sprintf("%d", len(names))))
 		batch := task.BatchResult{Results: []task.ItemResult{}}
 		for _, name := range names {
 			if err := ctx.Err(); err != nil {
 				return batch, err
 			}
-			log.Line("开始备份数据库 " + name)
+			log.Event(localize.New("task.start_backup_database", name))
 			_, err := m.backupDatabase(ctx, r, cfg, name, remoteOnly, log)
-			item := task.ItemResult{Target: name, Msg: "备份成功"}
+			item := task.ItemResult{Target: name, Msg: localize.Encode(localize.New("task.backup_succeeded"))}
 			if err != nil {
 				item.Code = response.System
-				item.Msg = response.Summary(err.Error())
+				item.Msg = localize.StoreError(err)
 				batch.FailedCount++
 			} else {
 				batch.SuccessCount++
 			}
-			log.Line(name + "：" + item.Msg)
+			log.Event(localize.New("file.task_result", name, localize.StoredArgument(item.Msg)))
 			batch.Results = append(batch.Results, item)
 		}
 		if batch.FailedCount > 0 {
-			return batch, errors.New("数据库备份存在失败，请查看逐库日志")
+			return batch, localize.Error("error.database_backup_failed_see_library_by_file")
 		}
 		return batch, nil
 	case "backup_site":
@@ -176,16 +178,16 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 			q = q.Where("id = ?", cfg.TargetID)
 		}
 		if e := q.Order("id").Find(&sites).Error; e != nil {
-			return nil, errors.New("静态网站快照读取失败")
+			return nil, localize.Error("error.static_webshot_access_failed")
 		}
 		if len(sites) == 0 {
 			if !cfg.AllSites {
-				m.disableInvalid(r.ID, "静态网站已删除或已改为反代")
+				m.disableInvalid(r.ID, "cron.disabled.static_site_missing")
 			}
-			return nil, errors.New("没有可备份的静态网站")
+			return nil, localize.Error("error.no_static_website_to_back_up")
 		}
 		if !cfg.AllSites && cfg.SkipDisabledSite && !sites[0].Enabled {
-			log.Line("站点已停用，跳过备份")
+			log.Event(localize.New("task.site_disabled_skip_the_backup"))
 			return nil, nil
 		}
 		batch := task.BatchResult{Results: []task.ItemResult{}}
@@ -194,13 +196,13 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 				return batch, e
 			}
 			if cfg.SkipDisabledSite && !site.Enabled {
-				log.Line(fmt.Sprintf("站点 %s 已停用，跳过备份", site.Name))
-				batch.Results = append(batch.Results, task.ItemResult{Target: site.Name, Msg: "站点已停用，跳过备份"})
+				log.Event(localize.New("task.site_disabled_skip_backup", fmt.Sprintf("%s", site.Name)))
+				batch.Results = append(batch.Results, task.ItemResult{Target: site.Name, Msg: localize.Encode(localize.New("task.site_backup_skipped"))})
 				continue
 			}
 			started := time.Now()
 			log.Line("════════════════════════════════════════════════")
-			log.Line(fmt.Sprintf("[%s] 开始备份网站 %s", started.In(m.location).Format(logTime), site.Name))
+			log.Event(localize.New("task.start_back_up_website", fmt.Sprintf("%s", started.In(m.location).Format(logTime)), fmt.Sprintf("%s", site.Name)))
 			release := func() {}
 			var e error
 			if cfg.AllSites {
@@ -213,24 +215,24 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 			item := task.ItemResult{Target: site.Name}
 			if e != nil {
 				item.Code = response.System
-				item.Msg = response.Summary(e.Error())
+				item.Msg = localize.StoreError(e)
 				batch.FailedCount++
-				log.Line("│ 失败原因 " + item.Msg)
+				log.Event(localize.New("task.failure_reason", localize.StoredArgument(item.Msg)))
 			} else {
-				item.Msg = "备份成功"
+				item.Msg = localize.Encode(localize.New("task.backup_succeeded"))
 				batch.SuccessCount++
 			}
 			finished := time.Now()
-			status := "备份完成"
+			status := localize.New("cron.backup.succeeded")
 			if e != nil {
-				status = "备份失败"
+				status = localize.New("cron.backup.failed")
 			}
-			log.Line(fmt.Sprintf("[%s] %s %s，耗时 %.2f 秒", finished.In(m.location).Format(logTime), status, site.Name, finished.Sub(started).Seconds()))
+			log.Event(localize.New("task.in_seconds", fmt.Sprintf("%s", finished.In(m.location).Format(logTime)), status, fmt.Sprintf("%s", site.Name), fmt.Sprintf("%.2f", finished.Sub(started).Seconds())))
 			log.Line("════════════════════════════════════════════════")
 			batch.Results = append(batch.Results, item)
 		}
 		if batch.FailedCount > 0 {
-			return batch, errors.New("部分网站备份失败，请检查逐站点结果")
+			return batch, localize.Error("error.some_site_backup_failed_please_check_the")
 		}
 		return batch, nil
 	case "backup_directory":
@@ -253,7 +255,7 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		renew := m.renewCertificates
 		m.mu.Unlock()
 		if renew == nil {
-			return nil, errors.New("证书自动续签服务未初始化")
+			return nil, localize.Error("error.certificate_autorenewal_service_not_initialized")
 		}
 		return renew(ctx, cfg.RenewBeforeDays, log)
 	case "free_memory":
@@ -261,7 +263,7 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		defer cancel()
 		before, e := mem.VirtualMemoryWithContext(ctx)
 		if e != nil {
-			return nil, errors.New("内存状态读取失败")
+			return nil, localize.Error("error.memory_status_reading_failed")
 		}
 		path, e := executor.LookPath("sync")
 		if e != nil {
@@ -270,22 +272,22 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		result, e := executor.Run(ctx, 30*time.Second, path)
 		log.ExitCode(result.ExitCode)
 		if e != nil {
-			return nil, errors.New("sync执行失败，未清理缓存")
+			return nil, localize.Error("error.sync_execution_failed_cache_not_cleared")
 		}
 		if e = ctx.Err(); e != nil {
 			return nil, e
 		}
 		if e = os.WriteFile("/proc/sys/vm/drop_caches", []byte("3\n"), 0200); e != nil {
-			return nil, errors.New("缓存清理失败，仅支持有权限的Linux环境")
+			return nil, localize.Error("error.cache_cleanup_failed_only_permissiond_linux_environment")
 		}
 		after, e := mem.VirtualMemoryWithContext(ctx)
 		if e != nil {
-			return nil, errors.New("缓存已清理，但执行后内存状态读取失败")
+			return nil, localize.Error("error.cache_cleared_but_post_execution_memory_read")
 		}
-		log.Line(fmt.Sprintf("可用内存 %d → %d 字节；仅清理可回收缓存，不保证提高性能", before.Available, after.Available))
+		log.Event(localize.New("task.available_memory_bytes_cleaning_only_recoverable_caches", fmt.Sprintf("%d", before.Available), fmt.Sprintf("%d", after.Available)))
 		return map[string]any{"availableBefore": before.Available, "availableAfter": after.Available}, nil
 	}
-	return nil, errors.New("任务类型无效")
+	return nil, localize.Error("error.invalid_task_type")
 }
 func (m *Module) disableInvalid(id, reason string) {
 	m.mu.Lock()
@@ -395,25 +397,25 @@ func (m *Module) rotateDatabase(ctx context.Context, r store.CronJob, cfg jobCon
 		for _, idx := range selectGFSToDelete(times, cfg.KeepDaily, cfg.KeepWeekly, cfg.KeepMonthly, m.location) {
 			rows = append(rows, all[idx])
 		}
-		log.Line(fmt.Sprintf("按 GFS 策略清理过期备份（日 %d / 周 %d / 月 %d），本次清理 %d 份", cfg.KeepDaily, cfg.KeepWeekly, cfg.KeepMonthly, len(rows)))
+		log.Event(localize.New("task.clean_up_obsolete_backups_using_the_gfs", fmt.Sprintf("%d", cfg.KeepDaily), fmt.Sprintf("%d", cfg.KeepWeekly), fmt.Sprintf("%d", cfg.KeepMonthly), fmt.Sprintf("%d", len(rows))))
 	} else {
 		if e := query.Order("created_at DESC,id DESC").Offset(r.KeepCount).Find(&rows).Error; e != nil {
 			return e
 		}
-		log.Line(fmt.Sprintf("清理过期备份，保留最新 %d 份，本次清理 %d 份", r.KeepCount, len(rows)))
+		log.Event(localize.New("task.clear_expired_backups_and_keep_up_to", fmt.Sprintf("%d", r.KeepCount), fmt.Sprintf("%d", len(rows))))
 	}
 	for _, b := range rows {
 		if e := m.backups.RemoveFile(ctx, b.BackupFile, b.FilePath); e != nil {
-			return errors.New("新备份成功，旧备份轮转失败")
+			return localize.Error("error.the_new_backup_works_the_old_backup")
 		}
 		if e := m.db.Delete(&b).Error; e != nil {
-			return errors.New("旧备份文件已清理，但记录删除失败")
+			return localize.Error("error.old_backup_file_cleared_but_log_deleted")
 		}
 		if b.FilePath != "" {
-			log.Line("已删除本地过期备份 " + b.FilePath)
+			log.Event(localize.New("task.local_expired_backup_removed", b.FilePath))
 		}
 		if b.RemoteKey != "" {
-			log.Line("已删除远程过期备份 " + m.backups.StorageName(b.StorageID) + " / " + b.RemoteKey)
+			log.Event(localize.New("task.deleted_expired_remote_backup", m.backups.StorageName(b.StorageID), b.RemoteKey))
 		}
 	}
 	return nil
@@ -438,25 +440,25 @@ func (m *Module) rotateSite(ctx context.Context, r store.CronJob, cfg jobConfig,
 		for _, idx := range selectGFSToDelete(times, cfg.KeepDaily, cfg.KeepWeekly, cfg.KeepMonthly, m.location) {
 			rows = append(rows, all[idx])
 		}
-		log.Line(fmt.Sprintf("按 GFS 策略清理过期备份（日 %d / 周 %d / 月 %d），本次清理 %d 份", cfg.KeepDaily, cfg.KeepWeekly, cfg.KeepMonthly, len(rows)))
+		log.Event(localize.New("task.clean_up_obsolete_backups_using_the_gfs", fmt.Sprintf("%d", cfg.KeepDaily), fmt.Sprintf("%d", cfg.KeepWeekly), fmt.Sprintf("%d", cfg.KeepMonthly), fmt.Sprintf("%d", len(rows))))
 	} else {
 		if e := query.Order("created_at DESC,id DESC").Offset(r.KeepCount).Find(&rows).Error; e != nil {
 			return e
 		}
-		log.Line(fmt.Sprintf("清理过期备份，保留最新 %d 份，本次清理 %d 份", r.KeepCount, len(rows)))
+		log.Event(localize.New("task.clear_expired_backups_and_keep_up_to", fmt.Sprintf("%d", r.KeepCount), fmt.Sprintf("%d", len(rows))))
 	}
 	for _, b := range rows {
 		if e := m.backups.RemoveFile(ctx, b.BackupFile, b.FilePath); e != nil {
-			return errors.New("新备份成功，旧备份轮转失败")
+			return localize.Error("error.the_new_backup_works_the_old_backup")
 		}
 		if e := m.db.Delete(&b).Error; e != nil {
-			return errors.New("旧备份文件已清理，但记录删除失败")
+			return localize.Error("error.old_backup_file_cleared_but_log_deleted")
 		}
 		if b.FilePath != "" {
-			log.Line("已删除本地过期备份 " + b.FilePath)
+			log.Event(localize.New("task.local_expired_backup_removed", b.FilePath))
 		}
 		if b.RemoteKey != "" {
-			log.Line("已删除远程过期备份 " + m.backups.StorageName(b.StorageID) + " / " + b.RemoteKey)
+			log.Event(localize.New("task.deleted_expired_remote_backup", m.backups.StorageName(b.StorageID), b.RemoteKey))
 		}
 	}
 	return nil

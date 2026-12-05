@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -19,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
@@ -60,11 +60,11 @@ func domain(value string) (string, error) {
 	value = strings.ToLower(strings.TrimSuffix(value, "."))
 	host := strings.TrimPrefix(value, "*.")
 	if host == "" || len(host) > 253 || net.ParseIP(host) != nil {
-		return "", errors.New("域名必须为合法 ASCII 主机名；国际域名请使用 punycode")
+		return "", localize.Error("error.domain_name_must_be_a_valid_ascii")
 	}
 	for _, label := range strings.Split(host, ".") {
 		if !hostname.MatchString(label) {
-			return "", errors.New("域名格式无效")
+			return "", localize.Error("error.invalid_domain_name_format")
 		}
 	}
 	return value, nil
@@ -75,12 +75,12 @@ func binding(value string) (string, error) {
 	if strings.HasPrefix(value, "[") {
 		end := strings.Index(value, "]")
 		if end < 0 {
-			return "", errors.New("IPv6地址须使用[IPv6]:端口格式")
+			return "", localize.Error("error.ipv6_addresses_must_be_in_ipv6_port")
 		}
 		host = value[1:end]
 		if tail := value[end+1:]; tail != "" {
 			if !strings.HasPrefix(tail, ":") {
-				return "", errors.New("IP绑定格式无效")
+				return "", localize.Error("error.invalid_ip_binding_format")
 			}
 			rawPort, explicit = tail[1:], true
 		}
@@ -94,12 +94,12 @@ func binding(value string) (string, error) {
 		var e error
 		port, e = strconv.Atoi(rawPort)
 		if !bindingPort.MatchString(rawPort) || e != nil || port < 1 || port > 65535 {
-			return "", errors.New("绑定端口需要1至65535")
+			return "", localize.Error("error.the_binding_of_ports_requires_1_to")
 		}
 	}
 	if addr, e := netip.ParseAddr(host); e == nil {
 		if addr.Zone() != "" {
-			return "", errors.New("站点IPv6不支持网卡作用域")
+			return "", localize.Error("error.site_ipv6_does_not_support_the_webcast")
 		}
 		host = addr.Unmap().String()
 		if addr.Unmap().Is6() {
@@ -149,10 +149,10 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		}
 	}
 	if (in.ProjectType != "php" && in.ProjectType != "proxy" && !pkgmgr.IsProjectRuntime(in.ProjectType)) || (in.ProjectType == "php" && in.Type != "static") || (in.ProjectType != "php" && in.Type != "proxy") {
-		return old, errors.New("项目分类与站点类型不匹配")
+		return old, localize.Error("error.project_classification_does_not_match_site_type")
 	}
 	if old.ProjectType != "" && old.ProjectType != in.ProjectType {
-		return old, errors.New("已有站点的项目分类不可更改")
+		return old, localize.Error("error.the_existing_site_classification_of_items_cannot")
 	}
 	old.ProjectType = in.ProjectType
 	if in.RuntimeEnvironment == "" {
@@ -163,7 +163,7 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 	previousFile := old.RuntimeFile
 	if managed {
 		if in.RuntimeEnvironment == "" {
-			return old, errors.New("请选择运行环境")
+			return old, localize.Error("error.select_a_runtime")
 		}
 		if err := in.validateRuntime(old); err != nil {
 			return old, err
@@ -172,22 +172,22 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		old.RuntimePackageManager, old.RuntimeScript = in.RuntimePackageManager, in.RuntimeScript
 		in.RuntimeEnv = strings.TrimSpace(strings.ReplaceAll(in.RuntimeEnv, "\r\n", "\n"))
 		if len(in.RuntimeEnv) > 32768 || strings.ContainsAny(in.RuntimeEnv, "\r\x00") {
-			return old, errors.New("环境变量内容无效")
+			return old, localize.Error("error.the_content_of_the_environment_variable_is")
 		}
 		if in.RuntimeEnv != "" {
 			for line := range strings.SplitSeq(in.RuntimeEnv, "\n") {
 				name, _, ok := strings.Cut(line, "=")
 				if line != "" && (!ok || !envName.MatchString(name)) {
-					return old, errors.New("环境变量每行填写 NAME=value")
+					return old, localize.Error("error.environmental_variable_fills_in_name_value")
 				}
 				if name == "PORT" && in.RuntimePort > 0 {
-					return old, errors.New("PORT 由项目端口设置，请从环境变量中移除")
+					return old, localize.Error("error.port_from_the_project_port_setting_remove")
 				}
 				if name == "PROJECT_FILE" && in.RuntimeFile != "" {
-					return old, errors.New("PROJECT_FILE 由项目执行文件设置")
+					return old, localize.Error("error.project_file_by_project_execution_file_settings")
 				}
 				if in.RuntimeLaunch == "tomcat" && (name == "CATALINA_HOME" || name == "CATALINA_BASE" || name == "EZPANEL_TOMCAT_WAR" || name == "EZPANEL_TOMCAT_PROBE") {
-					return old, fmt.Errorf("%s 由 Tomcat 部署配置设置", name)
+					return old, localize.Error("error.configuration_set_by_tomcat_deployment", fmt.Sprintf("%s", name))
 				}
 			}
 		}
@@ -205,10 +205,10 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		}
 	}
 	if !utf8.ValidString(in.Remark) || utf8.RuneCountInString(in.Remark) > 512 {
-		return old, errors.New("备注最多512字")
+		return old, localize.Error("error.remarks_maximum_512_words")
 	}
 	if len(in.Domains) > 100 || (!managed && len(in.Domains) == 0) {
-		return old, errors.New("域名需要1至100项")
+		return old, localize.Error("error.1_to_100_domain_names_required")
 	}
 	domains := make([]string, 0, len(in.Domains))
 	seen := map[string]bool{}
@@ -225,7 +225,7 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if old.Name == "" && in.Name == "" {
 		if len(domains) == 0 {
-			return old, errors.New("请输入项目名称")
+			return old, localize.Error("error.please_enter_the_name_of_the_item")
 		}
 		host, port := splitBinding(domains[0])
 		host = strings.Trim(strings.TrimPrefix(host, "*."), "[]")
@@ -236,10 +236,10 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		in.Name = host[:min(len(host), 255-len(suffix))] + suffix
 	}
 	if !utf8.ValidString(in.Name) || len(in.Name) > 255 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
-		return old, errors.New("站点名称不能超过255字节或包含控制字符")
+		return old, localize.Error("error.site_name_cannot_exceed_255_bytes_or")
 	}
 	if !validLogName(in.Name) {
-		return old, errors.New("请填写有效的站点名称，不能包含路径分隔符、引号或通配符")
+		return old, localize.Error("error.please_fill_in_a_valid_site_name")
 	}
 	root, target := "", ""
 	if in.Type == "proxy" {
@@ -247,33 +247,33 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 	}
 	if in.PHPVersion != "" {
 		if !pkgmgr.IsPHP("php-" + in.PHPVersion) {
-			return old, errors.New("PHP版本无效")
+			return old, localize.Error("error.php_version_invalid")
 		}
 		state, e := m.packages.Status(context.Background(), "php-"+in.PHPVersion)
 		if e != nil || !state.Installed {
-			return old, errors.New("请先在应用商店安装所选PHP版本")
+			return old, localize.Error("error.please_install_the_selected_php_version_at")
 		}
 	}
 	switch {
 	case in.Type == "static" || managed:
 		if !rootChars.MatchString(in.Root) {
-			return old, errors.New("根目录必须为绝对路径，仅允许字母、数字和 /._-")
+			return old, localize.Error("error.root_directory_must_have_absolute_paths_allowing")
 		}
 		var e error
 		root, e = m.policy.Check(filepath.Clean(in.Root), true)
 		if e != nil || m.policy.CheckTree(root) != nil || !rootChars.MatchString(root) {
-			return old, errors.New("根目录受保护、含无效链接或无法解析")
+			return old, localize.Error("error.root_directory_protected_with_invalid_links_or")
 		}
 		if info, e := os.Stat(root); e == nil && !info.IsDir() {
-			return old, errors.New("根目录不是目录")
+			return old, localize.Error("error.root_directory_is_not_a_directory")
 		} else if e != nil && !os.IsNotExist(e) {
-			return old, errors.New("根目录无法访问")
+			return old, localize.Error("error.root_directory_cannot_be_accessed")
 		}
 		if pathsafe.Contains(m.cfg.Layout().AppsDir(), root) || pathsafe.Contains(root, m.cfg.Layout().AppsDir()) {
-			return old, errors.New("项目目录不能与应用安装目录重叠")
+			return old, localize.Error("error.the_project_directory_cannot_overlap_with_the")
 		}
 		if in.Type == "static" && !pathsafe.Contains(m.cfg.Current().SiteRoot, root) {
-			return old, errors.New("网站根目录必须位于默认建站目录内")
+			return old, localize.Error("error.the_website_root_directory_must_be_in")
 		}
 		if managed {
 			target = old.ProxyTarget
@@ -287,20 +287,20 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 			if file != "" {
 				resolved, err := filepath.EvalSymlinks(filepath.Join(root, file))
 				if err != nil || !pathsafe.Contains(root, resolved) {
-					return old, errors.New(label + "必须位于项目目录内且可访问")
+					return old, localize.Error("error.path_outside_project", label)
 				}
 				if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() ||
 					(in.ProjectType == "go" && filepath.Ext(file) != ".go" && info.Mode().Perm()&0111 == 0) {
-					return old, errors.New(label + "无效，请检查文件类型和执行权限")
+					return old, localize.Error("error.invalid_project_file", label)
 				}
 			}
 		}
 	case in.Type == "proxy":
 		if len(in.ProxyRoutes) == 0 && old.Name == "" {
-			return old, errors.New("请填写至少一条反向代理规则")
+			return old, localize.Error("error.please_fill_in_at_least_one_rule")
 		}
 	default:
-		return old, errors.New("站点类型必须为 static 或 proxy")
+		return old, localize.Error("error.site_types_must_be_status_or_proxy")
 	}
 	if !managed {
 		routes, err := validateProxyRoutes(in.ProxyRoutes, old.ProxyRoutes)
@@ -324,15 +324,15 @@ func (m *Module) validateSites(site store.Website) error {
 	}
 	servers := siteServers(site)
 	if site.SSLEnabled && len(servers) == 0 {
-		return errors.New("请先绑定域名或 IP，再启用 SSL")
+		return localize.Error("error.please_bind_a_domain_name_or_ip")
 	}
 	portTLS := make(map[int]bool, len(servers))
 	for _, server := range servers {
 		if server.Port == m.cfg.Current().Port {
-			return errors.New("站点不能绑定面板监听端口")
+			return localize.Error("error.sites_cannot_bind_panel_listening_ports")
 		}
 		if tls, ok := portTLS[server.Port]; ok && tls != server.SSL {
-			return fmt.Errorf("端口%d不能同时绑定HTTP和HTTPS，请为该端口上的域名配置证书或分别使用不同端口", server.Port)
+			return localize.Error("error.port_could_not_bind_http_and_https", fmt.Sprintf("%d", server.Port))
 		}
 		portTLS[server.Port] = server.SSL
 	}
@@ -345,10 +345,10 @@ func (m *Module) validateSites(site store.Website) error {
 			continue
 		}
 		if row.Name == site.Name {
-			return errors.New("网站名称已存在，请使用其他名称")
+			return localize.Error("error.the_website_name_already_exists_please_use")
 		}
 		if site.Root != "" && row.Root != "" && (pathsafe.Contains(site.Root, row.Root) || pathsafe.Contains(row.Root, site.Root)) {
-			return errors.New("站点根目录不能相同或互相包含")
+			return localize.Error("error.site_root_directory_cannot_be_the_same")
 		}
 		for _, existing := range siteServers(row) {
 			for _, requested := range servers {
@@ -356,11 +356,11 @@ func (m *Module) validateSites(site store.Website) error {
 					continue
 				}
 				if site.Enabled && row.Enabled && existing.SSL != requested.SSL {
-					return fmt.Errorf("端口%d已用于其他站点，不能同时绑定HTTP和HTTPS", requested.Port)
+					return localize.Error("error.port_used_in_other_sites_not_able", fmt.Sprintf("%d", requested.Port))
 				}
 				for _, host := range requested.Hosts {
 					if slices.Contains(existing.Hosts, host) {
-						return fmt.Errorf("域名与端口 %s:%d 已被其他站点使用", host, requested.Port)
+						return localize.Error("error.domain_name_and_port_already_used_by", fmt.Sprintf("%s", host), fmt.Sprintf("%d", requested.Port))
 					}
 				}
 			}
@@ -376,31 +376,31 @@ func websiteDomains(row store.Website) []string {
 func certificate(cert, key string, domains []string) (*x509.Certificate, error) {
 	pair, e := tls.X509KeyPair([]byte(cert), []byte(key))
 	if e != nil || len(pair.Certificate) == 0 {
-		return nil, errors.New("证书链或私钥无效，或证书与私钥不匹配")
+		return nil, localize.Error("error.certificate_chain_or_private_key_is_invalid")
 	}
 	chain := make([]*x509.Certificate, 0, len(pair.Certificate))
 	now := time.Now()
 	for _, der := range pair.Certificate {
 		item, e := x509.ParseCertificate(der)
 		if e != nil {
-			return nil, errors.New("证书链解析失败")
+			return nil, localize.Error("error.certificate_chain_resolution_failed")
 		}
 		if now.Before(item.NotBefore) || !now.Before(item.NotAfter) {
-			return nil, errors.New("证书链包含尚未生效或已过期证书")
+			return nil, localize.Error("error.certificate_chain_contains_certificates_that_are_not")
 		}
 		chain = append(chain, item)
 	}
 	leaf := chain[0]
 	if leaf.IsCA {
-		return nil, errors.New("首张证书必须为站点证书")
+		return nil, localize.Error("error.the_first_certificate_must_be_a_site")
 	}
 	for i := 0; i+1 < len(chain); i++ {
 		if e = chain[i].CheckSignatureFrom(chain[i+1]); e != nil {
-			return nil, errors.New("证书链顺序或签名无效")
+			return nil, localize.Error("error.invalid_certificate_chain_order_or_signature")
 		}
 	}
 	if len(uncoveredDomains(leaf, domains)) > 0 {
-		return nil, errors.New("证书未覆盖全部站点域名")
+		return nil, localize.Error("error.the_certificate_does_not_cover_every_domain")
 	}
 	return leaf, nil
 }
@@ -433,28 +433,28 @@ func (m *Module) canDelete(row store.Website) (bool, string) {
 
 func (m *Module) canDeleteWithRoots(row store.Website, preloaded []store.Website) (bool, string) {
 	if row.Type != "static" && row.RuntimeEnvironment == "" {
-		return false, "反向代理没有站点目录"
+		return false, "website.delete_files.proxy_has_no_directory"
 	}
 	if !row.RootCreatedByPanel {
-		return false, "目录不是面板为该站点新建，仅可保留目录"
+		return false, "website.delete_files.directory_not_created_for_site"
 	}
 	siteRoot := m.cfg.Current().SiteRoot
 	if row.Root == "" || row.Root == siteRoot || !pathsafe.Contains(siteRoot, row.Root) {
-		return false, "仅允许删除当前默认建站目录下的授权目录"
+		return false, "website.delete_files.directory_outside_site_root"
 	}
 	base, e := filepath.EvalSymlinks(siteRoot)
 	if e != nil || row.Root == base || !pathsafe.Contains(base, row.Root) {
-		return false, "仅允许删除当前默认建站目录下的授权目录"
+		return false, "website.delete_files.directory_outside_site_root"
 	}
 	real, e := m.policy.Check(row.Root, true)
 	info, statErr := os.Lstat(row.Root)
 	if e != nil || real != row.Root || statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || m.policy.CheckTree(real) != nil {
-		return false, "目录已变更、丢失或不再处于安全范围"
+		return false, "website.delete_files.directory_changed"
 	}
 	rows := preloaded
 	if rows == nil {
 		if m.db.Select("id, root").Where("id <> ? AND root <> ?", row.ID, "").Find(&rows).Error != nil {
-			return false, "无法确认目录引用"
+			return false, "website.delete_files.directory_reference_unknown"
 		}
 	}
 	for _, other := range rows {
@@ -462,7 +462,7 @@ func (m *Module) canDeleteWithRoots(row store.Website, preloaded []store.Website
 			continue
 		}
 		if pathsafe.Contains(other.Root, real) || pathsafe.Contains(real, other.Root) {
-			return false, "目录仍被其他站点引用"
+			return false, "website.delete_files.directory_referenced"
 		}
 	}
 	return true, ""

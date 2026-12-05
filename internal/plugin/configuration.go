@@ -2,7 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -21,13 +21,13 @@ func validateEnvField(v Env) error {
 	case "", "text", "password", "number", "boolean", "file", "directory":
 	case "select":
 		if len(v.Options) == 0 || len(v.Options) > 50 {
-			return errors.New("下拉字段需要 1 至 50 个选项：" + v.Key)
+			return localize.Error("error.select_option_count", v.Key)
 		}
 	default:
-		return errors.New("未知配置字段类型：" + v.Key)
+		return localize.Error("error.unknown_configuration_type", v.Key)
 	}
 	if len(v.Help) > 512 || v.Secret && v.Type != "" && v.Type != "text" && v.Type != "password" {
-		return errors.New("配置字段说明或秘密类型无效：" + v.Key)
+		return localize.Error("error.invalid_configuration_schema", v.Key)
 	}
 	return validateEnvValue(v, v.Default)
 }
@@ -49,7 +49,7 @@ func validateEnvValue(v Env, value string) error {
 		valid = filepath.IsAbs(value) && filepath.Clean(value) == value
 	}
 	if !valid {
-		return errors.New("配置字段值不符合类型要求：" + v.Key)
+		return localize.Error("error.invalid_configuration_value", v.Key)
 	}
 	return nil
 }
@@ -75,13 +75,13 @@ func (m *Module) candidate(mf Manifest, old map[string]string, values map[string
 	for key, value := range values {
 		v, ok := allowed[key]
 		if !ok || len(value) > 8192 || strings.ContainsRune(value, 0) || !utf8.ValidString(value) {
-			return nil, errors.New("未知配置键或值无效")
+			return nil, localize.Error("error.unknown_configuration_key_or_value_invalid")
 		}
 		if err := validateEnvValue(v, value); err != nil {
 			return nil, err
 		}
 		if key == webhookSecretKey && value != "" && len(value) < 32 && slices.Contains(mf.Permissions, "jobs.webhook") {
-			return nil, errors.New("Webhook 密钥至少需要 32 字节")
+			return nil, localize.Error("error.webbook_key_needs_at_least_32_bytes")
 		}
 		if v.Secret && value != "" {
 			var e error
@@ -95,7 +95,7 @@ func (m *Module) candidate(mf Manifest, old map[string]string, values map[string
 	if required {
 		for _, v := range mf.Env {
 			if v.Required && out[v.Key] == "" {
-				return nil, errors.New("缺少必填配置：" + v.Key)
+				return nil, localize.Error("error.missing_required_configuration_field", v.Key)
 			}
 		}
 	}
@@ -110,7 +110,7 @@ func (m *Module) configure(c *gin.Context) {
 	}
 	release, e := m.tasks.Acquire("plugin:" + c.Param("id"))
 	if e != nil {
-		response.Fail(c, response.Conflict, "插件忙")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy")
 		return
 	}
 	defer release()
@@ -119,18 +119,18 @@ func (m *Module) configure(c *gin.Context) {
 		return
 	}
 	if p.Operation != nil {
-		response.Fail(c, response.Conflict, "插件存在未恢复的操作记录")
+		response.FailEvent(c, response.Conflict, "api.plugin_has_unrecovered_operation_records")
 		return
 	}
 	var mf Manifest
 	var old map[string]string
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil || json.Unmarshal([]byte(p.Config), &old) != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	next, e := m.candidate(mf, old, in.Values, true)
 	if e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	cfg, _ := json.Marshal(next)
@@ -156,10 +156,10 @@ func (m *Module) configure(c *gin.Context) {
 		}
 		if restore != nil {
 			m.setStatus(p.ID, "failed")
-			response.Fail(c, 3003, "配置更新失败，旧配置恢复失败")
+			response.FailEvent(c, response.PluginOperationFailed, "api.profile_update_failed_old_configuration_failed")
 			return
 		}
-		response.Fail(c, 3003, "配置更新失败，已恢复旧配置")
+		response.FailEvent(c, response.PluginOperationFailed, "api.profile_update_failed_old_configuration_restored")
 		return
 	}
 	response.OK(c, gin.H{"runtimeStatus": m.status(p)})
@@ -174,7 +174,7 @@ func (m *Module) logs(c *gin.Context) {
 		var e error
 		lines, e = strconv.Atoi(q)
 		if e != nil || lines < 1 || lines > 1000 {
-			response.Fail(c, response.Invalid, "lines 必须为 1-1000")
+			response.FailEvent(c, response.Invalid, "api.lines_must_be_1_1000")
 			return
 		}
 	}
@@ -185,23 +185,23 @@ func (m *Module) logs(c *gin.Context) {
 		return
 	}
 	if e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	offset := max(info.Size()-(5<<20), 0)
 	if _, e = f.Seek(offset, 0); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	b, e := io.ReadAll(io.LimitReader(f, 5<<20))
 	if e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	content := string(b)
@@ -218,14 +218,14 @@ func (m *Module) logs(c *gin.Context) {
 	var mf Manifest
 	var vals map[string]string
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil || json.Unmarshal([]byte(p.Config), &vals) != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	for _, v := range mf.Env {
 		if v.Secret && vals[v.Key] != "" {
 			value, err := store.Decrypt(m.cfg.AESKey, vals[v.Key])
 			if err != nil {
-				response.Fail(c, 5000, "")
+				response.Fail(c, response.Internal, "")
 				return
 			}
 			secrets = append(secrets, value)

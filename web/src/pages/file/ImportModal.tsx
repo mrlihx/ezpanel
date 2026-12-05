@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useRef, useState } from 'react';
 import {
   Alert,
@@ -58,10 +59,10 @@ export default function ImportModal({
       open
       title={
         type === 'upload'
-          ? '上传文件/文件夹'
+          ? translate('ui.uploading_files_folders')
           : type === 'download'
-            ? 'URL链接下载'
-            : 'git仓库克隆'
+            ? translate('ui.url_link_download')
+            : translate('ui.gent_repository_clones')
       }
       width={LAYOUT.shellWidth}
       maskClosable={false}
@@ -75,23 +76,25 @@ export default function ImportModal({
       okText={
         type === 'upload'
           ? uploadFailures.length
-            ? '重试未完成项'
-            : '开始上传'
+            ? translate('ui.retry_unfinished_items')
+            : translate('ui.start_uploading')
           : type === 'download'
-            ? '下载'
-            : '克隆'
+            ? translate('ui.download_3')
+            : translate('ui.cloning')
       }
       okButtonProps={{
         disabled: type === 'upload' && (!queue.length || reading),
       }}
-      cancelText="取消"
+      cancelText={translate('ui.cancel_2')}
       onOk={async () => {
         if (type === 'upload') {
           setSaving(true);
           try {
             const result = await onUpload(queue, overwrite);
             if (result.successCount)
-              void message.success(`已上传 ${result.successCount} 项`);
+              void message.success(
+                translate('ui.uploaded_items', result.successCount),
+              );
             const failures = result.results.filter((row) => row.code !== 0);
             if (!failures.length) {
               onClose();
@@ -139,7 +142,8 @@ export default function ImportModal({
           }}
         >
           <Typography.Paragraph style={{ overflowWrap: 'anywhere' }}>
-            上传到 <Typography.Text code>{path}</Typography.Text>
+            {translate('ui.upload_to')}
+            <Typography.Text code>{path}</Typography.Text>
           </Typography.Paragraph>
           <input
             ref={filesRef}
@@ -168,7 +172,7 @@ export default function ImportModal({
               disabled={saving || reading}
               onClick={() => filesRef.current?.click()}
             >
-              选择文件
+              {translate('ui.select_file')}
             </Button>
             <Button
               icon={<FolderOutlined />}
@@ -178,25 +182,29 @@ export default function ImportModal({
                 directoriesRef.current?.click();
               }}
             >
-              选择文件夹
+              {translate('ui.select_folder')}
             </Button>
           </Space>
           <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>
-            可拖入多个文件和文件夹。{resumeUploadThreshold / 1024 ** 2} MiB
-            及以上文件上传中断后，可在同一目录重新选择文件并沿用覆盖选项继续上传。
+            {translate('ui.you_can_drop_multiple_files_and_folders')}
+            {resumeUploadThreshold / 1024 ** 2}
+            {translate('ui.mib_and_above_can_re_select_the_file')}
           </Typography.Paragraph>
           {saving && <Progress percent={uploadProgress} size="small" />}
           {readError && (
             <Alert
               type="error"
-              message="有项目无法读取，请重新选择后再上传。"
+              message={translate('ui.if_there_are_items_that_cannot_be_read')}
             />
           )}
           {!!uploadFailures.length && (
             <Alert
               type="warning"
               showIcon
-              message={`${uploadFailures.length} 项上传未完成`}
+              message={translate(
+                'ui.item_upload_not_completed',
+                uploadFailures.length,
+              )}
               description={
                 <ul className="file-upload-failures">
                   {uploadFailures.map(({ target, msg }) => (
@@ -211,7 +219,11 @@ export default function ImportModal({
           {queue.length > 0 && (
             <>
               <Space wrap>
-                <Typography.Text strong>已选 {queue.length} 项</Typography.Text>
+                <Typography.Text strong>
+                  {translate('ui.selected')}
+                  {queue.length}
+                  {translate('ui.item')}
+                </Typography.Text>
                 <Button
                   type="link"
                   disabled={saving}
@@ -220,7 +232,7 @@ export default function ImportModal({
                     setUploadFailures([]);
                   }}
                 >
-                  清空队列
+                  {translate('ui.clear_queue')}
                 </Button>
               </Space>
               <ul
@@ -243,7 +255,7 @@ export default function ImportModal({
                 disabled={saving}
                 onChange={(event) => setOverwrite(event.target.checked)}
               >
-                覆盖同名普通文件
+                {translate('ui.overwrite_normal_file_with_the_same_name')}
               </Checkbox>
             </>
           )}
@@ -256,32 +268,50 @@ export default function ImportModal({
         >
           <Form.Item
             name="url"
-            label={type === 'download' ? '下载链接' : '仓库地址'}
+            label={
+              type === 'download'
+                ? translate('ui.download_link')
+                : translate('ui.warehouse_address')
+            }
             rules={[
-              { required: true, whitespace: true, message: '请输入链接地址' },
+              {
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_a_link_address'),
+              },
             ]}
           >
             <Input
               placeholder={
                 type === 'download'
                   ? 'https://example.com/file.zip'
-                  : 'https://github.com/user/repo.git 或 git@host:user/repo.git'
+                  : translate('ui.https_github_com_user_repo_git_or_git')
               }
               autoComplete="off"
             />
           </Form.Item>
           <Form.Item
             name="name"
-            label={type === 'download' ? '保存文件名' : '保存目录名'}
+            label={
+              type === 'download'
+                ? translate('ui.save_file_name')
+                : translate('ui.save_directory_name')
+            }
           >
-            <Input placeholder="留空则根据链接自动命名" />
+            <Input
+              placeholder={translate(
+                'ui.leave_empty_and_automatically_name_according_to_the',
+              )}
+            />
           </Form.Item>
           {type === 'git' && (
-            <Form.Item name="branch" label="分支">
-              <Input placeholder="留空使用默认分支" />
+            <Form.Item name="branch" label={translate('ui.branch')}>
+              <Input
+                placeholder={translate('ui.leave_empty_to_use_default_branch')}
+              />
             </Form.Item>
           )}
-          <Form.Item label="保存位置">
+          <Form.Item label={translate('ui.save_location')}>
             <Input value={path} readOnly />
           </Form.Item>
         </Form>

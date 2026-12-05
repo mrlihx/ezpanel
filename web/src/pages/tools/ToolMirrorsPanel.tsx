@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { Alert, Button, Select, Space, Tabs, Typography } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import { testMirrors, type MirrorResult } from '../../api/toolbox';
@@ -56,12 +58,14 @@ export default function ToolMirrorsPanel({
           {mirrorKind === 'apt' && !mirrors.data.supported && (
             <Alert
               type="info"
-              message="此系统暂不支持一键切换发行版镜像，PIP 镜像仍可设置。"
+              message={translate(
+                'ui.this_system_does_not_support_a_single_key',
+              )}
             />
           )}
           <Space wrap>
             <Select
-              placeholder="选择镜像源"
+              placeholder={translate('ui.select_mirror_source')}
               style={{ width: LAYOUT.cronTypeWidth }}
               value={selectedMirror}
               options={[
@@ -71,8 +75,11 @@ export default function ToolMirrorsPanel({
                         value: 'current',
                         label:
                           mirrorAddresses.length === 1
-                            ? `当前 · ${mirrorAddresses[0]}`
-                            : `当前 · ${mirrorAddresses.length} 个镜像源`,
+                            ? translate('ui.current_4', mirrorAddresses[0])
+                            : translate(
+                                'ui.current_a_mirror_source',
+                                mirrorAddresses.length,
+                              ),
                         title: mirrorAddresses.join('、'),
                         disabled: true,
                       },
@@ -80,7 +87,10 @@ export default function ToolMirrorsPanel({
                   : []),
                 ...mirrors.data.providers.map((p) => ({
                   value: p.id,
-                  label: p.id === currentMirror ? `${p.name}（当前）` : p.name,
+                  label:
+                    p.id === currentMirror
+                      ? translate('ui.current', p.name)
+                      : p.name,
                   disabled:
                     (mirrorKind === 'apt' && !mirrors.data?.supported) ||
                     p.id === currentMirror,
@@ -88,8 +98,8 @@ export default function ToolMirrorsPanel({
               ]}
               onChange={(id) =>
                 confirm(
-                  '切换镜像源？',
-                  '保存前备份配置；Apt 将更新并验证索引，失败恢复原配置。',
+                  t('ui.switch_package_mirror'),
+                  t('ui.ezpanel_backs_up_the_settings_before_applying_the'),
                   () =>
                     save('mirrors', {
                       kind: mirrorKind,
@@ -112,13 +122,15 @@ export default function ToolMirrorsPanel({
                 }
               }}
             >
-              测速并推荐
+              {translate('ui.speeding_and_recommending')}
             </Button>
-            <Button onClick={() => void mirrors.refetch()}>刷新</Button>
+            <Button onClick={() => void mirrors.refetch()}>
+              {translate('ui.refresh_2')}
+            </Button>
           </Space>
           {mirrorRows && (
             <ContentSizedTable<MirrorResult>
-              fillColumn="镜像源"
+              fillColumn={translate('ui.mirror_source')}
               size="small"
               rowKey="id"
               pagination={false}
@@ -130,7 +142,7 @@ export default function ToolMirrorsPanel({
               )}
               columns={[
                 {
-                  title: '镜像源',
+                  title: translate('ui.mirror_source'),
                   render: (_, r) => (
                     <>
                       <div>{r.name}</div>
@@ -141,31 +153,37 @@ export default function ToolMirrorsPanel({
                   ),
                 },
                 {
-                  title: '延迟',
+                  title: translate('ui.delay'),
                   render: (_, r) =>
                     r.latency === null ? '—' : `${r.latency.toFixed(1)} ms`,
                 },
                 {
-                  title: '下载速度',
+                  title: translate('ui.download_speed'),
                   render: (_, r) =>
                     r.speed === null ? '—' : `${formatSize(r.speed)}/s`,
                 },
                 {
-                  title: '连接状态',
-                  render: (_, r) => (r.reachable ? '可连接' : '失败'),
+                  title: translate('ui.connect_status'),
+                  render: (_, r) =>
+                    r.reachable
+                      ? translate('ui.reachable')
+                      : translate('ui.failed'),
                 },
                 {
-                  title: '索引检查',
-                  render: (_, r) => (r.complete ? '可读取' : '未通过'),
+                  title: translate('ui.index_check'),
+                  render: (_, r) =>
+                    r.complete
+                      ? translate('ui.readable')
+                      : translate('ui.failed_2'),
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   render: (_, r) => (
                     <Button
                       type="link"
                       disabled={!r.complete}
                       onClick={() =>
-                        confirm('使用此镜像？', r.url, () =>
+                        confirm(t('ui.use_this_mirror'), r.url, () =>
                           save('mirrors', {
                             kind: mirrorKind,
                             provider: r.id,
@@ -173,7 +191,7 @@ export default function ToolMirrorsPanel({
                         )
                       }
                     >
-                      选用
+                      {translate('ui.select_2')}
                     </Button>
                   ),
                 },
@@ -193,7 +211,7 @@ export default function ToolMirrorsPanel({
           ) : (
             <Typography.Paragraph>
               <pre style={{ overflowX: 'auto' }}>
-                {mirrors.data.pip || '使用 pip 默认源'}
+                {mirrors.data.pip || translate('ui.use_pip_default_source')}
               </pre>
             </Typography.Paragraph>
           )}

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -87,8 +88,8 @@ export default function RedisBrowser({
   };
   const remove = (names: string[]) =>
     modal.confirm({
-      title: `删除${names.length}个键？`,
-      content: '删除后无法恢复。',
+      title: translate('ui.delete_a_key', names.length),
+      content: translate('ui.this_deletion_cannot_be_undone_2'),
       okButtonProps: { danger: true },
       onOk: async () => {
         setBusy(true);
@@ -135,64 +136,81 @@ export default function RedisBrowser({
                   )
                 }
               >
-                全选
+                {translate('ui.select_all')}
               </Checkbox>
               <Select
-                aria-label="批量操作类型"
+                aria-label={translate('ui.batch_operations_type')}
                 style={{ width: 144 }}
                 value={batchAction}
                 onChange={setBatchAction}
-                options={[{ value: 'delete', label: '删除键' }]}
+                options={[
+                  { value: 'delete', label: translate('ui.delete_key') },
+                ]}
               />
               <Button
                 disabled={!selected.length || busy}
                 onClick={() => remove(selected.map(String))}
               >
-                批量操作（已选{selected.length}项）
+                {translate('ui.batch_operations_selected')}
+                {selected.length}
+                {translate('ui.item_4')}
               </Button>
               <Typography.Text type="secondary">
-                已加载 {rows.length} 条
+                {translate('ui.loaded')}
+                {rows.length}
+                {translate('ui.article')}
               </Typography.Text>
               {keys.hasNextPage && (
                 <Button
                   loading={keys.isFetchingNextPage}
                   onClick={() => void keys.fetchNextPage()}
                 >
-                  继续扫描
+                  {translate('ui.keep_scanning')}
                 </Button>
               )}
             </Flex>
           );
         }}
         columns={[
-          { title: '键', dataIndex: 'name', width: 260, ellipsis: true },
           {
-            title: '值',
+            title: translate('ui.keys'),
+            dataIndex: 'name',
+            width: 260,
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.value_2'),
             dataIndex: 'value',
             width: 340,
             ellipsis: true,
             render: (value: string) => <Tooltip title={value}>{value}</Tooltip>,
           },
-          { title: '数据类型', dataIndex: 'type', width: 130 },
+          { title: translate('ui.data_type'), dataIndex: 'type', width: 130 },
           {
-            title: '数据长度',
+            title: translate('ui.data_length'),
             dataIndex: 'length',
             width: 120,
             render: (value: number | null) => value ?? '—',
           },
           {
-            title: '有效期',
+            title: translate('ui.valid_period'),
             dataIndex: 'ttl',
             width: 210,
             render: (seconds: number) =>
               seconds === -1
-                ? '永久'
+                ? translate('ui.permanent')
                 : seconds < 0
-                  ? '已过期'
-                  : `${Math.floor(seconds / 86400)}天${Math.floor((seconds % 86400) / 3600)}小时${Math.floor((seconds % 3600) / 60)}分钟${seconds % 60}秒`,
+                  ? translate('ui.expired_2')
+                  : translate(
+                      'ui.d_h_m_s',
+                      Math.floor(seconds / 86400),
+                      Math.floor((seconds % 86400) / 3600),
+                      Math.floor((seconds % 3600) / 60),
+                      seconds % 60,
+                    ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             fixed: fixedActions,
             width: 130,
             render: (_, row) => (
@@ -202,7 +220,7 @@ export default function RedisBrowser({
                   style={{ padding: 0 }}
                   onClick={() => onEdit(row.name)}
                 >
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button
                   type="link"
@@ -210,7 +228,7 @@ export default function RedisBrowser({
                   style={{ padding: 0 }}
                   onClick={() => remove([row.name])}
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -227,7 +245,7 @@ export default function RedisBrowser({
             <Input.Search
               key={database}
               allowClear
-              placeholder="请输入键名称"
+              placeholder={translate('ui.please_enter_a_key_name')}
               style={{ width: LAYOUT.databaseSelectWidth }}
               onSearch={(value) => {
                 setPattern(value || '*');
@@ -235,8 +253,8 @@ export default function RedisBrowser({
               }}
             />
             <Button
-              aria-label="刷新键列表"
-              title="刷新"
+              aria-label={translate('ui.refresh_list_of_keys')}
+              title={translate('ui.refresh_2')}
               icon={<RotateCw size={16} strokeWidth={1.9} />}
               onClick={refresh}
             />
@@ -260,7 +278,7 @@ export default function RedisBrowser({
       />
       <TaskDrawer
         taskId={task ?? null}
-        title="Redis键删除"
+        title={translate('ui.redis_delete')}
         open={!!task}
         onClose={() => setTask(undefined)}
         onSettled={async (finished) => {
@@ -335,7 +353,7 @@ function RedisEditor({
   return (
     <Modal
       open
-      title={name ? '编辑Key' : '添加Key'}
+      title={name ? translate('ui.edit_key') : translate('ui.add_key')}
       width={LAYOUT.databaseModalWidth}
       onCancel={onClose}
       confirmLoading={busy}
@@ -346,7 +364,7 @@ function RedisEditor({
     >
       {value.error && <Alert type="error" message={value.error.message} />}
       {name && value.isPending ? (
-        <div>正在读取键值…</div>
+        <div>{translate('ui.reading_key_values')}</div>
       ) : editable ? (
         <Form
           key={value.dataUpdatedAt}
@@ -375,19 +393,30 @@ function RedisEditor({
             }
           }}
         >
-          <Form.Item name="key" label="键" rules={[{ required: true }]}>
+          <Form.Item
+            name="key"
+            label={translate('ui.keys')}
+            rules={[{ required: true }]}
+          >
             <Input disabled={!!name} />
           </Form.Item>
-          <Form.Item name="value" label="值">
+          <Form.Item name="value" label={translate('ui.value_2')}>
             <Input.TextArea rows={8} />
           </Form.Item>
-          <Form.Item name="ttl" label="有效期" extra="单位秒，0表示永久">
+          <Form.Item
+            name="ttl"
+            label={translate('ui.valid_period')}
+            extra={translate('ui.unit_seconds_0_means_permanent')}
+          >
             <InputNumber min={0} precision={0} />
           </Form.Item>
         </Form>
       ) : (
         <>
-          <Alert type="info" message="当前类型仅供查看，暂不支持在线修改。" />
+          <Alert
+            type="info"
+            message={translate('ui.this_type_is_read_only_in_the_panel')}
+          />
           <pre
             style={{ maxHeight: 400, overflow: 'auto', whiteSpace: 'pre-wrap' }}
           >

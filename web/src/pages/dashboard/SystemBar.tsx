@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -41,27 +42,36 @@ export default function SystemBar({
     onSuccess: (_, target) => {
       setOpen(false);
       message.success(
-        target === 'panel' ? '已提交面板重启请求' : '已提交服务器重启请求',
+        target === 'panel'
+          ? translate('ui.submitted_panel_restart_request')
+          : translate('ui.submitted_server_restart_request'),
       );
     },
   });
   const confirmRestart = (target: 'panel' | 'server') => {
-    const title = target === 'server' ? '重启服务器' : '重启面板';
+    const title =
+      target === 'server'
+        ? translate('ui.restart_server')
+        : translate('ui.restart_panel');
     modal.confirm({
-      title: `确认${title}？`,
+      title: translate('ui.confirmed', title),
       content:
         target === 'server'
-          ? '网站、数据库及其他服务将在服务器重启期间暂时中断。'
-          : '面板连接将在服务重启期间暂时中断。',
+          ? translate(
+              'ui.websites_databases_and_other_services_will_be_temporarily',
+            )
+          : translate(
+              'ui.the_panel_connection_will_be_temporarily_interrupted_during',
+            ),
       okText: title,
-      cancelText: '取消',
+      cancelText: translate('ui.cancel_2'),
       okButtonProps: { danger: true },
       autoFocusButton: 'cancel',
       onOk: () => restart.mutateAsync(target),
     });
   };
   const system = [
-    data.platformName || data.platform || data.os || '系统',
+    data.platformName || data.platform || data.os || translate('ui.system'),
     data.platformVersion?.split('.')[0],
   ]
     .filter(Boolean)
@@ -70,8 +80,12 @@ export default function SystemBar({
     data.uptime == null
       ? '--'
       : data.uptime < 3600
-        ? `${Math.floor(data.uptime / 60)} 分钟`
-        : `${Math.floor(data.uptime / 86400)} 天 ${Math.floor((data.uptime % 86400) / 3600)} 小时`;
+        ? translate('ui.min_2', Math.floor(data.uptime / 60))
+        : translate(
+            'ui.d_h',
+            Math.floor(data.uptime / 86400),
+            Math.floor((data.uptime % 86400) / 3600),
+          );
 
   return (
     <>
@@ -87,8 +101,16 @@ export default function SystemBar({
                 style={{ maxWidth: 'min(360px, 75vw)' }}
                 styles={{ content: { overflowWrap: 'anywhere' } }}
                 items={[
-                  { key: 'release', label: '系统', children: release },
-                  { key: 'uptime', label: '持续运行', children: uptime },
+                  {
+                    key: 'release',
+                    label: translate('ui.system'),
+                    children: release,
+                  },
+                  {
+                    key: 'uptime',
+                    label: translate('ui.run_on'),
+                    children: uptime,
+                  },
                 ]}
               />
             }
@@ -97,7 +119,7 @@ export default function SystemBar({
               type="text"
               className="apple-system-tag"
               icon={<Monitor size={15} strokeWidth={1.9} />}
-              aria-label={`${system}，查看系统详情`}
+              aria-label={translate('ui.check_the_system_details', system)}
             >
               {system}
             </Button>
@@ -114,11 +136,11 @@ export default function SystemBar({
                   offset={[-2, 2]}
                 >
                   <Button size="small" onClick={() => setUpdateOpen(true)}>
-                    更新
+                    {translate('ui.update')}
                   </Button>
                 </Badge>
                 <Button size="small" onClick={() => setOpen(true)}>
-                  重启
+                  {translate('ui.restart')}
                 </Button>
               </>
             )}
@@ -126,7 +148,7 @@ export default function SystemBar({
         </Flex>
       </Card>
       <Modal
-        title="重启服务器或者面板"
+        title={translate('ui.restart_server_or_panel')}
         width={420}
         open={isAdmin && open}
         onCancel={() => {
@@ -142,14 +164,14 @@ export default function SystemBar({
             style={{ flex: 1 }}
             onClick={() => confirmRestart('server')}
           >
-            重启服务器
+            {translate('ui.restart_server')}
           </Button>
           <Button
             size="large"
             style={{ flex: 1 }}
             onClick={() => confirmRestart('panel')}
           >
-            重启面板
+            {translate('ui.restart_panel')}
           </Button>
         </Flex>
       </Modal>

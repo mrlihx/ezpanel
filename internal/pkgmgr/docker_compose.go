@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 )
 
 const dockerComposeVersion = "v5.7.1"
@@ -33,7 +34,7 @@ func (m *Manager) dockerComposeStatus(ctx context.Context, docker string) (strin
 
 func (m *Manager) ensureDockerCompose(ctx context.Context, docker string, log func(string)) error {
 	if current, available := m.dockerComposeStatus(ctx, docker); available {
-		log("保留现有 Docker Compose：" + current)
+		localize.Emit(ctx, log, localize.New("task.keep_the_current_docker_company", current))
 		return nil
 	}
 	env := append(executor.DefaultEnv(), "HOME=/root")
@@ -49,14 +50,14 @@ func (m *Manager) ensureDockerCompose(ctx context.Context, docker string, log fu
 		checksum = "f2f49f903240895fa764c0dca3a14548b754ad9426f6b609ccaf55ec5a3aa2a5"
 	}
 	if runtime.GOOS != "linux" || asset == "" {
-		return errors.New("自动安装 Docker Compose 仅支持 Linux amd64/arm64")
+		return localize.Error("error.auto_install_docker_company_only_supports_linux")
 	}
 	if _, err := os.Lstat(dockerComposePlugin); err == nil {
-		return fmt.Errorf("已有 Docker Compose 插件无法运行，请检查 %s", dockerComposePlugin)
+		return localize.Error("error.the_docker_compose_plugin_is_not_running", fmt.Sprintf("%s", dockerComposePlugin))
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	log("下载 Docker Compose " + dockerComposeVersion)
+	localize.Emit(ctx, log, localize.New("task.download_docker_company", dockerComposeVersion))
 	address := "https://github.com/docker/compose/releases/download/" + dockerComposeVersion + "/" + asset
 	data, err := m.sourceRequest(ctx, address, 64<<20, 5*time.Minute)
 	if err != nil {
@@ -64,7 +65,7 @@ func (m *Manager) ensureDockerCompose(ctx context.Context, docker string, log fu
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != checksum {
-		return errors.New("Docker Compose 官方二进制 SHA256 校验失败")
+		return localize.Error("error.docker_company_official_binary_sha256_validation_failed")
 	}
 
 	dir := filepath.Dir(dockerComposePlugin)
@@ -97,9 +98,9 @@ func (m *Manager) ensureDockerCompose(ctx context.Context, docker string, log fu
 	}
 	result, err := m.Run(ctx, 5*time.Second, env, docker, "compose", "version")
 	if err != nil {
-		return errors.Join(fmt.Errorf("Docker Compose 验证失败：%w", err), os.Remove(dockerComposePlugin))
+		return errors.Join(localize.Wrap("error.docker_compose_authentication_failed", 0, err), os.Remove(dockerComposePlugin))
 	}
-	log("Docker Compose 已安装：" + strings.TrimSpace(result.Stdout))
+	localize.Emit(ctx, log, localize.New("task.docker_company_installed", strings.TrimSpace(result.Stdout)))
 	return nil
 }
 

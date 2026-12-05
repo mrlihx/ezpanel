@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -76,59 +77,66 @@ export default function SiteLogs({
       <SiteLogLocation directory={directory} />
       <Flex gap={SPACING.sm} wrap align="center">
         {isAdmin && (
-          <Button onClick={() => setCDNOpen(true)}>CDN 来源 IP</Button>
+          <Button onClick={() => setCDNOpen(true)}>
+            {translate('ui.cdn_source_ip')}
+          </Button>
         )}
         <Select
-          aria-label="日志类型"
+          aria-label={translate('ui.log_type')}
           value={type}
           onChange={setType}
           options={[
-            { value: 'access', label: '访问日志' },
-            { value: 'error', label: '错误日志' },
+            { value: 'access', label: translate('ui.access_logs') },
+            { value: 'error', label: translate('ui.error_logs') },
           ]}
         />
         <Select
-          aria-label="显示行数"
+          aria-label={translate('ui.show_number_of_lines')}
           value={lines}
           onChange={setLines}
           options={[200, 500, 1000].map((value) => ({
             value,
-            label: `最近${value}行`,
+            label: translate('ui.recent_okay', value),
           }))}
         />
         <Button loading={logs.isFetching} onClick={() => void logs.refetch()}>
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
         <Space>
           <Switch
-            aria-label="实时日志"
+            aria-label={translate('ui.real_time_log')}
             checked={auto}
             onChange={(checked) => {
               setAuto(checked);
               if (checked) setStreamAttempt((attempt) => attempt + 1);
             }}
           />
-          <Typography.Text>实时日志</Typography.Text>
+          <Typography.Text>{translate('ui.real_time_log')}</Typography.Text>
         </Space>
         <Button
           href={`/api/websites/${encodeURIComponent(id)}/logs/download?type=${type}`}
         >
-          下载日志
+          {translate('ui.download_log')}
         </Button>
         <Button
           danger
           loading={clearing}
           onClick={() =>
             modal.confirm({
-              title: `清空${type === 'access' ? '访问' : '错误'}日志？`,
-              content: '当前日志内容将被清空，历史轮转文件保留。',
-              okText: '清空',
+              title: translate(
+                'ui.clear_log_2',
+                type === 'access'
+                  ? translate('ui.visits')
+                  : translate('ui.error'),
+              ),
+              content: translate('ui.the_contents_of_the_current_log_will_be'),
+              okText: translate('ui.clear_3'),
               okButtonProps: { danger: true },
               onOk: async () => {
                 setClearing(true);
                 try {
                   await clearSiteLog(id, type);
-                  void message.success('日志已清空');
+                  void message.success(translate('ui.logs_cleared'));
                   await logs.refetch();
                 } finally {
                   setClearing(false);
@@ -137,7 +145,7 @@ export default function SiteLogs({
             })
           }
         >
-          清空日志
+          {translate('ui.clear_logs')}
         </Button>
       </Flex>
       {isAdmin && cdnOpen && (
@@ -153,7 +161,7 @@ export default function SiteLogs({
               <Button
                 onClick={() => setStreamAttempt((attempt) => attempt + 1)}
               >
-                重连
+                {translate('ui.reconnect_2')}
               </Button>
             )
           }
@@ -163,7 +171,11 @@ export default function SiteLogs({
         <Alert
           type="error"
           message={logs.error.message}
-          action={<Button onClick={() => void logs.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void logs.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <WebsiteLogContent
@@ -179,7 +191,7 @@ export default function SiteLogs({
         {!logs.isPending && !logs.isError && (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无日志记录"
+            description={translate('ui.no_logbook_at_this_time')}
           />
         )}
       </WebsiteLogContent>

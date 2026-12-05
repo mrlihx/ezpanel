@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Button,
@@ -66,7 +67,7 @@ type Props = {
   onPlugin: (id: string, entries: FileEntry[]) => void;
   onPaste: () => void;
   onUpload: () => void;
-  onTerminal: () => void;
+  onTerminal?: () => void;
   canPaste: boolean;
   onCreate: (type: 'file' | 'dir') => void;
   onRefresh: () => void;
@@ -89,46 +90,60 @@ export default function FileList(props: Props) {
             key: 'open',
             label:
               entry.isDir || entry.linkIsDir || isArchive(entry)
-                ? '打开'
+                ? translate('ui.open_3')
                 : canPreviewFile(entry)
-                  ? '预览'
-                  : '编辑',
+                  ? translate('ui.preview')
+                  : translate('ui.edit_3'),
           },
-          ...(props.search ? [{ key: 'locate', label: '打开所在目录' }] : []),
+          ...(props.search
+            ? [
+                {
+                  key: 'locate',
+                  label: translate(
+                    'ui.opens_the_directory_in_which_it_is_located',
+                  ),
+                },
+              ]
+            : []),
           { type: 'divider' },
-          { key: 'download', label: '下载' },
-          { key: 'share', label: '分享文件' },
+          { key: 'download', label: translate('ui.download_3') },
+          { key: 'share', label: translate('ui.share_file') },
           ...(entry.isDir
             ? [
                 {
                   key: 'favorite',
                   label: favoritePaths?.has(normalizeFavoritePath(entry.path))
-                    ? '取消收藏'
-                    : '收藏目录',
+                    ? translate('ui.cancel_collection')
+                    : translate('ui.collection_directory_2'),
                 },
               ]
             : []),
-          { key: 'copy', label: '复制' },
-          { key: 'move', label: '剪切' },
-          { key: 'rename', label: '重命名' },
-          { key: 'delete', label: '删除', danger: true },
+          { key: 'copy', label: translate('ui.copy_2') },
+          { key: 'move', label: translate('ui.cut') },
+          { key: 'rename', label: translate('ui.rename') },
+          { key: 'delete', label: translate('ui.delete_3'), danger: true },
           { type: 'divider' },
-          { key: 'compress', label: '创建压缩' },
-          ...(isArchive(entry) ? [{ key: 'extract', label: '解压' }] : []),
+          { key: 'compress', label: translate('ui.create_compression') },
+          ...(isArchive(entry)
+            ? [{ key: 'extract', label: translate('ui.unpressure') }]
+            : []),
           { type: 'divider' },
-          { key: 'properties', label: '属性' },
+          { key: 'properties', label: translate('ui.properties') },
         ]
       : [
           ...(rows.length === 2 &&
           rows.every((row) => !row.isDir && !row.linkIsDir)
-            ? [{ key: 'diff', label: '文件对比' }, { type: 'divider' as const }]
+            ? [
+                { key: 'diff', label: translate('ui.file_comparison') },
+                { type: 'divider' as const },
+              ]
             : []),
-          { key: 'copy', label: '复制' },
-          { key: 'move', label: '剪切' },
-          { key: 'delete', label: '删除', danger: true },
+          { key: 'copy', label: translate('ui.copy_2') },
+          { key: 'move', label: translate('ui.cut') },
+          { key: 'delete', label: translate('ui.delete_3'), danger: true },
           { type: 'divider' },
-          { key: 'compress', label: '创建压缩' },
-          { key: 'permissions', label: '权限' },
+          { key: 'compress', label: translate('ui.create_compression') },
+          { key: 'permissions', label: translate('ui.permissions_2') },
         ];
     const pluginActions = props.pluginActions.filter(
       (action) => single || action.multiple,
@@ -165,26 +180,35 @@ export default function FileList(props: Props) {
     ? contextRow.protected
       ? {
           items: [
-            { key: 'protected', label: '面板目录受保护', disabled: true },
+            {
+              key: 'protected',
+              label: translate('ui.panel_directory_protected'),
+              disabled: true,
+            },
           ],
         }
       : menu(contextEntries)
     : {
         items: [
-          { key: 'refresh', label: '刷新' },
+          { key: 'refresh', label: translate('ui.refresh_2') },
           { type: 'divider' },
-          { key: 'file', label: '新建文件' },
-          { key: 'dir', label: '新建文件夹' },
-          { key: 'upload', label: '上传' },
-          { key: 'terminal', label: '终端' },
+          { key: 'file', label: translate('ui.new_file') },
+          { key: 'dir', label: translate('ui.new_folder') },
+          { key: 'upload', label: translate('ui.upload_2') },
+          ...(props.onTerminal
+            ? [{ key: 'terminal', label: translate('ui.terminal') }]
+            : []),
           ...(props.canPaste
-            ? [{ type: 'divider' as const }, { key: 'paste', label: '粘贴' }]
+            ? [
+                { type: 'divider' as const },
+                { key: 'paste', label: translate('ui.paste') },
+              ]
             : []),
         ],
         onClick: ({ key }) => {
           if (key === 'paste') props.onPaste();
           else if (key === 'upload') props.onUpload();
-          else if (key === 'terminal') props.onTerminal();
+          else if (key === 'terminal') props.onTerminal?.();
           else if (key === 'refresh') props.onRefresh();
           else props.onCreate(key as 'file' | 'dir');
         },
@@ -220,8 +244,10 @@ export default function FileList(props: Props) {
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
                   props.search
-                    ? '没有找到匹配的文件'
-                    : '此目录为空，可上传或新建文件'
+                    ? translate('ui.no_matching_files_found')
+                    : translate(
+                        'ui.this_directory_is_empty_to_upload_or_create',
+                      )
                 }
               />
             ),
@@ -277,7 +303,7 @@ export default function FileList(props: Props) {
                   pageSizeOptions: [100, 200, 500],
                   showSizeChanger: true,
                   showTotal: (total, range) =>
-                    `${range[0]}–${range[1]} / 共 ${total} 项`,
+                    translate('ui.of', range[0], range[1], total),
                   onChange: props.onPage,
                 }
           }
@@ -300,7 +326,7 @@ export default function FileList(props: Props) {
           }}
           columns={[
             {
-              title: '文件名',
+              title: translate('ui.file_name'),
               dataIndex: 'name',
               width: LAYOUT.fileNameWidth,
               sorter: true,
@@ -356,7 +382,9 @@ export default function FileList(props: Props) {
                               : ''}
                           </button>
                         </Tooltip>
-                        {row.protected && <Tag>受保护</Tag>}
+                        {row.protected && (
+                          <Tag>{translate('ui.protected')}</Tag>
+                        )}
                       </Space>
                       {props.search && (
                         <Typography.Text
@@ -371,7 +399,7 @@ export default function FileList(props: Props) {
                       {row.match && (
                         <div className="file-content-match">
                           <Typography.Text type="secondary">
-                            第 {row.match.line} 行
+                            {translate('ui.file_match_line', row.match.line)}
                           </Typography.Text>
                           <Typography.Text
                             ellipsis
@@ -396,11 +424,15 @@ export default function FileList(props: Props) {
                         onDoubleClick={(event) => event.stopPropagation()}
                       >
                         {isFav && (
-                          <Tooltip title="已收藏（点击取消收藏）">
+                          <Tooltip
+                            title={translate(
+                              'ui.collection_click_to_cancel_collection',
+                            )}
+                          >
                             <Button
                               type="text"
                               size="small"
-                              aria-label="已收藏"
+                              aria-label={translate('ui.collected')}
                               style={{
                                 width: 24,
                                 height: 24,
@@ -425,11 +457,15 @@ export default function FileList(props: Props) {
                           </Tooltip>
                         )}
                         {isShared && (
-                          <Tooltip title="已分享（点击管理分享）">
+                          <Tooltip
+                            title={translate(
+                              'ui.shared_click_management_sharing',
+                            )}
+                          >
                             <Button
                               type="text"
                               size="small"
-                              aria-label="管理分享"
+                              aria-label={translate('ui.management_sharing')}
                               style={{
                                 width: 24,
                                 height: 24,
@@ -454,11 +490,11 @@ export default function FileList(props: Props) {
               },
             },
             {
-              title: '权限 / 所有者',
+              title: translate('ui.permissions_owners'),
               width: LAYOUT.filePermissionsWidth,
               responsive: ['md'],
               render: (_, row) => (
-                <Tooltip title={`用户组：${row.group}`}>
+                <Tooltip title={translate('ui.user_group_2', row.group)}>
                   <Button
                     type="text"
                     size="small"
@@ -473,7 +509,7 @@ export default function FileList(props: Props) {
               ),
             },
             {
-              title: '大小',
+              title: translate('ui.size'),
               dataIndex: 'size',
               width: LAYOUT.fileSizeWidth,
               align: 'right',
@@ -495,7 +531,7 @@ export default function FileList(props: Props) {
                 ),
             },
             {
-              title: '修改时间',
+              title: translate('ui.modified'),
               dataIndex: 'mtime',
               width: LAYOUT.fileTimeWidth,
               responsive: ['md'],
@@ -511,7 +547,7 @@ export default function FileList(props: Props) {
               ),
             },
             {
-              title: '备注',
+              title: translate('ui.notes'),
               key: 'remark',
               width: LAYOUT.fileRemarkWidth,
               responsive: ['lg'],
@@ -524,7 +560,7 @@ export default function FileList(props: Props) {
               ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               key: 'actions',
               className: 'file-row-actions',
               fixed: desktop ? 'right' : undefined,
@@ -543,7 +579,7 @@ export default function FileList(props: Props) {
                     size="small"
                     disabled={row.protected}
                   >
-                    更多
+                    {translate('ui.more')}
                   </Button>
                 </Dropdown>
               ),

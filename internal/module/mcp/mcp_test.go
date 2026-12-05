@@ -101,7 +101,10 @@ func TestLegacyTokenCleanupKeepsRevokedCredentialsRevoked(t *testing.T) {
 			if err := db.Take(&cred, "id = ?", cred.ID).Error; err != nil {
 				t.Fatal(err)
 			}
-			rotated := restarted.decryptToken(cred.TokenEnc)
+			rotated, err := restarted.decryptToken(cred.TokenEnc)
+			if err != nil {
+				t.Fatal(err)
+			}
 			check(rotated, http.StatusOK)
 			if err := db.Delete(&cred).Error; err != nil {
 				t.Fatal(err)
@@ -413,6 +416,19 @@ func TestMCPAuthAndProtocol(t *testing.T) {
 	}
 	if toolNames["manage_docker_container"] || toolNames["read_file"] || toolNames["restart_systemd_service"] {
 		t.Fatalf("disabled tools must not appear in tools/list, got %v", toolNames)
+	}
+
+	// A new global cap can remove a tool from this credential, but cannot grant one.
+	cfg.ToolLimits = map[string]bool{"allowWebsiteRead": false, "allowFileRead": true}
+	if err := mod.saveConfigLocked(cfg); err != nil {
+		t.Fatal(err)
+	}
+	rec = doJSONRequest(t, r, http.MethodPost, "/mcp", map[string]any{
+		"jsonrpc": "2.0", "id": 31, "method": "tools/list",
+	}, authHeader)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"name":"list_websites"`) ||
+		strings.Contains(rec.Body.String(), `"name":"read_file"`) || !strings.Contains(rec.Body.String(), `"name":"get_system_status"`) {
+		t.Fatalf("unexpected effective permissions: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// tools/call on disabled tool -> permission denied error

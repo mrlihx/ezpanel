@@ -1,16 +1,18 @@
 package config
 
 import (
-	"errors"
 	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
+
+	"ezpanel/internal/localize"
 )
 
 type runtimeConfig struct {
@@ -28,11 +30,12 @@ func (c Config) Current() Config {
 }
 func (c Config) Apply(change func(*Config) error) (Config, error) {
 	if c.runtime == nil {
-		return c, errors.New("运行时配置尚未初始化")
+		return c, localize.Error("error.run_time_configuration_not_initialized")
 	}
 	c.runtime.mu.Lock()
 	defer c.runtime.mu.Unlock()
 	next := c.Current()
+	next.ShareRoots = slices.Clone(next.ShareRoots)
 	if next.TrustedProxies != nil {
 		next.TrustedProxies = append([]string(nil), next.TrustedProxies...)
 	}
@@ -69,41 +72,41 @@ func validatePanel(c Config) error {
 	switch c.GeoIPSource {
 	case "", GeoIPSourceIP2Region, GeoIPSourceQQWry:
 	default:
-		return errors.New("IP 归属地库来源无效")
+		return localize.Error("error.ip_attribution_base_source_invalid")
 	}
 	switch c.PHPMyAdminPHPVersion {
 	case "", "7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5":
 	default:
-		return errors.New("phpMyAdmin请选择兼容的PHP 7.4至8.5版本")
+		return localize.Error("error.phpmyadmin_please_select_compatible_versions_of_php")
 	}
 	if c.TerminalFontSize < 12 || c.TerminalFontSize > 20 {
-		return errors.New("终端字号须为12至20")
+		return localize.Error("error.the_terminal_number_must_be_12_to")
 	}
 	if !utf8.ValidString(c.Alias) || utf8.RuneCountInString(c.Alias) > 32 || strings.IndexFunc(c.Alias, unicode.IsControl) >= 0 {
-		return errors.New("面板别名最多32字，不能包含控制字符")
+		return localize.Error("error.panel_alias_up_to_32_words_not")
 	}
 	if c.IdleMinutes < 60 || c.IdleMinutes > 168*60 || c.IdleMinutes%60 != 0 {
-		return errors.New("空闲超时须为1至168小时，按整小时设置")
+		return localize.Error("error.free_time_overtime_must_be_1_to")
 	}
 	for _, path := range []string{c.SiteRoot, c.BackupRoot} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || !runtimePathPattern.MatchString(path) {
-			return errors.New("默认目录须为规范绝对路径，仅允许字母、数字和/._-")
+			return localize.Error("error.the_default_directory_must_be_the_norm")
 		}
 	}
 	if c.BoundDomain != "" {
 		if len(c.BoundDomain) > 253 || net.ParseIP(c.BoundDomain) != nil {
-			return errors.New("绑定域名须为有效ASCII域名，不含协议或端口")
+			return localize.Error("error.bind_domain_name_to_be_valid_ascii")
 		}
 		for _, part := range strings.Split(c.BoundDomain, ".") {
 			if !runtimeDomainLabelPattern.MatchString(part) {
-				return errors.New("绑定域名格式无效")
+				return localize.Error("error.the_binding_domain_name_format_is_invalid")
 			}
 		}
 	}
 	if c.GitHubProxy != "" {
 		u, e := url.Parse(c.GitHubProxy)
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-			return errors.New("GitHub加速地址须为无账号和查询参数的HTTPS地址")
+			return localize.Error("error.the_github_acceleration_address_is_a_https")
 		}
 	}
 

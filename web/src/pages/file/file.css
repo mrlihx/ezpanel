@@ -1,3 +1,28 @@
+.webdav-share-form .ant-form-item-extra {
+  overflow-wrap: anywhere;
+}
+
+.webdav-share-form .ant-form-item-label > label.ant-form-item-required::before {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+@media (width > 767px) {
+  .webdav-share-form > .ant-form-item > .ant-form-item-row {
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .webdav-share-form:lang(en) > .ant-form-item > .ant-form-item-row {
+    grid-template-columns: 12rem minmax(0, 1fr);
+  }
+
+  .webdav-share-form .ant-form-item-row > .ant-form-item-control {
+    min-width: 0;
+  }
+}
+
 .file-workspace {
   position: relative;
   min-width: 0;

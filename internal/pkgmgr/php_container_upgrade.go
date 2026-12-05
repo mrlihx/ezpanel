@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"os"
@@ -48,10 +49,10 @@ func (m *Manager) containerPHPInventory(ctx context.Context, id string, run []st
 		return info, err
 	}
 	if err = json.Unmarshal([]byte(result.Stdout), &info); err != nil {
-		return info, errors.New("无法读取 PHP 扩展清单")
+		return info, localize.Error("error.unable_to_read_php_extension_list")
 	}
 	if strings.Contains(strings.ToLower(result.Stderr), "startup:") {
-		return info, fmt.Errorf("PHP 扩展加载失败：%s", strings.TrimSpace(result.Stderr))
+		return info, localize.Error("error.php_extension_failed_to_load", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr)))
 	}
 	// 读取无 ini 加载时的 PHP 默认内置扩展列表，升级时仅校验手动安装的扩展。
 	baseArgs := append(slices.Clone(run), "php", "-n", "-r", `echo json_encode(array_map("strtolower", array_merge(get_loaded_extensions(), get_loaded_extensions(true))));`)
@@ -102,7 +103,7 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 	if err != nil {
 		return "", err
 	}
-	log(fmt.Sprintf("已读取 PHP %s 的 %d 个已加载模块", oldPHP.Version, len(oldPHP.Modules)))
+	localize.Emit(ctx, log, localize.New("task.read_php_it_s_loaded_modules", fmt.Sprintf("%s", oldPHP.Version), fmt.Sprintf("%d", len(oldPHP.Modules))))
 	reference, err := m.pullContainer(ctx, release.URL, platform, log)
 	if err != nil {
 		return "", err
@@ -124,14 +125,14 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 		return "", err
 	}
 	if oldPHP.Dir != strings.TrimSpace(abi.Stdout) {
-		return "", errors.New("目标镜像的 PHP 扩展 ABI 已变化，当前分支无法安全保留扩展")
+		return "", localize.Error("error.the_target_image_php_extension_abi_has")
 	}
 	for _, item := range []struct{ dir, source string }{{"modules", oldPHP.Dir}, {"conf", "/usr/local/etc/php/conf.d"}} {
 		if err = os.Mkdir(filepath.Join(dir, item.dir), 0755); err != nil {
 			return "", err
 		}
 		if _, err = m.docker(ctx, time.Minute, "cp", "-L", name+":"+item.source+"/.", filepath.Join(dir, item.dir)); err != nil {
-			return "", fmt.Errorf("备份 PHP 扩展及加载配置失败：%w", err)
+			return "", localize.Wrap("error.backup_php_extension_and_load_configuration_failed", 0, err)
 		}
 	}
 	// 补齐旧版扩展，目标镜像自带的同名二进制保持原样。
@@ -154,15 +155,15 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 		return "", err
 	}
 	if missing := missingPHPExtensions(oldPHP, next); len(missing) != 0 {
-		return "", fmt.Errorf("目标镜像无法保留以下扩展及其版本：%s", strings.Join(missing, "、"))
+		return "", localize.Error("error.the_following_extensions_and_their_versions_cannot", fmt.Sprintf("%s", strings.Join(missing, "、")))
 	}
 	if next.Version != release.Version {
-		return "", fmt.Errorf("目标镜像的 PHP 版本为 %s，与所选版本不一致", next.Version)
+		return "", localize.Error("error.the_php_version_of_the_target_image", fmt.Sprintf("%s", next.Version))
 	}
 	check := append([]string{"run", "--rm", "--pull=never", "--platform", platform}, args...)
 	check = append(append(check, image), m.serviceCommand(id)...)
 	if _, err = m.docker(ctx, 45*time.Second, append(check, "-t")...); err != nil {
-		return "", fmt.Errorf("新版 PHP-FPM 配置校验失败：%w", err)
+		return "", localize.Wrap("error.new_version_of_php_fpm_configuration_verification", 0, err)
 	}
 	return image, nil
 }
@@ -173,7 +174,7 @@ func (m *Manager) upgradePHPContainer(ctx context.Context, id string, release Re
 	}
 	current := old.phpVersion()
 	if series(current) != series(release.Version) || !newer(release.Version, current) {
-		return errors.New("请选择当前 PHP 分支中更高的版本")
+		return localize.Error("error.please_select_a_higher_version_of_the")
 	}
 	root := m.defaultInstallRoot(id)
 	runDir := filepath.Join(root, "run")
@@ -194,7 +195,7 @@ func (m *Manager) upgradePHPContainer(ctx context.Context, id string, release Re
 	}
 	if PHPDirectives(string(fpm), "www")["listen"] != filepath.Join(runDir, "fpm.sock") ||
 		PHPDirectives(string(fpm), "phpmyadmin")["listen"] != filepath.Join(runDir, "phpmyadmin.sock") {
-		return errors.New("PHP-FPM 已使用自定义监听地址，无法自动切换")
+		return localize.Error("error.php_fpm_has_used_a_custom_listening")
 	}
 	if err = EnsureWebDirectory(nextDir); err != nil {
 		return err
@@ -217,7 +218,7 @@ func (m *Manager) upgradePHPContainer(ctx context.Context, id string, release Re
 	if _, exists, err := m.inspectContainer(ctx, pending); err != nil {
 		return err
 	} else if exists {
-		return errors.New("上次升级的候选容器仍在，请先检查其状态")
+		return localize.Error("error.the_last_upgraded_container_is_still_open")
 	}
 	// 旧容器和新容器使用各自的套接字目录，可并行接受 FastCGI 请求。
 	if err = m.createServiceContainer(ctx, []string{"run", "-d"}, pending, release.Version, releasePlatform(release), args, image, m.serviceCommand(id)); err != nil {
@@ -234,7 +235,7 @@ func (m *Manager) upgradePHPContainer(ctx context.Context, id string, release Re
 	if err = probePHP(ctx, nextDir, statusPath); err != nil {
 		return err
 	}
-	log("新版 PHP-FPM 已通过配置、扩展和 FastCGI 检查")
+	localize.Emit(ctx, log, localize.New("task.new_version_of_php_fpm_has_been"))
 	if !old.State.Running {
 		if _, err = m.docker(ctx, 2*time.Minute, "stop", "--time", "90", pending); err != nil {
 			return err
@@ -276,10 +277,10 @@ func (m *Manager) upgradePHPContainer(ctx context.Context, id string, release Re
 	}); err != nil {
 		return err
 	}
-	log("已切换 PHP-FPM 套接字，旧容器将优雅退出并留存")
+	localize.Emit(ctx, log, localize.New("task.php_fpm_patches_are_switched_old_packagings"))
 	if old.State.Running {
 		if _, err := m.docker(recovery, 2*time.Minute, "stop", "--time", "90", "--signal", "SIGQUIT", previous); err != nil {
-			log("旧 PHP-FPM 容器退出失败：" + err.Error())
+			localize.Emit(ctx, log, localize.New("task.old_php_fpm_container_exit_failed", err.Error()))
 		}
 	}
 	return nil
@@ -316,7 +317,7 @@ func probePHP(ctx context.Context, dir, statusPath string) error {
 		}
 		select {
 		case <-check.Done():
-			return fmt.Errorf("新版 PHP-FPM 未就绪：%w", check.Err())
+			return localize.Wrap("error.new_version_of_php_fpm_not_ready", 0, check.Err())
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
@@ -373,7 +374,7 @@ func (m *Manager) migratePHPSocket(ctx context.Context, from, to string) error {
 				return err
 			}
 			if result.Truncated || strings.Contains(result.Stdout, "unix:"+from) {
-				return errors.New("仍有 OpenResty 配置使用旧 PHP 套接字，无法安全切换")
+				return localize.Error("error.openresty_configuration_is_still_open_using_the")
 			}
 		}
 		if len(files) == 0 || !info.State.Running {
@@ -403,7 +404,7 @@ func (m *Manager) migratePHPSocket(ctx context.Context, from, to string) error {
 			}
 			select {
 			case <-timeout.Done():
-				return errors.New("OpenResty 未完成套接字配置重载")
+				return localize.Error("error.openresty_failed_to_reload_the_package_configuration")
 			case <-time.After(200 * time.Millisecond):
 			}
 		}

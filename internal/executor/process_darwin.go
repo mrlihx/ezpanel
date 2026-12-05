@@ -1,14 +1,15 @@
 package executor
 
 import (
-	"errors"
 	"os/exec"
 	"syscall"
+
+	"ezpanel/internal/localize"
 )
 
 func pluginCredentials(cmd *exec.Cmd, o ProcessOptions) error {
 	if !o.Dev {
-		return errors.New("非 Linux 插件进程仅支持 dev")
+		return localize.Error("error.non_linux_plugin_process_only_supports_dev")
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return nil

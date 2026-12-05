@@ -14,10 +14,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -34,7 +34,7 @@ const defaultMaintenanceHTML = `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>站点维护中</title>
+  <title>{title}</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #1f2937; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
     .card { background: #fff; padding: 40px 48px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); max-width: 500px; text-align: center; }
@@ -44,8 +44,8 @@ const defaultMaintenanceHTML = `<!doctype html>
 </head>
 <body>
   <div class="card">
-    <h1>站点维护中</h1>
-    <p>系统正在进行例行维护升级，预计很快恢复访问，请稍后再试。</p>
+    <h1>{title}</h1>
+    <p>{message}</p>
   </div>
 </body>
 </html>
@@ -137,14 +137,14 @@ func (m *Module) loadWebsiteExtras(siteID string) (WebsiteExtras, error) {
 	}
 	var extras WebsiteExtras
 	if err := json.Unmarshal([]byte(s.Value), &extras); err != nil {
-		return WebsiteExtras{}, errors.New("站点扩展设置格式无效")
+		return WebsiteExtras{}, localize.Error("error.site_extension_settings_format_invalid")
 	}
 	return extras, nil
 }
 
 func hashBasicAuth(password string) (string, error) {
 	if len(password) > 72 || strings.ContainsRune(password, 0) {
-		return "", errors.New("访问密码最多 72 字节，且不能包含空字符")
+		return "", localize.Error("error.access_password_up_to_72_bytes_and")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	return string(hash), err
@@ -199,14 +199,14 @@ func (m *Module) websiteAssetChanges(ctx context.Context, row store.Website, ext
 			}
 			if extras.BasicAuthEnabled {
 				if !basicAuthUserPattern.MatchString(extras.BasicAuthUser) || extras.BasicAuthPassHash == "" {
-					return errors.New("启用了访问认证但凭据不完整")
+					return localize.Error("error.access_authentication_enabled_but_incomplete")
 				}
 				assets[m.siteHtpasswdPath(row.ID)] = fileChange{content: []byte(extras.BasicAuthUser + ":" + extras.BasicAuthPassHash + "\n"), mode: 0400, exists: true, uid: &uid}
 			}
 			if extras.MaintenanceEnabled {
 				html := strings.TrimSpace(extras.MaintenanceHTML)
 				if html == "" {
-					html = defaultMaintenanceHTML
+					html = strings.NewReplacer("{title}", localize.Chinese.Render(localize.New("website.maintenance.title")), "{message}", localize.Chinese.Render(localize.New("website.maintenance.message"))).Replace(defaultMaintenanceHTML)
 				}
 				assets[m.siteMaintenancePath(row.ID)] = fileChange{content: []byte(html), mode: 0400, exists: true, uid: &uid}
 			}
@@ -215,7 +215,7 @@ func (m *Module) websiteAssetChanges(ctx context.Context, row store.Website, ext
 	for path, asset := range assets {
 		if asset.exists {
 			if strings.ContainsAny(path, "\"\\\r\n$") {
-				return errors.New("站点扩展目录包含 OpenResty 不支持的字符")
+				return localize.Error("error.site_extension_directory_contains_characters_not_supported")
 			}
 			if err := os.MkdirAll(dir, 0711); err != nil {
 				return err
@@ -279,11 +279,11 @@ func (m *Module) cloneSite(c *gin.Context) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Root = strings.TrimSpace(req.Root)
 	if req.Name == "" {
-		response.Fail(c, response.Invalid, "请填写新站点名称")
+		response.FailEvent(c, response.Invalid, "api.please_fill_in_the_name_of_the")
 		return
 	}
 	if len(req.Domains) == 0 {
-		response.Fail(c, response.Invalid, "请至少填写一个域名")
+		response.FailEvent(c, response.Invalid, "api.please_fill_in_at_least_one_domain")
 		return
 	}
 	if req.Root == "" && src.Type == "static" {
@@ -320,7 +320,7 @@ func (m *Module) cloneSite(c *gin.Context) {
 
 	row, err := m.validate(in, store.Website{ID: store.ID(), Enabled: true})
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	row.RewriteRule = src.RewriteRule
@@ -340,7 +340,7 @@ func (m *Module) cloneSite(c *gin.Context) {
 
 	c.Set("panel.auditResource", row.ID)
 	c.Set("panel.auditName", row.Name)
-	auditSite(c, "克隆网站", "源站点 "+src.Name, "绑定域名 "+strings.Join(websiteDomains(row), "、"))
+	auditSite(c, "audit.website.clone", localize.New("audit.website.source", src.Name), localize.New("audit.website.domains", strings.Join(websiteDomains(row), ", ")))
 
 	if err := m.changeProject(c.Request.Context(), &row, store.Website{}, false, func() error {
 		return m.createSiteRecord(&row)
@@ -349,7 +349,7 @@ func (m *Module) cloneSite(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 
 func (m *Module) readSiteConfBytes(row store.Website) ([]byte, error) {
@@ -358,7 +358,7 @@ func (m *Module) readSiteConfBytes(row store.Website) ([]byte, error) {
 		data, err = os.ReadFile(m.confPath(row.ID, false))
 	}
 	if err != nil {
-		return nil, errors.New("站点配置文件无法读取")
+		return nil, localize.Error("error.site_profile_not_readable")
 	}
 	return data, nil
 }
@@ -370,7 +370,7 @@ func (m *Module) saveSnapshotForSite(row store.Website, note string) (SiteSnapsh
 	}
 	dir := m.siteSnapshotsDir(row.ID)
 	if err := os.MkdirAll(dir, 0750); err != nil {
-		return SiteSnapshot{}, errors.New("创建快照目录失败")
+		return SiteSnapshot{}, localize.Error("error.failed_to_create_snapshot_directory")
 	}
 	now := time.Now()
 	id := now.Format("20060102-150405")
@@ -380,11 +380,11 @@ func (m *Module) saveSnapshotForSite(row store.Website, note string) (SiteSnapsh
 		confPath = filepath.Join(dir, id+".conf")
 	}
 	if err := atomicWrite(confPath, data, 0640); err != nil {
-		return SiteSnapshot{}, errors.New("写入配置快照失败")
+		return SiteSnapshot{}, localize.Error("error.writing_to_configuration_snapshot_failed")
 	}
 	note = strings.TrimSpace(note)
-	if len(note) > 200 {
-		note = note[:200]
+	if chars := []rune(note); len(chars) > 200 {
+		note = string(chars[:200])
 	}
 	if note != "" {
 		_ = atomicWrite(filepath.Join(dir, id+".note"), []byte(note), 0640)
@@ -414,7 +414,7 @@ func (m *Module) listSnapshots(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		failure(c, errors.New("读取快照列表失败"))
+		failure(c, localize.Error("error.failed_to_read_snapshot_list"))
 		return
 	}
 	list := make([]SiteSnapshot, 0, len(entries))
@@ -474,28 +474,35 @@ func (m *Module) restoreSnapshot(c *gin.Context) {
 	if !ok {
 		return
 	}
+	release, err := m.tasks.Acquire("website:" + row.ID)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
 	snapID := strings.TrimSpace(c.Param("snapId"))
 	if !snapIDPattern.MatchString(snapID) || strings.Contains(snapID, "..") {
-		response.Fail(c, response.Invalid, "快照标识无效")
+		response.FailEvent(c, response.Invalid, "api.the_snapshot_s_not_working")
 		return
 	}
 	snapPath := filepath.Join(m.siteSnapshotsDir(row.ID), snapID+".conf")
 	snapData, err := os.ReadFile(snapPath)
 	if os.IsNotExist(err) {
-		response.Fail(c, response.NotFound, "配置快照不存在")
+		response.FailEvent(c, response.NotFound, "api.configure_snapshot_does_not_exist")
 		return
 	}
 	if err != nil {
-		failure(c, errors.New("读取配置快照失败"))
+		failure(c, localize.Error("error.failed_to_read_configuration_snapshot"))
 		return
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Auto-save current config before restoring
-	_, _ = m.saveSnapshotForSite(row, "还原前自动备份")
-
+	if err := m.db.First(&row, "id = ?", row.ID).Error; err != nil {
+		failure(c, err)
+		return
+	}
 	targetPath := m.confPath(row.ID, true)
 	if _, err := os.Stat(targetPath); os.IsNotExist(err) && !row.Enabled {
 		targetPath = m.confPath(row.ID, false)
@@ -509,22 +516,33 @@ func (m *Module) restoreSnapshot(c *gin.Context) {
 		if !state.Installed || !state.Manageable {
 			return pkgmgr.ErrUnsupported
 		}
-		oldData, oldErr := os.ReadFile(targetPath)
+		_, before, err := snapshotFileChanges(map[string]fileChange{targetPath: {}})
+		if err != nil {
+			return err
+		}
+		if before[targetPath].exists {
+			if _, err := m.saveSnapshotForSite(row, "还原前自动备份"); err != nil {
+				return err
+			}
+		}
+		restore := func(cause error) error {
+			restoreErr := applyFile(targetPath, before[targetPath])
+			if running := state.Running != nil && *state.Running; running && restoreErr == nil {
+				recovery, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				restoreErr = m.reload(recovery)
+			}
+			return errors.Join(cause, restoreErr)
+		}
 		if err := atomicWrite(targetPath, snapData, 0640); err != nil {
-			return errors.New("写入站点配置失败")
+			return localize.Error("error.writing_site_configuration_failed")
 		}
 		if err := m.openRestyTest(c.Request.Context()); err != nil {
-			if oldErr == nil {
-				_ = atomicWrite(targetPath, oldData, 0640)
-			}
-			return err
+			return restore(err)
 		}
 		if state.Running != nil && *state.Running {
 			if err := m.reload(c.Request.Context()); err != nil {
-				if oldErr == nil {
-					_ = atomicWrite(targetPath, oldData, 0640)
-				}
-				return err
+				return restore(err)
 			}
 		}
 		return nil
@@ -533,7 +551,7 @@ func (m *Module) restoreSnapshot(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	auditSite(c, "还原配置快照", "快照 "+snapID)
+	auditSite(c, "audit.website.restore_snapshot", localize.New("audit.website.snapshot", snapID))
 	response.OK(c, gin.H{"restored": snapID})
 }
 
@@ -550,38 +568,39 @@ func (m *Module) diagnoseSite(c *gin.Context) {
 	}
 	primaryHost, primaryPort := splitBinding(primaryBinding)
 	cleanHost := strings.Trim(primaryHost, "[]")
+	locale := localize.FromRequest(c.Request)
 	checks := make([]DiagnoseItem, 0, 5)
 
 	// 1. Primary domain DNS resolution
 	if cleanHost == "" {
-		checks = append(checks, DiagnoseItem{Name: "域名 DNS 解析", Status: "error", Detail: "站点未绑定任何域名"})
+		checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.dns")), Status: "error", Detail: locale.Render(localize.New("diagnostic.website.no_domains"))})
 	} else if net.ParseIP(cleanHost) != nil {
-		checks = append(checks, DiagnoseItem{Name: "域名 DNS 解析", Status: "warn", Detail: "主绑定为 IP 地址（" + cleanHost + "），无需 DNS 解析"})
+		checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.dns")), Status: "warn", Detail: locale.Render(localize.New("diagnostic.website.ip_binding", cleanHost))})
 	} else {
 		lookupHost := strings.TrimPrefix(cleanHost, "*.")
 		dnsCtx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 		addrs, err := net.DefaultResolver.LookupHost(dnsCtx, lookupHost)
 		cancel()
 		if err != nil || len(addrs) == 0 {
-			detail := "解析失败"
+			detail := locale.Render(localize.New("diagnostic.website.dns_failed"))
 			if err != nil {
-				detail = "解析失败：" + err.Error()
+				detail = locale.Render(localize.New("diagnostic.website.dns_error", err))
 			}
-			checks = append(checks, DiagnoseItem{Name: "域名 DNS 解析", Status: "error", Detail: detail})
+			checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.dns")), Status: "error", Detail: detail})
 		} else {
-			checks = append(checks, DiagnoseItem{Name: "域名 DNS 解析", Status: "ok", Detail: fmt.Sprintf("%s → %s", lookupHost, strings.Join(addrs, ", "))})
+			checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.dns")), Status: "ok", Detail: fmt.Sprintf("%s → %s", lookupHost, strings.Join(addrs, ", "))})
 		}
 	}
 
 	// 2. Local port 80 / 443 TCP reachability
 	checkPort := func(port int) DiagnoseItem {
-		name := fmt.Sprintf("本地端口 %d 连通性", port)
+		name := locale.Render(localize.New("diagnostic.website.port_reachability", port))
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
 		if err != nil {
-			return DiagnoseItem{Name: name, Status: "error", Detail: fmt.Sprintf("127.0.0.1:%d 不可达（%v）", port, err)}
+			return DiagnoseItem{Name: name, Status: "error", Detail: locale.Render(localize.New("diagnostic.website.port_unreachable", port, err))}
 		}
 		_ = conn.Close()
-		return DiagnoseItem{Name: name, Status: "ok", Detail: fmt.Sprintf("127.0.0.1:%d 监听正常", port)}
+		return DiagnoseItem{Name: name, Status: "ok", Detail: locale.Render(localize.New("diagnostic.website.port_listening", port))}
 	}
 	httpPort := primaryPort
 	if httpPort <= 0 {
@@ -594,7 +613,7 @@ func (m *Module) diagnoseSite(c *gin.Context) {
 
 	// 3. SSL certificate validity & days remaining
 	if !row.SSLEnabled {
-		checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "warn", Detail: "站点未启用 HTTPS"})
+		checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "warn", Detail: locale.Render(localize.New("diagnostic.website.https_disabled"))})
 	} else {
 		bindings := m.effectiveSSLBindings(row)
 		var certPath string
@@ -605,22 +624,22 @@ func (m *Module) diagnoseSite(c *gin.Context) {
 		}
 		certBytes, err := os.ReadFile(certPath)
 		if err != nil {
-			checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "error", Detail: "无法读取证书文件"})
+			checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "error", Detail: locale.Render(localize.New("diagnostic.website.certificate_unreadable"))})
 		} else {
 			block, _ := pem.Decode(certBytes)
 			if block == nil {
-				checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "error", Detail: "证书 PEM 格式无效"})
+				checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "error", Detail: locale.Render(localize.New("diagnostic.website.invalid_pem"))})
 			} else if cert, err := x509.ParseCertificate(block.Bytes); err != nil {
-				checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "error", Detail: "证书解析失败：" + err.Error()})
+				checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "error", Detail: locale.Render(localize.New("diagnostic.website.invalid_certificate", err))})
 			} else {
 				daysLeft := int(time.Until(cert.NotAfter).Hours() / 24)
 				switch {
 				case time.Now().After(cert.NotAfter):
-					checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "error", Detail: fmt.Sprintf("证书已过期（到期日 %s）", cert.NotAfter.Format("2006-01-02"))})
+					checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "error", Detail: locale.Render(localize.New("diagnostic.website.certificate_expired", cert.NotAfter.Format("2006-01-02")))})
 				case daysLeft <= 14:
-					checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "warn", Detail: fmt.Sprintf("证书即将到期，剩余 %d 天（到期日 %s）", daysLeft, cert.NotAfter.Format("2006-01-02"))})
+					checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "warn", Detail: locale.Render(localize.New("diagnostic.website.certificate_expiring", daysLeft, cert.NotAfter.Format("2006-01-02")))})
 				default:
-					checks = append(checks, DiagnoseItem{Name: "SSL 证书状态", Status: "ok", Detail: fmt.Sprintf("证书有效，剩余 %d 天（到期日 %s）", daysLeft, cert.NotAfter.Format("2006-01-02"))})
+					checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.certificate")), Status: "ok", Detail: locale.Render(localize.New("diagnostic.website.certificate_valid", daysLeft, cert.NotAfter.Format("2006-01-02")))})
 				}
 			}
 		}
@@ -641,7 +660,7 @@ func (m *Module) diagnoseSite(c *gin.Context) {
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			checks = append(checks, DiagnoseItem{Name: "本地 HTTP 响应", Status: "error", Detail: "请求失败：" + err.Error()})
+			checks = append(checks, DiagnoseItem{Name: locale.Render(localize.New("diagnostic.website.local_http")), Status: "error", Detail: locale.Render(localize.New("diagnostic.website.http_request_failed", err))})
 		} else {
 			_ = resp.Body.Close()
 			status := "ok"
@@ -651,9 +670,9 @@ func (m *Module) diagnoseSite(c *gin.Context) {
 				status = "warn"
 			}
 			checks = append(checks, DiagnoseItem{
-				Name:   "本地 HTTP 响应",
+				Name:   locale.Render(localize.New("diagnostic.website.local_http")),
 				Status: status,
-				Detail: fmt.Sprintf("HTTP %d %s（Host: %s）", resp.StatusCode, http.StatusText(resp.StatusCode), req.Host),
+				Detail: locale.Render(localize.New("diagnostic.website.http_response", resp.StatusCode, http.StatusText(resp.StatusCode), req.Host)),
 			})
 		}
 	}
@@ -721,7 +740,7 @@ func (m *Module) saveExtras(c *gin.Context) {
 	}
 
 	if req.StaticCacheDays < 0 || req.StaticCacheDays > 3650 {
-		response.Fail(c, response.Invalid, "静态资源缓存天数需在 0 至 3650 之间")
+		response.FailEvent(c, response.Invalid, "api.static_resource_cache_days_between_0_and")
 		return
 	}
 	cleanAllowIPs := make([]string, 0, len(req.MaintenanceAllowIPs))
@@ -732,7 +751,7 @@ func (m *Module) saveExtras(c *gin.Context) {
 		}
 		parsed, err := netip.ParseAddr(ip)
 		if err != nil || parsed.Zone() != "" {
-			response.Fail(c, response.Invalid, "维护模式白名单 IP 格式无效："+ip)
+			response.FailEvent(c, response.Invalid, "api.invalid_ip_format_for_maintaining_mode_white", ip)
 			return
 		}
 		cleanAllowIPs = append(cleanAllowIPs, parsed.Unmap().String())
@@ -742,18 +761,18 @@ func (m *Module) saveExtras(c *gin.Context) {
 	if req.BasicAuthPassword != "" {
 		passHash, err = hashBasicAuth(req.BasicAuthPassword)
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
 	req.BasicAuthUser = strings.TrimSpace(req.BasicAuthUser)
 	if req.BasicAuthEnabled {
 		if !basicAuthUserPattern.MatchString(req.BasicAuthUser) {
-			response.Fail(c, response.Invalid, "访问认证用户名仅支持字母、数字及 ._- 且长度 1~64")
+			response.FailEvent(c, response.Invalid, "api.access_authentication_username_only_supports_letters_numbers")
 			return
 		}
 		if passHash == "" {
-			response.Fail(c, response.Invalid, "启用访问认证时请设置访问密码")
+			response.FailEvent(c, response.Invalid, "api.please_set_access_password_when_you_enable")
 			return
 		}
 	}
@@ -782,11 +801,11 @@ func (m *Module) saveExtras(c *gin.Context) {
 		return
 	}
 
-	auditSite(c, "修改维护/性能设置",
-		"维护模式 "+auditSwitch(next.MaintenanceEnabled),
-		"BasicAuth "+auditSwitch(next.BasicAuthEnabled),
-		"Gzip "+auditSwitch(next.GzipEnabled),
-		"静态缓存天数 "+strconv.Itoa(next.StaticCacheDays),
+	auditSite(c, "audit.website.edit_runtime_options",
+		localize.New("audit.website.maintenance", auditSwitch(next.MaintenanceEnabled)),
+		localize.New("audit.website.basic_auth", auditSwitch(next.BasicAuthEnabled)),
+		localize.New("audit.website.gzip", auditSwitch(next.GzipEnabled)),
+		localize.New("audit.website.static_cache_days", next.StaticCacheDays),
 	)
 	response.OK(c, websiteExtrasResponse{
 		MaintenanceEnabled:   next.MaintenanceEnabled,

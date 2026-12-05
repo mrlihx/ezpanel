@@ -13,7 +13,7 @@ func terminatePID(ctx context.Context, pid int32, started int64) error {
 	// 先固定目标；后续即使 PID 被复用，也只向这个 pidfd 指向的进程发信号。
 	fd, e := unix.PidfdOpen(int(pid), 0)
 	if e != nil {
-		return &processFailure{response.System, "无法固定目标进程，系统不支持或进程已退出；未发送信号"}
+		return &processFailure{response.System, "process.cannot_fix_target_process_system_does_not"}
 	}
 	defer unix.Close(fd)
 	identity, ancestors, e := liveIdentity(ctx, pid)
@@ -21,16 +21,16 @@ func terminatePID(ctx context.Context, pid int32, started int64) error {
 		return e
 	}
 	if identity.Started != started {
-		return &processFailure{response.Conflict, "进程身份已变化，请刷新列表"}
+		return &processFailure{response.Conflict, "process.process_identity_changed_please_refresh_the_list"}
 	}
 	if reason := protection(identity, ancestors); reason != "" {
 		return &processFailure{response.Forbidden, reason}
 	}
 	if e := ctx.Err(); e != nil {
-		return &processFailure{response.System, "身份读取超时，未发送信号"}
+		return &processFailure{response.System, "process.identity_read_timeout_no_signal_sent"}
 	}
 	if e := unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0); e != nil {
-		return &processFailure{response.System, "SIGTERM发送失败，进程可能已退出或权限不足"}
+		return &processFailure{response.System, "process.sigterm_sent_failed_process_may_have_been"}
 	}
 	return nil
 }

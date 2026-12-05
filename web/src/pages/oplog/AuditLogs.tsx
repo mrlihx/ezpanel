@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -27,18 +29,20 @@ import { formatTime } from '../../utils/format';
 import { moduleNames } from './shared';
 
 const httpActions: Record<string, string> = {
-  POST: '提交',
-  PUT: '更新',
-  PATCH: '修改',
-  DELETE: '删除',
+  POST: translate('ui.submit'),
+  PUT: translate('ui.update'),
+  PATCH: translate('ui.edit_2'),
+  DELETE: translate('ui.delete_3'),
 };
 
 function operationResult(row: OpLog) {
-  if (row.phase === 'submitted') return { text: '已提交', color: 'processing' };
-  if (row.phase === 'skipped') return { text: '忙碌跳过', color: 'warning' };
+  if (row.phase === 'submitted')
+    return { text: translate('ui.submitted'), color: 'processing' };
+  if (row.phase === 'skipped')
+    return { text: translate('ui.busy_skipping'), color: 'warning' };
   return row.success
-    ? { text: '成功', color: 'success' }
-    : { text: '失败', color: 'error' };
+    ? { text: translate('ui.success'), color: 'success' }
+    : { text: translate('ui.failed'), color: 'error' };
 }
 
 export default function AuditLogs({
@@ -80,13 +84,15 @@ export default function AuditLogs({
   }
   function clear() {
     modal.confirm({
-      title: '清空当前筛选范围的日志？',
-      content: '删除后无法恢复。清理操作会另写入审计记录。',
-      okText: '清空日志',
+      title: translate('ui.empty_the_log_of_the_current_filter_range'),
+      content: translate('ui.this_can_not_be_restored_after_deletion_the'),
+      okText: translate('ui.clear_logs'),
       okButtonProps: { danger: true },
       onOk: async () => {
         const result = await clearLogs(0, current);
-        message.success(`已清理 ${result.deletedCount} 条记录`);
+        message.success(
+          translate('ui.cleared_article_records', result.deletedCount),
+        );
         setPage(1);
         void query.refetch();
       },
@@ -100,22 +106,26 @@ export default function AuditLogs({
             onClick={() => void query.refetch()}
             loading={query.isFetching}
           >
-            刷新日志
+            {translate('ui.refresh_logs')}
           </Button>
           <Button
             onClick={() =>
               void downloadLogFile(
                 '/api/oplogs/export',
-                login ? '登录日志.csv' : '操作日志.csv',
+                login ? t('ui.login_audit_csv') : t('ui.operation_audit_csv'),
                 current,
               ).catch((error) => message.error(error.message))
             }
           >
-            导出日志
+            {translate('ui.export_log')}
           </Button>
-          {!siteId && <Button onClick={clear}>清空日志</Button>}
+          {!siteId && (
+            <Button onClick={clear}>{translate('ui.clear_logs')}</Button>
+          )}
           {!login && !siteId && (
-            <Button onClick={() => setStatistics(true)}>IP操作统计</Button>
+            <Button onClick={() => setStatistics(true)}>
+              {translate('ui.ip_operations_statistics')}
+            </Button>
           )}
         </div>
         <div className="logs-controls">
@@ -123,9 +133,9 @@ export default function AuditLogs({
             <Segmented
               value={filters.success || 'all'}
               options={[
-                { value: 'all', label: '全部' },
-                { value: 'true', label: '登录成功' },
-                { value: 'false', label: '登录失败' },
+                { value: 'all', label: translate('ui.all_2') },
+                { value: 'true', label: translate('ui.login_successful') },
+                { value: 'false', label: translate('ui.sign_in_failed') },
               ]}
               onChange={(value) =>
                 filter({ success: value === 'all' ? undefined : String(value) })
@@ -134,8 +144,8 @@ export default function AuditLogs({
           ) : (
             !siteId && (
               <Select
-                aria-label="操作类型"
-                placeholder="全部操作类型"
+                aria-label={translate('ui.operation_type')}
+                placeholder={translate('ui.all_operations_type')}
                 allowClear
                 style={{ width: 180 }}
                 options={Object.entries(moduleNames).map(([value, label]) => ({
@@ -148,7 +158,7 @@ export default function AuditLogs({
           )}
           <Input.Search
             className="logs-search"
-            placeholder="请输入搜索关键字"
+            placeholder={translate('ui.please_enter_a_search_keyword')}
             allowClear
             onSearch={(keyword) => filter({ keyword })}
           />
@@ -156,6 +166,9 @@ export default function AuditLogs({
       </div>
       {query.error && (
         <Alert type="error" showIcon message={query.error.message} />
+      )}
+      {query.data?.warning && (
+        <Alert type="warning" showIcon message={query.data.warning} />
       )}
       <ContentSizedTable<OpLog>
         fillColumn={login ? 'userAgent' : 'target'}
@@ -173,7 +186,7 @@ export default function AuditLogs({
           pageSize: size,
           total: query.data?.total,
           showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => translate('ui.entries', total),
           onChange: (p, s) => {
             setPage(p);
             setSize(s);
@@ -183,20 +196,20 @@ export default function AuditLogs({
           login
             ? [
                 {
-                  title: 'IP地址（归属地）',
+                  title: translate('ui.ip_address_attribution'),
                   dataIndex: 'ip',
                   width: 220,
                   render: (value, row) =>
                     row.location ? `${value}（${row.location}）` : value || '—',
                 },
                 {
-                  title: '用户代理',
+                  title: translate('ui.user_agent'),
                   dataIndex: 'userAgent',
                   ellipsis: true,
                   render: (value) => value || '—',
                 },
                 {
-                  title: '登录状态',
+                  title: translate('ui.login_status'),
                   dataIndex: 'success',
                   width: 130,
                   render: (value) => (
@@ -204,12 +217,14 @@ export default function AuditLogs({
                       className="logs-status"
                       type={value ? 'success' : 'danger'}
                     >
-                      {value ? '登录成功' : '登录失败'}
+                      {value
+                        ? translate('ui.login_successful')
+                        : translate('ui.sign_in_failed')}
                     </Typography.Text>
                   ),
                 },
                 {
-                  title: '时间',
+                  title: translate('ui.time_2'),
                   dataIndex: 'createdAt',
                   width: 190,
                   render: (value) => (
@@ -219,19 +234,19 @@ export default function AuditLogs({
               ]
             : [
                 {
-                  title: '操作时间',
+                  title: translate('ui.operation_time'),
                   dataIndex: 'createdAt',
                   render: (value) => (
                     <span className="logs-time">{formatTime(value)}</span>
                   ),
                 },
                 {
-                  title: '用户 / 来源',
+                  title: translate('ui.user_source'),
                   dataIndex: 'username',
                   width: 184,
                   render: (value, row) => (
                     <div className="audit-log-lines">
-                      <span>{value || '未认证'}</span>
+                      <span>{value || translate('ui.uncertified')}</span>
                       {row.ip && (
                         <Typography.Text type="secondary">
                           {row.ip}
@@ -242,7 +257,7 @@ export default function AuditLogs({
                   ),
                 },
                 {
-                  title: '操作类型',
+                  title: translate('ui.operation_type'),
                   dataIndex: 'module',
                   width: 144,
                   render: (value, row) => (
@@ -250,14 +265,16 @@ export default function AuditLogs({
                       <span>{moduleNames[value] || value}</span>
                       {siteId && (
                         <Typography.Text type="secondary">
-                          {httpActions[row.action] || row.action}
+                          {row.actionLabel ||
+                            httpActions[row.action] ||
+                            row.action}
                         </Typography.Text>
                       )}
                     </div>
                   ),
                 },
                 {
-                  title: '详情',
+                  title: translate('ui.details_2'),
                   dataIndex: 'target',
                   render: (target: string, row) => (
                     <div className="audit-log-lines">
@@ -269,11 +286,13 @@ export default function AuditLogs({
                           setSelected(row);
                         }}
                         aria-label={
-                          target ? `查看日志详情：${target}` : '查看日志详情'
+                          target
+                            ? translate('ui.view_log_details_2', target)
+                            : translate('ui.view_log_details')
                         }
                       >
                         {target?.split('\n').slice(0, 2).join(' · ') ||
-                          '查看详情'}
+                          translate('ui.view_details')}
                       </button>
                       {row.errorMsg && (
                         <Typography.Text
@@ -287,7 +306,7 @@ export default function AuditLogs({
                   ),
                 },
                 {
-                  title: '结果',
+                  title: translate('ui.result'),
                   key: 'result',
                   render: (_, row) => {
                     const { text, color } = operationResult(row);
@@ -304,7 +323,7 @@ export default function AuditLogs({
       <Drawer
         open={!!selected}
         onClose={() => setSelected(undefined)}
-        title="日志详情"
+        title={translate('ui.log_details')}
         width="min(640px, 100vw)"
       >
         {selected && (
@@ -321,51 +340,55 @@ export default function AuditLogs({
               items={[
                 {
                   key: 'user',
-                  label: '用户',
-                  children: selected.username || '未认证',
+                  label: translate('ui.user'),
+                  children: selected.username || translate('ui.uncertified'),
                 },
-                { key: 'ip', label: '来源IP', children: selected.ip || '—' },
+                {
+                  key: 'ip',
+                  label: translate('ui.source_ip_2'),
+                  children: selected.ip || '—',
+                },
                 {
                   key: 'agent',
-                  label: '用户代理',
+                  label: translate('ui.user_agent'),
                   children: selected.userAgent || '—',
                 },
                 {
                   key: 'action',
-                  label: '操作类型',
+                  label: translate('ui.operation_type'),
                   children: moduleNames[selected.module] || selected.module,
                 },
                 {
                   key: 'target',
-                  label: '详情',
+                  label: translate('ui.details_2'),
                   children: selected.target || '—',
                 },
                 {
                   key: 'result',
-                  label: '阶段 / 结果',
+                  label: translate('ui.phase_results'),
                   children: login
                     ? selected.success
-                      ? '登录成功'
-                      : '登录失败'
+                      ? translate('ui.login_successful')
+                      : translate('ui.sign_in_failed')
                     : [selected.phase, operationResult(selected).text]
                         .filter(Boolean)
                         .join(' · '),
                 },
                 {
                   key: 'error',
-                  label: '错误摘要',
+                  label: translate('ui.error_summary'),
                   children: selected.errorMsg || '—',
                 },
                 {
                   key: 'time',
-                  label: '时间',
+                  label: translate('ui.time_2'),
                   children: formatTime(selected.createdAt),
                 },
               ]}
             />
             {selected.taskId && (
               <Button onClick={() => setTask(selected.taskId!)}>
-                查看关联任务
+                {translate('ui.view_associated_tasks')}
               </Button>
             )}
           </>
@@ -374,11 +397,13 @@ export default function AuditLogs({
       <TaskDrawer
         taskId={task || null}
         open={!!task}
-        title="关联任务"
+        title={translate('ui.associated_tasks')}
         onClose={() => setTask(undefined)}
       />
       <Modal
-        title="IP操作统计（当前筛选范围，前100项）"
+        title={translate(
+          'ui.ip_operations_statistics_current_screening_range_first_100',
+        )}
         open={statistics}
         onCancel={() => setStatistics(false)}
         footer={null}
@@ -392,11 +417,15 @@ export default function AuditLogs({
           dataSource={stats.data}
           columns={[
             {
-              title: 'IP地址',
+              title: translate('ui.ip_address_2'),
               dataIndex: 'ip',
-              render: (value) => value || '系统任务',
+              render: (value) => value || t('ui.system_task'),
             },
-            { title: '操作次数', dataIndex: 'count', width: 120 },
+            {
+              title: translate('ui.number_of_operations'),
+              dataIndex: 'count',
+              width: 120,
+            },
           ]}
           pagination={{ pageSize: 10 }}
         />

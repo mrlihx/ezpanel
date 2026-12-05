@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Button, Space, Switch, Tabs } from 'antd';
 import { request } from '../../api/client';
@@ -31,7 +33,9 @@ export default function ToolAuditPanel({
         <>
           <Alert
             type="info"
-            message="面板操作审计记录终端会话与工具箱操作；系统命令明细需要安装 auditd 并启用 execve 审计，可能包含命令行中的敏感参数。"
+            message={translate(
+              'ui.panel_operations_audit_log_terminal_sessions_and_toolbox',
+            )}
           />
           <Space wrap>
             {!audit.data.installed ? (
@@ -51,34 +55,42 @@ export default function ToolAuditPanel({
                   }
                 }}
               >
-                安装 auditd
+                {translate('ui.install_auditd')}
               </Button>
             ) : (
               <Space>
-                系统命令审计
+                {translate('ui.system_command_audit')}
                 <Switch
                   checked={audit.data.enabled}
                   loading={busy}
                   onChange={(enabled) =>
                     confirm(
-                      enabled ? '启用命令审计？' : '关闭命令审计？',
                       enabled
-                        ? '将记录后续64位进程启动命令及其参数。'
-                        : '仅移除面板添加的审计规则，已有日志保留。',
+                        ? t('ui.enable_command_auditing')
+                        : t('ui.disable_command_auditing'),
+                      enabled
+                        ? t(
+                            'ui.command_auditing_records_launches_and_arguments_for_new',
+                          )
+                        : t(
+                            'ui.ezpanel_removes_its_audit_rules_and_keeps_existing',
+                          ),
                       () => save('audit', { enabled }),
                     )
                   }
                 />
               </Space>
             )}
-            <Button onClick={() => void audit.refetch()}>刷新</Button>
+            <Button onClick={() => void audit.refetch()}>
+              {translate('ui.refresh_2')}
+            </Button>
           </Space>
           <Tabs
             className="tool-audit-tabs"
             items={[
               {
                 key: 'panel',
-                label: '面板操作',
+                label: translate('ui.panel_operations'),
                 children: (
                   <ContentSizedTable
                     fillColumn="target"
@@ -93,18 +105,20 @@ export default function ToolAuditPanel({
                     }}
                     columns={[
                       {
-                        title: '时间',
+                        title: translate('ui.time_2'),
                         dataIndex: 'createdAt',
                         render: formatTime,
                       },
-                      { title: '用户', dataIndex: 'username' },
-                      { title: '来源IP', dataIndex: 'ip' },
-                      { title: '操作', dataIndex: 'action' },
-                      { title: '目标', dataIndex: 'target' },
+                      { title: translate('ui.user'), dataIndex: 'username' },
+                      { title: translate('ui.source_ip_2'), dataIndex: 'ip' },
+                      { title: translate('ui.actions_2'), dataIndex: 'action' },
+                      { title: translate('ui.objective'), dataIndex: 'target' },
                       {
-                        title: '结果',
+                        title: translate('ui.result'),
                         render: (_, r) =>
-                          r.success ? '成功' : r.errorMsg || '失败',
+                          r.success
+                            ? translate('ui.success')
+                            : r.errorMsg || translate('ui.failed'),
                       },
                     ]}
                   />
@@ -112,11 +126,13 @@ export default function ToolAuditPanel({
               },
               {
                 key: 'system',
-                label: '系统命令',
+                label: translate('ui.system_command'),
                 children: (
                   <LogText className="tool-audit-output">
                     {audit.data.content ||
-                      '暂无系统命令记录；启用后从新的进程启动开始采集。'}
+                      translate(
+                        'ui.there_is_no_systematic_command_record_after_commission',
+                      )}
                   </LogText>
                 ),
               },

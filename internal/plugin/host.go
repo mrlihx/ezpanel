@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"ezpanel/internal/response"
@@ -20,6 +21,36 @@ type hostIdentity struct {
 	id       string
 	manifest Manifest
 	run      *running
+}
+
+type cachedManifestEntry struct {
+	raw      string
+	manifest Manifest
+}
+
+var (
+	hostManifestMu    sync.RWMutex
+	hostManifestCache = make(map[string]cachedManifestEntry)
+)
+
+func cachedPluginManifest(id, raw string) (Manifest, error) {
+	hostManifestMu.RLock()
+	entry, ok := hostManifestCache[id]
+	hostManifestMu.RUnlock()
+	if ok && entry.raw == raw {
+		return entry.manifest, nil
+	}
+	var mf Manifest
+	if err := json.Unmarshal([]byte(raw), &mf); err != nil {
+		return Manifest{}, err
+	}
+	hostManifestMu.Lock()
+	if len(hostManifestCache) >= 128 {
+		clear(hostManifestCache)
+	}
+	hostManifestCache[id] = cachedManifestEntry{raw: raw, manifest: mf}
+	hostManifestMu.Unlock()
+	return mf, nil
 }
 
 func (m *Module) listenHost() error {
@@ -47,7 +78,7 @@ func (m *Module) listenHost() error {
 		}
 		if current == nil {
 			m.mu.Unlock()
-			response.Fail(c, response.Forbidden, "插件身份无效")
+			response.FailEvent(c, response.Forbidden, "api.plugin_identity_invalid")
 			return
 		}
 		now := time.Now()
@@ -55,19 +86,19 @@ func (m *Module) listenHost() error {
 		current.lastRequest = now
 		if current.budget < 1 {
 			m.mu.Unlock()
-			response.Fail(c, response.RateLimited, "插件请求超限")
+			response.FailEvent(c, response.RateLimited, "api.plugin_request_excess")
 			return
 		}
 		current.budget--
 		m.mu.Unlock()
 		var p store.Plugin
 		if m.db.Select("manifest", "operation").Take(&p, "id = ?", id).Error != nil || p.Operation != nil && c.Request.URL.Path != "/host/v1/info" {
-			response.Fail(c, response.Forbidden, "插件身份无效")
+			response.FailEvent(c, response.Forbidden, "api.plugin_identity_invalid")
 			return
 		}
-		var mf Manifest
-		if json.Unmarshal([]byte(p.Manifest), &mf) != nil {
-			response.Fail(c, 5000, "")
+		mf, err := cachedPluginManifest(id, p.Manifest)
+		if err != nil {
+			response.Fail(c, response.Internal, "")
 			return
 		}
 		ctx, cancel := context.WithCancel(c.Request.Context())
@@ -136,7 +167,7 @@ func (m *Module) listenHost() error {
 	r.POST("/databases/:server/restore", m.permission("databases.restore"), m.databaseRestore)
 	r.GET("/tasks/:task", m.hostTask)
 	r.POST("/tasks/:task/progress", m.permission("jobs.run"), m.jobProgress)
-	g.NoRoute(func(c *gin.Context) { response.Fail(c, response.NotFound, "接口不存在") })
+	g.NoRoute(func(c *gin.Context) { response.FailEvent(c, response.NotFound, "api.interface_does_not_exist") })
 	m.host = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: g}
 	go m.host.Serve(l)
 	return nil
@@ -151,7 +182,7 @@ func (m *Module) jobProgress(c *gin.Context) {
 		return
 	}
 	if len(in.Message) > 1024 || in.Percent == nil || *in.Percent < 0 || *in.Percent > 100 {
-		response.Fail(c, response.Invalid, "任务进度或说明无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_mission_progress_or_description")
 		return
 	}
 	m.mu.Lock()
@@ -161,7 +192,7 @@ func (m *Module) jobProgress(c *gin.Context) {
 	}
 	m.mu.Unlock()
 	if log == nil {
-		response.Fail(c, response.NotFound, "插件任务已结束或不存在")
+		response.FailEvent(c, response.NotFound, "api.plugin_assignments_are_closed_or_non_existent")
 		return
 	}
 	response.OK(c, nil)
@@ -171,7 +202,7 @@ func (m *Module) permission(permission string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		i := identity(c)
 		if err := m.checkPermission(i.id, i.manifest, permission); err != nil {
-			response.Fail(c, response.Forbidden, err.Error())
+			response.FailError(c, response.Forbidden, err)
 			m.hostAudit(c, permission, c.Request.URL.Path, false)
 			return
 		}
@@ -194,12 +225,12 @@ func (m *Module) hostLog(c *gin.Context) {
 		return
 	}
 	if len(in.Msg) > 4096 || !map[string]bool{"debug": true, "info": true, "warn": true, "error": true}[in.Level] {
-		response.Fail(c, response.Invalid, "日志级别或长度无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_log_level_or_length")
 		return
 	}
 	i := identity(c)
 	if _, e := i.run.log.Write([]byte("[" + in.Level + "] " + in.Msg + "\n")); e != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	response.OK(c, nil)

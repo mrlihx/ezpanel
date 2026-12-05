@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/version"
 )
 
@@ -35,43 +36,45 @@ type menuStatus struct {
 
 var menuSections = []menuSection{
 	{
-		title: "【服务管理】",
+		title: "cli.menu.section.services",
 		items: []menuAction{
-			{id: 1, command: "info", label: "查看面板信息"},
-			{id: 2, command: "status", label: "查看面板状态"},
-			{id: 3, command: "start", label: "启动面板"},
-			{id: 4, command: "stop", label: "停止面板"},
-			{id: 5, command: "restart", label: "重启面板"},
-			{id: 6, command: "logs", label: "查看面板日志"},
+			{id: 1, command: "info", label: "cli.menu.action.info"},
+			{id: 2, command: "status", label: "cli.menu.action.status"},
+			{id: 3, command: "start", label: "cli.menu.action.start"},
+			{id: 4, command: "stop", label: "cli.menu.action.stop"},
+			{id: 5, command: "restart", label: "cli.menu.action.restart"},
+			{id: 6, command: "logs", label: "cli.menu.action.logs"},
 		},
 	},
 	{
-		title: "【账号与访问】",
+		title: "cli.menu.section.account",
 		items: []menuAction{
-			{id: 7, command: "reset-username", label: "重置管理员用户名", option: "--username", prompt: "请输入新用户名"},
-			{id: 8, command: "reset-password", label: "重置管理员密码"},
-			{id: 9, command: "reset-port", label: "重置监听端口", option: "--port", prompt: "请输入新端口（1–65535）"},
-			{id: 10, command: "reset-entry", label: "重置安全入口", option: "--entry", prompt: "请输入新入口（至少 5 位字母或数字，留空随机生成）"},
-			{id: 11, command: "external-access", label: "开启/关闭外网直连", option: "--mode", prompt: "输入 on 开启，或 off 关闭"},
-			{id: 12, command: "unlock-login", label: "解除登录锁定", option: "--ip", prompt: "请输入需要解锁的来源 IP"},
+			{id: 7, command: "reset-username", label: "cli.menu.action.reset_username", option: "--username", prompt: "cli.menu.prompt.username"},
+			{id: 8, command: "reset-password", label: "cli.menu.action.reset_password"},
+			{id: 9, command: "reset-port", label: "cli.menu.action.reset_port", option: "--port", prompt: "cli.menu.prompt.port"},
+			{id: 10, command: "reset-entry", label: "cli.menu.action.reset_entry", option: "--entry", prompt: "cli.menu.prompt.entry"},
+			{id: 11, command: "external-access", label: "cli.menu.action.external_access", option: "--mode", prompt: "cli.menu.prompt.access"},
+			{id: 12, command: "unlock-login", label: "cli.menu.action.unlock_login", option: "--ip", prompt: "cli.menu.prompt.unlock"},
 		},
 	},
 	{
-		title: "【安全应急】",
+		title: "cli.menu.section.security",
 		items: []menuAction{
-			{id: 13, command: "clear-ua", label: "移除 UA 限制"},
-			{id: 14, command: "disable-totp", label: "移除动态口令认证"},
-			{id: 15, command: "clear-domain", label: "移除面板域名"},
-			{id: 16, command: "disable-ssl", label: "关闭面板 SSL"},
+			{id: 13, command: "clear-ua", label: "cli.menu.action.clear_ua"},
+			{id: 14, command: "disable-totp", label: "cli.menu.action.disable_totp"},
+			{id: 15, command: "clear-domain", label: "cli.menu.action.clear_domain"},
+			{id: 16, command: "disable-ssl", label: "cli.menu.action.disable_ssl"},
 		},
 	},
 	{
-		title: "【维护与升级】",
+		title: "cli.menu.section.maintenance",
 		items: []menuAction{
-			{id: 17, command: "upgrade", label: "升级面板"},
-			{id: 19, command: "help", label: "查看命令帮助"},
-			{id: 99, command: "uninstall", label: "卸载面板"},
-			{id: 0, command: "", label: "退出菜单"},
+			{id: 17, command: "upgrade", label: "cli.menu.action.upgrade"},
+			{id: 19, command: "help", label: "cli.menu.action.help"},
+			{id: 20, command: "language", label: "cli.menu.action.language"},
+			{id: 99, command: "uninstall", label: "cli.menu.action.uninstall"},
+			{id: 98, command: "purge", label: "cli.menu.action.purge"},
+			{id: 0, command: "", label: "cli.menu.action.exit"},
 		},
 	},
 }
@@ -150,10 +153,13 @@ func padRight(s string, targetWidth int) string {
 }
 
 func renderMenu(status menuStatus, useColor bool) string {
-	const (
-		colWidth   = 28
-		innerWidth = colWidth*2 + 1 // 两列 + 中间分隔线
-	)
+	colWidth := 28
+	for _, section := range menuSections {
+		for _, item := range section.items {
+			colWidth = max(colWidth, displayWidth(cliText(item.label))+7)
+		}
+	}
+	innerWidth := colWidth*2 + 1
 
 	cReset, cBold, cDim, cCyan, cGreen, cYellow, cRed := "", "", "", "", "", "", ""
 	if useColor {
@@ -179,30 +185,30 @@ func renderMenu(status menuStatus, useColor bool) string {
 	if ver == "" {
 		ver = version.Version
 	}
-	titleContent := "  " + cBold + cCyan + "EzPanel 运维管理菜单" + cReset + "  " + cDim + ver + cReset
+	titleContent := "  " + cBold + cCyan + cliText("cli.menu.title") + cReset + "  " + cDim + ver + cReset
 	b.WriteString(bdr("│") + padRight(titleContent, innerWidth) + bdr("│") + "\n")
 
 	// 状态行
-	statusBadge := cYellow + "○ 未运行" + cReset
+	statusBadge := cYellow + cliText("cli.menu.inactive") + cReset
 	if status.running {
-		statusBadge = cGreen + "● 运行中" + cReset
+		statusBadge = cGreen + cliText("cli.menu.active") + cReset
 	}
-	portText := "未初始化"
+	portText := cliText("cli.menu.uninitialized")
 	if status.port > 0 {
 		portText = strconv.Itoa(status.port)
 	}
-	infoContent := "  " + cDim + "状态:" + cReset + " " + statusBadge + "   " + cDim + "端口:" + cReset + " " + cCyan + portText + cReset
+	infoContent := "  " + cDim + cliText("cli.menu.status") + cReset + " " + statusBadge + "   " + cDim + cliText("cli.menu.port") + cReset + " " + cCyan + portText + cReset
 	b.WriteString(bdr("│") + padRight(infoContent, innerWidth) + bdr("│") + "\n")
 
 	formatCell := func(item menuAction) string {
 		num := fmt.Sprintf("[%2d]", item.id)
-		if item.command == "uninstall" {
-			return padRight(" "+cRed+num+" "+item.label+cReset, colWidth)
+		if item.command == "uninstall" || item.command == "purge" {
+			return padRight(" "+cRed+num+" "+cliText(item.label)+cReset, colWidth)
 		}
 		if item.id == 0 {
-			return padRight(" "+cDim+num+cReset+" "+item.label, colWidth)
+			return padRight(" "+cDim+num+cReset+" "+cliText(item.label), colWidth)
 		}
-		return padRight(" "+cCyan+num+cReset+" "+item.label, colWidth)
+		return padRight(" "+cCyan+num+cReset+" "+cliText(item.label), colWidth)
 	}
 
 	for sIdx, sec := range menuSections {
@@ -213,7 +219,7 @@ func renderMenu(status menuStatus, useColor bool) string {
 		}
 		b.WriteByte('\n')
 
-		secHeader := " " + cBold + sec.title + cReset
+		secHeader := " " + cBold + cliText(sec.title) + cReset
 		b.WriteString(bdr("│") + padRight(secHeader, innerWidth) + bdr("│") + "\n")
 		b.WriteString(bdr("├"+horizCol+"┬"+horizCol+"┤") + "\n")
 
@@ -240,7 +246,7 @@ func runMenu() error {
 	useColor := os.Getenv("NO_COLOR") == ""
 	input := bufio.NewReader(os.Stdin)
 	readLine := func(prompt string) (string, error) {
-		fmt.Print(prompt, "：")
+		fmt.Print(cliText("cli.menu.prompt_format", cliText(prompt)))
 		text, err := input.ReadString('\n')
 		return strings.TrimSpace(text), err
 	}
@@ -250,7 +256,7 @@ func runMenu() error {
 	}
 	showMenu()
 	for {
-		choice, err := readLine("\n请输入操作编号（? 显示菜单）")
+		choice, err := readLine("cli.menu.prompt.choice")
 		if errors.Is(err, io.EOF) || choice == "0" {
 			return nil
 		}
@@ -263,13 +269,55 @@ func runMenu() error {
 		}
 		index, err := strconv.Atoi(choice)
 		if err != nil {
-			fmt.Println("请输入菜单中的操作编号。")
+			fmt.Println(cliText("cli.menu.invalid_action"))
 			continue
 		}
 		action, ok := findMenuAction(index)
 		if !ok {
-			fmt.Println("请输入菜单中的操作编号。")
+			fmt.Println(cliText("cli.menu.invalid_action"))
 			continue
+		}
+		if action.command == "language" {
+			englishMarker, chineseMarker := "", ""
+			if cliLocale == localize.English {
+				englishMarker = " ✓"
+			} else {
+				chineseMarker = " ✓"
+			}
+			fmt.Println(cliText("cli.menu.languages", englishMarker, chineseMarker))
+			value, err := readLine("cli.menu.prompt.language")
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			var selected localize.Locale
+			switch value {
+			case "", "0":
+				continue
+			case "1":
+				selected = localize.English
+			case "2":
+				selected = localize.Chinese
+			default:
+				fmt.Println(cliText("cli.menu.invalid_action"))
+				continue
+			}
+			if err := saveCLILanguage(config.DefaultInstallDir, selected); err != nil {
+				fmt.Fprintln(os.Stderr, cliText("cli.menu.error", err))
+				continue
+			}
+			cliLocale = selected
+			showMenu()
+			continue
+		}
+		if action.command == "purge" {
+			if err := runPanelPurge(config.DefaultInstallDir, false, input); err != nil {
+				fmt.Fprintln(os.Stderr, cliText("cli.menu.error", err))
+				continue
+			}
+			return nil
 		}
 		args := []string{action.command}
 		if action.option != "" {
@@ -284,12 +332,12 @@ func runMenu() error {
 		}
 		// 菜单和直接调用共用命令校验与执行流程。
 		if err := run(args); err != nil {
-			fmt.Fprintln(os.Stderr, "操作失败：", err)
+			fmt.Fprintln(os.Stderr, cliText("cli.menu.error", err))
 			continue
 		}
 		switch action.command {
 		case "start", "stop", "restart":
-			fmt.Println(action.label + "成功。")
+			fmt.Println(cliText("cli.menu.completed." + action.command))
 		case "uninstall":
 			return nil
 		}

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -59,7 +61,7 @@ export default function StatusCodes() {
     yAxis: { type: 'value', minInterval: 1 },
     series: [
       {
-        name: '总请求数',
+        name: t('ui.total_requests'),
         type: 'line',
         smooth: true,
         itemStyle: { color: '#38bdf8' },
@@ -130,9 +132,18 @@ export default function StatusCodes() {
           dataSource={data?.rows ?? []}
           pagination={{ pageSize: 10 }}
           scroll={{ x: 'max-content' }}
-          locale={{ emptyText: <Empty description="暂无状态码统计" /> }}
+          locale={{
+            emptyText: (
+              <Empty description={translate('ui.no_status_code_for_now')} />
+            ),
+          }}
           columns={[
-            { title: '日期', dataIndex: 'date', width: 115, fixed: 'left' },
+            {
+              title: translate('ui.date'),
+              dataIndex: 'date',
+              width: 115,
+              fixed: 'left',
+            },
             ...codes.map((c) => ({
               title: String(c),
               dataIndex: String(c),

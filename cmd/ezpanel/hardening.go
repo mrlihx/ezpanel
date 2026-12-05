@@ -10,6 +10,7 @@ import (
 
 	"ezpanel/internal/executor"
 	"ezpanel/internal/hardening"
+	"ezpanel/internal/localize"
 )
 
 func recoverHardening(installDir string) error {
@@ -24,7 +25,7 @@ func recoverHardening(installDir string) error {
 				return err
 			}
 			if filepath.Clean(strings.TrimSpace(result.Stdout)) != filepath.Clean(installDir) {
-				return fmt.Errorf("运行中的面板安装目录与 %s 不同，请先停止对应面板再恢复", installDir)
+				return localize.Error("error.runn_panel_installation_directories_with_different_please", fmt.Sprintf("%s", installDir))
 			}
 			if _, err = executor.Run(context.Background(), 45*time.Second, "systemctl", "stop", panelUnit); err != nil {
 				return err
@@ -36,14 +37,14 @@ func recoverHardening(installDir string) error {
 		err = manager.Recover()
 	}
 	if err != nil {
-		return fmt.Errorf("恢复未完成；请检查文件保护状态后手动启动面板：%w", err)
+		return localize.Wrap("error.restore_not_completed_please_check_file_protection", 0, err)
 	}
-	fmt.Println("系统加固已关闭，已解除本功能添加的保护，原有文件属性与规则已保留。")
+	fmt.Println(cliText("cli.hardening.disabled"))
 	if running {
 		if _, err = executor.Run(context.Background(), 45*time.Second, "systemctl", "start", panelUnit); err != nil {
 			return err
 		}
-		fmt.Println("面板服务已恢复运行。")
+		fmt.Println(cliText("cli.hardening.service_restored"))
 	}
 	return nil
 }

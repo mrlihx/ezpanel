@@ -2,12 +2,13 @@ package logview
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"os"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"ezpanel/internal/localize"
 )
 
 type Text struct {
@@ -31,7 +32,7 @@ func Open(path string, write bool) (*os.File, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		f.Close()
-		return nil, errors.New("日志不是普通文件")
+		return nil, localize.Error("error.log_is_not_a_normal_file")
 	}
 	return f, nil
 }

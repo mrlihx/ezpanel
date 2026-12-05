@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 	"github.com/glebarez/sqlite"
@@ -63,12 +64,12 @@ type registeredTool struct {
 	handler func(ctx context.Context, args json.RawMessage) (string, error)
 }
 
-func (m *Module) allTools() []registeredTool {
+func (m *Module) allTools(locale localize.Locale) []registeredTool {
 	return []registeredTool{
 		{
 			spec: toolSpec{
 				Name:        "get_system_status",
-				Description: "Get server hostname, OS/arch, uptime, load average, CPU, memory, and root disk usage.",
+				Description: locale.Render(localize.New("mcp.tool.get_system_status")),
 				InputSchema: map[string]any{
 					"type":       "object",
 					"properties": map[string]any{},
@@ -80,7 +81,7 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "list_websites",
-				Description: "List configured websites along with domains, project type, enabled state, SSL status, and root directory.",
+				Description: locale.Render(localize.New("mcp.tool.list_websites")),
 				InputSchema: map[string]any{
 					"type":       "object",
 					"properties": map[string]any{},
@@ -92,7 +93,7 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "list_docker_containers",
-				Description: "List all Docker containers (running and stopped).",
+				Description: locale.Render(localize.New("mcp.tool.list_docker_containers")),
 				InputSchema: map[string]any{
 					"type":       "object",
 					"properties": map[string]any{},
@@ -104,18 +105,18 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "manage_docker_container",
-				Description: "Start, stop, or restart a Docker container by name or ID.",
+				Description: locale.Render(localize.New("mcp.tool.manage_docker_container")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"container": map[string]any{
 							"type":        "string",
-							"description": "Container name or ID.",
+							"description": locale.Render(localize.New("mcp.parameter.container")),
 						},
 						"action": map[string]any{
 							"type":        "string",
 							"enum":        []string{"start", "stop", "restart"},
-							"description": "Action to perform on the container.",
+							"description": locale.Render(localize.New("mcp.parameter.container_action")),
 						},
 					},
 					"required": []string{"container", "action"},
@@ -127,13 +128,13 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "list_systemd_services",
-				Description: "List systemd service units, optionally filtered by state (e.g. running, failed, exited).",
+				Description: locale.Render(localize.New("mcp.tool.list_systemd_services")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"state": map[string]any{
 							"type":        "string",
-							"description": "Optional systemd unit state filter (e.g. running, failed, exited, active, inactive).",
+							"description": locale.Render(localize.New("mcp.parameter.service_state")),
 						},
 					},
 				},
@@ -144,17 +145,17 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "get_service_logs",
-				Description: "Read recent journalctl logs for a specific systemd service unit.",
+				Description: locale.Render(localize.New("mcp.tool.get_service_logs")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"unit": map[string]any{
 							"type":        "string",
-							"description": "Systemd unit name (e.g. nginx.service).",
+							"description": locale.Render(localize.New("mcp.parameter.service_name")),
 						},
 						"lines": map[string]any{
 							"type":        "integer",
-							"description": "Number of recent log lines to fetch (1-1000, default 100).",
+							"description": locale.Render(localize.New("mcp.parameter.log_line_count")),
 							"default":     100,
 						},
 					},
@@ -167,13 +168,13 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "restart_systemd_service",
-				Description: "Restart a non-protected systemd service unit (forbids ezpanel, ssh, sshd).",
+				Description: locale.Render(localize.New("mcp.tool.restart_systemd_service")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"unit": map[string]any{
 							"type":        "string",
-							"description": "Systemd unit name to restart (e.g. nginx.service).",
+							"description": locale.Render(localize.New("mcp.parameter.restart_service_name")),
 						},
 					},
 					"required": []string{"unit"},
@@ -185,7 +186,7 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "get_waf_overview",
-				Description: "Get WAF summary statistics including total/24h blocked events, active IP bans, and top rule groups.",
+				Description: locale.Render(localize.New("mcp.tool.get_waf_overview")),
 				InputSchema: map[string]any{
 					"type":       "object",
 					"properties": map[string]any{},
@@ -197,22 +198,22 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "list_waf_events",
-				Description: "List recent blocked WAF security events.",
+				Description: locale.Render(localize.New("mcp.tool.list_waf_events")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"limit": map[string]any{
 							"type":        "integer",
-							"description": "Maximum number of events to return (1-200, default 20).",
+							"description": locale.Render(localize.New("mcp.parameter.event_limit")),
 							"default":     20,
 						},
 						"domain": map[string]any{
 							"type":        "string",
-							"description": "Optional domain filter.",
+							"description": locale.Render(localize.New("mcp.parameter.domain_filter")),
 						},
 						"client_ip": map[string]any{
 							"type":        "string",
-							"description": "Optional client IP filter.",
+							"description": locale.Render(localize.New("mcp.parameter.ip_filter")),
 						},
 					},
 				},
@@ -223,13 +224,13 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "list_files",
-				Description: "List files and directories at an absolute path (read-only).",
+				Description: locale.Render(localize.New("mcp.tool.list_files")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"path": map[string]any{
 							"type":        "string",
-							"description": "Absolute directory path to list.",
+							"description": locale.Render(localize.New("mcp.parameter.directory_path")),
 						},
 					},
 					"required": []string{"path"},
@@ -241,13 +242,13 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "read_file",
-				Description: "Read up to 128KB of a text file at an absolute path (read-only; refuses sensitive files).",
+				Description: locale.Render(localize.New("mcp.tool.read_file")),
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"path": map[string]any{
 							"type":        "string",
-							"description": "Absolute file path to read.",
+							"description": locale.Render(localize.New("mcp.parameter.file_path")),
 						},
 					},
 					"required": []string{"path"},
@@ -259,7 +260,7 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "list_crons",
-				Description: "List scheduled cron jobs configured in the panel.",
+				Description: locale.Render(localize.New("mcp.tool.list_crons")),
 				InputSchema: map[string]any{
 					"type":       "object",
 					"properties": map[string]any{},
@@ -271,7 +272,7 @@ func (m *Module) allTools() []registeredTool {
 		{
 			spec: toolSpec{
 				Name:        "get_uptime_status",
-				Description: "List configured uptime monitoring targets and their latest health status.",
+				Description: locale.Render(localize.New("mcp.tool.get_uptime_status")),
 				InputSchema: map[string]any{
 					"type":       "object",
 					"properties": map[string]any{},
@@ -283,8 +284,8 @@ func (m *Module) allTools() []registeredTool {
 	}
 }
 
-func (m *Module) listEnabledTools(cfg Config) []toolSpec {
-	tools := m.allTools()
+func (m *Module) listEnabledTools(cfg Config, locale localize.Locale) []toolSpec {
+	tools := m.allTools(locale)
 	result := make([]toolSpec, 0, len(tools))
 	for _, t := range tools {
 		if t.allowed(cfg) {
@@ -295,12 +296,14 @@ func (m *Module) listEnabledTools(cfg Config) []toolSpec {
 }
 
 func (m *Module) findTool(name string) (registeredTool, bool) {
-	for _, t := range m.allTools() {
-		if t.spec.Name == name {
-			return t, true
+	m.toolsOnce.Do(func() {
+		m.toolsByName = make(map[string]registeredTool)
+		for _, tool := range m.allTools(localize.English) {
+			m.toolsByName[tool.spec.Name] = tool
 		}
-	}
-	return registeredTool{}, false
+	})
+	tool, ok := m.toolsByName[name]
+	return tool, ok
 }
 
 func marshalToolResult(v any) (string, error) {
@@ -779,24 +782,24 @@ func (m *Module) validateFileRoots(perms *ToolPermissions) error {
 		return nil
 	}
 	if len(perms.FileRoots) == 0 {
-		return errors.New("请为文件只读权限指定目录")
+		return localize.Error("error.please_specify_a_directory_for_read_only")
 	}
 	if len(perms.FileRoots) > 32 {
-		return errors.New("最多允许 32 个文件读取目录")
+		return localize.Error("error.allow_32_files_to_read_directories")
 	}
 	for i, item := range perms.FileRoots {
 		path, err := validateSafePath(item)
 		if err != nil || m.isSensitivePath(path) {
-			return fmt.Errorf("目录无效或受保护：%s", item)
+			return localize.Error("error.the_directory_is_invalid_or_protected", fmt.Sprintf("%s", item))
 		}
 		file, err := openMCPPath(path)
 		if err != nil {
-			return fmt.Errorf("目录不可访问：%s", path)
+			return localize.Error("error.directory_is_not_accessible", fmt.Sprintf("%s", path))
 		}
 		info, err := file.Stat()
 		file.Close()
 		if err != nil || !info.IsDir() {
-			return fmt.Errorf("请选择普通目录：%s", path)
+			return localize.Error("error.please_select_a_normal_directory", fmt.Sprintf("%s", path))
 		}
 		perms.FileRoots[i] = path
 	}

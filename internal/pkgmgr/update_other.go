@@ -4,9 +4,10 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
+
+	"ezpanel/internal/localize"
 )
 
 func (m *Manager) hotNginx(ctx context.Context, prefix, unit string, old oldProcess, log func(string)) error {
-	return errors.New("当前系统不支持Nginx受控热升级")
+	return localize.Error("error.this_system_does_not_support_in_place")
 }

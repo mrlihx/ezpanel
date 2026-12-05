@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/database"
 	"ezpanel/internal/module/docker"
 	"ezpanel/internal/pkgmgr"
@@ -35,7 +36,7 @@ type resource struct {
 func (m *Module) listResources(c *gin.Context, kind string) {
 	rows, err := m.resourceSummaries(c.Request.Context(), identity(c).id, kind)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取面板资源")
+		response.FailEvent(c, response.System, "api.could_not_read_panel_resource")
 		return
 	}
 	response.OK(c, rows)
@@ -117,31 +118,31 @@ func (m *Module) resourceChoices(c *gin.Context) {
 	}
 	var manifest Manifest
 	if !plugin.Enabled || m.status(plugin) != "running" || json.Unmarshal([]byte(plugin.Manifest), &manifest) != nil {
-		response.Fail(c, response.Conflict, "插件未运行")
+		response.FailEvent(c, response.Conflict, "api.plugin_not_running")
 		return
 	}
 	kind := c.Param("kind")
 	permission := map[string]string{"sites": "sites.read", "containers": "containers.read", "databases": "databases.read", "certificates": "certificates.read", "channels": "notifications.send"}[kind]
 	if permission == "" {
-		response.Fail(c, response.Forbidden, "插件未获得该资源选择权限")
+		response.FailEvent(c, response.Forbidden, "api.plugin_does_not_have_permission_to_select")
 		return
 	}
 	if err := m.checkPermission(plugin.ID, manifest, permission); err != nil {
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 		return
 	}
 	ctx := c.Request.Context()
 	if kind == "channels" {
 		grant, err := m.grant(plugin.ID)
 		if err != nil {
-			response.Fail(c, response.System, "无法读取渠道授权")
+			response.FailEvent(c, response.System, "api.could_not_read_channel_permissions")
 			return
 		}
 		rows := []resource{}
 		if grant.ChannelID != "" {
 			channels, err := m.services.Alerts.PluginChannels(ctx)
 			if err != nil {
-				response.Fail(c, response.System, "无法读取通知渠道")
+				response.FailEvent(c, response.System, "api.could_not_read_the_notification_channel")
 				return
 			}
 			for _, channel := range channels {
@@ -156,7 +157,7 @@ func (m *Module) resourceChoices(c *gin.Context) {
 	}
 	rows, err := m.resourceSummaries(ctx, plugin.ID, kind)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取面板资源")
+		response.FailEvent(c, response.System, "api.could_not_read_panel_resource")
 		return
 	}
 	response.OK(c, rows)
@@ -208,12 +209,12 @@ func (m *Module) siteBackupHistory(c *gin.Context) {
 	rows := []store.SiteBackup{}
 	db := m.db.WithContext(c.Request.Context()).Model(&store.SiteBackup{}).Where("website_id = ?", id)
 	if err := db.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		response.Fail(c, response.System, "无法读取站点备份历史")
+		response.FailEvent(c, response.System, "api.could_not_read_site_backup_history")
 		return
 	}
 	if int64(page-1) <= total/int64(size) {
 		if err := db.Session(&gorm.Session{}).Order("created_at DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
-			response.Fail(c, response.System, "无法读取站点备份历史")
+			response.FailEvent(c, response.System, "api.could_not_read_site_backup_history")
 			return
 		}
 	}
@@ -230,7 +231,7 @@ func (m *Module) verifySiteBackup(c *gin.Context) {
 		defer cancel()
 		digest, err := m.services.Backups.VerifySiteBackup(ctx, siteID, id)
 		if err != nil {
-			log.Line("归档校验失败")
+			log.Event(localize.New("task.archiving_failed"))
 			return nil, err
 		}
 		log.Line("SHA-256 " + digest)
@@ -245,18 +246,18 @@ func (m *Module) notifyChannel(c *gin.Context) {
 	}
 	i := identity(c)
 	if strings.TrimSpace(in.Title) == "" || strings.ContainsAny(in.Title, "\r\n\x00") || utf8.RuneCountInString(in.Title) > 120 || strings.TrimSpace(in.Message) == "" || len(in.Message) > 8192 {
-		response.Fail(c, response.Invalid, "通知标题或正文无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_title_or_body_of_the_notification")
 		return
 	}
 	grant, err := m.grant(i.id)
 	if err != nil || grant.ChannelID == "" {
-		response.Fail(c, response.Forbidden, "请让管理员为此插件选择通知渠道")
+		response.FailEvent(c, response.Forbidden, "api.please_let_the_administrator_select_a_channel")
 		return
 	}
 	m.mu.Lock()
 	if time.Since(i.run.lastNotice) < time.Minute {
 		m.mu.Unlock()
-		response.Fail(c, response.RateLimited, "同一插件每分钟最多发送一次通知")
+		response.FailEvent(c, response.RateLimited, "api.up_to_one_notification_per_minute_from")
 		return
 	}
 	i.run.lastNotice = time.Now()
@@ -264,7 +265,7 @@ func (m *Module) notifyChannel(c *gin.Context) {
 	secrets := m.hostSecrets(i)
 	err = m.services.Alerts.SendPluginNotice(c.Request.Context(), i.id, grant.ChannelID, redact(in.Title, secrets), redact(in.Message, secrets))
 	if err != nil {
-		response.Fail(c, response.System, "通知发送失败，请查看通知渠道与发送记录")
+		response.FailEvent(c, response.System, "api.notification_failed_see_the_notification_channel_and")
 	}
 	m.hostAudit(c, "notifications.send", grant.ChannelID, err == nil)
 	if err == nil {
@@ -277,13 +278,13 @@ func (m *Module) siteBackup(c *gin.Context) {
 	siteID := c.Param("site")
 	grant, err := m.grant(i.id)
 	if err != nil || !grant.allowsResource("sites", siteID) {
-		response.Fail(c, response.Forbidden, "插件未获此网站授权")
+		response.FailEvent(c, response.Forbidden, "api.the_plugin_was_not_authorized_by_this")
 		m.hostAudit(c, "backups.create", siteID, false)
 		return
 	}
 	var site store.Website
 	if err := m.db.Select("id, name").First(&site, "id = ? AND root <> ''", siteID).Error; err != nil {
-		response.Fail(c, response.NotFound, "网站不存在或没有可备份的目录")
+		response.FailEvent(c, response.NotFound, "api.website_does_not_exist_or_has_no")
 		return
 	}
 	id, err := m.services.Backups.SubmitSiteBackup(site.ID, site.Name, "plugin:"+i.id, "plugin:"+i.id, "127.0.0.1")
@@ -292,7 +293,7 @@ func (m *Module) siteBackup(c *gin.Context) {
 		if errors.Is(err, task.ErrBusy) {
 			code = response.Conflict
 		}
-		response.Fail(c, code, "无法开始网站备份")
+		response.FailEvent(c, code, "api.cannot_start_web_site_backup")
 		return
 	}
 	response.OK(c, gin.H{"taskId": id})
@@ -302,10 +303,10 @@ func (m *Module) hostTask(c *gin.Context) {
 	i := identity(c)
 	var row store.Task
 	if m.db.First(&row, "id = ? AND module = ?", c.Param("task"), "plugin:"+i.id).Error != nil {
-		response.Fail(c, response.NotFound, "插件任务不存在")
+		response.FailEvent(c, response.NotFound, "api.plugin_task_does_not_exist")
 		return
 	}
-	view := task.Summary(row)
+	view := task.Summary(row, localize.FromRequest(c.Request))
 	if row.Result != nil {
 		view["result"] = json.RawMessage(*row.Result)
 	}

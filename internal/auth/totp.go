@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,12 +164,19 @@ func (s *Service) hasEnabledTOTP(ctx context.Context) bool {
 	if s.db.WithContext(ctx).Where("key = ? OR key LIKE ?", totpSettingKey, totpSettingKey+".%").Find(&rows).Error != nil {
 		return false
 	}
+	var users []uint
+	if err := s.db.WithContext(ctx).Model(&store.User{}).Where("disabled = ?", false).Pluck("id", &users).Error; err != nil {
+		return false
+	}
 	var legacy totpConfig
 	perUser := make(map[uint]bool)
 	for _, row := range rows {
 		plain, err := store.Decrypt(s.cfg.AESKey, row.Value)
 		var cfg totpConfig
 		if err != nil || json.Unmarshal([]byte(plain), &cfg) != nil {
+			continue
+		}
+		if !slices.Contains(users, cfg.UserID) {
 			continue
 		}
 		if row.Key == totpSettingKey {
@@ -187,7 +195,7 @@ func (s *Service) getTOTPStatus(c *gin.Context) {
 	user := Current(c).User
 	cfg, err := s.totpSettings(c.Request.Context(), user.ID)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取双因素认证状态")
+		response.FailEvent(c, response.System, "api.could_not_read_the_two_factor_authentication")
 		return
 	}
 	hasSecret := cfg.Secret != "" && cfg.UserID == user.ID
@@ -204,7 +212,7 @@ func (s *Service) setupTOTP(c *gin.Context) {
 	user := Current(c).User
 	cfg, err := s.totpSettings(c.Request.Context(), user.ID)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取双因素认证配置")
+		response.FailEvent(c, response.System, "api.could_not_read_double_factor_authentication_configuration")
 		return
 	}
 	existing := !in.Reset && cfg.Secret != "" && cfg.UserID == user.ID
@@ -215,7 +223,7 @@ func (s *Service) setupTOTP(c *gin.Context) {
 	}
 	secret, err := generateTOTPSecret()
 	if err != nil {
-		response.Fail(c, response.System, "无法生成验证密钥")
+		response.FailEvent(c, response.System, "api.could_not_generate_authentication_key")
 		return
 	}
 	ip := ""
@@ -253,7 +261,7 @@ func (s *Service) enableTOTP(c *gin.Context) {
 	ctx := c.Request.Context()
 	cfg, err := s.totpSettings(ctx, user.ID)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取双因素认证配置")
+		response.FailEvent(c, response.System, "api.could_not_read_double_factor_authentication_configuration")
 		return
 	}
 	secret := strings.ToUpper(strings.TrimSpace(in.Secret))
@@ -262,7 +270,7 @@ func (s *Service) enableTOTP(c *gin.Context) {
 	}
 	if !verifyTOTPCode(secret, in.Code, s.now()) {
 		s.audit(c, "totp-enable", false, 1001)
-		response.Fail(c, response.Invalid, "动态验证码错误，请确认手机时间已同步后重试")
+		response.FailEvent(c, response.Invalid, "api.dynamic_authentication_code_error_make_sure_your")
 		return
 	}
 	if cfg.Enabled {
@@ -275,7 +283,7 @@ func (s *Service) enableTOTP(c *gin.Context) {
 		}
 	}
 	if err := s.saveTOTPSettings(ctx, totpConfig{Enabled: true, Secret: secret, UserID: user.ID}); err != nil {
-		response.Fail(c, response.System, "无法保存双因素认证配置")
+		response.FailEvent(c, response.System, "api.could_not_save_double_factor_authentication_configuration")
 		return
 	}
 	s.audit(c, "totp-enable", true, 0)
@@ -285,7 +293,7 @@ func (s *Service) enableTOTP(c *gin.Context) {
 func (s *Service) disableTOTP(c *gin.Context) {
 	cfg, err := s.totpSettings(c.Request.Context(), Current(c).User.ID)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取双因素认证配置")
+		response.FailEvent(c, response.System, "api.could_not_read_double_factor_authentication_configuration")
 		return
 	}
 	if !cfg.Enabled {
@@ -300,7 +308,7 @@ func (s *Service) disableTOTP(c *gin.Context) {
 	}
 	cfg.Enabled = false
 	if err := s.saveTOTPSettings(c.Request.Context(), cfg); err != nil {
-		response.Fail(c, response.System, "无法关闭双因素认证")
+		response.FailEvent(c, response.System, "api.could_not_disable_two_factor_authentication")
 		return
 	}
 	s.audit(c, "totp-disable", true, 0)
@@ -319,12 +327,12 @@ func (s *Service) confirmTOTPChange(c *gin.Context, cfg totpConfig, code string)
 	}
 	switch {
 	case errors.Is(err, ErrLocked):
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 	case errors.Is(err, ErrCredentials):
 		s.audit(c, "totp-change", false, response.Unauthorized)
-		response.Fail(c, response.Invalid, "验证码错误或已使用，请等待验证器生成新验证码")
+		response.FailEvent(c, response.Invalid, "api.the_verification_code_is_incorrect_or_has")
 	case err != nil:
-		response.Fail(c, response.System, "无法校验动态口令")
+		response.FailEvent(c, response.System, "api.unable_to_verify_dynamic_passwords")
 	}
 	return valid && err == nil
 }

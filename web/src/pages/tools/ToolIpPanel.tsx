@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import {
   Alert,
   Button,
@@ -43,17 +45,21 @@ export default function ToolIpPanel({
   return (
     <div className="tools-ip-settings">
       {ip.data && (
-        <Card title="IP 设置">
+        <Card title={translate('ui.ip_settings')}>
           <IPSettings data={ip.data} onChanged={ip.refetch} />
         </Card>
       )}
       {
-        <Card title="DNS 设置">
+        <Card title={translate('ui.dns_settings')}>
           {dns.error && (
             <Alert
               type="error"
               message={dns.error.message}
-              action={<Button onClick={() => void dns.refetch()}>重试</Button>}
+              action={
+                <Button onClick={() => void dns.refetch()}>
+                  {translate('ui.retry')}
+                </Button>
+              }
             />
           )}
           {dns.isPending && <Skeleton active />}
@@ -68,8 +74,10 @@ export default function ToolIpPanel({
                 }}
                 onFinish={(v) =>
                   confirm(
-                    '保存 DNS 设置？',
-                    '设置错误会影响服务器域名解析。',
+                    t('ui.save_dns_settings'),
+                    t(
+                      'ui.incorrect_settings_can_disrupt_dns_resolution_on_this',
+                    ),
                     () =>
                       save('dns', {
                         servers: [v.primary, v.secondary].filter(Boolean),
@@ -78,18 +86,21 @@ export default function ToolIpPanel({
                 }
               >
                 <Form.Item
-                  label="主 DNS"
+                  label={translate('ui.main_dns')}
                   name="primary"
                   rules={[{ required: true }]}
                 >
                   <Input />
                 </Form.Item>
-                <Form.Item label="备用 DNS" name="secondary">
+                <Form.Item
+                  label={translate('ui.stand_by_dns')}
+                  name="secondary"
+                >
                   <Input />
                 </Form.Item>
-                <Form.Item label="快捷选择">
+                <Form.Item label={translate('ui.quick_selection')}>
                   <Select
-                    placeholder="请选择公共 DNS"
+                    placeholder={translate('ui.please_select_public_dns')}
                     options={dns.data.providers.map((p) => ({
                       value: p.id,
                       label: p.name,
@@ -116,7 +127,7 @@ export default function ToolIpPanel({
                         }
                       }}
                     >
-                      测速并推荐
+                      {translate('ui.speeding_and_recommending')}
                     </Button>
                     <Button
                       loading={busy}
@@ -138,10 +149,10 @@ export default function ToolIpPanel({
                         }
                       }}
                     >
-                      测试
+                      {translate('ui.test')}
                     </Button>
                     <Button htmlType="submit" type="primary" loading={busy}>
-                      保存
+                      {translate('ui.save_2')}
                     </Button>
                   </Space>
                 </Form.Item>
@@ -155,25 +166,25 @@ export default function ToolIpPanel({
                   pagination={false}
                   columns={[
                     { title: 'DNS', dataIndex: 'name' },
-                    { title: '主 DNS', dataIndex: 'primary' },
+                    { title: translate('ui.main_dns'), dataIndex: 'primary' },
                     {
-                      title: '备用 DNS',
+                      title: translate('ui.stand_by_dns'),
                       render: (_, r) => r.secondary || '—',
                     },
                     {
-                      title: 'TCP 延迟',
+                      title: translate('ui.tcp_delay'),
                       render: (_, r) =>
                         r.latency === null ? '—' : `${r.latency.toFixed(1)} ms`,
                     },
                     {
-                      title: '解析耗时',
+                      title: translate('ui.dns_lookup_time'),
                       render: (_, r) =>
                         r.resolveMs === null
                           ? '—'
                           : `${r.resolveMs.toFixed(1)} ms`,
                     },
                     {
-                      title: '可用性',
+                      title: translate('ui.availability'),
                       render: (_, r) => (
                         <Tag
                           color={r.success === r.total ? 'success' : 'warning'}
@@ -183,7 +194,7 @@ export default function ToolIpPanel({
                       ),
                     },
                     {
-                      title: '操作',
+                      title: translate('ui.actions_2'),
                       render: (_, r) => (
                         <Space>
                           <Button
@@ -195,7 +206,7 @@ export default function ToolIpPanel({
                               })
                             }
                           >
-                            选用
+                            {translate('ui.select_2')}
                           </Button>
                           <Button
                             type="link"
@@ -204,11 +215,13 @@ export default function ToolIpPanel({
                                 title: r.name,
                                 content: r.errors.length
                                   ? r.errors.map((e) => <div key={e}>{e}</div>)
-                                  : '本次解析全部成功',
+                                  : translate(
+                                      'ui.this_time_this_is_all_working',
+                                    ),
                               })
                             }
                           >
-                            详情
+                            {translate('ui.details_2')}
                           </Button>
                         </Space>
                       ),
@@ -218,7 +231,9 @@ export default function ToolIpPanel({
               )}
               <Alert
                 type="info"
-                message="测速由服务器发起，以实际解析成功率和耗时排序。系统使用 resolved 时保存独立配置，否则仅修改普通 resolv.conf 文件。"
+                message={translate(
+                  'ui.the_server_ranks_resolvers_by_success_rate_and',
+                )}
               />
             </>
           )}

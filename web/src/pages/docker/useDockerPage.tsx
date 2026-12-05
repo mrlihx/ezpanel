@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useNavigate } from 'react-router-dom';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
@@ -174,10 +175,10 @@ export default function useDockerPage() {
     return (
       tags?.[0] ||
       (imageList.isPending
-        ? '读取中…'
+        ? translate('ui.reading_4')
         : imageList.isError
-          ? '读取失败'
-          : '未标记镜像')
+          ? translate('ui.could_not_read')
+          : translate('ui.untagged_image'))
     );
   };
   const networkList = useQuery({
@@ -260,7 +261,7 @@ export default function useDockerPage() {
   };
   const filter = (
     <Input.Search
-      placeholder="搜索名称或ID"
+      placeholder={translate('ui.search_for_name_or_id')}
       allowClear
       style={{ width: 280, maxWidth: '100%' }}
       value={keyword}
@@ -278,14 +279,16 @@ export default function useDockerPage() {
     const appStoreOnly =
       owner && 'deleteFromAppStore' in owner && owner.deleteFromAppStore;
     const dialog = modal.confirm({
-      title: `删除${name}？`,
+      title: translate('ui.delete_7', name),
       content: owner ? (
         <Alert
-          type={owner.label === '应用商店' ? 'error' : 'warning'}
+          type={'deleteFromAppStore' in owner ? 'error' : 'warning'}
           showIcon
           message={
             appStoreOnly
-              ? '请在应用商店的实例管理中检查数据库并卸载实例。'
+              ? translate(
+                  'ui.please_check_the_database_and_unload_the_instance',
+                )
               : owner.removal
           }
           description={
@@ -304,11 +307,11 @@ export default function useDockerPage() {
           }
         />
       ) : kind === 'containers' ? (
-        '容器将删除，保留挂载的存储卷；运行中的容器需先停止。'
+        translate('ui.the_container_will_be_deleted_and_the_mounted')
       ) : (
-        '此操作不可撤销，正在使用的资源由 Docker 拒绝删除。'
+        translate('ui.this_operation_is_irrevocable_and_the_resource_in')
       ),
-      okText: owner ? '仍然删除' : '删除',
+      okText: owner ? translate('ui.delete_still') : translate('ui.delete_3'),
       okButtonProps: {
         danger: true,
         style: appStoreOnly ? { display: 'none' } : undefined,
@@ -353,7 +356,10 @@ export default function useDockerPage() {
   const prune = (kind: string) => {
     let scope: 'dangling' | 'unused' = 'dangling';
     modal.confirm({
-      title: kind === 'images' ? '清理镜像' : '清理未使用的资源？',
+      title:
+        kind === 'images'
+          ? translate('ui.clear_image')
+          : translate('ui.cleaning_up_unused_resources'),
       content:
         kind === 'images' ? (
           <Flex vertical gap={12}>
@@ -365,39 +371,45 @@ export default function useDockerPage() {
             >
               <Flex vertical gap={8}>
                 <Radio value="dangling">
-                  仅清理悬空镜像
+                  {translate('ui.clearing_only_the_suspension_images')}
                   <span
                     style={{
                       display: 'block',
                       color: token.colorTextSecondary,
                     }}
                   >
-                    清理没有标签且未被容器引用的镜像。
+                    {translate(
+                      'ui.clears_images_that_are_not_labelled_and_are',
+                    )}
                   </span>
                 </Radio>
                 <Radio value="unused">
-                  清理未被容器引用的镜像
+                  {translate('ui.clear_images_not_quoted_in_containers')}
                   <span
                     style={{
                       display: 'block',
                       color: token.colorTextSecondary,
                     }}
                   >
-                    包括带标签的镜像。未被容器保留的回滚镜像也会被清理。
+                    {translate(
+                      'ui.includes_a_picture_with_a_label_return_images',
+                    )}
                   </span>
                 </Radio>
               </Flex>
             </Radio.Group>
-            <span>运行中和已停止的容器引用的镜像都会保留。</span>
+            <span>
+              {translate('ui.the_images_quoted_in_the_running_and_stopped')}
+            </span>
           </Flex>
         ) : kind === 'volumes' ? (
-          '未被容器引用的存储卷及数据将永久删除。'
+          translate('ui.storage_volumes_and_data_not_quoted_in_containers')
         ) : kind === 'containers' ? (
-          '仅清理已停止的独立容器，挂载的存储卷会保留。'
+          translate('ui.only_separate_containers_that_have_been_stopped_are')
         ) : (
-          '仅清理 Docker 判定未使用的资源。'
+          translate('ui.only_docker_determines_unused_resources_to_be_cleared')
         ),
-      okText: kind === 'images' ? '清理' : undefined,
+      okText: kind === 'images' ? translate('ui.cleanup') : undefined,
       okButtonProps: { danger: true },
       onOk: () =>
         run(async () => {
@@ -405,7 +417,10 @@ export default function useDockerPage() {
             method: 'POST',
             params: kind === 'images' ? { scope } : undefined,
           });
-          setJsonDetail({ title: '清理结果', content: result });
+          setJsonDetail({
+            title: translate('ui.cleanup_results'),
+            content: result,
+          });
         }),
     });
   };
@@ -433,19 +448,19 @@ export default function useDockerPage() {
     row.Id.slice(0, 12);
   const actions = (row: Container): MenuProps['items'] => [
     ...(!['running', 'paused', 'restarting'].includes(row.State)
-      ? [{ key: 'start', label: '启动' }]
+      ? [{ key: 'start', label: translate('ui.start') }]
       : []),
     ...(['running', 'paused', 'restarting'].includes(row.State)
-      ? [{ key: 'stop', label: '停止' }]
+      ? [{ key: 'stop', label: translate('ui.stop') }]
       : []),
-    { key: 'restart', label: '重启' },
+    { key: 'restart', label: translate('ui.restart') },
     ...(['running', 'paused', 'restarting'].includes(row.State)
-      ? [{ key: 'kill', label: '强制停止', danger: true }]
+      ? [{ key: 'kill', label: translate('ui.force_stop'), danger: true }]
       : []),
     ...(row.State === 'running'
-      ? [{ key: 'pause', label: '暂停' }]
+      ? [{ key: 'pause', label: translate('ui.pause') }]
       : row.State === 'paused'
-        ? [{ key: 'unpause', label: '恢复' }]
+        ? [{ key: 'unpause', label: translate('ui.restore_2') }]
         : []),
   ];
   const previousTasks = useRef<Set<string>>(new Set());
@@ -494,7 +509,7 @@ export default function useDockerPage() {
             mounts: values.mounts ?? [],
           },
         });
-        message.success('容器已创建');
+        message.success(translate('ui.container_created'));
       } else if (kind === 'network') {
         await request('/api/docker/networks', { method: 'POST', data: values });
       } else if (kind === 'volume') {
@@ -527,7 +542,10 @@ export default function useDockerPage() {
           method: 'POST',
           data: { command: JSON.parse(values.command) },
         });
-        setJsonDetail({ title: '命令执行结果', content: result });
+        setJsonDetail({
+          title: translate('ui.command_execution_result'),
+          content: result,
+        });
       }
       setOperation(undefined);
     });

@@ -97,14 +97,14 @@ func (m *Module) saveHost(c *gin.Context) {
 	}
 	if len(details.Name) == 0 || len(details.Name) > 128 || len(details.Username) == 0 || len(details.Username) > 256 ||
 		strings.ContainsFunc(details.Name+details.Username, unicode.IsControl) {
-		response.Fail(c, response.Invalid, "请输入有效的主机名称和用户名")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_host_name_and")
 		return
 	}
 	if addr, ok := strings.CutPrefix(details.Address, "["); ok && strings.HasSuffix(addr, "]") {
 		details.Address = strings.TrimSuffix(addr, "]")
 	}
 	if details.Port < 1 || details.Port > 65535 || len(details.Address) > 253 || (net.ParseIP(details.Address) == nil && !dnsAddress.MatchString(details.Address)) {
-		response.Fail(c, response.Invalid, "请输入有效的主机地址和端口")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_host_address_and")
 		return
 	}
 
@@ -112,7 +112,7 @@ func (m *Module) saveHost(c *gin.Context) {
 		encoded, ok := strings.CutPrefix(details.Fingerprint, "SHA256:")
 		sum, err := base64.RawStdEncoding.Strict().DecodeString(encoded)
 		if !ok || err != nil || len(sum) != sha256.Size {
-			response.Fail(c, response.Invalid, "SSH 主机公钥指纹格式无效，留空后可在首次连接时确认")
+			response.FailEvent(c, response.Invalid, "api.the_ssh_host_public_key_fingerprint_format")
 			return
 		}
 	}
@@ -143,18 +143,18 @@ func (m *Module) saveHost(c *gin.Context) {
 	case details.AuthType == "privateKey" && credentials.PrivateKey != "" && len(credentials.PrivateKey) <= 65536 && len(credentials.Passphrase) <= 4096:
 		credentials.Password = ""
 		if _, err := credentials.signer(); err != nil {
-			response.Fail(c, response.Invalid, "SSH 私钥格式无效或私钥口令错误")
+			response.FailEvent(c, response.Invalid, "api.ssh_private_key_format_invalid_or_private")
 			return
 		}
 	case credentials == (hostCredential{}) && previous.ID != "":
 		if details.Address != previous.Address || details.Port != previous.Port ||
 			details.Username != previous.Username || details.AuthType != previous.AuthType {
-			response.Fail(c, response.Invalid, "更改连接信息后，请重新填写 SSH 凭据")
+			response.FailEvent(c, response.Invalid, "api.please_refill_ssh_credential_after_changing_connection")
 			return
 		}
 		host.Secret = previous.Secret
 	default:
-		response.Fail(c, response.Invalid, "请输入有效的 SSH 密码或私钥")
+		response.FailEvent(c, response.Invalid, "api.enter_a_valid_ssh_password_or_private")
 		return
 	}
 	if host.Secret == "" {
@@ -174,7 +174,7 @@ func (m *Module) saveHost(c *gin.Context) {
 		result := db.Model(&row).Where("value = ?", previousValue).Update("value", row.Value)
 		err = result.Error
 		if err == nil && result.RowsAffected == 0 {
-			response.Fail(c, response.Conflict, "SSH 主机配置已更新，请刷新后重试")
+			response.FailEvent(c, response.Conflict, "api.ssh_host_configuration_updated_please_refresh_and")
 			return
 		}
 	}
@@ -204,7 +204,7 @@ func (m *Module) deleteHost(c *gin.Context) {
 
 func hostFailure(c *gin.Context, err error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "SSH 主机不存在")
+		response.FailEvent(c, response.NotFound, "api.ssh_host_does_not_exist")
 		return
 	}
 	response.Fail(c, response.Internal, "")

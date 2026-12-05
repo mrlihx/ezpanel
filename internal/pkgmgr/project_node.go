@@ -2,8 +2,9 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 func NodePackageTool(manager string) (setup, tool string) {
@@ -39,7 +40,7 @@ func (m *Manager) ChangeNodeProjectPackage(ctx context.Context, id, root, manage
 	_, err = m.Stream(ctx, 10*time.Minute, nil, onLine, docker, args...)
 	if err != nil {
 		_, _ = m.docker(context.WithoutCancel(ctx), 15*time.Second, "rm", "-f", container)
-		return errors.New("Node.js 依赖操作失败，请查看任务日志")
+		return localize.Error("error.node_js_relies_on_operation_failed_see")
 	}
 	return nil
 }

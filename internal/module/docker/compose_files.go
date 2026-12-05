@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 	"gorm.io/gorm"
@@ -16,7 +17,7 @@ import (
 
 const composeTextMax = 1 << 20
 
-var errComposeConfigMissing = errors.New("Compose 配置文件不存在")
+var errComposeConfigMissing = localize.Error("error.compose_profile_does_not_exist")
 
 var composeFileNames = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
 var composeOverrideNames = []string{"compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"}
@@ -47,10 +48,10 @@ func defaultComposeFiles(workDir string) []string {
 
 func validateComposeText(yaml, env *string) error {
 	if yaml != nil && (strings.TrimSpace(*yaml) == "" || len(*yaml) > composeTextMax || strings.ContainsRune(*yaml, 0)) {
-		return errors.New("请填写 1 MiB 以内的 Compose YAML")
+		return localize.Error("error.please_fill_in_the_compose_yaml_within")
 	}
 	if env != nil && (len(*env) > composeTextMax || strings.ContainsRune(*env, 0)) {
-		return errors.New(".env 文件须为 1 MiB 以内的有效文本")
+		return localize.Error("error.env_files_shall_be_valid_text_within")
 	}
 	return nil
 }
@@ -75,7 +76,7 @@ func (m *Module) readComposeFile(file string) (composeFileText, error) {
 		return out, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > composeTextMax {
-		return out, errors.New("编排文件必须为 1 MiB 以内的普通文件")
+		return out, localize.Error("error.the_organization_of_documents_must_be_a")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -87,7 +88,7 @@ func (m *Module) readComposeFile(file string) (composeFileText, error) {
 		return out, err
 	}
 	if len(b) > composeTextMax || strings.ContainsRune(string(b), 0) {
-		return out, errors.New("编排文件必须为 1 MiB 以内的有效文本")
+		return out, localize.Error("error.the_organizing_document_must_have_a_valid")
 	}
 	out.text, out.info = string(b), info
 	return out, nil
@@ -95,7 +96,7 @@ func (m *Module) readComposeFile(file string) (composeFileText, error) {
 
 func (m *Module) composeFileState(project composeProjectView) (composeFileText, composeFileText, error) {
 	if project.ComposeFile == "" || project.EnvFile == "" {
-		return composeFileText{}, composeFileText{}, errors.New("未找到项目的 Compose 文件，请确认工作目录")
+		return composeFileText{}, composeFileText{}, localize.Error("error.compose_file_not_found_check_the_project")
 	}
 	yaml, err := m.readComposeFile(project.ComposeFile)
 	if err != nil {
@@ -103,7 +104,7 @@ func (m *Module) composeFileState(project composeProjectView) (composeFileText, 
 	}
 	env, err := m.readComposeFile(project.EnvFile)
 	if err == nil && yaml.path == env.path {
-		err = errors.New("Compose 文件与 .env 不能指向同一文件")
+		err = localize.Error("error.compose_file_cannot_point_to_the_same")
 	}
 	return yaml, env, err
 }
@@ -111,7 +112,7 @@ func (m *Module) composeFileState(project composeProjectView) (composeFileText, 
 func (m *Module) readComposeProjectFiles(project composeProjectView) (string, string, error) {
 	yaml, env, err := m.composeFileState(project)
 	if err == nil && yaml.info == nil {
-		err = errors.New("Compose 文件不存在")
+		err = localize.Error("error.compose_file_does_not_exist")
 	}
 	return yaml.text, env.text, err
 }
@@ -184,7 +185,7 @@ func (m *Module) checkComposeFiles(project composeProjectView, requireMain bool)
 	}
 	work, err := m.composePath(project.WorkDir, true)
 	if err != nil || len(project.ComposeFiles) == 0 {
-		return project, errors.New("Compose 工作目录或文件路径无效")
+		return project, localize.Error("error.invalid_working_directory_or_file_path")
 	}
 	project.WorkDir = work
 	files := make([]string, len(project.ComposeFiles))
@@ -202,7 +203,7 @@ func (m *Module) checkComposeFiles(project composeProjectView, requireMain bool)
 				return project, err
 			}
 			if !info.Mode().IsRegular() {
-				return project, errors.New("Compose 配置文件不是普通文件")
+				return project, localize.Error("error.compose_profile_is_not_a_normal_file")
 			}
 		}
 	}
@@ -212,11 +213,11 @@ func (m *Module) checkComposeFiles(project composeProjectView, requireMain bool)
 		return project, err
 	}
 	if project.EnvFile == project.ComposeFile {
-		return project, errors.New("Compose 文件与 .env 不能指向同一文件")
+		return project, localize.Error("error.compose_file_cannot_point_to_the_same")
 	}
 	if info, err := os.Stat(project.EnvFile); err == nil {
 		if !info.Mode().IsRegular() || info.Size() > composeTextMax {
-			return project, errors.New("环境变量文件必须为 1 MiB 以内的普通文件")
+			return project, localize.Error("error.environmental_variable_files_must_be_normal_files")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return project, err
@@ -274,7 +275,7 @@ func prepareComposePreview(project composeProjectView, change composeFileChange,
 	case err != nil:
 		return project, false, err
 	case !info.IsDir():
-		return project, false, errors.New("Compose 工作目录不是目录")
+		return project, false, localize.Error("error.compose_directory_is_not_a_directory")
 	}
 	staged, _, err := stagedComposeFiles(project, change, composeFileText{path: filepath.Join(dir, "compose.yaml")}, composeFileText{path: filepath.Join(dir, ".env")})
 	if err == nil && previewOnly && change.Env != nil {
@@ -296,7 +297,7 @@ func (m *Module) persistComposeFiles(ctx context.Context, cli composeCLI, projec
 		return err
 	}
 	if (change.YAML != nil && !pathsafe.Contains(project.WorkDir, yaml.path)) || ((change.Env != nil || change.removeEnv) && !pathsafe.Contains(project.WorkDir, env.path)) {
-		return errors.New("只能修改项目工作目录内的编排文件")
+		return localize.Error("error.only_the_layout_files_in_the_project")
 	}
 	// 临时文件与各自目标同目录，两个文件都通过校验后才原子替换。
 	staged, cleanup, err := stagedComposeFiles(project, change, yaml, env)

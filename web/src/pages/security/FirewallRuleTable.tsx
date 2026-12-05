@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { firewallRuleNames, firewallRuleOriginLabel } from './firewallLabels';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import {
@@ -72,17 +73,24 @@ export default function FirewallRuleTable({
   };
   const common = [
     {
-      title: '策略',
+      title: translate('ui.policy'),
       key: 'policy',
       width: 64,
       render: (_: unknown, row: FirewallRule) =>
         row.readOnly ? (
           <Typography.Text type={row.policy === 'deny' ? 'danger' : 'success'}>
-            {row.policy === 'allow' ? '放行' : '拒绝'}
+            {row.policy === 'allow'
+              ? translate('ui.firewall_allow')
+              : translate('ui.reject')}
           </Typography.Text>
         ) : (
           <Tooltip
-            title={`点击切换为${row.policy === 'allow' ? '拒绝' : '放行'}`}
+            title={translate(
+              'ui.click_to_switch_to',
+              row.policy === 'allow'
+                ? translate('ui.reject')
+                : translate('ui.firewall_allow'),
+            )}
           >
             <Button
               type="link"
@@ -97,34 +105,49 @@ export default function FirewallRuleTable({
                   await saveFirewallRule({ ...row, policy }, row.id);
                   await query.refetch();
                   message.success(
-                    `策略已切换为${policy === 'allow' ? '放行' : '拒绝'}`,
+                    translate(
+                      'ui.policy_switched_to',
+                      policy === 'allow'
+                        ? translate('ui.firewall_allow')
+                        : translate('ui.reject'),
+                    ),
                   );
                 } finally {
                   setWorking(false);
                 }
               }}
             >
-              {row.policy === 'allow' ? '放行' : '拒绝'}
+              {row.policy === 'allow'
+                ? translate('ui.firewall_allow')
+                : translate('ui.reject')}
             </Button>
           </Tooltip>
         ),
     },
     {
-      title: '方向',
+      title: translate('ui.direction'),
       dataIndex: 'direction',
       width: 64,
       render: (value: string) =>
-        value === 'in' ? '入站' : value === 'out' ? '出站' : '双向',
+        value === 'in'
+          ? translate('ui.inbound')
+          : value === 'out'
+            ? translate('ui.outbound')
+            : translate('ui.two_way'),
     },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       key: 'enabled',
       width: 72,
       render: (_: unknown, row: FirewallRule) => (
         <Typography.Text
           type={row.enabled && !expired(row) ? 'success' : 'secondary'}
         >
-          {expired(row) ? '已过期' : row.enabled ? '启用' : '停用'}
+          {expired(row)
+            ? translate('ui.expired_2')
+            : row.enabled
+              ? translate('ui.enable')
+              : translate('ui.disable_3')}
         </Typography.Text>
       ),
     },
@@ -133,49 +156,52 @@ export default function FirewallRuleTable({
     kind === 'port'
       ? [
           {
-            title: '协议',
+            title: translate('ui.agreements'),
             dataIndex: 'protocol',
             width: 76,
             render: (protocol: string) =>
               protocol === 'both' ? 'TCP/UDP' : protocol.toUpperCase(),
           },
           {
-            title: '端口',
+            title: translate('ui.port'),
             dataIndex: 'ports',
             width: 136,
-            render: (value: string) => (value === 'all' ? '全部端口' : value),
+            render: (value: string) =>
+              value === 'all' ? translate('ui.all_ports') : value,
           },
           {
-            title: '端口监听',
+            title: translate('ui.port_listening'),
             key: 'listen',
             width: 112,
             render: (_: unknown, row: FirewallRule) =>
               query.data?.listenersKnown ? (
                 <Space size={4}>
-                  {listening(row)?.length ? '正常' : '未使用'}
+                  {listening(row)?.length
+                    ? translate('ui.normal')
+                    : translate('ui.unused')}
                   {!!listening(row)?.length && (
                     <Button
                       type="link"
                       size="small"
                       onClick={() => setDetail(row)}
                     >
-                      详情
+                      {translate('ui.details_2')}
                     </Button>
                   )}
                 </Space>
               ) : (
-                '未知'
+                translate('ui.unknown')
               ),
           },
           ...common.filter((col) => col.key !== 'enabled'),
           {
-            title: '来源 IP',
+            title: translate('ui.source_ip'),
             dataIndex: 'peer',
             width: 224,
             ellipsis: true,
             render: (value: string) =>
               value === 'any' ? (
-                '所有IP'
+                translate('ui.all_ips')
               ) : (
                 <Tooltip
                   title={
@@ -190,7 +216,7 @@ export default function FirewallRuleTable({
       : kind === 'ip'
         ? [
             {
-              title: 'IP地址',
+              title: translate('ui.ip_address_2'),
               dataIndex: 'peer',
               width: 180,
               ellipsis: true,
@@ -205,7 +231,7 @@ export default function FirewallRuleTable({
               ),
             },
             {
-              title: 'IP归属地',
+              title: translate('ui.ip_location_2'),
               dataIndex: 'location',
               width: 160,
               render: (value?: string) => value || '—',
@@ -214,29 +240,41 @@ export default function FirewallRuleTable({
           ]
         : kind === 'forward'
           ? [
-              { title: '协议', dataIndex: 'protocol', width: 80 },
-              { title: '源端口', dataIndex: 'ports', width: 100 },
               {
-                title: '目标 IP',
+                title: translate('ui.agreements'),
+                dataIndex: 'protocol',
+                width: 80,
+              },
+              {
+                title: translate('ui.source_port'),
+                dataIndex: 'ports',
+                width: 100,
+              },
+              {
+                title: translate('ui.objective_ip'),
                 dataIndex: 'targetIP',
                 width: 180,
                 ellipsis: true,
               },
-              { title: '目标端口', dataIndex: 'targetPort', width: 110 },
+              {
+                title: translate('ui.destination_port'),
+                dataIndex: 'targetPort',
+                width: 110,
+              },
             ]
           : [
               {
-                title: '地区',
+                title: translate('ui.region'),
                 dataIndex: 'country',
                 width: 224,
                 render: (value: string) => countryLabel(value),
               },
               {
-                title: '端口',
+                title: translate('ui.port'),
                 dataIndex: 'ports',
                 width: 130,
                 render: (value: string) =>
-                  !value || value === 'all' ? '全部端口' : value,
+                  !value || value === 'all' ? translate('ui.all_ports') : value,
               },
               ...common.filter((col) => col.dataIndex !== 'direction'),
             ];
@@ -265,12 +303,12 @@ export default function FirewallRuleTable({
         pagination={{
           ...pagination,
           showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => translate('ui.entries', total),
         }}
         columns={[
           ...columns,
           {
-            title: '规则来源',
+            title: translate('ui.source_of_rules'),
             dataIndex: 'origin',
             render: (_, row) =>
               row.origin && (
@@ -284,9 +322,9 @@ export default function FirewallRuleTable({
                 </Tooltip>
               ),
           },
-          { title: '备注', dataIndex: 'remark', width: 260 },
+          { title: translate('ui.notes'), dataIndex: 'remark', width: 260 },
           {
-            title: '时间',
+            title: translate('ui.time_2'),
             dataIndex: 'createdAt',
             width: 170,
             render: (value: string) =>
@@ -295,25 +333,27 @@ export default function FirewallRuleTable({
           ...(kind === 'ip'
             ? [
                 {
-                  title: '过期时间',
+                  title: translate('ui.expiry_time'),
                   dataIndex: 'expiresAt',
                   width: 170,
                   render: (value: string | null) =>
-                    value ? formatTime(value) : '永久',
+                    value ? formatTime(value) : translate('ui.permanent'),
                 },
               ]
             : []),
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             fixed: fixedActions,
             render: (_, row) =>
               row.readOnly ? (
-                <Typography.Text type="secondary">只读</Typography.Text>
+                <Typography.Text type="secondary">
+                  {translate('ui.read_only')}
+                </Typography.Text>
               ) : (
                 <Space size={12}>
                   <Button type="link" size="small" onClick={() => open(row)}>
-                    修改
+                    {translate('ui.edit_2')}
                   </Button>
                   <Button
                     type="link"
@@ -322,7 +362,10 @@ export default function FirewallRuleTable({
                     disabled={working}
                     onClick={() =>
                       modal.confirm({
-                        title: `删除${firewallRuleNames[row.kind]}？`,
+                        title: translate(
+                          'ui.delete_7',
+                          firewallRuleNames[row.kind],
+                        ),
                         content: row.ports || row.peer || row.country,
                         onOk: async () => {
                           await deleteFirewallRule(row.id);
@@ -331,7 +374,7 @@ export default function FirewallRuleTable({
                       })
                     }
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Space>
               ),
@@ -344,16 +387,24 @@ export default function FirewallRuleTable({
           onChange={setBatchAction}
           style={{ width: 180, maxWidth: '100%' }}
           options={[
-            { value: 'delete', label: '删除规则' },
-            { value: 'enable', label: '启用规则' },
-            { value: 'disable', label: '停用规则' },
+            { value: 'delete', label: translate('ui.delete_rule') },
+            { value: 'enable', label: translate('ui.enable_rules') },
+            { value: 'disable', label: translate('ui.disable_rules') },
           ]}
         />
         <Button
           disabled={!selected.length || working}
           onClick={() =>
             modal.confirm({
-              title: `对选中${selected.length}条规则执行${batchAction === 'delete' ? '删除' : batchAction === 'enable' ? '启用' : '停用'}？`,
+              title: translate(
+                'ui.check_rule_enforcement',
+                selected.length,
+                batchAction === 'delete'
+                  ? translate('ui.delete_3')
+                  : batchAction === 'enable'
+                    ? translate('ui.enable')
+                    : translate('ui.disable_3'),
+              ),
               onOk: async () => {
                 setWorking(true);
                 try {
@@ -362,7 +413,7 @@ export default function FirewallRuleTable({
                     await removeRules(selected.map(String));
                   else await query.refetch();
                   setSelected([]);
-                  message.success('批量操作已完成');
+                  message.success(translate('ui.batch_operation_completed'));
                 } finally {
                   setWorking(false);
                 }
@@ -370,7 +421,7 @@ export default function FirewallRuleTable({
             })
           }
         >
-          批量操作
+          {translate('ui.batch_operations')}
         </Button>
       </Space>
     </>

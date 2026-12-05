@@ -2,10 +2,10 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const tomcatProjectLabel = "ezpanel.project-tomcat"
@@ -73,11 +73,11 @@ func (m *Manager) PrepareProjectTomcat(ctx context.Context, runtime RuntimeEnvir
 		return strings.TrimSpace(info.Stdout), nil
 	}
 	if strings.HasPrefix(runtime.Image, "sha256:") {
-		return "", errors.New("Tomcat 镜像已移除，请在应用商店重新安装并为项目选择新环境")
+		return "", localize.Error("error.tomcat_image_removed_please_re_install_at")
 	}
 	ref, err := m.pullContainer(ctx, runtime.Image, releasePlatform(Release{Platform: runtime.Platform}), log)
 	if err != nil {
-		return "", fmt.Errorf("Tomcat 镜像拉取失败：%w", err)
+		return "", localize.Wrap("error.tomcat_image_pull_failed", 0, err)
 	}
 	if ref != runtime.Image {
 		if _, err := m.docker(ctx, 10*time.Second, "image", "tag", ref, runtime.Image); err != nil {
@@ -102,10 +102,10 @@ func (m *Manager) checkTomcatDeployment(ctx context.Context, name, probe string)
 printf 'GET /%s/ready.jsp HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" >&3 &&
 IFS= read -r status <&3 && [[ "$status" == "HTTP/1.1 204"* ]]`
 	if probe == "" {
-		return errors.New("该 Tomcat 容器缺少部署检查，请重新启动项目")
+		return localize.Error("error.the_tomcat_container_lacks_deployment_inspection_please")
 	}
 	if _, err := m.docker(ctx, 15*time.Second, "exec", name, "bash", "-c", request, "_", probe); err != nil {
-		return errors.New("Tomcat 未确认 WAR 已启动，请查看项目日志并检查 Java 与 Servlet 版本")
+		return localize.Error("error.tomcat_is_not_confirmed_war_is_started")
 	}
 	return nil
 }

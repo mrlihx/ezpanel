@@ -17,13 +17,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const deliveryTimeout = 15 * time.Second
 
 var (
-	errDeliveryMetadata = errors.New("禁止访问链路本地或云元数据地址")
-	errDeliveryPanel    = errors.New("禁止访问面板、Host API 或插件监听端口")
+	errDeliveryMetadata = localize.Error("error.disable_access_to_links_local_or_cloud")
+	errDeliveryPanel    = localize.Error("error.disable_access_to_panels_host_api_or")
 )
 
 func (m *Module) send(ctx context.Context, item channel, title, message string) error {
@@ -40,7 +42,7 @@ func (m *Module) send(ctx context.Context, item channel, title, message string) 
 	case "webhook":
 		return m.sendWebhook(ctx, settings, title, message)
 	default:
-		return errors.New("告警渠道类型无效")
+		return localize.Error("error.the_type_of_alarm_channel_is_not")
 	}
 }
 
@@ -64,7 +66,7 @@ func (m *Module) PluginProviderInUse(id string) error {
 		return err
 	}
 	if count > 0 {
-		return errors.New("该插件仍有通知渠道，请先移除渠道")
+		return localize.Error("error.there_are_still_channels_for_notification_of")
 	}
 	return nil
 }
@@ -93,7 +95,7 @@ func (m *Module) SendPluginNotice(ctx context.Context, pluginID, channelID, titl
 func (m *Module) sendWebhook(ctx context.Context, s channelSettings, title, message string) error {
 	u, err := url.Parse(s.URL)
 	if err != nil {
-		return errors.New("Webhook 地址无效")
+		return localize.Error("error.the_webhook_address_is_invalid")
 	}
 	var params map[string]any
 	if s.Params == nil {
@@ -117,7 +119,7 @@ func (m *Module) sendWebhook(ctx context.Context, s channelSettings, title, mess
 			} else {
 				encoded, err := json.Marshal(value)
 				if err != nil {
-					return errors.New("Webhook 参数编码失败")
+					return localize.Error("error.failed_to_encode_webbook_parameters")
 				}
 				values.Add(key, string(encoded))
 			}
@@ -137,14 +139,14 @@ func (m *Module) sendWebhook(ctx context.Context, s channelSettings, title, mess
 	default:
 		data, err := json.Marshal(params)
 		if err != nil {
-			return errors.New("Webhook 参数编码失败")
+			return localize.Error("error.failed_to_encode_webbook_parameters")
 		}
 		body = strings.NewReader(string(data))
 		contentType = "application/json"
 	}
 	req, err := http.NewRequestWithContext(ctx, s.Method, u.String(), body)
 	if err != nil {
-		return errors.New("无法构造 Webhook 请求")
+		return localize.Error("error.cannot_construct_webbook_request")
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
@@ -178,12 +180,12 @@ func (m *Module) sendWebhook(ctx context.Context, s channelSettings, title, mess
 		case errors.Is(err, errDeliveryMetadata):
 			return errDeliveryMetadata
 		default:
-			return errors.New("Webhook 连接失败，请检查目标地址、证书或网络")
+			return localize.Error("error.webhook_connection_failed_check_the_target_address")
 		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("Webhook 返回 HTTP %d", res.StatusCode)
+		return localize.Error("error.webhook_returns_http", fmt.Sprintf("%d", res.StatusCode))
 	}
 	return nil
 }
@@ -217,7 +219,7 @@ func (m *Module) sendEmail(parent context.Context, s channelSettings, title, mes
 		if errors.Is(err, errDeliveryMetadata) || errors.Is(err, errDeliveryPanel) {
 			return err
 		}
-		return errors.New("SMTP 连接失败，请检查服务器地址或网络")
+		return localize.Error("error.smtp_connection_failed_check_server_address_or")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -228,18 +230,18 @@ func (m *Module) sendEmail(parent context.Context, s channelSettings, title, mes
 	if s.SMTPMode == "tls" {
 		secure := tls.Client(conn, tlsConfig)
 		if err := secure.HandshakeContext(ctx); err != nil {
-			return errors.New("SMTP TLS 握手失败，请检查加密方式和证书")
+			return localize.Error("error.smtp_tls_handshake_failed_check_encryption_and")
 		}
 		session = secure
 	}
 	client, err := smtp.NewClient(session, s.SMTPHost)
 	if err != nil {
-		return smtpFailure("SMTP 握手失败", err)
+		return smtpFailure("alert.smtp.handshake", err)
 	}
 	defer client.Close()
 	if s.SMTPMode == "starttls" {
 		if err := client.StartTLS(tlsConfig); err != nil {
-			return smtpFailure("SMTP STARTTLS 握手失败", err)
+			return smtpFailure("alert.smtp.start_tls", err)
 		}
 	}
 
@@ -250,7 +252,7 @@ func (m *Module) sendEmail(parent context.Context, s channelSettings, title, mes
 		}
 		ok, methods := client.Extension("AUTH")
 		if !ok {
-			return errors.New("SMTP 服务器未启用认证")
+			return localize.Error("error.smtp_server_not_enabled_authentication")
 		}
 		auth := smtp.PlainAuth("", username, s.Password, s.SMTPHost)
 		advertised := " " + strings.ToUpper(methods) + " "
@@ -258,36 +260,36 @@ func (m *Module) sendEmail(parent context.Context, s channelSettings, title, mes
 			auth = smtpLoginAuth{username: username, password: s.Password}
 		}
 		if err := client.Auth(auth); err != nil {
-			return smtpFailure("SMTP 认证失败", err)
+			return smtpFailure("alert.smtp.authentication", err)
 		}
 	}
 	if err := client.Mail(s.From); err != nil {
-		return smtpFailure("SMTP 服务器拒绝发件人", err)
+		return smtpFailure("alert.smtp.sender_rejected", err)
 	}
 	for _, recipient := range s.Recipients {
 		if err := client.Rcpt(recipient); err != nil {
-			return smtpFailure("SMTP 服务器拒绝收件人", err)
+			return smtpFailure("alert.smtp.recipient_rejected", err)
 		}
 	}
 	writer, err := client.Data()
 	if err != nil {
-		return smtpFailure("SMTP 服务器拒绝邮件", err)
+		return smtpFailure("alert.smtp.message_rejected", err)
 	}
 
 	subject := mime.BEncoding.Encode("UTF-8", strings.NewReplacer("\r", " ", "\n", " ").Replace(title))
 	if _, err := fmt.Fprintf(writer, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
 		s.From, strings.Join(s.Recipients, ",\r\n "), subject, time.Now().Format(time.RFC1123Z)); err != nil {
-		return smtpFailure("SMTP 写入邮件失败", err)
+		return smtpFailure("alert.smtp.write_failed", err)
 	}
 	content := quotedprintable.NewWriter(writer)
 	if _, err := io.WriteString(content, message); err != nil {
-		return smtpFailure("SMTP 写入邮件失败", err)
+		return smtpFailure("alert.smtp.write_failed", err)
 	}
 	if err := content.Close(); err != nil {
-		return smtpFailure("SMTP 写入邮件失败", err)
+		return smtpFailure("alert.smtp.write_failed", err)
 	}
 	if err := writer.Close(); err != nil {
-		return smtpFailure("SMTP 服务器未确认收件", err)
+		return smtpFailure("alert.smtp.unconfirmed", err)
 	}
 	// DATA 已确认投递，退出会话失败不能将已发送的邮件记为失败。
 	_ = client.Quit()
@@ -301,7 +303,7 @@ type smtpLoginAuth struct {
 
 func (a smtpLoginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
 	if !server.TLS {
-		return "", nil, errors.New("SMTP 认证需要 TLS")
+		return "", nil, localize.Error("error.smtp_authentication_requires_tls")
 	}
 	return "LOGIN", nil, nil
 }
@@ -316,26 +318,26 @@ func (a smtpLoginAuth) Next(challenge []byte, more bool) ([]byte, error) {
 	case "password:":
 		return []byte(a.password), nil
 	default:
-		return nil, errors.New("SMTP 认证方式不受支持")
+		return nil, localize.Error("error.smtp_authentication_method_not_supported")
 	}
 }
 
-func smtpFailure(message string, err error) error {
+func smtpFailure(code string, err error) error {
 	var reply *textproto.Error
 	if errors.As(err, &reply) {
-		return fmt.Errorf("%s（SMTP %d）", message, reply.Code)
+		return localize.Error("alert.smtp.reply", localize.New(code), reply.Code)
 	}
-	return errors.New(message)
+	return localize.Error(code)
 }
 
 func (m *Module) dialDelivery(ctx context.Context, network, address string) (net.Conn, error) {
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
-		return nil, errors.New("投递目标地址无效")
+		return nil, localize.Error("error.invalid_delivery_destination")
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil {
-		return nil, errors.New("投递目标端口无效")
+		return nil, localize.Error("error.the_delivery_target_port_is_invalid")
 	}
 
 	cfg := m.cfg.Current()
@@ -363,7 +365,7 @@ func (m *Module) dialDelivery(ctx context.Context, network, address string) (net
 
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(ips) == 0 {
-		return nil, errors.New("投递目标解析失败")
+		return nil, localize.Error("error.can_not_open_message")
 	}
 	var interfaces []net.Addr
 	if blockedPort {
@@ -396,7 +398,7 @@ func (m *Module) dialDelivery(ctx context.Context, network, address string) (net
 			return conn, nil
 		}
 	}
-	return nil, errors.New("投递目标连接失败")
+	return nil, localize.Error("error.failed_to_connect_to_the_delivery_destination")
 }
 
 // SendSystemNotice sends a system alert (such as WAF attack alerts) to enabled panel notification channels.

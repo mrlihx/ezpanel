@@ -15,12 +15,8 @@
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #0071e3, #30b0c7);
-  color: #ffffff;
-  box-shadow: 0 3px 10px rgba(0, 113, 227, 0.28);
+  display: block;
+  object-fit: contain;
 }
 
 .panel-apple-menu.ant-menu-inline .ant-menu-item {

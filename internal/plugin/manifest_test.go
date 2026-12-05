@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"ezpanel/internal/localize"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,7 @@ func TestPreviewShowsDeclaredAndRuntimeRisks(t *testing.T) {
 			t.Errorf("routine permission %s should only appear in the permission list", item.Code)
 		}
 	}
-	if len(preview.RuntimeRisks) != 1 || preview.RuntimeRisks[0].Label != "允许出站网络" || preview.RuntimeRisks[0].Risk != attention {
+	if len(preview.RuntimeRisks) != 1 || preview.RuntimeRisks[0].Label != "plugin.risk.allow_outstation_network" || preview.presentation(localize.Chinese).RuntimeRisks[0].Label != "允许出站网络" || preview.RuntimeRisks[0].Risk != attention {
 		t.Fatalf("unexpected runtime risks: %+v", preview.RuntimeRisks)
 	}
 	if len(preview.Capabilities) != 2 || preview.Capabilities[0].Items[0] != "巡检" || preview.Capabilities[1].Items[0] != "备份凭据" {

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { firewallRuleNames, firewallRuleOrigins } from './firewallLabels';
 import { lazy, Suspense, useState } from 'react';
 import {
@@ -9,6 +10,7 @@ import {
   Divider,
   Form,
   Input,
+  Select,
   Space,
   Switch,
   Tabs,
@@ -39,10 +41,20 @@ function useFirewall() {
   const { message, modal } = App.useApp();
   const [kind, setKind] = useState<FirewallRule['kind']>('port');
   const [keyword, setKeyword] = useState('');
+  const [listenStatus, setListenStatus] = useState('');
+  const [policy, setPolicy] = useState<FirewallRule['policy'] | ''>('');
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const query = useQuery({
-    queryKey: ['security-firewall', kind, keyword, page, size],
+    queryKey: [
+      'security-firewall',
+      kind,
+      keyword,
+      page,
+      size,
+      listenStatus,
+      policy,
+    ],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         kind,
@@ -50,6 +62,10 @@ function useFirewall() {
         page: String(page),
         page_size: String(size),
       });
+      if (kind === 'port') {
+        if (listenStatus) params.set('listen', listenStatus);
+        if (policy) params.set('policy', policy);
+      }
       const search = keyword.toLowerCase().trim();
       if (search) {
         if (kind === 'region') {
@@ -60,7 +76,7 @@ function useFirewall() {
         }
         for (const [origin, label] of [
           ...Object.entries(firewallRuleOrigins),
-          ['database:', '数据库远程访问'],
+          ['database:', translate('ui.database_remote_access')],
         ]) {
           if (label.toLowerCase().includes(search))
             params.append('origin', origin);
@@ -103,7 +119,7 @@ function useFirewall() {
     try {
       await saveFirewall({ ...config, ...values });
       await query.refetch();
-      message.success('设置已保存');
+      message.success(translate('ui.settings_saved'));
     } finally {
       setWorking(false);
     }
@@ -164,7 +180,9 @@ function useFirewall() {
     json,
     kind,
     listening,
+    listenStatus,
     message,
+    policy,
     modal,
     open,
     peerMode,
@@ -180,6 +198,8 @@ function useFirewall() {
     setImporting,
     setJSON,
     setKeyword,
+    setListenStatus,
+    setPolicy,
     setPage,
     setKind,
     setSelected,
@@ -205,7 +225,9 @@ export default function Firewall() {
     json,
     kind,
     listening,
+    listenStatus,
     message,
+    policy,
     modal,
     open,
     peerMode,
@@ -221,6 +243,8 @@ export default function Firewall() {
     setImporting,
     setJSON,
     setKeyword,
+    setListenStatus,
+    setPolicy,
     setPage,
     setKind,
     setSelected,
@@ -235,34 +259,45 @@ export default function Firewall() {
         <Alert
           type="error"
           message={query.error.message}
-          action={<Button onClick={refresh}>重试</Button>}
+          action={<Button onClick={refresh}>{translate('ui.retry')}</Button>}
         />
       )}
       {query.data && !query.data.available && (
         <Alert
           type="warning"
-          message="未安装nftables，请先通过发行版包管理器安装nftables。"
+          message={translate(
+            'ui.no_nftables_have_been_installed_please_install_nftables',
+          )}
         />
       )}
       {!!query.data?.externalFirewalls.length && (
         <Alert
           type="info"
-          message={`检测到${query.data.externalFirewalls.join('、')}正在管理其他规则。此处仅管理面板规则，放行仍受其他防火墙限制。`}
+          message={translate(
+            'ui.detected_other_rules_are_being_managed_only_panel',
+            query.data.externalFirewalls.join('、'),
+          )}
         />
       )}
       <div className="security-toolbar security-status-strip">
         <Space>
-          防火墙开关
+          {translate('ui.firewall_switch')}
           <Switch
             checked={query.data?.active ?? false}
             disabled={!query.data?.available}
             loading={working}
             onChange={(enabled) =>
               modal.confirm({
-                title: enabled ? '启用系统防火墙？' : '关闭系统防火墙？',
+                title: enabled
+                  ? translate('ui.activate_system_firewalls')
+                  : translate('ui.shut_down_the_system_firewall'),
                 content: enabled
-                  ? '启用后入站默认拒绝，出站默认放行。SSH和面板管理端口自动保留；网站等其他业务端口请先添加放行规则。'
-                  : '关闭面板受管规则，系统其他防火墙保持原状。',
+                  ? translate(
+                      'ui.after_enabled_stop_entry_is_rejected_by_default',
+                    )
+                  : translate(
+                      'ui.the_rules_governing_the_closure_of_panels_and',
+                    ),
                 onOk: () => change({ enabled }),
               })
             }
@@ -270,7 +305,7 @@ export default function Firewall() {
         </Space>
         <Divider type="vertical" />
         <Space>
-          禁ping
+          {translate('ui.banping')}
           <Switch
             checked={config?.blockPing ?? false}
             loading={working}
@@ -279,25 +314,28 @@ export default function Firewall() {
           />
         </Space>
         <Divider type="vertical" />
-        <Tooltip title="重新读取规则和运行状态">
+        <Tooltip title={translate('ui.reread_rules_and_operational_status')}>
           <Button onClick={refresh} loading={query.isFetching}>
-            清理缓存
+            {translate('ui.clear_cache')}
           </Button>
         </Tooltip>
-        <Tooltip title="刷新">
+        <Tooltip title={translate('ui.refresh_2')}>
           <Button
             style={{ marginLeft: 'auto' }}
             icon={<RotateCw size={16} strokeWidth={1.9} />}
-            aria-label="刷新防火墙"
+            aria-label={translate('ui.refresh_the_firewall')}
             loading={query.isFetching}
             onClick={refresh}
           />
         </Tooltip>
       </div>
       <Typography.Paragraph type="secondary">
-        管理端口：SSH {query.data?.sshPorts.join('、') ?? '—'}；面板{' '}
-        {query.data?.panelPort ?? '—'}
-        。当前管理IP对这些端口自动放行。规则只在防火墙启用后生效。
+        {translate('ui.manage_port_ssh')}
+        {query.data?.sshPorts.join('、') ?? '—'}
+        {translate('ui.pane')} {query.data?.panelPort ?? '—'}
+        {translate(
+          'ui.the_current_management_ip_will_automatically_release_these',
+        )}
       </Typography.Paragraph>
       <Divider />
       <Tabs
@@ -308,11 +346,17 @@ export default function Firewall() {
           setPage(1);
           setSelected([]);
           setKeyword('');
+          setListenStatus('');
+          setPolicy('');
         }}
         items={(Object.keys(firewallRuleNames) as FirewallRule['kind'][]).map(
           (key) => ({
             key,
-            label: `${firewallRuleNames[key]}：${counts[key] ?? 0}`,
+            label: translate(
+              'ui.rule_count',
+              firewallRuleNames[key],
+              counts[key] ?? 0,
+            ),
           }),
         )}
       />
@@ -322,7 +366,8 @@ export default function Firewall() {
           disabled={!query.data?.available}
           onClick={() => open('new')}
         >
-          添加{firewallRuleNames[kind]}
+          {translate('ui.add_2')}
+          {firewallRuleNames[kind]}
         </Button>
         <Button
           onClick={() => {
@@ -330,7 +375,7 @@ export default function Firewall() {
             setImporting(true);
           }}
         >
-          导入规则
+          {translate('ui.import_rules')}
         </Button>
         <Button
           onClick={async () => {
@@ -345,7 +390,7 @@ export default function Firewall() {
             );
           }}
         >
-          导出规则
+          {translate('ui.export_rules')}
         </Button>
         {kind === 'region' && (
           <Button
@@ -358,15 +403,18 @@ export default function Firewall() {
                 await query.refetch();
                 message.success(
                   result.count
-                    ? `已更新${result.count}个国家/地区的IP池`
-                    : '暂无地区规则需要更新',
+                    ? translate(
+                        'ui.updated_ip_ranges_for_countries_and_regions',
+                        result.count,
+                      )
+                    : translate('ui.no_region_rules_need_updating'),
                 );
               } finally {
                 setUpdatingPool(false);
               }
             }}
           >
-            更新IP池
+            {translate('ui.update_ip_pool')}
           </Button>
         )}
         {kind === 'port' && (
@@ -375,11 +423,13 @@ export default function Firewall() {
             onClick={() => {
               let scanProtection = config?.scanProtection ?? false;
               modal.confirm({
-                title: '端口防扫描',
+                title: translate('ui.portproof_scan'),
                 content: (
                   <>
                     <Typography.Paragraph>
-                      过滤NULL、XMAS等异常TCP扫描报文，不影响正常TCP握手。
+                      {translate(
+                        'ui.filtering_irregular_tcp_scans_such_as_null_xmas',
+                      )}
                     </Typography.Paragraph>
                     <Switch
                       defaultChecked={config?.scanProtection}
@@ -396,34 +446,79 @@ export default function Firewall() {
               });
             }}
           >
-            端口防扫描
+            {translate('ui.portproof_scan')}
           </Button>
         )}
-        <Input.Search
-          className="security-search"
-          key={kind}
-          placeholder={
-            kind === 'ip'
-              ? '请输入IP地址/备注'
-              : kind === 'region'
-                ? '请输入国家代码/备注'
-                : kind === 'port'
-                  ? '搜索端口、来源或备注'
-                  : '搜索端口、目标 IP 或备注'
-          }
-          allowClear
-          onSearch={(value) => {
-            setKeyword(value);
-            setPage(1);
-            setSelected([]);
-          }}
-        />
+        <div className="security-rule-search">
+          {kind === 'port' && (
+            <>
+              <Select
+                aria-label={translate('ui.firewall_listen_status')}
+                prefix={translate('ui.firewall_listen_status')}
+                value={listenStatus}
+                options={[
+                  { value: '', label: translate('ui.all_2') },
+                  {
+                    value: 'listening',
+                    label: translate('ui.normal'),
+                  },
+                  {
+                    value: 'unused',
+                    label: translate('ui.unused'),
+                  },
+                  { value: 'unknown', label: translate('ui.unknown') },
+                ]}
+                onChange={(value) => {
+                  setListenStatus(value);
+                  setPage(1);
+                  setSelected([]);
+                }}
+              />
+              <Select
+                aria-label={translate('ui.policy')}
+                prefix={translate('ui.policy')}
+                value={policy}
+                options={[
+                  { value: '', label: translate('ui.all_2') },
+                  { value: 'allow', label: translate('ui.firewall_allow') },
+                  { value: 'deny', label: translate('ui.reject') },
+                ]}
+                onChange={(value) => {
+                  setPolicy(value);
+                  setPage(1);
+                  setSelected([]);
+                }}
+              />
+            </>
+          )}
+          <Input.Search
+            className="security-search"
+            key={kind}
+            placeholder={
+              kind === 'ip'
+                ? translate('ui.please_enter_an_ip_address_note')
+                : kind === 'region'
+                  ? translate('ui.please_enter_country_code_note')
+                  : kind === 'port'
+                    ? translate('ui.search_port_source_or_comment')
+                    : translate('ui.search_port_target_ip_or_comment')
+            }
+            allowClear
+            onSearch={(value) => {
+              setKeyword(value);
+              setPage(1);
+              setSelected([]);
+            }}
+          />
+        </div>
       </div>
       {kind === 'region' && (
         <Alert
           type="info"
           style={{ marginBottom: 16 }}
-          message="地区规则采用IPdeny公布的国家/地区CIDR数据，按需获取并缓存，不能替代精确地理位置识别。"
+          message={translate(
+            'ui.the_regional_rules_use_the_national_territorial_cidr',
+          )}
         />
       )}
       <Suspense fallback={<Skeleton active />}>

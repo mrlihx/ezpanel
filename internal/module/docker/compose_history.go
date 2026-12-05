@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -51,7 +52,7 @@ func (m *Module) readComposeRevision(ctx context.Context, project composeProject
 func (m *Module) composeRevisionDetail(c *gin.Context) {
 	id := c.Param("revision")
 	if !composeRevisionID.MatchString(id) {
-		response.Fail(c, response.Invalid, "版本标识无效")
+		response.FailEvent(c, response.Invalid, "api.version_id_invalid")
 		return
 	}
 	project, ok := m.composeProjectFromRequest(c)
@@ -60,7 +61,7 @@ func (m *Module) composeRevisionDetail(c *gin.Context) {
 	}
 	row, err := m.readComposeRevision(c.Request.Context(), project, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.NotFound, "配置版本不存在")
+		response.FailEvent(c, response.NotFound, "api.profile_version_does_not_exist")
 		return
 	} else if err != nil {
 		fail(c, err)
@@ -81,7 +82,7 @@ func (m *Module) rollbackComposeRevision(c *gin.Context) {
 	}
 	id := c.Param("revision")
 	if !composeRevisionID.MatchString(id) {
-		response.Fail(c, response.Invalid, "版本标识无效")
+		response.FailEvent(c, response.Invalid, "api.version_id_invalid")
 		return
 	}
 	var in struct {
@@ -98,7 +99,7 @@ func (m *Module) rollbackComposeRevision(c *gin.Context) {
 		}
 		row, err := m.readComposeRevision(ctx, project, id)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("配置版本不存在")
+			return nil, localize.Error("error.profile_version_does_not_exist")
 		} else if err != nil {
 			return nil, err
 		}

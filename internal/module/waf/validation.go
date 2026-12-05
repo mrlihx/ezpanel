@@ -1,13 +1,14 @@
 package waf
 
 import (
-	"errors"
 	"net/netip"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"ezpanel/internal/localize"
 )
 
 var validHeaderName = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
@@ -19,7 +20,7 @@ func ipv4ToUint32(addr netip.Addr) uint32 {
 
 func normalizeIPOrCIDRList(list []string, maxLen int) ([]string, error) {
 	if len(list) > maxLen {
-		return nil, errors.New("IP/网段名单条数超过上限")
+		return nil, localize.Error("error.the_number_of_ip_net_list_entries")
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(list))
@@ -32,29 +33,29 @@ func normalizeIPOrCIDRList(list []string, maxLen int) ([]string, error) {
 		if strings.Contains(item, "-") {
 			left, right, ok := strings.Cut(item, "-")
 			if !ok {
-				return nil, errors.New("IP 段格式须为 起始IP-结束IP（如 192.168.1.10-192.168.1.50）")
+				return nil, localize.Error("error.the_ip_paragraph_format_shall_be_the")
 			}
 			a1, err1 := netip.ParseAddr(strings.TrimSpace(left))
 			a2, err2 := netip.ParseAddr(strings.TrimSpace(right))
 			if err1 != nil || err2 != nil || !a1.Unmap().Is4() || !a2.Unmap().Is4() {
-				return nil, errors.New("IP 段仅支持有效的 IPv4 起止地址（如 192.168.1.10-192.168.1.50）")
+				return nil, localize.Error("error.ip_paragraph_only_supports_a_valid_ipv4")
 			}
 			a1 = a1.Unmap()
 			a2 = a2.Unmap()
 			if ipv4ToUint32(a1) > ipv4ToUint32(a2) {
-				return nil, errors.New("IP 段的起始地址不能大于结束地址")
+				return nil, localize.Error("error.the_start_address_of_the_ip_segment")
 			}
 			normalized = a1.String() + "-" + a2.String()
 		} else if strings.Contains(item, "/") {
 			prefix, err := netip.ParsePrefix(item)
 			if err != nil || prefix.Addr().Is4In6() {
-				return nil, errors.New("请输入标准 IPv4 或 IPv6 CIDR 网段")
+				return nil, localize.Error("error.please_enter_a_standard_ipv4_or_ipv6")
 			}
 			normalized = prefix.Masked().String()
 		} else {
 			addr, err := netip.ParseAddr(item)
 			if err != nil || addr.Zone() != "" {
-				return nil, errors.New("IP 名单每行须填写有效的 IP、CIDR 或 IPv4 起止地址")
+				return nil, localize.Error("error.ip_list_must_fill_out_a_valid")
 			}
 			normalized = addr.Unmap().String()
 		}
@@ -68,7 +69,7 @@ func normalizeIPOrCIDRList(list []string, maxLen int) ([]string, error) {
 
 func normalizeStringList(list []string, maxLen, maxItemLen int) ([]string, error) {
 	if len(list) > maxLen {
-		return nil, errors.New("列表条数超过上限")
+		return nil, localize.Error("error.list_of_entries_exceeding_the_maximum")
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(list))
@@ -78,7 +79,7 @@ func normalizeStringList(list []string, maxLen, maxItemLen int) ([]string, error
 			continue
 		}
 		if len(v) > maxItemLen || strings.ContainsRune(v, 0) {
-			return nil, errors.New("列表项内容过长或包含非法字符")
+			return nil, localize.Error("error.list_item_is_too_long_or_contains")
 		}
 		if !seen[v] {
 			seen[v] = true
@@ -90,7 +91,7 @@ func normalizeStringList(list []string, maxLen, maxItemLen int) ([]string, error
 
 func normalizeExtensionList(list []string, maxLen int) ([]string, error) {
 	if len(list) > maxLen {
-		return nil, errors.New("扩展名数量超过上限")
+		return nil, localize.Error("error.number_of_extensions_above_ceiling")
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(list))
@@ -100,7 +101,7 @@ func normalizeExtensionList(list []string, maxLen int) ([]string, error) {
 			continue
 		}
 		if len(v) > 24 || strings.ContainsAny(v, "/\\?#@ ") {
-			return nil, errors.New("文件扩展名格式无效")
+			return nil, localize.Error("error.invalid_file_extension_format")
 		}
 		if !seen[v] {
 			seen[v] = true
@@ -112,7 +113,7 @@ func normalizeExtensionList(list []string, maxLen int) ([]string, error) {
 
 func normalizePathList(list []string, maxLen int, allowRoot bool) ([]string, error) {
 	if len(list) > maxLen {
-		return nil, errors.New("路径列表超过上限")
+		return nil, localize.Error("error.path_list_above_limit")
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(list))
@@ -123,11 +124,11 @@ func normalizePathList(list []string, maxLen int, allowRoot bool) ([]string, err
 		}
 		if len(v) > 256 || !strings.HasPrefix(v, "/") || strings.ContainsAny(v, "?#\\") ||
 			strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
-			return nil, errors.New("路径须为 / 开头的有效 URL 路径")
+			return nil, localize.Error("error.path_must_be_a_valid_url_path")
 		}
 		cleaned := path.Clean(v)
 		if !allowRoot && cleaned == "/" {
-			return nil, errors.New("拦截路径不能为根路径 /")
+			return nil, localize.Error("error.intercept_path_cannot_be_root_path")
 		}
 		if !seen[cleaned] {
 			seen[cleaned] = true
@@ -139,55 +140,55 @@ func normalizePathList(list []string, maxLen int, allowRoot bool) ([]string, err
 
 func validateGlobalConfig(cfg *GlobalConfig) error {
 	if !slices.Contains([]string{"block", "observe"}, cfg.Mode) {
-		return errors.New("防护模式仅支持 block 或 observe")
+		return localize.Error("error.protection_mode_only_supports_block_or_observ")
 	}
 	if !slices.Contains([]string{"block", "observe", "challenge"}, cfg.CCAction) {
-		return errors.New("CC 处置动作仅支持 block、observe 或 challenge")
+		return localize.Error("error.cc_disposal_action_only_supports_block_observ")
 	}
 	if cfg.CCWindowSeconds < 1 || cfg.CCWindowSeconds > 3600 {
-		return errors.New("CC 访问时间须在 1 到 3600 秒之间")
+		return localize.Error("error.cc_access_must_be_between_1_and")
 	}
 	if cfg.CCMaxRequests < 1 || cfg.CCMaxRequests > 100000 {
-		return errors.New("CC 访问次数须在 1 到 100000 之间")
+		return localize.Error("error.cc_visits_must_be_between_1_and")
 	}
 	if cfg.CCBlockSeconds == 0 {
 		cfg.CCBlockSeconds = 7200
 	}
 	if cfg.CCBlockSeconds < 1 || cfg.CCBlockSeconds > 86400*365 {
-		return errors.New("CC 封锁时间须在 1 到 31536000 秒之间")
+		return localize.Error("error.cc_lockdown_time_must_be_between_1")
 	}
 	if cfg.CCDailyMaxRequests == 0 {
 		cfg.CCDailyMaxRequests = 5000
 	}
 	if cfg.CCSingleIPEnabled && cfg.CCDailyMaxRequests < 5000 {
-		return errors.New("单 IP 防御最大访问次数不能低于 5000 次")
+		return localize.Error("error.the_maximum_number_of_ip_defense_visits")
 	}
 	if cfg.CCDailyMaxTrafficMB == 0 {
 		cfg.CCDailyMaxTrafficMB = 1024
 	}
 	if cfg.CCDailyMaxTrafficMB < 1 || cfg.CCDailyMaxTrafficMB > 1048576 {
-		return errors.New("单 IP 防御最大流量须在 1 到 1048576 MB 之间")
+		return localize.Error("error.single_ip_defense_maximum_flow_must_be")
 	}
 	if cfg.CCVerifyMode == "" {
 		cfg.CCVerifyMode = "off"
 	}
 	if !slices.Contains([]string{"off", "browser", "human", "js"}, cfg.CCVerifyMode) {
-		return errors.New("访问验证方式无效")
+		return localize.Error("error.access_authentication_method_is_invalid")
 	}
 	if cfg.AutoBanWindow < 10 || cfg.AutoBanWindow > 86400 {
-		return errors.New("自动封禁检测窗口须在 10 到 86400 秒之间")
+		return localize.Error("error.automatically_blocked_detection_window_must_be_between")
 	}
 	if cfg.AutoBanThreshold < 1 || cfg.AutoBanThreshold > 10000 {
-		return errors.New("自动封禁阈值须在 1 到 10000 之间")
+		return localize.Error("error.the_automatic_ban_threshold_must_be_between")
 	}
 	if cfg.AutoBanDuration < 0 || cfg.AutoBanDuration > 86400*365 {
-		return errors.New("自动封禁时长无效")
+		return localize.Error("error.invalid_time_limit_for_automatic_containment")
 	}
 	if cfg.RetentionDays < 1 || cfg.RetentionDays > 365 {
-		return errors.New("日志保留天数须在 1 到 365 天之间")
+		return localize.Error("error.logs_must_keep_between_1_and_365")
 	}
 	if len(cfg.BlockHTML) > 32768 {
-		return errors.New("自定义拦截页 HTML 不能超过 32KB")
+		return localize.Error("error.custom_intercept_page_html_cannot_exceed_32kb")
 	}
 	var err error
 	if cfg.AllowIPs, err = normalizeIPOrCIDRList(cfg.AllowIPs, 1024); err != nil {
@@ -246,7 +247,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 
 	// Single URL CC
 	if len(cfg.SingleURLCC.Rules) > 100 {
-		return errors.New("单 URL CC 规则最多 100 条")
+		return localize.Error("error.single_url_cc_rule_maximum_100")
 	}
 	cleanSingle := make([]SingleURLCCRule, 0, len(cfg.SingleURLCC.Rules))
 	for _, r := range cfg.SingleURLCC.Rules {
@@ -255,7 +256,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 			continue
 		}
 		if !strings.HasPrefix(r.Path, "/") {
-			return errors.New("单 URL CC 路径须以 / 开头")
+			return localize.Error("error.single_url_cc_path_must_start_with")
 		}
 		if r.WindowSeconds < 1 || r.WindowSeconds > 3600 {
 			r.WindowSeconds = 60
@@ -272,7 +273,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 
 	// URL Enhanced
 	if len(cfg.URLEnhanced.Rules) > 200 {
-		return errors.New("URL 增强规则最多 200 条")
+		return localize.Error("error.up_to_200_url_enhancement_rules")
 	}
 	cleanEnh := make([]URLEnhancedRule, 0, len(cfg.URLEnhanced.Rules))
 	for _, r := range cfg.URLEnhanced.Rules {
@@ -283,7 +284,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 		if r.MatchType != "regex" {
 			r.MatchType = "url"
 		} else if _, err := regexp.Compile(r.URL); err != nil {
-			return errors.New("URL 增强规则正则表达式无效：" + r.URL)
+			return localize.Error("error.invalid_url_regexp", r.URL)
 		}
 		if !slices.Contains([]string{"js", "browser", "human"}, r.VerifyMode) {
 			r.VerifyMode = "js"
@@ -371,7 +372,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 	}
 
 	if cfg.GeoBlockForeign.Enabled && cfg.GeoBlockDomestic.Enabled {
-		return errors.New("禁止国外访问与禁止国内访问不能同时开启")
+		return localize.Error("error.the_ban_on_visits_abroad_and_domestic")
 	}
 	if !slices.Contains([]string{"block", "observe"}, cfg.GeoBlockForeign.Action) {
 		cfg.GeoBlockForeign.Action = "block"
@@ -433,7 +434,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 	}
 	cfg.APIProtect.RequiredHeader = strings.TrimSpace(cfg.APIProtect.RequiredHeader)
 	if cfg.APIProtect.RequiredHeader != "" && !validHeaderName.MatchString(cfg.APIProtect.RequiredHeader) {
-		return errors.New("API 必需请求头名称无效")
+		return localize.Error("error.api_must_request_invalid_header_name")
 	}
 	if !slices.Contains([]string{"block", "observe"}, cfg.APIProtect.Action) {
 		cfg.APIProtect.Action = "block"
@@ -489,7 +490,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 	} {
 		if strings.TrimSpace(pat) != "" {
 			if _, err := regexp.Compile(pat); err != nil {
-				return errors.New("恶意扫描器正则表达式无效：" + err.Error())
+				return localize.Error("error.invalid_scanner_regexp", err.Error())
 			}
 		}
 	}
@@ -517,7 +518,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 
 	// Sensitive Words
 	if len(cfg.SensitiveReplace.Rules) > 200 {
-		return errors.New("敏感词替换规则最多 200 条")
+		return localize.Error("error.maximum_200_rules_for_the_replacement_of")
 	}
 	cleanRep := make([]SensitiveReplaceRule, 0, len(cfg.SensitiveReplace.Rules))
 	for _, r := range cfg.SensitiveReplace.Rules {
@@ -525,7 +526,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 			continue
 		}
 		if len(r.Find) > 256 || len(r.Replace) > 256 {
-			return errors.New("敏感词替换规则单条长度不能超过 256 字符")
+			return localize.Error("error.the_sensitive_word_replacement_rule_cannot_be")
 		}
 		cleanRep = append(cleanRep, r)
 	}
@@ -541,7 +542,7 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 		if kwCfg.IsRegex {
 			for _, pat := range kwCfg.Keywords {
 				if _, err := regexp.Compile(pat); err != nil {
-					return errors.New("关键词正则表达式语法无效：" + pat)
+					return localize.Error("error.invalid_keyword_regexp", pat)
 				}
 			}
 		}
@@ -559,7 +560,7 @@ func normalizeRealIP(cfg *RealIPConfig) error {
 		}
 		for _, header := range cfg.Headers {
 			if !validHeaderName.MatchString(header) {
-				return errors.New("真实 IP 请求头名称无效")
+				return localize.Error("error.real_ip_requested_header_name_invalid")
 			}
 		}
 	}
@@ -569,13 +570,13 @@ func normalizeRealIP(cfg *RealIPConfig) error {
 
 func validateSitePolicy(p *SitePolicy) error {
 	if !slices.Contains([]string{"off", "observe", "block"}, p.Mode) {
-		return errors.New("站点防护模式仅支持 off、observe 或 block")
+		return localize.Error("error.site_protection_mode_only_supports_off_observ")
 	}
 	if !slices.Contains([]string{"block", "observe", "challenge"}, p.CCAction) {
-		return errors.New("CC 处置动作无效")
+		return localize.Error("error.cc_disposal_action_invalid")
 	}
 	if p.CCWindowSeconds < 1 || p.CCWindowSeconds > 3600 || p.CCMaxRequests < 1 || p.CCMaxRequests > 100000 {
-		return errors.New("站点 CC 参数超出范围")
+		return localize.Error("error.site_cc_parameters_expansion")
 	}
 	var err error
 	if p.AllowIPs, err = normalizeIPOrCIDRList(p.AllowIPs, 256); err != nil {
@@ -591,7 +592,7 @@ func validateSitePolicy(p *SitePolicy) error {
 		return err
 	}
 	if p.GeoBlockForeign && p.GeoBlockDomestic {
-		return errors.New("禁止国外访问与禁止国内访问不能同时开启")
+		return localize.Error("error.the_ban_on_visits_abroad_and_domestic")
 	}
 	p.DisabledGroups = nonNilSlice(p.DisabledGroups)
 	return nil
@@ -603,26 +604,26 @@ func validateCustomRule(r *CustomRule) error {
 	r.HeaderName = strings.TrimSpace(r.HeaderName)
 	r.Remark = strings.TrimSpace(r.Remark)
 	if r.Name == "" || len(r.Name) > 64 {
-		return errors.New("规则名称不能为空且不超过 64 字符")
+		return localize.Error("error.rule_name_cannot_be_empty_and_not")
 	}
 	if !slices.Contains([]string{"block", "observe", "allow"}, r.Action) {
-		return errors.New("动作仅支持 block、observe 或 allow")
+		return localize.Error("error.actions_support_only_block_observ_or_allow")
 	}
 	if !slices.Contains([]string{"uri", "query", "args", "user_agent", "method", "ip", "header"}, r.MatchField) {
-		return errors.New("匹配字段无效")
+		return localize.Error("error.match_field_invalid")
 	}
 	if !slices.Contains([]string{"contains", "prefix", "exact", "regex"}, r.MatchOperator) {
-		return errors.New("匹配操作符无效")
+		return localize.Error("error.the_matching_operator_is_invalid")
 	}
 	if r.MatchValue == "" || len(r.MatchValue) > 512 {
-		return errors.New("匹配内容不能为空且不超过 512 字符")
+		return localize.Error("error.match_content_cannot_be_empty_and_not")
 	}
 	if r.MatchField == "header" && !validHeaderName.MatchString(r.HeaderName) {
-		return errors.New("请求头名称仅支持字母、数字和连字符")
+		return localize.Error("error.request_header_name_only_for_letters_numbers")
 	}
 	if r.MatchOperator == "regex" {
 		if _, err := regexp.Compile(r.MatchValue); err != nil {
-			return errors.New("正则表达式语法无效")
+			return localize.Error("error.regular_expression_syntax_invalid")
 		}
 	}
 	if r.Priority < 1 || r.Priority > 9999 {

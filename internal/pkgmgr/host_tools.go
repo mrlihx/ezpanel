@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 )
 
 var hostToolConfigs = map[string]map[string][2]string{
@@ -57,7 +58,7 @@ func (m *Manager) hostToolVersion(ctx context.Context, sys System, pkg string) (
 			}
 		}
 	}
-	return "", fmt.Errorf("当前系统软件源没有 %s 的候选版本", pkg)
+	return "", localize.Error("error.no_candidate_version_of_the_current_system", fmt.Sprintf("%s", pkg))
 }
 
 // 首次安装同步更新病毒库，避免 clamd 在下载完成前被 systemd 跳过。
@@ -82,7 +83,7 @@ func (m *Manager) prepareClamAV(ctx context.Context, state State, log func(strin
 	}
 	freshclam, err := m.LookPath("freshclam")
 	if err != nil {
-		return fmt.Errorf("找不到 ClamAV 病毒库更新程序: %w", err)
+		return localize.Wrap("error.clamav_signature_updater_not_found", 0, err)
 	}
 	const systemctl = "/usr/bin/systemctl"
 	const updater = "clamav-freshclam.service"
@@ -94,7 +95,7 @@ func (m *Manager) prepareClamAV(ctx context.Context, state State, log func(strin
 	if log == nil {
 		log = func(string) {}
 	}
-	log("首次下载 ClamAV 病毒库，完成后启动扫描服务")
+	localize.Emit(ctx, log, localize.New("task.first_download_of_the_clamav_virus_library"))
 	result, err := m.Stream(ctx, 9*time.Minute, nil, log, freshclam, "--stdout", "--config-file="+config)
 	if state.PkgManager == "apt-get" {
 		_, updateErr := m.Run(context.WithoutCancel(ctx), 30*time.Second, nil, systemctl, "enable", "--now", updater)
@@ -103,7 +104,7 @@ func (m *Manager) prepareClamAV(ctx context.Context, state State, log func(strin
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("ClamAV 病毒库初始化失败: %s %w", strings.TrimSpace(result.Stderr+" "+result.Stdout), err)
+		return localize.Wrap("error.the_initialization_of_the_clamav_virus_bank", 1, fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+" "+result.Stdout)), err)
 	}
 	return nil
 }
@@ -134,7 +135,7 @@ func (m *Manager) updateHostTool(ctx context.Context, id, version string, log fu
 			return err
 		}
 		if !state.Updateable || state.Version == nil {
-			return errors.New("该应用不由当前系统仓库管理")
+			return localize.Error("error.this_application_is_not_managed_by_the")
 		}
 		application, _ := app(id)
 		pkg := application.packagesFor(sys)[0]
@@ -148,11 +149,11 @@ func (m *Manager) updateHostTool(ctx context.Context, id, version string, log fu
 			return err
 		}
 		if candidate != version || !m.newerDebPackage(ctx, candidate, *state.Version) {
-			return errors.New("请选择系统仓库提供的较新版本")
+			return localize.Error("error.please_select_a_more_recent_version_from")
 		}
 		env := append(executor.DefaultEnv(), "DEBIAN_FRONTEND=noninteractive")
 		args := []string{"-y", "--no-remove", "--only-upgrade", "-o", "Dpkg::Options::=--force-confold", "install", pkg + "=" + version}
-		log("正在预下载升级包")
+		localize.Emit(ctx, log, localize.New("task.pre_downloading_upgrade_packages"))
 		if _, err := m.Stream(ctx, 15*time.Minute, env, log, sys.Command, append([]string{"--download-only"}, args...)...); err != nil {
 			return err
 		}
@@ -177,9 +178,9 @@ func (m *Manager) updateHostTool(ctx context.Context, id, version string, log fu
 				return err
 			}
 		}
-		log("已备份面板管理的配置：" + backup)
+		localize.Emit(ctx, log, localize.New("task.backed_up_panel_management_configuration", backup))
 		if _, err := m.Stream(ctx, 10*time.Minute, env, log, sys.Command, args...); err != nil {
-			return fmt.Errorf("系统软件包升级失败，配置备份位于 %s：%w", backup, err)
+			return localize.Wrap("error.system_package_upgrade_failed_configuration_backup_in", 1, fmt.Sprintf("%s", backup), err)
 		}
 		return nil
 	})

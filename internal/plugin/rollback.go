@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -34,7 +35,7 @@ func (m *Module) snapshotVersion(id string) (store.Plugin, error) {
 		return metadata.Plugin, err
 	}
 	if json.Unmarshal(data, &metadata) != nil || metadata.Plugin.ID != id {
-		return metadata.Plugin, errors.New("历史快照记录无效")
+		return metadata.Plugin, localize.Error("error.history_snapshot_invalid")
 	}
 	metadata.Plugin.Manifest = metadata.Manifest
 	return metadata.Plugin, nil
@@ -47,17 +48,17 @@ func (m *Module) rollbackInfo(c *gin.Context) {
 	}
 	previous, err := m.snapshotVersion(p.ID)
 	if err != nil || previous.Version == p.Version {
-		response.Fail(c, response.NotFound, "没有可恢复的历史版本快照")
+		response.FailEvent(c, response.NotFound, "api.no_historical_snapshots_to_recover")
 		return
 	}
 	var currentManifest, previousManifest Manifest
 	if json.Unmarshal([]byte(p.Manifest), &currentManifest) != nil || json.Unmarshal([]byte(previous.Manifest), &previousManifest) != nil {
-		response.Fail(c, response.System, "无法读取版本清单")
+		response.FailEvent(c, response.System, "api.cannot_read_version_list")
 		return
 	}
 	revoked, err := m.grantPreview(p.ID, currentManifest, previousManifest)
 	if err != nil {
-		response.Fail(c, response.System, "无法检查回滚对授权的影响")
+		response.FailEvent(c, response.System, "api.could_not_check_the_impact_of_rollback")
 		return
 	}
 	response.OK(c, gin.H{"version": previous.Version, "updatedAt": previous.UpdatedAt, "revokedGrants": revoked})
@@ -79,14 +80,14 @@ func (m *Module) rollbackVersion(c *gin.Context) {
 		}
 		previous, err := m.snapshotVersion(p.ID)
 		if err != nil || previous.Version != input.Version || p.Version == input.Version || p.Operation != nil {
-			return nil, errors.New("历史快照不再可用，请重新确认")
+			return nil, localize.Error("error.history_snapshot_is_no_longer_available_please")
 		}
 		var currentManifest, previousManifest Manifest
 		if json.Unmarshal([]byte(p.Manifest), &currentManifest) != nil || json.Unmarshal([]byte(previous.Manifest), &previousManifest) != nil {
-			return nil, errors.New("无法读取版本清单")
+			return nil, localize.Error("error.cannot_read_version_list")
 		}
 		if currentManifest.Sandbox != nil && previousManifest.Type == "process" && previousManifest.Sandbox == nil && slices.Contains(previousManifest.Permissions, "exec.run") {
-			return nil, errors.New("历史版本需要特权命令，无法在当前进程隔离模式下恢复")
+			return nil, localize.Error("error.the_historical_version_requires_a_privilege_order")
 		}
 		if err := m.checkDependencies(previousManifest, p.Enabled); err != nil {
 			return nil, err
@@ -112,7 +113,7 @@ func (m *Module) rollbackVersion(c *gin.Context) {
 		return m.restorePreviousVersion(p, previous.Version, log)
 	})
 	if err != nil {
-		response.Fail(c, response.Conflict, "插件忙或任务提交失败")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy_or_job_submission_failed")
 		return
 	}
 	c.Set("panel.taskSubmitted", true)
@@ -161,7 +162,7 @@ func (m *Module) restorePreviousVersion(p store.Plugin, version string, log *tas
 		if err := m.restore(p.ID, rescue, nil); err != nil {
 			_ = m.record(&p, op)
 			m.setStatus(p.ID, "failed")
-			return nil, errors.Join(cause, err, errors.New("原版本恢复失败，已保留完整快照"))
+			return nil, errors.Join(cause, err, localize.Error("error.restored_original_version_failed_complete_snapshot_preserved"))
 		}
 		return resume(cause)
 	}
@@ -209,6 +210,6 @@ func (m *Module) restorePreviousVersion(p store.Plugin, version string, log *tas
 	m.restoreSchedules(restored)
 	m.pruneHistory(p.ID)
 	m.notifyStartup()
-	log.Line("已恢复插件快照 " + version)
+	log.Event(localize.New("task.restored_plugin_snapshot", version))
 	return gin.H{"pluginId": p.ID, "version": version}, nil
 }

@@ -19,7 +19,7 @@ copy_notices() {
 }
 
 for arch in amd64 arm64; do
-  GOOS=linux GOARCH=$arch CGO_ENABLED=0 go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}' ./cmd/ezpanel
+  GOOS=linux GOARCH=$arch CGO_ENABLED=0 go list -tags remote_catalog -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}' ./cmd/ezpanel
 done | awk 'NF' | sort -u > "$work/go-modules"
 cut -f 1,2 "$work/go-modules" > "$notices/go-modules.tsv"
 while IFS=$'\t' read -r module version dir; do

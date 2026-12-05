@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useAuth } from '../stores/auth';
 
 export function saveBlob(content: Blob | string, name: string, mime?: string) {
@@ -16,7 +17,7 @@ export function saveBlob(content: Blob | string, name: string, mime?: string) {
 export async function fetchDownload(
   url: string,
   fallbackName: string,
-  fallbackError = '文件下载失败',
+  fallbackError = translate('ui.file_download_failed'),
 ) {
   const response = await fetch(url, {
     credentials: 'same-origin',

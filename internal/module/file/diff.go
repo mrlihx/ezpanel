@@ -29,7 +29,7 @@ func (m *Module) diffFiles(c *gin.Context) {
 		return
 	}
 	if req.PathA == "" || req.PathB == "" {
-		response.Fail(c, response.Invalid, "请提供两个需要对比的文件路径")
+		response.FailEvent(c, response.Invalid, "api.please_provide_a_path_to_the_two")
 		return
 	}
 
@@ -81,11 +81,11 @@ func (m *Module) readDiffFile(c *gin.Context, rawPath string) (string, string, b
 		return "", "", false
 	}
 	if !info.Mode().IsRegular() {
-		response.Fail(c, response.Invalid, "仅支持对比普通文本文件: "+filepath.Base(path))
+		response.FailEvent(c, response.Invalid, "api.only_comparison_of_normal_text_files_is", filepath.Base(path))
 		return "", "", false
 	}
 	if info.Size() > diffMaxBytes {
-		response.Fail(c, response.TooLarge, "文件超过 512KB 对比上限: "+filepath.Base(path))
+		response.FailEvent(c, response.TooLarge, "api.file_exceeds_the_512kb_comparison_limit", filepath.Base(path))
 		return "", "", false
 	}
 	f, err := os.Open(path)
@@ -100,11 +100,11 @@ func (m *Module) readDiffFile(c *gin.Context, rawPath string) (string, string, b
 		return "", "", false
 	}
 	if len(b) > diffMaxBytes {
-		response.Fail(c, response.TooLarge, "文件超过 512KB 对比上限: "+filepath.Base(path))
+		response.FailEvent(c, response.TooLarge, "api.file_exceeds_the_512kb_comparison_limit", filepath.Base(path))
 		return "", "", false
 	}
 	if !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
-		response.Fail(c, response.Invalid, "仅支持 UTF-8 文本文件对比: "+filepath.Base(path))
+		response.FailEvent(c, response.Invalid, "api.only_utf_8_text_file_comparison_is", filepath.Base(path))
 		return "", "", false
 	}
 	return string(b), filepath.Base(path), true

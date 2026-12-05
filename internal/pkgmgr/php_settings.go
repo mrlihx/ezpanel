@@ -3,7 +3,6 @@ package pkgmgr
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -12,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 func phpSection(line string, ini bool) string {
@@ -82,7 +83,7 @@ func SetPHPDirectives(content, section string, values map[string]string) (string
 		}
 	}
 	if !found {
-		return "", errors.New("主配置中没有www池，请在FPM配置文件中编辑实际池配置")
+		return "", localize.Error("error.the_main_configuration_does_not_have_an")
 	}
 	additions := []string{}
 	// 固定排序让相同修改产生稳定配置。
@@ -103,12 +104,12 @@ func (m *Manager) applyPHPConfig(ctx context.Context, id string, reload bool) er
 	name := "ezpanel-" + id
 	check := append([]string{"exec", name}, m.serviceCommand(id)...)
 	if _, err := m.docker(ctx, 30*time.Second, append(check, "-t")...); err != nil {
-		return fmt.Errorf("PHP-FPM 配置检查失败：%w", err)
+		return localize.Wrap("error.php_fpm_configuration_check_failed", 0, err)
 	}
 	if reload {
 		// 官方 PHP 镜像以 FPM 为容器主进程，USR2 使其重新读取配置。
 		if _, err := m.docker(ctx, 15*time.Second, "kill", "--signal=USR2", name); err != nil {
-			return fmt.Errorf("PHP-FPM 重载信号发送失败：%w", err)
+			return localize.Wrap("error.php_fpm_overloading_signal_failed", 0, err)
 		}
 	}
 	return nil
@@ -116,7 +117,7 @@ func (m *Manager) applyPHPConfig(ctx context.Context, id string, reload bool) er
 
 func ValidatePHPValues(kind string, values map[string]string, current map[string]string) error {
 	if len(values) == 0 {
-		return errors.New("没有需要保存的设置")
+		return localize.Error("error.no_settings_to_save")
 	}
 	for key, value := range values {
 		valid := false
@@ -153,7 +154,7 @@ func ValidatePHPValues(kind string, values map[string]string, current map[string
 			}
 		}
 		if !valid {
-			return fmt.Errorf("%s设置无效", key)
+			return localize.Error("error.setup_invalid", fmt.Sprintf("%s", key))
 		}
 	}
 	if kind == "fpm" {
@@ -170,7 +171,7 @@ func ValidatePHPValues(kind string, values map[string]string, current map[string
 			low, _ := strconv.Atoi(merged["pm.min_spare_servers"])
 			high, _ := strconv.Atoi(merged["pm.max_spare_servers"])
 			if low < 1 || low > start || start > high || high > children {
-				return errors.New("动态模式需满足：1 ≤ 最小空闲进程 ≤ 初始进程 ≤ 最大空闲进程 ≤ 最大子进程")
+				return localize.Error("error.dynamic_mode_requires_1_minimum_spare_processes")
 			}
 		}
 	}
@@ -183,7 +184,7 @@ func (m *Manager) PHPInfo(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	if result.Truncated {
-		return "", errors.New("PHP信息超过1MiB限制")
+		return "", localize.Error("error.php_information_exceeding_1mib_limit")
 	}
 	return result.Stdout, nil
 }
@@ -194,7 +195,7 @@ func (m *Manager) PHPExtensions(ctx context.Context, id string) ([]PHPExtension,
 	}
 	var rows []PHPExtension
 	if err = json.Unmarshal([]byte(result.Stdout), &rows); err != nil {
-		return nil, errors.New("读取PHP扩展失败，请检查php.ini和服务日志")
+		return nil, localize.Error("error.reading_php_extension_failed_check_php_ini")
 	}
 	base, err := m.docker(ctx, 15*time.Second, "exec", "ezpanel-"+id, "php", "-n", "-r", `echo json_encode(array_values(array_unique(array_merge(get_loaded_extensions(),get_loaded_extensions(true)))));`)
 	if err != nil {
@@ -244,11 +245,11 @@ func (m *Manager) PHPFPMStatus(ctx context.Context, id string) (map[string]any, 
 	} else {
 		host, port, e := net.SplitHostPort(endpoint)
 		if e != nil {
-			return nil, errors.New("无法识别FPM本机监听地址")
+			return nil, localize.Error("error.could_not_determine_the_local_php_fpm")
 		}
 		ip := net.ParseIP(host)
 		if ip == nil || (!ip.IsLoopback() && !ip.IsUnspecified()) {
-			return nil, errors.New("负载状态只支持本机FPM端点")
+			return nil, localize.Error("error.load_status_only_supports_the_current_fpm")
 		}
 		if ip.IsUnspecified() {
 			host = "127.0.0.1"

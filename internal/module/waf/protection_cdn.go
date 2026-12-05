@@ -27,13 +27,13 @@ func (m *Module) saveProtectionCDN(c *gin.Context) {
 	if err := m.db.WithContext(ctx).First(&p, "site_id = ?", id).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		p = defaultSitePolicy(id, DefaultGlobalConfig())
 	} else if err != nil {
-		response.Fail(c, response.System, "读取站点防护 CDN 设置失败")
+		response.FailEvent(c, response.System, "api.reading_site_protection_cdn_settings_failed")
 		return
 	}
 	p.CDNEnabled, p.UpdatedAt = in.Enabled, time.Now().UTC()
-	c.Set("panel.auditAction", "修改站点防护 CDN 设置")
+	c.Set("panel.auditAction", "audit.change_waf_site_cdn")
 	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"cdn_enabled", "updated_at"})}).Create(&p).Error; err != nil {
-		response.Fail(c, response.System, "保存站点防护 CDN 设置失败")
+		response.FailEvent(c, response.System, "api.saving_site_protection_cdn_settings_failed")
 		return
 	}
 	m.syncSiteCDN(c)

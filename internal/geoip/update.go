@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
+
+	"ezpanel/internal/localize"
 )
 
 var xdbOrigins = [...]string{
@@ -46,52 +48,15 @@ func updateDatabases(ctx context.Context, dir string, updated [2]time.Time) {
 			if time.Since(updated[i]) < xdbRefresh {
 				continue
 			}
-			path := filepath.Join(dir, source.name)
-			var minDate uint32
-			if !updated[i].IsZero() {
-				databases.RLock()
-				if databases.xdb[i] != nil {
-					minDate = databases.xdb[i].createdAt
-				}
-				databases.RUnlock()
-			}
-			var reader *xdbReader
-			var failures error
-			for _, origin := range xdbOrigins {
-				etag := ""
-				if caches[i].origin == origin {
-					etag = caches[i].etag
-				}
-				replacement, nextETag, err := downloadXDB(ctx, client, origin, path, source.version, minDate, etag)
-				if err != nil {
-					if errors.Is(err, os.ErrNotExist) && caches[i].origin == origin {
-						caches[i] = xdbCache{}
-					}
-					failures = errors.Join(failures, err)
-					continue
-				}
-				reader, caches[i], failures = replacement, xdbCache{origin, nextETag}, nil
-				updated[i] = time.Now()
-				break
-			}
-			if failures != nil {
+			cache, err := refreshXDB(ctx, client, dir, i, caches[i])
+			caches[i] = cache
+			if err != nil {
 				if ctx.Err() == nil {
-					slog.Warn("IP 归属地数据库更新失败", "file", source.name, "error", failures)
+					slog.Warn("runtime.ip_attribute_database_update_failed", "file", source.name, "error", err)
 				}
 				continue
 			}
-			if reader == nil {
-				continue
-			}
-			databases.Lock()
-			previous := databases.xdb[i]
-			databases.xdb[i] = reader
-			databases.Unlock()
-			notifyRegionChange()
-			if previous != nil {
-				previous.Close()
-			}
-			slog.Info("IP 归属地数据库已更新", "file", source.name)
+			updated[i] = time.Now()
 		}
 		select {
 		case <-ticker.C:
@@ -99,6 +64,53 @@ func updateDatabases(ctx context.Context, dir string, updated [2]time.Time) {
 			return
 		}
 	}
+}
+
+var xdbRefreshSlot = make(chan struct{}, 1)
+
+// 下载与替换串行，手动同步与后台同步不会将较新的库换成旧库。
+func refreshXDB(ctx context.Context, client *http.Client, dir string, index int, cache xdbCache) (xdbCache, error) {
+	select {
+	case xdbRefreshSlot <- struct{}{}:
+		defer func() { <-xdbRefreshSlot }()
+	case <-ctx.Done():
+		return cache, ctx.Err()
+	}
+	source := xdbFiles[index]
+	databases.RLock()
+	var minDate uint32
+	if reader := databases.xdb[index]; reader != nil {
+		minDate = reader.createdAt
+	}
+	databases.RUnlock()
+	var failures error
+	for _, origin := range xdbOrigins {
+		etag := ""
+		if cache.origin == origin {
+			etag = cache.etag
+		}
+		reader, nextETag, err := downloadXDB(ctx, client, origin, filepath.Join(dir, source.name), source.version, minDate, etag)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && cache.origin == origin {
+				cache = xdbCache{}
+			}
+			failures = errors.Join(failures, err)
+			continue
+		}
+		if reader != nil {
+			databases.Lock()
+			old := databases.xdb[index]
+			databases.xdb[index] = reader
+			databases.Unlock()
+			if old != nil {
+				old.Close()
+			}
+			notifyRegionChange()
+			slog.Info("runtime.ip_place_of_origin_database_updated", "file", source.name)
+		}
+		return xdbCache{origin, nextETag}, nil
+	}
+	return cache, failures
 }
 
 func downloadXDB(ctx context.Context, client *http.Client, origin, path string, version *xdb.Version, minDate uint32, etag string) (*xdbReader, string, error) {
@@ -119,10 +131,10 @@ func downloadXDB(ctx context.Context, client *http.Client, origin, path string, 
 		return nil, etag, os.Chtimes(path, now, now)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("下载源返回 HTTP %d", resp.StatusCode)
+		return nil, "", localize.Error("error.download_source_returns_http", fmt.Sprintf("%d", resp.StatusCode))
 	}
 	if resp.ContentLength > xdbMaxDownload {
-		return nil, "", errors.New("数据库超过下载大小限制")
+		return nil, "", localize.Error("error.database_exceeding_download_limit")
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0750); err != nil {
@@ -138,7 +150,7 @@ func downloadXDB(ctx context.Context, client *http.Client, origin, path string, 
 		return nil, "", err
 	}
 	if size > xdbMaxDownload || resp.ContentLength >= 0 && size != resp.ContentLength {
-		return nil, "", errors.New("数据库下载大小异常")
+		return nil, "", localize.Error("error.database_download_size_abnormal")
 	}
 
 	// 校验成功后才替换文件，查询随即切换到已打开的新版。
@@ -148,7 +160,7 @@ func downloadXDB(ctx context.Context, client *http.Client, origin, path string, 
 	}
 	if reader.createdAt < minDate {
 		reader.Close()
-		return nil, "", errors.New("下载源版本早于当前数据库")
+		return nil, "", localize.Error("error.download_source_version_earlier_than_current_database")
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		reader.Close()
@@ -159,6 +171,8 @@ func downloadXDB(ctx context.Context, client *http.Client, origin, path string, 
 
 // SyncNow immediately downloads the latest GeoIP databases into dir/managed and reloads them.
 func SyncNow(ctx context.Context, dir string) error {
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
 	downloadDir := filepath.Join(dir, "managed")
 	client := &http.Client{
 		Timeout: 2 * time.Minute,
@@ -172,36 +186,12 @@ func SyncNow(ctx context.Context, dir string) error {
 	databases.RUnlock()
 	if sourceEnabled != nil && sourceEnabled() {
 		if err := syncQQWry(ctx, downloadDir, true); err != nil {
-			allErrs = append(allErrs, fmt.Errorf("纯真 QQWry: %w", err))
+			allErrs = append(allErrs, localize.Wrap("error.qqwry", 0, err))
 		}
 	}
 	for i, source := range xdbFiles {
-		path := filepath.Join(downloadDir, source.name)
-		var reader *xdbReader
-		var failures error
-		for _, origin := range xdbOrigins {
-			replacement, _, err := downloadXDB(ctx, client, origin, path, source.version, 0, "")
-			if err != nil {
-				failures = errors.Join(failures, err)
-				continue
-			}
-			reader = replacement
-			failures = nil
-			break
-		}
-		if failures != nil {
-			allErrs = append(allErrs, fmt.Errorf("%s: %w", source.name, failures))
-			continue
-		}
-		if reader != nil {
-			databases.Lock()
-			previous := databases.xdb[i]
-			databases.xdb[i] = reader
-			databases.Unlock()
-			notifyRegionChange()
-			if previous != nil {
-				previous.Close()
-			}
+		if _, err := refreshXDB(ctx, client, downloadDir, i, xdbCache{}); err != nil {
+			allErrs = append(allErrs, fmt.Errorf("%s: %w", source.name, err))
 		}
 	}
 	debug.FreeOSMemory()

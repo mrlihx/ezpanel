@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { request } from './client';
 import { websites, type Website } from './website';
 import type { Task } from './task';
@@ -57,14 +58,14 @@ export type Cron = CronInput & {
 };
 export type Run = Task & { runId: string };
 export const cronTypes = [
-  { value: 'shell', label: 'Shell 脚本' },
-  { value: 'backup_site', label: '备份网站' },
-  { value: 'backup_db', label: '备份数据库' },
-  { value: 'backup_directory', label: '备份目录' },
-  { value: 'url', label: '访问 URL' },
-  { value: 'free_memory', label: '释放内存' },
-  { value: 'renew_certificate', label: '自动续签' },
-  { value: 'restart_project', label: '重启项目' },
+  { value: 'shell', label: translate('ui.shell_script') },
+  { value: 'backup_site', label: translate('ui.backup_website') },
+  { value: 'backup_db', label: translate('ui.backup_database') },
+  { value: 'backup_directory', label: translate('ui.backup_directory') },
+  { value: 'url', label: translate('ui.access_url') },
+  { value: 'free_memory', label: translate('ui.release_memory') },
+  { value: 'renew_certificate', label: translate('ui.autorenewal') },
+  { value: 'restart_project', label: translate('ui.restart_item') },
 ];
 export const listCrons = (
   page: number,

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -49,7 +50,7 @@ export default function DiskUsageModal({
             setCurrentPath('/');
           }}
         >
-          根目录
+          {translate('ui.root_directory')}
         </a>
       ),
     },
@@ -76,7 +77,7 @@ export default function DiskUsageModal({
   return (
     <Modal
       open={open}
-      title="目录空间占用分析"
+      title={translate('ui.directory_space_occupancy_analysis')}
       width={780}
       onCancel={onClose}
       footer={[
@@ -89,12 +90,12 @@ export default function DiskUsageModal({
                   onClose();
                 }}
               >
-                在文件管理器中打开此目录
+                {translate('ui.open_this_directory_in_file_manager')}
               </Button>,
             ]
           : []),
         <Button key="close" type="primary" onClick={onClose}>
-          关闭
+          {translate('ui.close_2')}
         </Button>,
       ]}
     >
@@ -115,13 +116,14 @@ export default function DiskUsageModal({
               disabled={currentPath === '/'}
               onClick={() => setCurrentPath(parentPath)}
             >
-              上一级
+              {translate('ui.upper')}
             </Button>
             <Breadcrumb items={breadcrumbItems} />
           </Space>
           <Space size={8}>
             <Typography.Text strong>
-              总占用：{formatSize(query.data?.totalSize ?? 0)}
+              {translate('ui.total_occupation')}
+              {formatSize(query.data?.totalSize ?? 0)}
             </Typography.Text>
             <Button
               size="small"
@@ -129,7 +131,7 @@ export default function DiskUsageModal({
               loading={query.isFetching}
               onClick={() => void query.refetch()}
             >
-              重新扫描
+              {translate('ui.rescan')}
             </Button>
           </Space>
         </div>
@@ -138,7 +140,9 @@ export default function DiskUsageModal({
           <Alert
             type="warning"
             showIcon
-            message="目录层级较深或文件数较多，扫描已达 8 秒超时限制，结果为部分统计。"
+            message={translate(
+              'ui.the_directory_level_is_deeper_or_the_number',
+            )}
           />
         )}
         {query.error && (
@@ -154,7 +158,7 @@ export default function DiskUsageModal({
           scroll={{ y: 420 }}
           columns={[
             {
-              title: '名称',
+              title: translate('ui.name'),
               dataIndex: 'name',
               ellipsis: true,
               render: (name: string, row) => (
@@ -176,12 +180,12 @@ export default function DiskUsageModal({
                   ) : (
                     <span>{name}</span>
                   )}
-                  {row.isDir && <Tag>目录</Tag>}
+                  {row.isDir && <Tag>{translate('ui.contents_2')}</Tag>}
                 </Space>
               ),
             },
             {
-              title: '占用比例',
+              title: translate('ui.occupancy_ratio'),
               dataIndex: 'percent',
               width: 220,
               render: (percent: number) => (
@@ -193,7 +197,7 @@ export default function DiskUsageModal({
               ),
             },
             {
-              title: '大小',
+              title: translate('ui.size'),
               dataIndex: 'size',
               width: 110,
               align: 'right',

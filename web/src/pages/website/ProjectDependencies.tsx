@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Form, Input, Space } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -41,7 +43,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
     onSuccess: async ({ file }) => {
       const result = await packages.refetch();
       setRequirementsDraft(result.isSuccess ? undefined : file);
-      void message.success('依赖文件已保存');
+      void message.success(translate('ui.reliance_on_file_saved'));
     },
   });
   const operation = useMutation({
@@ -80,10 +82,18 @@ export default function ProjectDependencies({ site }: { site: Website }) {
   const rows = isNode
     ? [
         ...Object.entries(manifest.data?.dependencies ?? {}).map(
-          ([name, version]) => ({ name, version, scope: '生产依赖' }),
+          ([name, version]) => ({
+            name,
+            version,
+            scope: t('ui.production_dependencies'),
+          }),
         ),
         ...Object.entries(manifest.data?.devDependencies ?? {}).map(
-          ([name, version]) => ({ name, version, scope: '开发依赖' }),
+          ([name, version]) => ({
+            name,
+            version,
+            scope: t('ui.development_dependencies'),
+          }),
         ),
       ]
     : packages.data?.list;
@@ -96,12 +106,17 @@ export default function ProjectDependencies({ site }: { site: Website }) {
             style={{ rowGap: 12 }}
             onFinish={() => requirements.mutate(requirementsFile)}
           >
-            <Form.Item label="依赖文件" htmlFor="python-requirements-file">
+            <Form.Item
+              label={translate('ui.reliance_file')}
+              htmlFor="python-requirements-file"
+            >
               <Input
                 id="python-requirements-file"
                 value={requirementsFile}
                 onChange={(event) => setRequirementsDraft(event.target.value)}
-                placeholder="项目目录内的相对路径"
+                placeholder={translate(
+                  'ui.relative_path_in_the_project_directory',
+                )}
                 disabled={busy || packages.isPending}
                 maxLength={4096}
               />
@@ -116,14 +131,17 @@ export default function ProjectDependencies({ site }: { site: Website }) {
                   requirementsFile === packages.data?.file
                 }
               >
-                保存依赖文件
+                {translate('ui.save_dependent_files')}
               </Button>
             </Form.Item>
           </Form>
           {packages.data && !packages.data.fileExists && (
             <Alert
               type="info"
-              message={`未找到依赖文件 ${packages.data.file}`}
+              message={translate(
+                'ui.no_dependent_file_found',
+                packages.data.file,
+              )}
             />
           )}
         </>
@@ -133,7 +151,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
           disabled={busy || !manifest.data?.exists}
           onClick={() => operation.mutate({ action: 'sync', name: '' })}
         >
-          安装项目依赖
+          {translate('ui.installation_projects_depend_on')}
         </Button>
       )}
       <Form
@@ -146,19 +164,29 @@ export default function ProjectDependencies({ site }: { site: Website }) {
       >
         <Form.Item
           name="name"
-          rules={[{ required: true, whitespace: true, message: '请输入包名' }]}
+          rules={[
+            {
+              required: true,
+              whitespace: true,
+              message: translate('ui.please_enter_the_package_name'),
+            },
+          ]}
         >
           <Input
-            aria-label="包名"
+            aria-label={translate('ui.package_name')}
             disabled={missingManifest}
-            placeholder={isNode ? '包名，例如 express' : '包名，例如 flask'}
+            placeholder={
+              isNode
+                ? translate('ui.package_name_e_g_express')
+                : translate('ui.package_name_e_g_flash')
+            }
             maxLength={isNode ? 214 : 128}
           />
         </Form.Item>
         <Form.Item name="version">
           <Input
-            aria-label="版本"
-            placeholder="版本（可选）"
+            aria-label={translate('ui.version')}
+            placeholder={translate('ui.version_optional')}
             maxLength={64}
             disabled={missingManifest}
           />
@@ -171,10 +199,14 @@ export default function ProjectDependencies({ site }: { site: Website }) {
               loading={busy}
               disabled={missingManifest}
             >
-              {isNode ? '安装模块' : '安装依赖'}
+              {isNode
+                ? translate('ui.install_modules')
+                : translate('ui.installation_dependence')}
             </Button>
             <Button disabled={busy} onClick={() => setRegistryOpen(true)}>
-              {isNode ? 'npm 源设置' : 'pip 源设置'}
+              {isNode
+                ? translate('ui.npm_source_settings')
+                : translate('ui.pip_source_settings')}
             </Button>
           </Space>
         </Form.Item>
@@ -200,15 +232,15 @@ export default function ProjectDependencies({ site }: { site: Website }) {
             result.error?.message ||
             result.data?.errorMsg ||
             (status === 'success'
-              ? '依赖操作已完成，运行中的项目可重启应用变更。'
-              : '正在执行依赖操作')
+              ? translate('ui.the_operation_has_been_completed_and_the_running')
+              : translate('ui.reliance_operations_are_under_way'))
           }
           action={
             <Button
               size="small"
               onClick={() => useMessageBox.getState().show(taskId)}
             >
-              查看日志
+              {translate('ui.view_log')}
             </Button>
           }
         />
@@ -220,7 +252,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
         />
       )}
       {isNode && manifest.data && !manifest.data.exists && (
-        <Alert type="info" message="请先上传 package.json" />
+        <Alert type="info" message={translate('ui.please_upload_first')} />
       )}
       <ContentSizedTable<PythonPackage & { scope?: string }>
         fillColumn="name"
@@ -229,17 +261,20 @@ export default function ProjectDependencies({ site }: { site: Website }) {
         loading={isNode ? manifest.isLoading : packages.isLoading}
         dataSource={rows}
         pagination={{ defaultPageSize: 10, showSizeChanger: true }}
-        locale={{ emptyText: '暂无依赖' }}
+        locale={{ emptyText: translate('ui.not_dependent_for_now') }}
         columns={[
-          { title: '包名', dataIndex: 'name' },
+          { title: translate('ui.package_name'), dataIndex: 'name' },
           ...(isNode
             ? [
-                { title: '版本声明', dataIndex: 'version' },
-                { title: '类型', dataIndex: 'scope' },
+                {
+                  title: translate('ui.version_declaration'),
+                  dataIndex: 'version',
+                },
+                { title: translate('ui.type'), dataIndex: 'scope' },
               ]
             : [
                 {
-                  title: '项目要求',
+                  title: translate('ui.project_requirements'),
                   dataIndex: 'requirement',
                   render: (value?: string) => (
                     <span style={{ whiteSpace: 'pre-wrap' }}>
@@ -248,13 +283,14 @@ export default function ProjectDependencies({ site }: { site: Website }) {
                   ),
                 },
                 {
-                  title: '已安装版本',
+                  title: translate('ui.installed_version'),
                   dataIndex: 'version',
-                  render: (value: string) => value || '未安装',
+                  render: (value: string) =>
+                    value || translate('ui.not_installed'),
                 },
               ]),
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             render: (_, row) => {
               const name = row.name.toLowerCase();
@@ -270,9 +306,10 @@ export default function ProjectDependencies({ site }: { site: Website }) {
                       disabled={busy}
                       onClick={() =>
                         modal.confirm({
-                          title: `更新 ${row.name}？`,
-                          content:
-                            '将安装软件仓库的最新版本，并更新项目的版本声明和锁文件。',
+                          title: translate('ui.update_2', row.name),
+                          content: translate(
+                            'ui.the_latest_version_of_the_software_repository_will',
+                          ),
                           onOk: async () => {
                             await operation.mutateAsync({
                               action: 'update',
@@ -282,7 +319,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
                         })
                       }
                     >
-                      更新
+                      {translate('ui.update')}
                     </Button>
                   )}
                   <Button
@@ -291,7 +328,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
                     disabled={busy || (!isNode && (required || !row.version))}
                     onClick={() =>
                       modal.confirm({
-                        title: `卸载 ${row.name}？`,
+                        title: translate('ui.uninstall_2', row.name),
                         onOk: async () => {
                           await operation.mutateAsync({
                             action: 'uninstall',
@@ -301,7 +338,7 @@ export default function ProjectDependencies({ site }: { site: Website }) {
                       })
                     }
                   >
-                    卸载
+                    {translate('ui.uninstall')}
                   </Button>
                 </Space>
               );

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import {
@@ -54,7 +55,7 @@ export function FTPServiceSettings() {
         queryKey: ['application-log-sources', 'ftp'],
       });
       setPortOpen(false);
-      message.success('Pure-FTPd 设置已保存');
+      message.success(translate('ui.pure_ftpd_settings_saved'));
     },
   });
   const data = query.data;
@@ -70,20 +71,22 @@ export function FTPServiceSettings() {
   return (
     <>
       <ApplicationSettingsForm>
-        <Form.Item label="当前 FTP 地址">
+        <Form.Item label={translate('ui.current_ftp_address')}>
           <Space wrap>
             <Typography.Text
               copyable
             >{`ftp://${address}:${data.port}`}</Typography.Text>
-            <Button onClick={() => setPortOpen(true)}>端口设置</Button>
+            <Button onClick={() => setPortOpen(true)}>
+              {translate('ui.port_settings')}
+            </Button>
           </Space>
         </Form.Item>
         <Form.Item
-          label="日志管理"
-          extra="在「操作日志 → 应用日志 → Pure-FTPd」查看传输日志。"
+          label={translate('ui.log_management')}
+          extra={translate('ui.open_audit_logs_application_logs_pure_ftpd_to')}
         >
           <Switch
-            aria-label="FTP 传输日志"
+            aria-label={translate('ui.ftp_transfer_log')}
             checked={data.logging}
             loading={save.isPending}
             onChange={(logging) => save.mutate({ ...data, logging })}
@@ -91,7 +94,7 @@ export function FTPServiceSettings() {
         </Form.Item>
       </ApplicationSettingsForm>
       <Modal
-        title="Pure-FTPd 端口设置"
+        title={translate('ui.pure_ftpd_port_settings')}
         open={portOpen}
         destroyOnHidden
         onCancel={() => setPortOpen(false)}
@@ -105,23 +108,31 @@ export function FTPServiceSettings() {
           initialValues={data}
           onFinish={(values) => save.mutate({ ...data, ...values })}
         >
-          <Form.Item name="address" label="监听地址">
-            <Input placeholder="留空监听所有地址" />
+          <Form.Item name="address" label={translate('ui.listening_address')}>
+            <Input
+              placeholder={translate('ui.leave_all_the_addresses_on_the_radio')}
+            />
           </Form.Item>
-          <Form.Item name="port" label="服务端口" rules={[{ required: true }]}>
+          <Form.Item
+            name="port"
+            label={translate('ui.service_port')}
+            rules={[{ required: true }]}
+          >
             <InputNumber min={1} max={65535} precision={0} />
           </Form.Item>
           <Form.Item
             name="passiveStart"
-            label="被动端口起始"
+            label={translate('ui.passive_port_start')}
             rules={[{ required: true }]}
           >
             <InputNumber min={0} max={65535} precision={0} />
           </Form.Item>
           <Form.Item
             name="passiveEnd"
-            label="被动端口结束"
-            extra="被动端口均设为 0 时由服务自动分配。"
+            label={translate('ui.passive_port_end')}
+            extra={translate(
+              'ui.automatically_distributed_by_the_service_when_passive_ports',
+            )}
             rules={[{ required: true }]}
           >
             <InputNumber min={0} max={65535} precision={0} />
@@ -149,7 +160,7 @@ export function FTPUsers() {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey });
       setEditing(undefined);
-      message.success('FTP 用户已更新');
+      message.success(translate('ui.ftp_user_updated'));
     },
   });
   return (
@@ -158,7 +169,7 @@ export function FTPUsers() {
         type="primary"
         onClick={() => setEditing({ enabled: true, root: '/www/wwwroot' })}
       >
-        添加 FTP 用户
+        {translate('ui.add_ftp_user')}
       </Button>
       {query.error && <Alert type="error" message={query.error.message} />}
       <ContentSizedTable<User>
@@ -168,19 +179,21 @@ export function FTPUsers() {
         dataSource={query.data}
         scroll={{ x: 'max-content' }}
         columns={[
-          { title: '用户名', dataIndex: 'name' },
+          { title: translate('ui.username'), dataIndex: 'name' },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             render: (_, row) => (
               <Tag color={row.enabled ? 'success' : 'default'}>
-                {row.enabled ? '启用' : '停用'}
+                {row.enabled
+                  ? translate('ui.enable')
+                  : translate('ui.disable_3')}
               </Tag>
             ),
           },
-          { title: '根目录', dataIndex: 'root' },
-          { title: '备注', dataIndex: 'remark' },
+          { title: translate('ui.root_directory'), dataIndex: 'root' },
+          { title: translate('ui.notes'), dataIndex: 'remark' },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -188,7 +201,7 @@ export function FTPUsers() {
                   size="small"
                   onClick={() => setEditing(row)}
                 >
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button
                   type="link"
@@ -202,7 +215,9 @@ export function FTPUsers() {
                     })
                   }
                 >
-                  {row.enabled ? '停用' : '启用'}
+                  {row.enabled
+                    ? translate('ui.disable_3')
+                    : translate('ui.enable')}
                 </Button>
                 <Button
                   type="link"
@@ -210,14 +225,14 @@ export function FTPUsers() {
                   danger
                   onClick={() =>
                     modal.confirm({
-                      title: `删除 FTP 用户 ${row.name}？`,
-                      content: '该用户的文件会保留。',
+                      title: translate('ui.remove_ftp_user', row.name),
+                      content: translate('ui.the_user_file_will_be_kept'),
                       onOk: () =>
                         save.mutateAsync({ action: 'delete', name: row.name }),
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -225,7 +240,11 @@ export function FTPUsers() {
         ]}
       />
       <Modal
-        title={editing?.name ? '编辑 FTP 用户' : '添加 FTP 用户'}
+        title={
+          editing?.name
+            ? translate('ui.edit_ftp_users')
+            : translate('ui.add_ftp_user')
+        }
         open={!!editing}
         destroyOnHidden
         onCancel={() => setEditing(undefined)}
@@ -246,10 +265,14 @@ export function FTPUsers() {
             })
           }
         >
-          <Form.Item name="name" label="用户名" rules={[{ required: true }]}>
+          <Form.Item
+            name="name"
+            label={translate('ui.username')}
+            rules={[{ required: true }]}
+          >
             <Input disabled={!!editing?.name} />
           </Form.Item>
-          <Form.Item label="密码" required={!editing?.name}>
+          <Form.Item label={translate('ui.password')} required={!editing?.name}>
             <Space.Compact block>
               <Form.Item
                 name="password"
@@ -259,13 +282,15 @@ export function FTPUsers() {
                 <Input.Password
                   autoComplete="new-password"
                   placeholder={
-                    editing?.name ? '留空保留原密码' : '输入或生成密码'
+                    editing?.name
+                      ? translate('ui.leave_empty_for_original_password')
+                      : translate('ui.enter_or_generate_password')
                   }
                 />
               </Form.Item>
               <Button
                 icon={<RotateCw size={15} strokeWidth={1.9} />}
-                aria-label="生成密码"
+                aria-label={translate('ui.generate_password')}
                 onClick={() => {
                   const alphabet =
                     'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_!@#%+';
@@ -283,16 +308,22 @@ export function FTPUsers() {
           </Form.Item>
           <Form.Item
             name="root"
-            label="根目录"
+            label={translate('ui.root_directory')}
             rules={[{ required: true }]}
-            extra="读写权限由宿主机目录权限决定。"
+            extra={translate(
+              'ui.read_and_write_permissions_are_determined_by_the',
+            )}
           >
             <HostToolDirectory />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={translate('ui.notes')}>
             <Input />
           </Form.Item>
-          <Form.Item name="enabled" label="启用" valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={translate('ui.enable')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </ApplicationSettingsForm>

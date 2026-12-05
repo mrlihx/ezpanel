@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Button, Input, Space } from 'antd';
 import { FolderOpen } from 'lucide-react';
@@ -17,12 +18,12 @@ export default function HostToolDirectory({
         <Input
           readOnly
           value={value}
-          placeholder="选择目录"
+          placeholder={translate('ui.select_directory')}
           onClick={() => setOpen(true)}
         />
         <Button
           icon={<FolderOpen size={15} strokeWidth={1.9} />}
-          aria-label="选择目录"
+          aria-label={translate('ui.select_directory')}
           onClick={() => setOpen(true)}
         />
       </Space.Compact>

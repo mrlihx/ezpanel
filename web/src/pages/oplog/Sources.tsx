@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -49,13 +50,15 @@ export function RuntimeLogs() {
             onClick={() => void query.refetch()}
             loading={query.isFetching}
           >
-            刷新日志
+            {translate('ui.refresh_logs')}
           </Button>
           <Button
             onClick={() =>
               modal.confirm({
-                title: '清空面板运行日志？',
-                content: '清空当前及上一份运行日志，操作后无法恢复。',
+                title: translate('ui.empty_panel_running_logs'),
+                content: translate(
+                  'ui.emptys_the_current_and_previous_running_logs_and',
+                ),
                 okButtonProps: { danger: true },
                 onOk: async () => {
                   await request('/api/logs/runtime', { method: 'DELETE' });
@@ -64,12 +67,12 @@ export function RuntimeLogs() {
               })
             }
           >
-            清空日志
+            {translate('ui.clear_logs')}
           </Button>
         </div>
         <Input.Search
           className="logs-search"
-          placeholder="请输入搜索关键字"
+          placeholder={translate('ui.please_enter_a_search_keyword')}
           allowClear
           onSearch={setKeyword}
         />
@@ -107,7 +110,7 @@ export function CronLogs() {
     <div className="logs-split">
       <aside className="logs-sidebar">
         <Input.Search
-          placeholder="请输入日志名称"
+          placeholder={translate('ui.please_enter_a_log_name')}
           allowClear
           onSearch={(value) => {
             setKeyword(value);
@@ -143,8 +146,10 @@ export function CronLogs() {
               disabled={!job}
               onClick={() =>
                 modal.confirm({
-                  title: '清理此计划任务的日志？',
-                  content: '清理已结束的执行记录与日志，运行中的任务会保留。',
+                  title: translate('ui.clean_up_the_log_of_this_planned_task'),
+                  content: translate(
+                    'ui.clearing_of_closed_implementation_records_and_logs_and',
+                  ),
                   okButtonProps: { danger: true },
                   onOk: async () => {
                     await request(`/api/crons/${job}/logs`, {
@@ -155,28 +160,28 @@ export function CronLogs() {
                 })
               }
             >
-              清理日志
+              {translate('ui.clear_log')}
             </Button>
           </div>
           <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
-            aria-label="刷新计划任务日志"
+            aria-label={translate('ui.refresh_the_planned_task_log')}
             disabled={!job}
             loading={text.isFetching}
             onClick={() => void text.refetch()}
           />
         </div>
         {!job ? (
-          <Empty description="请选择要查看的日志" />
+          <Empty description={translate('ui.select_the_log_to_view')} />
         ) : text.data === null && !text.isFetching ? (
-          <Empty description="暂无执行日志" />
+          <Empty description={translate('ui.no_execution_log_yet')} />
         ) : (
           <>
             {text.data && (
               <Typography.Text type="secondary">
                 {text.data.run.status}
                 {text.data.run.exitCode !== null &&
-                  ` · 退出码 ${text.data.run.exitCode}`}
+                  translate('ui.exit_code', text.data.run.exitCode)}
               </Typography.Text>
             )}
             {text.data?.run.errorMsg && (
@@ -215,15 +220,15 @@ export function SSHLogs({
     <>
       <div className="logs-toolbar">
         <Button onClick={() => void query.refetch()} loading={query.isFetching}>
-          刷新列表
+          {translate('ui.refresh_list')}
         </Button>
         <div className="logs-controls">
           <Segmented
             value={status}
             options={[
-              { value: 'all', label: '全部' },
-              { value: 'true', label: '登录成功' },
-              { value: 'false', label: '登录失败' },
+              { value: 'all', label: translate('ui.all_2') },
+              { value: 'true', label: translate('ui.login_successful') },
+              { value: 'false', label: translate('ui.sign_in_failed') },
             ]}
             onChange={(value) => {
               setStatus(String(value));
@@ -232,7 +237,7 @@ export function SSHLogs({
           />
           <Input.Search
             className="logs-search"
-            placeholder="请输入登录IP/用户名"
+            placeholder={translate('ui.please_enter_an_ip_user_name_for_login')}
             allowClear
             onSearch={(value) => {
               setKeyword(value);
@@ -245,8 +250,8 @@ export function SSHLogs({
       {query.data && (
         <Typography.Paragraph type="secondary">
           {query.data.scope}
-          {query.data.truncated ? '（达到读取上限）' : ''}
-          ；公网IP归属地未配置时显示“—”。
+          {query.data.truncated ? translate('ui.access_to_read_limit') : ''}
+          {translate('ui.displays_when_the_internet_ip_is_not_configured')}
         </Typography.Paragraph>
       )}
       <ContentSizedTable<SSHEntry>
@@ -261,28 +266,42 @@ export function SSHLogs({
           pageSize: size,
           total: query.data?.total,
           showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => translate('ui.entries', total),
           onChange: (p, s) => {
             setPage(s === size ? p : 1);
             setSize(s);
           },
         }}
         columns={[
-          { title: 'IP地址:端口', dataIndex: 'address', width: 240 },
-          { title: '归属地', dataIndex: 'location', width: 130 },
-          { title: '用户', dataIndex: 'username', ellipsis: true },
           {
-            title: '状态',
+            title: translate('ui.ip_address_port'),
+            dataIndex: 'address',
+            width: 240,
+          },
+          {
+            title: translate('ui.place_of_origin'),
+            dataIndex: 'location',
+            width: 130,
+          },
+          {
+            title: translate('ui.user'),
+            dataIndex: 'username',
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.status_3'),
             dataIndex: 'success',
             width: 130,
             render: (value) => (
               <Typography.Text type={value ? 'success' : 'danger'}>
-                {value ? '登录成功' : '登录失败'}
+                {value
+                  ? translate('ui.login_successful')
+                  : translate('ui.sign_in_failed')}
               </Typography.Text>
             ),
           },
           {
-            title: '操作时间',
+            title: translate('ui.operation_time'),
             dataIndex: 'createdAt',
             width: 190,
             render: formatTime,
@@ -294,7 +313,7 @@ export function SSHLogs({
 }
 
 export const logApps = {
-  frp: 'Frp服务',
+  frp: translate('ui.frp_service'),
   openresty: 'OpenResty',
   mysql: 'MySQL',
   mariadb: 'MariaDB',
@@ -401,7 +420,9 @@ function ApplicationLogView({
         <Alert
           type="warning"
           showIcon
-          message="链接指定的版本或实例不存在，请重新选择。"
+          message={translate(
+            'ui.the_version_or_instance_specified_by_the_link',
+          )}
         />
       )}
       <ApplicationLogOutput
@@ -415,8 +436,16 @@ function ApplicationLogView({
         selector={
           php || instances ? (
             <Select
-              aria-label={php ? 'PHP 版本' : '实例或容器'}
-              placeholder={php ? '选择 PHP 版本' : '选择实例或容器'}
+              aria-label={
+                php
+                  ? translate('ui.php_version')
+                  : translate('ui.instance_or_container')
+              }
+              placeholder={
+                php
+                  ? translate('ui.select_php_version')
+                  : translate('ui.select_instance_or_container')
+              }
               loading={php ? apps.isFetching : targets.isFetching}
               disabled={!choices?.length}
               style={{ minWidth: 160, maxWidth: '100%' }}
@@ -484,7 +513,7 @@ function ApplicationLogOutput({
         <Alert
           type="warning"
           showIcon
-          message="当前实例没有此日志来源，请选择可用来源。"
+          message={translate('ui.the_log_source_is_not_available_in_the')}
         />
       )}
       {!!sources.data?.length && (
@@ -506,7 +535,7 @@ function ApplicationLogOutput({
           <Tooltip
             title={
               text.data && !text.data.clearable
-                ? '当前日志来源不支持单独清空'
+                ? translate('ui.this_log_source_cannot_be_cleared_separately')
                 : undefined
             }
           >
@@ -514,8 +543,10 @@ function ApplicationLogOutput({
               disabled={!text.data?.clearable}
               onClick={() =>
                 modal.confirm({
-                  title: '清空当前应用日志？',
-                  content: '清空后无法恢复，不会重启服务。',
+                  title: translate('ui.empty_the_current_application_log'),
+                  content: translate(
+                    'ui.the_service_will_not_be_restarted_after_emptying',
+                  ),
                   okButtonProps: { danger: true },
                   onOk: async () => {
                     await request(`/api/logs/apps/${app}/${source}`, {
@@ -527,7 +558,7 @@ function ApplicationLogOutput({
                 })
               }
             >
-              清空日志
+              {translate('ui.clear_logs')}
             </Button>
           </Tooltip>
           <Button
@@ -540,7 +571,7 @@ function ApplicationLogOutput({
               ).catch((error) => message.error(error.message))
             }
           >
-            导出日志
+            {translate('ui.export_log')}
           </Button>
           {selector}
         </div>
@@ -548,13 +579,13 @@ function ApplicationLogOutput({
           <Input.Search
             key={`${app}-${source}`}
             className="logs-search"
-            placeholder="请输入搜索关键字"
+            placeholder={translate('ui.please_enter_a_search_keyword')}
             allowClear
             onSearch={setKeyword}
           />
           <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
-            aria-label="刷新应用日志"
+            aria-label={translate('ui.refresh_application_log')}
             loading={targetLoading || sources.isFetching || text.isFetching}
             onClick={() => {
               if (enabled) void sources.refetch();
@@ -568,7 +599,10 @@ function ApplicationLogOutput({
         <Empty
           description={
             <span>
-              应用未安装或暂无可读取日志，<Link to="/apps">前往应用商店</Link>
+              {translate(
+                'ui.the_application_of_uninstalled_or_temporarily_unread_logs',
+              )}
+              <Link to="/apps">{translate('ui.go_to_the_app_store')}</Link>
             </span>
           }
         />
@@ -588,7 +622,7 @@ function ApplicationLogOutput({
             saveLogFile(text.data!.content, `${logName}-recent.log`)
           }
         >
-          保存当前日志片段
+          {translate('ui.save_current_log_snippet')}
         </Button>
       )}
     </section>

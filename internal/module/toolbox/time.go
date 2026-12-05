@@ -2,8 +2,8 @@ package toolbox
 
 import (
 	"context"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
-	"fmt"
 	"strings"
 	"time"
 
@@ -76,7 +76,7 @@ func (m *Module) syncTime(c *gin.Context) {
 		return
 	}
 	if status.Service == "" {
-		fail(c, fmt.Errorf("未检测到受支持的 NTP 服务，请先安装或配置 chrony、systemd-timesyncd 或 ntpd"))
+		fail(c, localize.Error("error.supported_ntp_services_not_detected_please_install"))
 		return
 	}
 	if !status.ServiceActive {
@@ -129,9 +129,9 @@ func (m *Module) syncTime(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	message := "时间已同步（" + status.Service + "）"
+	message := localize.FromRequest(c.Request).Render(localize.New("toolbox.time.synchronized", status.Service))
 	if !synchronized {
-		message = "已向 " + status.Service + " 请求校时，15 秒内尚未确认同步；请稍后刷新，或检查时间源和网络"
+		message = localize.FromRequest(c.Request).Render(localize.New("toolbox.time.pending", status.Service))
 	}
 	response.OK(c, gin.H{"synchronized": synchronized, "service": status.Service, "message": message})
 }

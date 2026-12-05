@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { monitorLabel } from '../../i18n/monitor';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,13 +35,13 @@ import RequestLogDetail from './RequestLogDetail';
 import { SiteSelect, formatBytes } from './shared';
 
 const ERR_CAT_LABELS: { key: string; label: string; color?: string }[] = [
-  { key: '', label: '全部错误' },
+  { key: '', label: translate('ui.all_errors') },
   { key: 'notFound', label: '404', color: 'orange' },
-  { key: 'perm', label: '文件权限', color: 'volcano' },
-  { key: 'proxy', label: '代理异常', color: 'red' },
-  { key: 'php', label: 'PHP异常', color: 'magenta' },
-  { key: 'lua', label: 'Lua错误', color: 'purple' },
-  { key: 'other', label: '其他错误', color: 'default' },
+  { key: 'perm', label: translate('ui.file_permissions'), color: 'volcano' },
+  { key: 'proxy', label: translate('ui.proxy_anomalies'), color: 'red' },
+  { key: 'php', label: translate('ui.php_anomaly'), color: 'magenta' },
+  { key: 'lua', label: translate('ui.lua_error'), color: 'purple' },
+  { key: 'other', label: translate('ui.other_errors'), color: 'default' },
 ];
 
 export default function Logs() {
@@ -66,7 +68,7 @@ export default function Logs() {
     keyword: keyword.trim() || undefined,
     ip: ip.trim() || undefined,
   };
-  const logParams = { ...filters, ...timeParams, page, pageSize: 20 };
+  const logParams = { ...filters, ...timeParams, page, page_size: 20 };
 
   const errorQuery = useQuery({
     queryKey: [
@@ -128,7 +130,7 @@ export default function Logs() {
         },
         (data) =>
           data?.startAt === scope.startAt && data.endAt === scope.endAt
-            ? { ...data, items: [], total: 0 }
+            ? { ...data, list: [], total: 0 }
             : data,
       );
       void queryClient.invalidateQueries({ ...affected, refetchType: 'none' });
@@ -137,19 +139,24 @@ export default function Logs() {
           queryKey: ['monitor-logs-access'],
           refetchType: 'none',
         });
-      void message.success(`已删除 ${deleted} 条匹配的日志`);
+      void message.success(translate('ui.deleted_a_matching_log', deleted));
     },
   });
   const visibleLogs = subTab === 'slow' ? slowQuery : accessQuery;
 
   const accessCols = [
     {
-      title: '时间',
+      title: translate('ui.time_2'),
       dataIndex: 'occurredAt',
       width: 165,
       render: (v: number) => dayjs.unix(v).format('YYYY-MM-DD HH:mm:ss'),
     },
-    { title: '域名', dataIndex: 'host', width: 150, ellipsis: true },
+    {
+      title: translate('ui.domain_name'),
+      dataIndex: 'host',
+      width: 150,
+      ellipsis: true,
+    },
     {
       title: 'IP',
       dataIndex: 'ip',
@@ -158,7 +165,7 @@ export default function Logs() {
         <Tooltip
           title={
             row.peerIP && row.peerIP !== v
-              ? `转发 IP · 连接 IP ${row.peerIP}`
+              ? translate('ui.forward_ip_connect_ip', row.peerIP)
               : undefined
           }
         >
@@ -169,7 +176,7 @@ export default function Logs() {
       ),
     },
     {
-      title: '方法',
+      title: translate('ui.methodology'),
       dataIndex: 'method',
       width: 72,
       render: (v: string) => <Tag>{v}</Tag>,
@@ -195,7 +202,7 @@ export default function Logs() {
       ),
     },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       dataIndex: 'status',
       width: 72,
       render: (v: number) => (
@@ -203,23 +210,28 @@ export default function Logs() {
       ),
     },
     {
-      title: '耗时',
+      title: translate('ui.duration'),
       dataIndex: 'reqMs',
       width: 82,
       render: (v: number) => `${v} ms`,
     },
     {
-      title: '流量',
+      title: translate('ui.traffic'),
       dataIndex: 'bytesOut',
       width: 90,
       render: (v: number) => formatBytes(v),
     },
-    { title: '客户端', dataIndex: 'clientType', width: 84 },
+    {
+      title: translate('ui.client'),
+      dataIndex: 'clientType',
+      render: monitorLabel,
+      width: 84,
+    },
   ];
 
   const handleRefresh = () => {
     const current = subTab === 'error' ? errorQuery : visibleLogs;
-    if (page > 1 && !current.data?.items.length) setPage(1);
+    if (page > 1 && !current.data?.list.length) setPage(1);
     else void current.refetch();
   };
 
@@ -253,10 +265,10 @@ export default function Logs() {
                 setPage(1);
               }}
               options={[
-                { label: '今日', value: 'today' },
-                { label: '昨日', value: 'yesterday' },
-                { label: '近7天', value: '7d' },
-                { label: '近30天', value: '30d' },
+                { label: translate('ui.today'), value: 'today' },
+                { label: translate('ui.yesterday'), value: 'yesterday' },
+                { label: translate('ui.almost_seven_days'), value: '7d' },
+                { label: translate('ui.almost_30_days'), value: '30d' },
               ]}
             />
             <DatePicker.RangePicker
@@ -277,7 +289,7 @@ export default function Logs() {
                   setIp(e.target.value);
                   setPage(1);
                 }}
-                placeholder="筛选 IP"
+                placeholder={translate('ui.filter_ip')}
                 style={{ width: 140 }}
                 allowClear
               />
@@ -288,7 +300,7 @@ export default function Logs() {
                 setKeyword(e.target.value);
                 setPage(1);
               }}
-              placeholder="关键词 / URI / UA"
+              placeholder={translate('ui.keywords_uri_ua')}
               style={{ width: 200 }}
               allowClear
             />
@@ -304,9 +316,18 @@ export default function Logs() {
                 onClick={() => {
                   const { startAt, endAt } = visibleLogs.data!;
                   modal.confirm({
-                    title: `清空当前筛选的${subTab === 'slow' ? '慢日志' : '网站日志'}？`,
-                    content: `按当前站点、IP 和关键词筛选，清理 ${dayjs.unix(startAt).format('YYYY-MM-DD')} 至 ${dayjs.unix(endAt - 1).format('YYYY-MM-DD')} 的匹配记录，包含其他分页。`,
-                    okText: '清空匹配日志',
+                    title: translate(
+                      'ui.empty_current_filter',
+                      subTab === 'slow'
+                        ? translate('ui.slow_log')
+                        : translate('ui.website_logs'),
+                    ),
+                    content: translate(
+                      'ui.filter_with_current_sites_ip_and_keywords_clean',
+                      dayjs.unix(startAt).format('YYYY-MM-DD'),
+                      dayjs.unix(endAt - 1).format('YYYY-MM-DD'),
+                    ),
+                    okText: translate('ui.clear_matching_logs'),
                     okButtonProps: { danger: true },
                     onOk: () =>
                       clearMut.mutateAsync([
@@ -316,7 +337,7 @@ export default function Logs() {
                   });
                 }}
               >
-                清空日志
+                {translate('ui.clear_logs')}
               </Button>
             )}
             <Button
@@ -344,10 +365,13 @@ export default function Logs() {
           items={[
             {
               key: 'error',
-              label: '错误日志',
+              label: translate('ui.error_logs'),
               children: (
                 <Flex vertical gap={SPACING.md}>
-                  <Card size="small" title="错误分析统计">
+                  <Card
+                    size="small"
+                    title={translate('ui.error_analysis_statistics')}
+                  >
                     <Row gutter={[SPACING.sm, SPACING.sm]}>
                       {ERR_CAT_LABELS.map((item) => {
                         const val =
@@ -380,8 +404,14 @@ export default function Logs() {
                     size="small"
                     rowKey={(_, idx) => `${page}:${idx}`}
                     loading={errorQuery.isLoading}
-                    dataSource={errorQuery.data?.items ?? []}
-                    locale={{ emptyText: <Empty description="暂无错误日志" /> }}
+                    dataSource={errorQuery.data?.list ?? []}
+                    locale={{
+                      emptyText: (
+                        <Empty
+                          description={translate('ui.there_is_no_error_log')}
+                        />
+                      ),
+                    }}
                     pagination={{
                       current: page,
                       pageSize: 20,
@@ -390,10 +420,18 @@ export default function Logs() {
                       onChange: setPage,
                     }}
                     columns={[
-                      { title: '站点', dataIndex: 'siteName', width: 150 },
-                      { title: '时间', dataIndex: 'time', width: 165 },
                       {
-                        title: '类型',
+                        title: translate('ui.site'),
+                        dataIndex: 'siteName',
+                        width: 150,
+                      },
+                      {
+                        title: translate('ui.time_2'),
+                        dataIndex: 'time',
+                        width: 165,
+                      },
+                      {
+                        title: translate('ui.type'),
                         dataIndex: 'category',
                         width: 95,
                         render: (cat: string) => {
@@ -406,7 +444,7 @@ export default function Logs() {
                         },
                       },
                       {
-                        title: '日志内容',
+                        title: translate('ui.log_contents'),
                         dataIndex: 'content',
                         render: (v: string) => (
                           <Typography.Text
@@ -423,14 +461,18 @@ export default function Logs() {
             },
             {
               key: 'access',
-              label: '网站日志',
+              label: translate('ui.website_logs'),
               children: (
                 <Table
                   size="small"
                   rowKey="id"
                   loading={accessQuery.isLoading}
-                  dataSource={accessQuery.data?.items ?? []}
-                  locale={{ emptyText: <Empty description="暂无访问日志" /> }}
+                  dataSource={accessQuery.data?.list ?? []}
+                  locale={{
+                    emptyText: (
+                      <Empty description={translate('ui.no_access_log')} />
+                    ),
+                  }}
                   pagination={{
                     current: page,
                     pageSize: 20,
@@ -444,14 +486,20 @@ export default function Logs() {
             },
             {
               key: 'slow',
-              label: '慢日志',
+              label: translate('ui.slow_log'),
               children: (
                 <Table
                   size="small"
                   rowKey="id"
                   loading={slowQuery.isLoading}
-                  dataSource={slowQuery.data?.items ?? []}
-                  locale={{ emptyText: <Empty description="暂无慢请求日志" /> }}
+                  dataSource={slowQuery.data?.list ?? []}
+                  locale={{
+                    emptyText: (
+                      <Empty
+                        description={translate('ui.no_slow_request_log')}
+                      />
+                    ),
+                  }}
                   pagination={{
                     current: page,
                     pageSize: 20,

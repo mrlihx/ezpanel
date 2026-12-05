@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLogScroll } from '../../hooks/useLogScroll';
@@ -120,7 +121,11 @@ export default function LogsDrawer({
   return (
     <Modal
       open
-      title={data ? `查看「${data.name}」日志` : '任务执行记录'}
+      title={
+        data
+          ? translate('ui.view_logs_for', data.name)
+          : translate('ui.mission_performance_records')
+      }
       width={Math.max(LAYOUT.logDrawerWidth, 1080)}
       onCancel={onClose}
       footer={null}
@@ -132,10 +137,12 @@ export default function LogsDrawer({
               type="secondary"
               style={{ overflowWrap: 'anywhere' }}
             >
-              日志路径 {data.path}
+              {translate('ui.log_path')}
+              {data.path}
             </Typography.Text>
             <Typography.Text type="secondary">
-              大小 {formatSize(data.size)}
+              {translate('ui.size_2')}
+              {formatSize(data.size)}
             </Typography.Text>
           </Flex>
         )}
@@ -151,15 +158,15 @@ export default function LogsDrawer({
                   else void query.refetch();
                 }}
               >
-                刷新日志
+                {translate('ui.refresh_logs')}
               </Button>
               <Popover
                 trigger="click"
                 content={
                   <Space>
-                    <span>实时跟随</span>
+                    <span>{translate('ui.follow_in_real_time')}</span>
                     <Switch
-                      aria-label="实时跟随日志"
+                      aria-label={translate('ui.follow_logs_in_real_time')}
                       checked={auto}
                       onChange={setAuto}
                     />
@@ -168,7 +175,7 @@ export default function LogsDrawer({
               >
                 <Button
                   icon={<ChevronDown size={15} strokeWidth={2} />}
-                  aria-label="刷新设置"
+                  aria-label={translate('ui.refresh_settings')}
                 />
               </Popover>
             </Space.Compact>
@@ -176,8 +183,10 @@ export default function LogsDrawer({
               danger
               onClick={() =>
                 modal.confirm({
-                  title: '清空此计划的已完成日志？',
-                  content: '正在执行的日志会保留。',
+                  title: translate(
+                    'ui.clear_completed_run_logs_for_this_schedule',
+                  ),
+                  content: translate('ui.logs_in_progress_will_be_maintained'),
                   onOk: async () => {
                     await request(endpoint + '/logs', { method: 'DELETE' });
                     if (rangeReady && !auto) await query.refetch();
@@ -185,7 +194,7 @@ export default function LogsDrawer({
                 })
               }
             >
-              清空日志
+              {translate('ui.clear_logs')}
             </Button>
             <Button
               disabled={data?.running}
@@ -202,7 +211,7 @@ export default function LogsDrawer({
                 }
               }}
             >
-              执行任务
+              {translate('ui.mission_implementation')}
             </Button>
           </Space>
           <Segmented
@@ -212,11 +221,11 @@ export default function LogsDrawer({
               setPeriod(value);
             }}
             options={[
-              { value: '3', label: '近3天' },
-              { value: '7', label: '近7天' },
-              { value: '30', label: '近30天' },
-              { value: '0', label: '全部' },
-              { value: 'custom', label: '自定义' },
+              { value: '3', label: translate('ui.about_three_days') },
+              { value: '7', label: translate('ui.almost_seven_days') },
+              { value: '30', label: translate('ui.almost_30_days') },
+              { value: '0', label: translate('ui.all_2') },
+              { value: 'custom', label: translate('ui.custom') },
             ]}
           />
         </Flex>
@@ -239,13 +248,13 @@ export default function LogsDrawer({
         {data?.truncated && (
           <Alert
             type="info"
-            message="已显示所选时段最近的日志，可缩小日期范围查看更早内容。"
+            message={translate('ui.the_latest_log_of_the_selected_time_period')}
             showIcon
           />
         )}
         {period === 'custom' && !dates ? (
           <Empty
-            description="请选择日期范围"
+            description={translate('ui.select_date_range')}
             image={Empty.PRESENTED_IMAGE_SIMPLE}
           />
         ) : query.isPending && !(auto && streamError) ? (
@@ -265,7 +274,11 @@ export default function LogsDrawer({
                   <button
                     type="button"
                     className="panel-log-fullscreen-btn"
-                    aria-label={fullscreen ? '退出日志全屏' : '全屏查看日志'}
+                    aria-label={
+                      fullscreen
+                        ? translate('ui.exit_full_screen_of_the_log')
+                        : translate('ui.full_screen_view_log')
+                    }
                     onClick={() => setFullscreen((v) => !v)}
                   >
                     {fullscreen ? (
@@ -273,12 +286,16 @@ export default function LogsDrawer({
                     ) : (
                       <Maximize2 size={14} strokeWidth={2} />
                     )}
-                    <span>{fullscreen ? '退出全屏' : '全屏'}</span>
+                    <span>
+                      {fullscreen
+                        ? translate('ui.exit_full_screen')
+                        : translate('ui.fullscreen')}
+                    </span>
                   </button>
                 )}
                 <pre
                   ref={output}
-                  aria-label="任务日志"
+                  aria-label={translate('ui.task_log')}
                   tabIndex={0}
                   className="panel-scroll-box"
                   onScroll={onScroll}
@@ -301,7 +318,7 @@ export default function LogsDrawer({
                     overflowWrap: 'anywhere',
                   }}
                 >
-                  {data?.log || '所选时段暂无日志'}
+                  {data?.log || translate('ui.no_log_for_selected_period')}
                 </pre>
               </div>
             );
@@ -315,7 +332,7 @@ export default function LogsDrawer({
             to={'/files?path=' + encodeURIComponent(data.localPath)}
             onClick={onClose}
           >
-            打开本地备份目录
+            {translate('ui.open_local_backup_directory')}
           </Link>
         )}
       </Flex>

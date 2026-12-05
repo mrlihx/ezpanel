@@ -1,18 +1,13 @@
+import { t as translate } from '../i18n';
 import { request } from './client';
 
 const alerts = '/api/settings/alerts';
 
 export type AlertChannelKind = 'email' | 'webhook' | `plugin:${string}`;
 
-const alertChannelNames = {
-  email: '邮箱',
-  webhook: 'Webhook',
-};
-
 export function alertChannelName(kind: AlertChannelKind) {
-  return kind === 'email' || kind === 'webhook'
-    ? alertChannelNames[kind]
-    : kind.slice(7);
+  if (kind === 'email') return translate('ui.email_address');
+  return kind === 'webhook' ? 'Webhook' : kind.slice(7);
 }
 
 export type AlertChannelInput = {

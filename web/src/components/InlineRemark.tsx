@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useState } from 'react';
 import { Button, Input } from 'antd';
 
@@ -47,7 +48,7 @@ export default function InlineRemark({
     <Button
       type="link"
       size="small"
-      title={value || '设置备注'}
+      title={value || translate('ui.set_remarks')}
       aria-label={label}
       disabled={disabled}
       style={{

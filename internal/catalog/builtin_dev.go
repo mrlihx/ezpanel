@@ -12,6 +12,7 @@ var builtin = func() *Bundle {
 	if err != nil {
 		panic(err)
 	}
+	b.Official = true
 	return b
 }()
 

@@ -3,13 +3,13 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
@@ -25,7 +25,7 @@ func (m *Module) PublishTaskEvent(row store.Task) {
 	case row.Module == "cron" && row.Action == "backup_db" && row.CronJobID != nil:
 		var cfg string
 		if err := m.db.Model(&store.CronJob{}).Select("config").Where("id = ?", *row.CronJobID).Scan(&cfg).Error; err != nil {
-			slog.Warn("无法读取数据库备份任务的资源", "task", row.ID, "error", err)
+			slog.Warn("runtime.cannot_read_database_backup_task_resources", "task", row.ID, "error", err)
 			return
 		}
 		var target struct{ TargetID string }
@@ -65,7 +65,7 @@ func (m *Module) PublishEvent(event Event) {
 	default:
 	}
 	if err := m.enqueueEvent(event); err != nil {
-		slog.Warn("保存插件事件失败", "event", event.Name, "task", event.TaskID, "error", err)
+		slog.Warn("runtime.failed_to_save_plugin_event", "event", event.Name, "task", event.TaskID, "error", err)
 		return
 	}
 	select {
@@ -173,7 +173,7 @@ func (m *Module) pendingEvents(active map[string]bool, limit int) []eventDeliver
 	}
 	var deliveries []eventDelivery
 	if err := m.db.Table("(?) AS ready", query).Where("position = 1").Order("next_at, id").Limit(limit).Find(&deliveries).Error; err != nil {
-		slog.Warn("无法读取待投递插件事件", "error", err)
+		slog.Warn("runtime.unable_to_read_pending_plugin_events", "error", err)
 		return nil
 	}
 	return deliveries
@@ -186,7 +186,7 @@ func (m *Module) attemptDelivery(row eventDelivery) {
 	status := "sent"
 	if json.Unmarshal([]byte(row.Payload), &event) != nil || err == nil && !acceptsEvent(grant, event) || startupErr == nil && !slices.Contains(manifest.Events, event.Name) {
 		status = "skipped"
-		err = errors.New("订阅无效或已撤销")
+		err = localize.Error("error.subscription_is_invalid_or_withdrawn")
 	} else {
 		if err == nil {
 			err = startupErr
@@ -211,6 +211,6 @@ func (m *Module) attemptDelivery(row eventDelivery) {
 		}
 	}
 	if err := m.db.Model(&row).Where("status = ?", "pending").Updates(map[string]any{"status": status, "attempts": row.Attempts, "last_error": lastError, "next_at": row.NextAt, "updated_at": now}).Error; err != nil {
-		slog.Warn("保存插件事件投递结果失败", "plugin", row.PluginID, "event", row.EventName, "error", err)
+		slog.Warn("runtime.failed_to_save_plugin_event_delivery", "plugin", row.PluginID, "event", row.EventName, "error", err)
 	}
 }

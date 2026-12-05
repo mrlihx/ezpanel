@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import {
@@ -115,7 +116,7 @@ export default function MongoDataModal({
     <>
       <Modal
         zIndex={token.zIndexPopupBase}
-        title={`【${database}】集合`}
+        title={translate('ui.fall_together', database)}
         open
         onCancel={onClose}
         footer={null}
@@ -127,11 +128,11 @@ export default function MongoDataModal({
             disabled={readOnly}
             onClick={() => open('collection')}
           >
-            添加集合
+            {translate('ui.add_a_set')}
           </Button>
           <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
-            aria-label="刷新集合"
+            aria-label={translate('ui.refresh_collective')}
             loading={collections.isFetching}
             onClick={() => void collections.refetch()}
           />
@@ -151,7 +152,7 @@ export default function MongoDataModal({
             total: collections.data?.total,
             showSizeChanger: true,
             pageSizeOptions: [10, 20, 50, 100],
-            showTotal: (total) => `共 ${total} 条`,
+            showTotal: (total) => translate('ui.entries', total),
             onChange: (p, s) => {
               setPage(p);
               setSize(s);
@@ -159,21 +160,25 @@ export default function MongoDataModal({
           }}
           columns={[
             {
-              title: '集合名称',
+              title: translate('ui.pool_name'),
               dataIndex: 'name',
               width: 150,
               ellipsis: true,
             },
             {
-              title: '文档数量',
+              title: translate('ui.number_of_documents'),
               dataIndex: 'count',
               width: 100,
               render: (value) => value ?? '—',
             },
             {
               title: (
-                <Tooltip title="文档未压缩的逻辑大小，不代表缓存实际占用内存">
-                  内存中的大小
+                <Tooltip
+                  title={translate(
+                    'ui.logical_size_of_document_not_compressed_does_not',
+                  )}
+                >
+                  {translate('ui.size_in_memory')}
                 </Tooltip>
               ),
               dataIndex: 'size',
@@ -181,31 +186,31 @@ export default function MongoDataModal({
               render: bytes,
             },
             {
-              title: '对象平均大小',
+              title: translate('ui.average_size_of_object'),
               dataIndex: 'average',
               width: 130,
               render: bytes,
             },
             {
-              title: '存储大小',
+              title: translate('ui.storage_size'),
               dataIndex: 'storage',
               width: 115,
               render: bytes,
             },
             {
-              title: '索引数量',
+              title: translate('ui.number_of_indexes'),
               dataIndex: 'indexes',
               width: 100,
               render: (value) => value ?? '—',
             },
             {
-              title: '索引大小',
+              title: translate('ui.index_size'),
               dataIndex: 'indexSize',
               width: 115,
               render: bytes,
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               fixed: fixedActions,
               width: 170,
               render: (_, row) => (
@@ -219,7 +224,7 @@ export default function MongoDataModal({
                         setDocPage(1);
                       }}
                     >
-                      详细数据
+                      {translate('ui.detailed_data')}
                     </Button>
                   </Tooltip>
                   <Button
@@ -230,8 +235,10 @@ export default function MongoDataModal({
                     onClick={() =>
                       modal.confirm({
                         zIndex: token.zIndexPopupBase + 30,
-                        title: `删除集合 ${row.name}？`,
-                        content: '集合中的全部文档和索引将被删除，无法恢复。',
+                        title: translate('ui.remove_pool', row.name),
+                        content: translate(
+                          'ui.all_documents_and_indexes_in_the_collection_will',
+                        ),
                         okButtonProps: { danger: true },
                         onOk: async () => {
                           await request(`${prefix}/collections`, {
@@ -256,7 +263,7 @@ export default function MongoDataModal({
                       })
                     }
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Space>
               ),
@@ -266,13 +273,15 @@ export default function MongoDataModal({
         {collections.data?.list.some((row) => row.notice) && (
           <Alert
             type="warning"
-            message="部分集合统计不可用，可能是视图或当前账号缺少统计权限；详细数据仍可尝试读取。"
+            message={translate(
+              'ui.partial_aggregation_statistics_are_not_available_and_may',
+            )}
           />
         )}
       </Modal>
       <Modal
         zIndex={token.zIndexPopupBase + 10}
-        title={`集合【${collection}】详细数据`}
+        title={translate('ui.gather_scoffs_details', collection)}
         open={!!collection}
         onCancel={() => setCollection('')}
         footer={null}
@@ -290,11 +299,11 @@ export default function MongoDataModal({
             disabled={locked}
             onClick={() => open('document')}
           >
-            添加文档
+            {translate('ui.add_document')}
           </Button>
           <Button
             icon={<RotateCw size={16} strokeWidth={1.9} />}
-            aria-label="刷新文档"
+            aria-label={translate('ui.refresh_document')}
             loading={documents.isFetching}
             onClick={() => void documents.refetch()}
           />
@@ -305,11 +314,11 @@ export default function MongoDataModal({
         {documents.data?.truncated && (
           <Alert
             type="warning"
-            message="当前页达到2MiB读取上限，部分文档未显示，请减少每页条数。"
+            message={translate('ui.this_page_reached_the_2_mib_read_limit')}
           />
         )}
         <ContentSizedTable<Document>
-          fillColumn="文档内容"
+          fillColumn={translate('ui.document_contents_2')}
           rowKey={(row) => JSON.stringify(row._id)}
           size="middle"
           dataSource={documents.data?.list}
@@ -320,16 +329,20 @@ export default function MongoDataModal({
             total: documents.data?.total,
             showSizeChanger: true,
             pageSizeOptions: [1, 10, 20, 50, 100],
-            showTotal: (total) => `共 ${total} 条`,
+            showTotal: (total) => translate('ui.entries', total),
             onChange: (p, s) => {
               setDocPage(p);
               setDocSize(s);
             },
           }}
           columns={[
-            { title: '集合名称', width: 140, render: () => collection },
             {
-              title: '文档ID',
+              title: translate('ui.pool_name'),
+              width: 140,
+              render: () => collection,
+            },
+            {
+              title: translate('ui.document_id'),
               width: 260,
               ellipsis: true,
               render: (_, row) => (
@@ -337,7 +350,7 @@ export default function MongoDataModal({
               ),
             },
             {
-              title: '文档内容',
+              title: translate('ui.document_contents_2'),
               ellipsis: true,
               render: (_, row) => {
                 const content = JSON.stringify(row);
@@ -359,7 +372,7 @@ export default function MongoDataModal({
               },
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               fixed: fixedActions,
               width: 120,
               render: (_, row) => (
@@ -370,7 +383,7 @@ export default function MongoDataModal({
                     disabled={locked}
                     onClick={() => open('document', row)}
                   >
-                    编辑
+                    {translate('ui.edit_3')}
                   </Button>
                   <Button
                     type="link"
@@ -380,8 +393,8 @@ export default function MongoDataModal({
                     onClick={() =>
                       modal.confirm({
                         zIndex: token.zIndexPopupBase + 30,
-                        title: '删除此文档？',
-                        content: `文档ID：${idText(row._id)}`,
+                        title: translate('ui.delete_this_document'),
+                        content: translate('ui.document_id_2', idText(row._id)),
                         okButtonProps: { danger: true },
                         onOk: async () => {
                           await request(`${prefix}/documents`, {
@@ -404,7 +417,7 @@ export default function MongoDataModal({
                       })
                     }
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Space>
               ),
@@ -417,10 +430,10 @@ export default function MongoDataModal({
         maskClosable={false}
         title={
           editor?.kind === 'collection'
-            ? '添加集合'
+            ? translate('ui.add_a_set')
             : editor?.document
-              ? '编辑文档'
-              : '添加文档'
+              ? translate('ui.edit_document')
+              : translate('ui.add_document')
         }
         open={!!editor}
         width={LAYOUT.databaseModalWidth}
@@ -468,7 +481,7 @@ export default function MongoDataModal({
           {editor?.kind === 'collection' && (
             <Form.Item
               name="name"
-              label="集合名称"
+              label={translate('ui.pool_name')}
               rules={[
                 {
                   required: true,
@@ -481,12 +494,12 @@ export default function MongoDataModal({
           )}
           <Form.Item
             name="document"
-            label="文档内容"
+            label={translate('ui.document_contents_2')}
             extra={
               editor?.kind === 'collection'
-                ? '选填；填写后将在新集合中插入首条文档。'
+                ? translate('ui.select_to_fill_the_first_document_will_be')
                 : editor?.document
-                  ? '_id不可修改，使用Extended JSON保留原始数据类型。'
+                  ? translate('ui.id_cannot_be_modified_using_extended_json_to')
                   : undefined
             }
             rules={[
@@ -501,9 +514,13 @@ export default function MongoDataModal({
                       typeof parsed === 'object' &&
                       !Array.isArray(parsed)
                       ? Promise.resolve()
-                      : Promise.reject(new Error('请输入JSON对象'));
+                      : Promise.reject(
+                          new Error(translate('ui.enter_a_json_object')),
+                        );
                   } catch {
-                    return Promise.reject(new Error('JSON格式无效'));
+                    return Promise.reject(
+                      new Error(translate('ui.invalid_json_format')),
+                    );
                   }
                 },
               },

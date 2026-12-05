@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Form, Input, Modal, Skeleton } from 'antd';
 import {
@@ -26,7 +27,7 @@ export default function DockerAppStoreSourceModal({
     mutationFn: saveDockerAppStoreSource,
     onSuccess: (saved) => {
       client.setQueryData(['docker-appstore-source'], saved);
-      void message.success('应用商店地址已保存');
+      void message.success(translate('ui.application_store_address_saved'));
       onSaved();
       onClose();
     },
@@ -39,9 +40,9 @@ export default function DockerAppStoreSourceModal({
     <Modal
       open
       width={640}
-      title="应用商店设置"
-      okText="保存"
-      cancelText="取消"
+      title={translate('ui.application_shop_settings')}
+      okText={translate('ui.save_2')}
+      cancelText={translate('ui.cancel_2')}
       okButtonProps={{ disabled: !settings }}
       confirmLoading={save.isPending}
       onOk={() => form.submit()}
@@ -52,8 +53,12 @@ export default function DockerAppStoreSourceModal({
         <Alert
           type="error"
           showIcon
-          message="读取应用商店设置失败"
-          action={<Button onClick={() => void source.refetch()}>重试</Button>}
+          message={translate('ui.failed_to_read_application_store_settings')}
+          action={
+            <Button onClick={() => void source.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       {settings && (
@@ -73,7 +78,7 @@ export default function DockerAppStoreSourceModal({
         >
           <Form.Item
             name="url"
-            label="应用商店 API 地址"
+            label={translate('ui.application_store_api_address')}
             extra={
               custom && (
                 <Button
@@ -86,7 +91,7 @@ export default function DockerAppStoreSourceModal({
                     })
                   }
                 >
-                  恢复默认地址
+                  {translate('ui.restore_default_address')}
                 </Button>
               )
             }
@@ -96,13 +101,15 @@ export default function DockerAppStoreSourceModal({
           {custom && (
             <Form.Item
               name="publicKey"
-              label="目录签名公钥"
-              extra="使用目录发布方的 Ed25519 公钥（PEM 格式）。"
+              label={translate('ui.directory_signing_public_key')}
+              extra={translate('ui.use_the_ed25519_public_key_pem_format_of')}
               rules={[
                 {
                   required: true,
                   whitespace: true,
-                  message: '请输入目录签名公钥',
+                  message: translate(
+                    'ui.please_enter_the_public_key_to_sign_the',
+                  ),
                 },
               ]}
             >

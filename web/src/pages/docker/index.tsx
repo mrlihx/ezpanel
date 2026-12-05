@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import SectionTabs from '../../components/SectionTabs';
 import { lazy, Suspense } from 'react';
 import { Alert, Button, Modal, Skeleton, Space } from 'antd';
@@ -153,14 +154,15 @@ export default function DockerPage() {
           style={{ marginBottom: 16 }}
           message={
             <Space wrap>
-              Docker 任务进行中
+              {translate('ui.docker_task_in_progress')}
               {tasks.data.list.map((row) => (
                 <Button
                   key={row.taskId}
                   type="link"
                   onClick={() => setTask(row.taskId)}
                 >
-                  {row.target} · 查看日志
+                  {row.target}
+                  {translate('ui.viewing_the_log')}
                 </Button>
               ))}
             </Space>
@@ -178,7 +180,7 @@ export default function DockerPage() {
         items={[
           {
             key: 'overview',
-            label: '总览',
+            label: translate('ui.overview'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerOverviewPanel
@@ -195,7 +197,7 @@ export default function DockerPage() {
           },
           {
             key: 'appstore',
-            label: '应用商店',
+            label: translate('ui.app_store'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerAppStore />
@@ -204,7 +206,7 @@ export default function DockerPage() {
           },
           {
             key: 'containers',
-            label: '容器',
+            label: translate('ui.containers_2'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerContainersPanel
@@ -234,7 +236,7 @@ export default function DockerPage() {
           },
           {
             key: 'images',
-            label: '镜像',
+            label: translate('ui.image'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerImagesPanel
@@ -259,7 +261,7 @@ export default function DockerPage() {
           },
           {
             key: 'networks',
-            label: '网络',
+            label: translate('ui.network_3'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerNetworksPanel
@@ -277,7 +279,7 @@ export default function DockerPage() {
           },
           {
             key: 'volumes',
-            label: '存储卷',
+            label: translate('ui.storage_volume'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerVolumesPanel
@@ -299,7 +301,7 @@ export default function DockerPage() {
           },
           {
             key: 'registries',
-            label: '仓库',
+            label: translate('ui.warehouse'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerRegistriesPanel
@@ -315,7 +317,7 @@ export default function DockerPage() {
           },
           {
             key: 'compose',
-            label: '容器编排',
+            label: translate('ui.packaging_organization'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <ComposeWorkspace
@@ -336,7 +338,7 @@ export default function DockerPage() {
           },
           {
             key: 'settings',
-            label: '设置',
+            label: translate('ui.settings_2'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <DockerSettingsPanel
@@ -433,7 +435,10 @@ export default function DockerPage() {
         <Suspense fallback={<Skeleton active />}>
           <TerminalModal
             cwd="/root"
-            title={`Docker容器终端 · ${terminal.slice(0, 12)}`}
+            title={translate(
+              'ui.docker_container_terminal',
+              terminal.slice(0, 12),
+            )}
             initialInput={`printf '\\033[?2004l'; docker exec -it -e TERM=xterm-256color -e 'PS1=\\u@\\h:\\w\\$ ' ${terminal} sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; elif command -v ash >/dev/null 2>&1; then exec ash; else exec sh; fi'; exit`}
             onClose={() => setTerminal(undefined)}
           />
@@ -442,7 +447,7 @@ export default function DockerPage() {
       {task && (
         <TaskDrawer
           taskId={task}
-          title="Docker 任务"
+          title={translate('ui.docker_tasks')}
           open
           onClose={() => setTask(undefined)}
           onSettled={(finished) => {

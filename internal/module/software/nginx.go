@@ -2,7 +2,6 @@ package software
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -57,11 +57,11 @@ func (m *Module) nginxLoad(c *gin.Context) {
 	}
 	pid, err := strconv.ParseInt(strings.TrimSpace(result.Stdout), 10, 32)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取 Nginx 主进程")
+		response.FailEvent(c, response.System, "api.unable_to_read_nginx_main_process")
 		return
 	}
 	out := gin.H{"pid": pid, "processes": 0, "residentBytes": nil, "cpuSeconds": nil, "uptimeSeconds": nil, "connections": nil, "listeners": nil,
-		"notice": "显示 Nginx 主进程及其直接子进程。内存为 RSS 合计，包含共享页；CPU 为进程累计用时。连接为当前可读取的 TCP 已建立连接，含反向代理上游连接；监听按地址去重。未启用请求统计，不能据此推算请求数或 QPS。"}
+		"notice": localize.FromRequest(c.Request).Render(localize.New("panel.shows_the_nginx_master_process_and_its"))}
 	if pid == 0 {
 		response.OK(c, out)
 		return
@@ -69,7 +69,7 @@ func (m *Module) nginxLoad(c *gin.Context) {
 	master := &process.Process{Pid: int32(pid)}
 	children, err := master.ChildrenWithContext(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取 Nginx 子进程，请刷新重试")
+		response.FailEvent(c, response.System, "api.could_not_read_nginx_subprocess_please_refresh")
 		return
 	}
 	processes := append([]*process.Process{master}, children...)
@@ -154,7 +154,7 @@ func parseNginx(content string) (nginxDocument, error) {
 		}
 		if ch == ';' {
 			if len(statement) == 0 {
-				return doc, errors.New("配置含空指令，请在配置文件中调整")
+				return doc, localize.Error("error.configure_empty_commands_please_adjust_in_the")
 			}
 			args := make([]string, 0, len(statement)-1)
 			for _, item := range statement[1:] {
@@ -167,7 +167,7 @@ func parseNginx(content string) (nginxDocument, error) {
 		}
 		if ch == '{' {
 			if len(statement) == 0 {
-				return doc, errors.New("无法识别配置块，请在配置文件中调整")
+				return doc, localize.Error("error.could_not_recognize_the_configuration_block_please")
 			}
 			contexts = append(contexts, statement[0].value)
 			statement = nil
@@ -176,7 +176,7 @@ func parseNginx(content string) (nginxDocument, error) {
 		}
 		if ch == '}' {
 			if len(contexts) == 0 || len(statement) > 0 {
-				return doc, errors.New("配置块不完整，请在配置文件中调整")
+				return doc, localize.Error("error.the_configuration_block_is_incomplete_please_adjust")
 			}
 			key := strings.Join(contexts, "/")
 			doc.blocks[key] = append(doc.blocks[key], i)
@@ -191,7 +191,7 @@ func parseNginx(content string) (nginxDocument, error) {
 			ch = content[i]
 			if ch == '\\' {
 				if i+1 == len(content) {
-					return doc, errors.New("配置转义不完整")
+					return doc, localize.Error("error.configuration_conversion_incomplete")
 				}
 				value.WriteByte(content[i+1])
 				i += 2
@@ -218,12 +218,12 @@ func parseNginx(content string) (nginxDocument, error) {
 			i++
 		}
 		if quote != 0 {
-			return doc, errors.New("配置引号不完整")
+			return doc, localize.Error("error.configure_quote_incomplete")
 		}
 		statement = append(statement, token{value.String(), start})
 	}
 	if len(contexts) > 0 || len(statement) > 0 {
-		return doc, errors.New("配置不完整，请在配置文件中调整")
+		return doc, localize.Error("error.configuration_incomplete_please_adjust_in_the_configuration")
 	}
 	return doc, nil
 }
@@ -241,7 +241,7 @@ func (m *Module) nginxPerformance(c *gin.Context) {
 	}
 	doc, err := parseNginx(settings.Content)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	values := map[string]string{}
@@ -251,7 +251,7 @@ func (m *Module) nginxPerformance(c *gin.Context) {
 			continue
 		}
 		if _, exists := values[directive.name]; exists {
-			response.Fail(c, response.System, "主配置含重复性能指令，请先在配置文件中调整")
+			response.FailEvent(c, response.System, "api.main_configuration_contains_repeated_performance_commands_please")
 			return
 		}
 		values[directive.name] = strings.Join(directive.args, " ")
@@ -268,12 +268,12 @@ func (m *Module) saveNginxPerformance(c *gin.Context) {
 		return
 	}
 	if len(in.Revision) != 64 || len(in.Values) == 0 || len(in.Values) > len(nginxPerformanceContexts) {
-		response.Fail(c, response.Invalid, "性能配置或修订号无效")
+		response.FailEvent(c, response.Invalid, "api.performance_configuration_or_amendment_number_is_invalid")
 		return
 	}
 	for name, value := range in.Values {
 		if _, ok := nginxPerformanceContexts[name]; !ok {
-			response.Fail(c, response.Invalid, "包含不支持的性能指令")
+			response.FailEvent(c, response.Invalid, "api.include_unsupported_performance_commands")
 			return
 		}
 		valid := value == ""
@@ -292,7 +292,7 @@ func (m *Module) saveNginxPerformance(c *gin.Context) {
 			valid = valid || value == "on" || value == "off"
 		}
 		if !valid {
-			response.Fail(c, response.Invalid, name+" 的值无效，请按字段提示填写")
+			response.FailEvent(c, response.Invalid, "api.invalid_value_for_follow_the_field_instructions", name)
 			return
 		}
 	}
@@ -302,12 +302,12 @@ func (m *Module) saveNginxPerformance(c *gin.Context) {
 		return
 	}
 	if settings.Revision != in.Revision {
-		response.Fail(c, response.Conflict, "配置已变更，请重新加载后保存")
+		response.FailEvent(c, response.Conflict, "api.configure_changed_save_after_reloading")
 		return
 	}
 	doc, err := parseNginx(settings.Content)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	type edit struct {
@@ -331,7 +331,7 @@ func (m *Module) saveNginxPerformance(c *gin.Context) {
 			edits = append(edits, edit{directive.start, directive.end, text})
 		}
 		if count > 1 {
-			response.Fail(c, response.Invalid, "主配置含重复性能指令，请先在配置文件中调整")
+			response.FailEvent(c, response.Invalid, "api.main_configuration_contains_repeated_performance_commands_please")
 			return
 		}
 		if count == 0 && value != "" {
@@ -345,7 +345,7 @@ func (m *Module) saveNginxPerformance(c *gin.Context) {
 			continue
 		}
 		if len(doc.blocks[context]) != 1 {
-			response.Fail(c, response.Invalid, "主配置需直接包含唯一 "+context+" 块，请在配置文件中调整")
+			response.FailEvent(c, response.Invalid, "api.the_main_configuration_must_directly_contain_exactly", context)
 			return
 		}
 		position := doc.blocks[context][0]
@@ -358,13 +358,14 @@ func (m *Module) saveNginxPerformance(c *gin.Context) {
 	}
 	// SaveSettings 自带应用互斥、修订号校验、备份和 nginx -t；这里不能嵌套 NginxChange。
 	if err = m.packages.SaveSettings(c.Request.Context(), "nginx", content, in.Revision); err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"saved": true})
 }
 
 func (m *Module) nginxErrorLog(c *gin.Context) {
+	locale := localize.FromRequest(c.Request)
 	ctx := c.Request.Context()
 	settings, err := m.packages.Settings(ctx, "nginx")
 	if err != nil {
@@ -373,7 +374,7 @@ func (m *Module) nginxErrorLog(c *gin.Context) {
 	}
 	doc, err := parseNginx(settings.Content)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	var paths []string
@@ -382,7 +383,7 @@ func (m *Module) nginxErrorLog(c *gin.Context) {
 			paths = append(paths, directive.args[0])
 		}
 	}
-	notice := "显示主配置顶层的错误日志；站点或 http 块自定义日志请在文件管理中查看。"
+	notice := locale.Render(localize.New("panel.shows_the_error_log_configured_at_the"))
 	if len(paths) == 0 {
 		bin, err := m.packages.LookPath("nginx")
 		if err != nil {
@@ -405,44 +406,44 @@ func (m *Module) nginxErrorLog(c *gin.Context) {
 				}
 			}
 		}
-		notice += " 主配置未显式设置顶层 error_log，当前显示二进制编译默认路径；include 可能覆盖日志目标。"
+		notice += locale.Render(localize.New("panel.no_top_level_error_log_is_set"))
 		if len(paths) == 0 {
-			response.OK(c, gin.H{"files": []any{}, "notice": notice + " 当前二进制未提供绝对默认日志路径，请在主配置中设置 error_log。"})
+			response.OK(c, gin.H{"files": []any{}, "notice": notice + locale.Render(localize.New("panel.the_binary_has_no_absolute_default_log"))})
 			return
 		}
 	}
 	files := []gin.H{}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) || strings.Contains(path, "$") || strings.HasPrefix(path, "/dev/") || strings.HasPrefix(path, "/proc/") || strings.HasPrefix(path, "/sys/") {
-			files = append(files, gin.H{"path": path, "content": "", "notice": "该目标不是可读取的绝对日志文件路径；stderr、syslog 或相对路径请在终端查看。"})
+			files = append(files, gin.H{"path": path, "content": "", "notice": locale.Render(localize.New("panel.this_target_is_not_a_readable_absolute"))})
 			continue
 		}
 		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			if os.IsNotExist(err) {
-				files = append(files, gin.H{"path": path, "content": "", "notice": "日志文件尚不存在。"})
+				files = append(files, gin.H{"path": path, "content": "", "notice": locale.Render(localize.New("panel.the_log_file_has_not_been_created"))})
 				continue
 			}
-			response.Fail(c, response.System, "无法读取 Nginx 错误日志")
+			response.FailEvent(c, response.System, "api.could_not_read_nginx_error_log")
 			return
 		}
 		info, err := file.Stat()
 		if err != nil || !info.Mode().IsRegular() {
 			file.Close()
-			response.Fail(c, response.Invalid, "错误日志目标不是普通文件")
+			response.FailEvent(c, response.Invalid, "api.error_log_target_is_not_a_normal")
 			return
 		}
 		start := max(int64(0), info.Size()-(128<<10))
 		_, err = file.Seek(start, io.SeekStart)
 		if err != nil {
 			file.Close()
-			response.Fail(c, response.System, "无法定位 Nginx 错误日志")
+			response.FailEvent(c, response.System, "api.unable_to_locate_nginx_error_log")
 			return
 		}
 		data, err := io.ReadAll(io.LimitReader(file, 128<<10))
 		file.Close()
 		if err != nil {
-			response.Fail(c, response.System, "无法读取 Nginx 错误日志")
+			response.FailEvent(c, response.System, "api.could_not_read_nginx_error_log")
 			return
 		}
 		text := string(data)
@@ -455,7 +456,7 @@ func (m *Module) nginxErrorLog(c *gin.Context) {
 		if len(lines) > 200 {
 			lines = lines[len(lines)-200:]
 		}
-		files = append(files, gin.H{"path": path, "content": strings.Join(lines, "\n"), "notice": "最近 200 行，最多读取文件尾部 128 KiB。"})
+		files = append(files, gin.H{"path": path, "content": strings.Join(lines, "\n"), "notice": locale.Render(localize.New("panel.shows_the_last_200_lines_reading_up"))})
 	}
 	response.OK(c, gin.H{"files": files, "notice": notice})
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 
@@ -105,7 +106,7 @@ func (item channel) readSettings(key string) (channelSettings, error) {
 		err = dec.Decode(&settings)
 	}
 	if err != nil {
-		return settings, errors.New("无法读取告警渠道配置")
+		return settings, localize.Error("error.unable_to_read_alarm_channel_configuration")
 	}
 	return settings, nil
 }
@@ -124,10 +125,10 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			(strings.ContainsAny(s.SMTPHost, ":/\\?#@%[]") || strings.ContainsFunc(s.SMTPHost, func(r rune) bool {
 				return unicode.IsSpace(r) || unicode.IsControl(r)
 			}))) {
-			return s, errors.New("请输入有效的 SMTP 主机名或 IP 地址")
+			return s, localize.Error("error.please_enter_a_valid_smtp_hostname_or")
 		}
 		if s.SMTPPort < 1 || s.SMTPPort > 65535 {
-			return s, errors.New("SMTP 端口须在 1 至 65535 之间")
+			return s, localize.Error("error.smtp_port_must_be_between_1_and")
 		}
 		if s.SMTPMode == "" {
 			s.SMTPMode = "starttls"
@@ -135,10 +136,10 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		switch s.SMTPMode {
 		case "tls", "starttls", "plain":
 		default:
-			return s, errors.New("SMTP 加密方式无效")
+			return s, localize.Error("error.invalid_smtp_encryption")
 		}
 		if in.ClearPassword && in.Password != "" {
-			return s, errors.New("清除已保存密码时不能同时填写新密码")
+			return s, localize.Error("error.could_not_fill_new_password_while_clearing")
 		}
 		if in.ClearPassword {
 			s.Password = ""
@@ -146,26 +147,26 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			s.Password = in.Password
 		}
 		if strings.ContainsRune(s.Username, 0) || strings.ContainsRune(s.Password, 0) {
-			return s, errors.New("SMTP 认证信息无效")
+			return s, localize.Error("error.invalid_authentication_information_for_smtp")
 		}
 		if s.SMTPMode == "plain" && (s.Password != "" || s.Username != "") {
-			return s, errors.New("SMTP 认证需要 TLS 或 STARTTLS")
+			return s, localize.Error("error.smtp_authentication_requires_tls_or_starttls")
 		}
 		if s.Username != "" && s.Password == "" {
-			return s, errors.New("请输入 SMTP 密码")
+			return s, localize.Error("error.please_enter_smtp_password")
 		}
 		from, err := smtpMailbox(in.From)
 		if err != nil {
-			return s, errors.New("发件人邮箱无效")
+			return s, localize.Error("error.sender_mailbox_invalid")
 		}
 		s.From = from
 		if len(in.Recipients) == 0 {
-			return s, errors.New("请至少填写一个收件人")
+			return s, localize.Error("error.please_fill_in_at_least_one_recipient")
 		}
 		for _, recipient := range in.Recipients {
 			address, err := smtpMailbox(recipient)
 			if err != nil {
-				return s, errors.New("存在无效的收件人邮箱")
+				return s, localize.Error("error.invalid_recipient_mailbox_exists")
 			}
 			s.Recipients = append(s.Recipients, address)
 		}
@@ -184,12 +185,12 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		u, err := url.Parse(s.URL)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
 			(u.Scheme != "http" && u.Scheme != "https") || strings.Contains(u.Hostname(), "%") {
-			return s, errors.New("Webhook 地址须为无内嵌账号的 HTTP 或 HTTPS URL")
+			return s, localize.Error("error.webhook_addresses_should_be_http_or_https")
 		}
 		if raw := u.Port(); raw != "" {
 			port, err := strconv.Atoi(raw)
 			if err != nil || port < 1 || port > 65535 {
-				return s, errors.New("Webhook 端口无效")
+				return s, localize.Error("error.the_webbook_port_is_invalid")
 			}
 		}
 		s.Method = strings.ToUpper(strings.TrimSpace(in.Method))
@@ -198,7 +199,7 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			s.Method = http.MethodPost
 		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch:
 		default:
-			return s, errors.New("Webhook 请求方式须为 GET、POST、PUT 或 PATCH")
+			return s, localize.Error("error.webhook_requests_by_get_post_put_or")
 		}
 		s.Format = in.Format
 		switch s.Format {
@@ -206,7 +207,7 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			s.Format = "json"
 		case "json", "form":
 		default:
-			return s, errors.New("Webhook 请求格式须为 JSON 或表单")
+			return s, localize.Error("error.webhook_request_must_be_formatted_as_json")
 		}
 
 		if raw := strings.TrimSpace(in.Params); raw != "" {
@@ -214,34 +215,34 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			dec.UseNumber()
 			s.Params = nil
 			if err := dec.Decode(&s.Params); err != nil || s.Params == nil || dec.Decode(new(any)) != io.EOF {
-				return s, errors.New("Webhook 参数须为 JSON 对象")
+				return s, localize.Error("error.webhook_parameter_should_be_a_json_object")
 			}
 		}
 		if raw := strings.TrimSpace(in.Headers); raw != "" {
 			var headers map[string]*string
 			if err := json.Unmarshal([]byte(raw), &headers); err != nil || headers == nil {
-				return s, errors.New("Webhook 请求头须为 JSON 对象")
+				return s, localize.Error("error.webhook_requests_header_to_be_a_json")
 			}
 			s.Headers = make(map[string]string, len(headers))
 			for name, value := range headers {
 				name = http.CanonicalHeaderKey(name)
 				if !httpguts.ValidHeaderFieldName(name) || value == nil || !httpguts.ValidHeaderFieldValue(*value) {
-					return s, errors.New("Webhook 请求头名称或值无效")
+					return s, localize.Error("error.webhook_is_not_valid_for_header_name")
 				}
 				switch name {
 				case "Host", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "Proxy-Connection",
 					"Proxy-Authorization", "Upgrade", "Trailer", "Te":
-					return s, errors.New("Webhook 请求头包含保留字段")
+					return s, localize.Error("error.webhook_request_header_contains_reserved_fields")
 				}
 				if _, exists := s.Headers[name]; exists {
-					return s, errors.New("Webhook 请求头名称重复")
+					return s, localize.Error("error.webhook_requested_header_duplicate")
 				}
 				s.Headers[name] = *value
 			}
 		}
 		return s, nil
 	default:
-		return channelSettings{}, errors.New("告警渠道类型无效")
+		return channelSettings{}, localize.Error("error.the_type_of_alarm_channel_is_not")
 	}
 }
 
@@ -266,14 +267,14 @@ func (m *Module) channelRoutes(r *gin.RouterGroup) {
 func (m *Module) listChannels(c *gin.Context) {
 	var items []channel
 	if err := m.db.WithContext(c.Request.Context()).Order("created_at, id").Find(&items).Error; err != nil {
-		response.Fail(c, response.System, "读取告警渠道失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_alarm_channels")
 		return
 	}
 	list := make([]channelDTO, 0, len(items))
 	for _, item := range items {
 		settings, err := item.readSettings(m.cfg.AESKey)
 		if err != nil {
-			response.Fail(c, response.System, err.Error())
+			response.FailError(c, response.System, err)
 			return
 		}
 		list = append(list, item.dto(settings))
@@ -288,13 +289,13 @@ func (m *Module) saveChannel(c *gin.Context) {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len([]rune(in.Name)) > 80 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
-		response.Fail(c, response.Invalid, "渠道名称须为 1 至 80 个字符")
+		response.FailEvent(c, response.Invalid, "api.channel_name_must_be_1_to_80")
 		return
 	}
 
 	id := c.Param("id")
 	if provider, ok := strings.CutPrefix(in.Kind, "plugin:"); ok && id == "" && (m.providers == nil || !m.providers.NotificationProviderReady(provider)) {
-		response.Fail(c, response.Invalid, "通知渠道插件未运行")
+		response.FailEvent(c, response.Invalid, "api.notifier_channel_plugin_not_running")
 		return
 	}
 	var item channel
@@ -308,7 +309,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 				return err
 			}
 			if in.Kind != "" && in.Kind != item.Kind {
-				inputErr = errors.New("渠道类型不能修改")
+				inputErr = localize.Error("error.channel_type_cannot_be_modified")
 				return inputErr
 			}
 			var err error
@@ -321,7 +322,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 		if strings.HasPrefix(item.Kind, "plugin:") {
 			target := strings.TrimSpace(in.Target)
 			if len(target) > 256 || strings.IndexFunc(target, unicode.IsControl) >= 0 {
-				inputErr = errors.New("通知目标无效")
+				inputErr = localize.Error("error.notified_target_invalid")
 			}
 			settings = channelSettings{Target: target}
 		} else {
@@ -352,11 +353,11 @@ func (m *Module) saveChannel(c *gin.Context) {
 	})
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "告警渠道不存在")
+		response.FailEvent(c, response.NotFound, "api.there_s_no_police_channel")
 	case inputErr != nil:
-		response.Fail(c, response.Invalid, inputErr.Error())
+		response.FailError(c, response.Invalid, inputErr)
 	case err != nil:
-		response.Fail(c, response.System, "保存告警渠道失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_alarm_channels")
 	default:
 		response.OK(c, item.dto(settings))
 	}
@@ -364,7 +365,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 
 func (m *Module) deleteChannel(c *gin.Context) {
 	id := c.Param("id")
-	referenced := errors.New("告警渠道仍被规则使用")
+	referenced := localize.Error("error.the_alarm_channels_are_still_used_according")
 	err := m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&ruleChannel{}).Where("channel_id = ?", id).Count(&count).Error; err != nil {
@@ -384,11 +385,11 @@ func (m *Module) deleteChannel(c *gin.Context) {
 	})
 	switch {
 	case errors.Is(err, referenced):
-		response.Fail(c, response.Conflict, err.Error())
+		response.FailError(c, response.Conflict, err)
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "告警渠道不存在")
+		response.FailEvent(c, response.NotFound, "api.there_s_no_police_channel")
 	case err != nil:
-		response.Fail(c, response.System, "删除告警渠道失败")
+		response.FailEvent(c, response.System, "api.failed_to_delete_alarm_channel")
 	default:
 		response.OK(c, nil)
 	}
@@ -398,20 +399,21 @@ func (m *Module) testChannel(c *gin.Context) {
 	var item channel
 	if err := m.db.WithContext(c.Request.Context()).First(&item, "id = ?", c.Param("id")).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "告警渠道不存在")
+			response.FailEvent(c, response.NotFound, "api.there_s_no_police_channel")
 		} else {
-			response.Fail(c, response.System, "读取告警渠道失败")
+			response.FailEvent(c, response.System, "api.failed_to_read_alarm_channels")
 		}
 		return
 	}
-	const title = "通道测试"
-	err := m.send(c.Request.Context(), item, title, "这是一条来自 ezpanel 的告警测试通知。")
-	if logErr := m.writeDelivery("", title, item, err); logErr != nil {
-		response.Fail(c, response.System, "记录告警测试结果失败")
+	title := localize.New("alert.channel_test.title")
+	locale := localize.FromRequest(c.Request)
+	err := m.send(c.Request.Context(), item, locale.Render(title), locale.Render(localize.New("alert.channel_test.body")))
+	if logErr := m.writeDelivery("", localize.Encode(title), item, err); logErr != nil {
+		response.FailEvent(c, response.System, "api.failed_to_record_alarm_test_results")
 		return
 	}
 	if err != nil {
-		response.OK(c, gin.H{"success": false, "error": err.Error()})
+		response.OK(c, gin.H{"success": false, "error": locale.RenderError(err)})
 		return
 	}
 	response.OK(c, gin.H{"success": true})

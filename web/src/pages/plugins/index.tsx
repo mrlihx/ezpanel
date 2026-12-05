@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -96,7 +98,11 @@ export default function PluginsPage({
       try {
         setDetail(await pluginDetail(plugin.id));
       } catch (e) {
-        setError(e instanceof Error ? e.message : '详情加载失败');
+        setError(
+          e instanceof Error
+            ? e.message
+            : translate('ui.loading_details_failed'),
+        );
       } finally {
         setBusy(false);
       }
@@ -119,7 +125,7 @@ export default function PluginsPage({
       }
       setInspection(result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '检查失败');
+      setError(e instanceof Error ? e.message : translate('ui.check_failed'));
     } finally {
       setBusy(false);
     }
@@ -133,7 +139,7 @@ export default function PluginsPage({
         await pluginAction(selected!.id, 'enable');
         await refresh();
         setMode(undefined);
-        message.success('插件已运行');
+        message.success(translate('ui.plugin_rund'));
       } else {
         const data =
           mode === 'uninstall'
@@ -162,7 +168,9 @@ export default function PluginsPage({
         setMode(undefined);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败');
+      setError(
+        e instanceof Error ? e.message : translate('ui.operation_failed'),
+      );
       if (mode === 'enable' && selected?.type === 'process') {
         const tail = await request<{ content: string }>(
           `/api/plugins/${selected.id}/logs`,
@@ -178,9 +186,11 @@ export default function PluginsPage({
     try {
       await pluginAction(plugin.id, 'disable');
       await refresh();
-      message.success('插件已停用');
+      message.success(translate('ui.plugin_disabled'));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '停用失败');
+      message.error(
+        e instanceof Error ? e.message : translate('ui.disable_failed'),
+      );
     }
   };
   const settingsPlugin = query.data?.find(
@@ -195,18 +205,29 @@ export default function PluginsPage({
         silentError: true,
       });
       modal.confirm({
-        title: `恢复「${plugin.name}」至 ${previous.version}？`,
+        title: translate(
+          'ui.restore_and_i_m_not_sure_if_i',
+          plugin.name,
+          previous.version,
+        ),
         content: (
           <>
-            <p>将以快照还原插件包、配置、KV 和插件私有数据。</p>
+            <p>
+              {translate(
+                'ui.private_data_will_be_returned_with_snapshot_plugins',
+              )}
+            </p>
             {!!previous.revokedGrants?.length && (
               <p>
-                需要重新授权或设置的项目 · {previous.revokedGrants.join('、')}
+                {translate(
+                  'ui.items_that_require_re_authorization_or_creation_2',
+                )}
+                {previous.revokedGrants.join('、')}
               </p>
             )}
           </>
         ),
-        okText: '恢复',
+        okText: translate('ui.restore_2'),
         okButtonProps: { danger: true },
         onOk: async () => {
           try {
@@ -217,12 +238,14 @@ export default function PluginsPage({
             );
             setTask({
               id: result.taskId,
-              action: '恢复插件版本',
+              action: translate('ui.restore_plugin_version'),
               pluginId: plugin.id,
             });
           } catch (error) {
             void message.error(
-              error instanceof Error ? error.message : '恢复失败',
+              error instanceof Error
+                ? error.message
+                : translate('ui.restore_failed'),
             );
             throw error;
           }
@@ -230,7 +253,9 @@ export default function PluginsPage({
       });
     } catch (error) {
       void message.error(
-        error instanceof Error ? error.message : '读取快照失败',
+        error instanceof Error
+          ? error.message
+          : translate('ui.failed_to_read_snapshot'),
       );
     }
   };
@@ -248,9 +273,14 @@ export default function PluginsPage({
       <Space wrap>
         {p.activeTaskId && (
           <Button
-            onClick={() => setTask({ id: p.activeTaskId, action: '插件任务' })}
+            onClick={() =>
+              setTask({
+                id: p.activeTaskId,
+                action: t('ui.plugin_task'),
+              })
+            }
           >
-            查看任务
+            {translate('ui.view_tasks')}
           </Button>
         )}
         {p.runtimeStatus === 'running' && (
@@ -266,15 +296,17 @@ export default function PluginsPage({
               }
             }}
           >
-            打开
+            {translate('ui.open_3')}
           </Button>
         )}
         {p.enabled ? (
           <Popconfirm
-            title="确认停止插件并断开其连接？"
+            title={translate(
+              'ui.confirm_to_stop_plugins_and_disconnect_their_connections',
+            )}
             onConfirm={() => disable(p)}
           >
-            <Button disabled={disabledByTask}>停止</Button>
+            <Button disabled={disabledByTask}>{translate('ui.stop')}</Button>
           </Popconfirm>
         ) : (
           <Button
@@ -282,7 +314,7 @@ export default function PluginsPage({
             disabled={disabledByTask}
             onClick={() => void open('enable', p)}
           >
-            启动
+            {translate('ui.start')}
           </Button>
         )}
         {p.type === 'process' && (
@@ -292,32 +324,38 @@ export default function PluginsPage({
               modal.confirm({
                 title:
                   p.runtimeStatus === 'failed'
-                    ? '确认重试启动插件？'
-                    : '确认重启插件？',
+                    ? translate('ui.confirm_retry_start_plugin')
+                    : translate('ui.confirm_restart_plugin'),
                 onOk: async () => {
                   try {
                     await pluginAction(p.id, 'restart');
                     await refresh();
-                    message.success('插件已重启');
+                    message.success(translate('ui.plugin_restarted'));
                   } catch (e) {
-                    message.error(e instanceof Error ? e.message : '重启失败');
+                    message.error(
+                      e instanceof Error
+                        ? e.message
+                        : translate('ui.restart_failed'),
+                    );
                   }
                 },
               })
             }
           >
-            {p.runtimeStatus === 'failed' ? '重试启动' : '重启'}
+            {p.runtimeStatus === 'failed'
+              ? translate('ui.retry_start')
+              : translate('ui.restart')}
           </Button>
         )}
         <Button disabled={disabledByTask} onClick={() => void rollback(p)}>
-          恢复历史版本
+          {translate('ui.restore_history_version')}
         </Button>
         <Button
           danger
           disabled={disabledByTask}
           onClick={() => void open('uninstall', p)}
         >
-          卸载
+          {translate('ui.uninstall')}
         </Button>
       </Space>
     );
@@ -329,7 +367,7 @@ export default function PluginsPage({
         style={{ padding: 0 }}
         onClick={() => setSettingsPluginId(plugin.id)}
       >
-        设置
+        {translate('ui.settings_2')}
       </Button>
       <Button
         type="link"
@@ -338,7 +376,7 @@ export default function PluginsPage({
         disabled={!!plugin.activeTaskId}
         onClick={() => void open('uninstall', plugin)}
       >
-        卸载
+        {translate('ui.uninstall')}
       </Button>
     </Space>
   );
@@ -351,7 +389,7 @@ export default function PluginsPage({
           style={{ marginBottom: SPACING.lg }}
         >
           <Button type="primary" onClick={() => void open('install')}>
-            导入扩展应用
+            {translate('ui.import_extension_application')}
           </Button>
         </Flex>
       )}
@@ -359,14 +397,18 @@ export default function PluginsPage({
         <Alert
           type="error"
           message={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void query.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
           style={{ marginBottom: SPACING.lg }}
         />
       )}
       {installed && (
         <Alert
           type="success"
-          message="已安装，尚未启用"
+          message={translate('ui.installed_not_yet_enabled')}
           action={
             <Button
               onClick={() => {
@@ -374,7 +416,7 @@ export default function PluginsPage({
                 if (p) void open('enable', p);
               }}
             >
-              启用插件
+              {translate('ui.enable_plugins')}
             </Button>
           }
           closable
@@ -397,10 +439,10 @@ export default function PluginsPage({
             )}
             loading={query.isPending}
             pagination={false}
-            locale={{ emptyText: '尚未安装插件' }}
+            locale={{ emptyText: translate('ui.plugin_not_installed_yet') }}
             columns={[
               {
-                title: '名称 / id',
+                title: translate('ui.name_id'),
                 key: 'name',
                 render: (_, p) => (
                   <>
@@ -410,9 +452,9 @@ export default function PluginsPage({
                   </>
                 ),
               },
-              { title: '版本', dataIndex: 'version' },
+              { title: translate('ui.version'), dataIndex: 'version' },
               {
-                title: '运行状态',
+                title: translate('ui.status_4'),
                 key: 'status',
                 render: (_, p) => (
                   <Tooltip title={p.runtimeError}>
@@ -430,14 +472,14 @@ export default function PluginsPage({
                   </Tooltip>
                 ),
               },
-              { title: '描述', dataIndex: 'description' },
+              { title: translate('ui.description'), dataIndex: 'description' },
               {
-                title: '安装时间',
+                title: translate('ui.installation_time'),
                 dataIndex: 'installedAt',
                 render: formatTime,
               },
               {
-                title: '操作',
+                title: translate('ui.actions_2'),
                 key: 'actions',
                 render: (_, p) => actions(p),
               },
@@ -449,11 +491,16 @@ export default function PluginsPage({
         title={
           mode === 'install'
             ? isUpgrade
-              ? `升级插件 · ${currentVersion} → ${inspection?.manifest.version ?? '待检查'}`
-              : '导入扩展应用'
+              ? translate(
+                  'ui.upgrade_plugin',
+                  currentVersion,
+                  inspection?.manifest.version ??
+                    translate('ui.pending_examination'),
+                )
+              : translate('ui.import_extension_application')
             : mode === 'enable'
-              ? '启用插件'
-              : '卸载插件'
+              ? translate('ui.enable_plugins')
+              : translate('ui.uninstall_plugin')
         }
         open={!!mode}
         onCancel={() => {
@@ -477,7 +524,7 @@ export default function PluginsPage({
                   )
                 }
               >
-                我已查看插件权限和风险提示，确认继续。
+                {translate('ui.i_have_checked_plugin_privileges_and_risk_tips')}
               </Checkbox>
             )}
             <Button
@@ -492,14 +539,14 @@ export default function PluginsPage({
               }
               style={{ marginInlineStart: 'auto' }}
             >
-              确认
+              {translate('ui.confirm_2')}
               {mode === 'enable'
-                ? '启用'
+                ? translate('ui.enable')
                 : mode === 'uninstall'
-                  ? '卸载'
+                  ? translate('ui.uninstall')
                   : isUpgrade
-                    ? '升级'
-                    : '安装'}
+                    ? translate('ui.upgrade')
+                    : translate('ui.install')}
             </Button>
           </Flex>
         }
@@ -546,7 +593,7 @@ export default function PluginsPage({
                 showUploadList={false}
                 disabled={busy}
               >
-                <Button>选择签名文件（可选）</Button>
+                <Button>{translate('ui.select_sign_file_optional')}</Button>
               </Upload>
               {signature && (
                 <Tag
@@ -569,10 +616,12 @@ export default function PluginsPage({
                 showUploadList={false}
                 disabled={busy}
               >
-                <Button loading={busy}>选择 ZIP 并检查</Button>
+                <Button loading={busy}>
+                  {translate('ui.select_zip_and_check')}
+                </Button>
               </Upload>
               {inspection?.signatureVerified && (
-                <Tag color="success">签名已验证</Tag>
+                <Tag color="success">{translate('ui.signature_verified')}</Tag>
               )}
             </Space>
           )}
@@ -580,7 +629,11 @@ export default function PluginsPage({
             <Alert
               type="info"
               showIcon
-              message={`检测到「${inspection.manifest.name}」已安装（当前版本 ${currentVersion}），本次导入将执行升级并自动保留历史快照。`}
+              message={translate(
+                'ui.is_already_installed_version_importing_will_upgrade_it',
+                inspection.manifest.name,
+                currentVersion,
+              )}
               style={{ marginTop: SPACING.md, marginBottom: SPACING.md }}
             />
           )}
@@ -594,12 +647,14 @@ export default function PluginsPage({
           {inspection && isUpgrade && hasPermissionChanges && (
             <Alert
               type="info"
-              message="本次授权变化"
+              message={translate('ui.change_of_mandate')}
               description={
                 <>
                   {!!permissionChanges?.permissions?.length && (
                     <div>
-                      <Typography.Text strong>新增权限</Typography.Text>{' '}
+                      <Typography.Text strong>
+                        {translate('ui.add_permissions')}
+                      </Typography.Text>{' '}
                       {permissionChanges.permissions
                         ?.map(
                           (code) =>
@@ -612,19 +667,25 @@ export default function PluginsPage({
                   )}
                   {!!permissionChanges?.execAllow?.length && (
                     <div>
-                      <Typography.Text strong>新增命令</Typography.Text>{' '}
+                      <Typography.Text strong>
+                        {translate('ui.add_command')}
+                      </Typography.Text>{' '}
                       {permissionChanges.execAllow.join('、')}
                     </div>
                   )}
                   {!!permissionChanges?.fsRoots?.length && (
                     <div>
-                      <Typography.Text strong>新增或扩大的目录</Typography.Text>{' '}
+                      <Typography.Text strong>
+                        {translate('ui.added_or_expanded_directory')}
+                      </Typography.Text>{' '}
                       {permissionChanges.fsRoots.join('、')}
                     </div>
                   )}
                   {!!inspection.revokedGrants?.length && (
                     <div>
-                      需要重新授权或设置的项目 ·{' '}
+                      {translate(
+                        'ui.items_that_require_re_authorization_or_creation',
+                      )}{' '}
                       {inspection.revokedGrants.join('、')}
                     </div>
                   )}
@@ -635,8 +696,9 @@ export default function PluginsPage({
           )}
           {inspection && isUpgrade && (
             <Typography.Text type="secondary">
-              升级快照仅覆盖面板托管的插件包、配置和数据；插件设置项可在升级完成后前往「设置
-              → 配置」修改。
+              {translate(
+                'ui.upgrade_snapshots_only_for_plugins_configurations_and_data',
+              )}
             </Typography.Text>
           )}
           {mode === 'uninstall' && (
@@ -644,8 +706,13 @@ export default function PluginsPage({
               <Alert
                 type="warning"
                 showIcon
-                message={`确认卸载自定义应用「${selected?.name ?? selected?.id}」？`}
-                description="仅删除面板托管包、配置与 KV，不卸载外部服务；失败残留将在任务中显示。"
+                message={translate(
+                  'ui.confirm_uninstall_custom_application',
+                  selected?.name ?? selected?.id,
+                )}
+                description={translate(
+                  'ui.only_the_panel_hosting_configuration_and_kv_are',
+                )}
                 style={{ marginBottom: SPACING.lg }}
               />
               <Form.Item
@@ -653,7 +720,11 @@ export default function PluginsPage({
                 valuePropName="checked"
                 initialValue={false}
               >
-                <Checkbox>同时删除插件私有数据（不可恢复）</Checkbox>
+                <Checkbox>
+                  {translate(
+                    'ui.also_remove_plugin_private_data_non_recoverable',
+                  )}
+                </Checkbox>
               </Form.Item>
             </>
           )}
@@ -671,20 +742,20 @@ export default function PluginsPage({
       <TaskDrawer
         taskId={task?.id ?? null}
         open={!!task}
-        title={task?.action ?? '插件任务'}
+        title={task?.action ?? translate('ui.plugin_task')}
         onClose={() => setTask(undefined)}
         onSettled={() => void refresh()}
         onSuccess={() => {
           if (task?.action === 'install') {
             setInstalled(task.pluginId);
-            message.success('已安装，尚未启用');
+            message.success(translate('ui.installed_not_yet_enabled'));
           } else {
             if (
               task?.action === 'uninstall' &&
               task.pluginId === settingsPluginId
             )
               setSettingsPluginId(undefined);
-            message.success('插件任务已完成');
+            message.success(translate('ui.plugin_task_completed'));
           }
         }}
       />

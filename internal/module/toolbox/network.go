@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -53,19 +53,20 @@ func (m *Module) testDNS(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
+	locale := localize.FromRequest(c.Request)
 	providers := dnsProviders
 	if !in.Recommend {
 		if len(in.Servers) < 1 || len(in.Servers) > 2 {
-			response.Fail(c, response.Invalid, "请输入1至2个 DNS IP")
+			response.FailEvent(c, response.Invalid, "api.please_enter_1_to_2_dns_ips")
 			return
 		}
 		providers = []dnsProvider{}
 		for _, ip := range in.Servers {
 			if net.ParseIP(ip) == nil {
-				response.Fail(c, response.Invalid, "DNS 必须是有效IP")
+				response.FailEvent(c, response.Invalid, "api.dns_must_be_effective_ip")
 				return
 			}
-			providers = append(providers, dnsProvider{ID: ip, Name: "自定义 DNS", Primary: ip})
+			providers = append(providers, dnsProvider{ID: ip, Name: locale.Render(localize.New("toolbox.custom_dns")), Primary: ip})
 		}
 	}
 	rows := make([]dnsResult, len(providers))
@@ -323,7 +324,7 @@ func (m *Module) testMirrors(c *gin.Context) {
 		return
 	}
 	if in.Kind != "apt" && in.Kind != "pip" {
-		response.Fail(c, response.Invalid, "镜像类型无效")
+		response.FailEvent(c, response.Invalid, "api.image_type_invalid")
 		return
 	}
 	id, code, e := systemInfo()
@@ -332,7 +333,7 @@ func (m *Module) testMirrors(c *gin.Context) {
 		return
 	}
 	if in.Kind == "apt" && (id != "ubuntu" && id != "debian") {
-		response.Fail(c, response.Invalid, "此系统暂不支持 Apt 镜像切换")
+		response.FailEvent(c, response.Invalid, "api.this_system_does_not_support_the_apt")
 		return
 	}
 	rows := make([]gin.H, len(mirrorProviders))
@@ -363,14 +364,16 @@ func (m *Module) testMirrors(c *gin.Context) {
 				if valid {
 					row["reachable"] = true
 					row["latency"] = float64(headers.Microseconds()) / 1000
-					row["speed"] = float64(len(data)) / elapsed.Seconds()
+					if elapsed > 0 {
+						row["speed"] = float64(len(data)) / elapsed.Seconds()
+					}
 					if in.Kind == "apt" {
 						row["complete"] = strings.Contains(string(data), "-----BEGIN PGP SIGNED MESSAGE-----") && strings.Contains(string(data), "SHA256:")
 					} else {
 						row["complete"] = strings.Contains(string(data), "href=")
 					}
 				} else {
-					row["error"] = fmt.Sprintf("HTTP %d，读取错误：%v", res.StatusCode, err)
+					row["error"] = localize.FromRequest(c.Request).Render(localize.New("toolbox.http_read_error", res.StatusCode, err))
 				}
 			} else {
 				row["error"] = e.Error()
@@ -379,7 +382,7 @@ func (m *Module) testMirrors(c *gin.Context) {
 		}(i, p)
 	}
 	wg.Wait()
-	response.OK(c, gin.H{"list": rows, "notice": "仓库检查表示发行版索引或 pip 包索引可读取；不是全仓库校验，Apt 保存时仍由 apt 验证签名和索引。"})
+	response.OK(c, gin.H{"list": rows, "notice": localize.FromRequest(c.Request).Render(localize.New("panel.this_check_verifies_that_the_distribution_or"))})
 }
 func (m *Module) saveMirror(ctx context.Context, kind, provider string) error {
 	var selected mirrorProvider
@@ -389,7 +392,7 @@ func (m *Module) saveMirror(ctx context.Context, kind, provider string) error {
 		}
 	}
 	if selected.ID == "" {
-		return errors.New("请选择内置镜像源")
+		return localize.Error("error.please_select_the_internal_mirror_source")
 	}
 	if kind == "pip" {
 		old, e := os.ReadFile("/etc/pip.conf")
@@ -427,14 +430,14 @@ func (m *Module) saveMirror(ctx context.Context, kind, provider string) error {
 		return writeConfig("/etc/pip.conf", []byte(strings.Join(out, "\n")+"\n"), 0644)
 	}
 	if kind != "apt" {
-		return errors.New("镜像类型无效")
+		return localize.Error("error.image_type_invalid")
 	}
 	id, _, e := systemInfo()
 	if e != nil {
 		return e
 	}
 	if id != "ubuntu" && id != "debian" {
-		return errors.New("当前仅支持 Ubuntu/Debian 的系统镜像源切换")
+		return localize.Error("error.current_only_ubuntu_debian_system_mirror_source")
 	}
 	target := mirrorURL(selected, id)
 	files, e := aptFiles()
@@ -492,7 +495,7 @@ func (m *Module) saveMirror(ctx context.Context, kind, provider string) error {
 		}
 	}
 	if len(changed) == 0 {
-		return errors.New("未发现可替换的系统源，或当前已是该镜像；自定义源需要手工维护")
+		return localize.Error("error.no_alternative_system_source_found_or_currently")
 	}
 	rollback := func() error {
 		var errs []error

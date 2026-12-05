@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ezpanel/internal/eventstream"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -30,12 +31,13 @@ func (m *Module) runs(c *gin.Context) {
 	var total int64
 	var rows []store.Task
 	if q.Count(&total).Error != nil || q.Omit("result").Order("started_at DESC,id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-		failure(c, errors.New("执行历史读取失败"))
+		failure(c, localize.Error("error.failed_to_execute_history_reading"))
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
+	locale := localize.FromRequest(c.Request)
 	for _, r := range rows {
-		v := task.Summary(r)
+		v := task.Summary(r, locale)
 		v["runId"] = r.ID
 		out = append(out, v)
 	}
@@ -57,7 +59,7 @@ func (m *Module) logs(c *gin.Context) {
 		return
 	}
 	if e != nil {
-		failure(c, errors.New("执行记录读取失败"))
+		failure(c, localize.Error("error.execution_record_reading_failed"))
 		return
 	}
 	c.Params = append(c.Params, gin.Param{Key: "taskId", Value: r.ID})
@@ -92,7 +94,7 @@ func (m *Module) logView(c *gin.Context) {
 		start, startErr := time.ParseInLocation(time.DateOnly, from, m.location)
 		end, endErr := time.ParseInLocation(time.DateOnly, to, m.location)
 		if startErr != nil || endErr != nil || end.Before(start) {
-			response.Fail(c, response.Invalid, "日期范围无效")
+			response.FailEvent(c, response.Invalid, "api.date_range_invalid")
 			return
 		}
 		query = query.Where("started_at >= ? AND started_at < ?", start.UTC(), end.AddDate(0, 0, 1).UTC())
@@ -103,7 +105,7 @@ func (m *Module) logView(c *gin.Context) {
 			query = query.Where("started_at >= ?", time.Now().UTC().AddDate(0, 0, -n))
 		case "0":
 		default:
-			response.Fail(c, response.Invalid, "日期范围无效")
+			response.FailEvent(c, response.Invalid, "api.date_range_invalid")
 			return
 		}
 	}
@@ -112,26 +114,29 @@ func (m *Module) logView(c *gin.Context) {
 		failure(c, err)
 		return
 	}
+	locale := localize.FromRequest(c.Request)
+	view.Log = locale.ReadLog(view.Log)
 	if !isStream {
 		response.OK(c, view)
 		return
 	}
 	first := true
-	eventstream.Serve(c, m.auth, m.tasks.Done(), changes, func(s eventstream.Stream) bool {
+	eventstream.ServeModule(c, m.auth, m.Name(), m.tasks.Done(), changes, func(s eventstream.Stream) bool {
 		if first {
 			first = false
 			return s.Send("snapshot", "", view)
 		}
 		job, err := m.row(job.ID)
 		if err != nil {
-			s.Send("stream-error", "", "计划任务无法读取")
+			s.Send("stream-error", "", localize.New("api.could_not_read_the_scheduled_task"))
 			return false
 		}
 		next, err := m.readLogView(query, job)
 		if err != nil {
-			s.Send("stream-error", "", "任务日志无法读取")
+			s.Send("stream-error", "", localize.New("api.could_not_read_task_logs"))
 			return false
 		}
+		next.Log = locale.ReadLog(next.Log)
 		if next == view {
 			return true
 		}
@@ -159,7 +164,7 @@ func (m *Module) readLogView(query *gorm.DB, job store.CronJob) (cronLogView, er
 			continue
 		}
 		if err != nil {
-			return cronLogView{}, errors.New("任务日志无法读取")
+			return cronLogView{}, localize.Error("error.could_not_read_task_logs")
 		}
 		if log.Content != "" {
 			blocks = append(blocks, log.Content)
@@ -193,10 +198,10 @@ func (m *Module) removeRuns(cronID string) error {
 	paths := map[string]bool{}
 	for _, r := range rows {
 		if e := m.tasks.RemoveLogs(r); e != nil {
-			return errors.New("部分任务日志删除失败，保留对应记录")
+			return localize.Error("error.part_of_the_task_log_failed_to")
 		}
 		if e := m.db.Delete(&r).Error; e != nil {
-			return errors.New("任务日志已删除，但记录清理失败")
+			return localize.Error("error.task_log_deleted_but_record_cleanup_failed")
 		}
 		paths[r.LogPath] = true
 	}
@@ -246,7 +251,7 @@ func (m *Module) cleanupRetention() {
 	}
 	for path := range paths {
 		if err := m.tasks.CompactCronLog(path); err != nil {
-			slog.Warn("整理计划任务日志失败", "error", err)
+			slog.Warn("runtime.failed_to_collate_planned_task_log", "error", err)
 		}
 	}
 	for id := range jobs {
@@ -254,9 +259,9 @@ func (m *Module) cleanupRetention() {
 	}
 	logCutoff := now.AddDate(0, 0, -m.cfg.OpLogRetentionDays)
 	if _, err := store.ClearOpLogs(m.db, store.OpLogFilter{}, &logCutoff); err != nil {
-		slog.Warn("清理过期操作日志失败", "error", err)
+		slog.Warn("runtime.failed_to_clear_expired_operation_log", "error", err)
 	}
 	if err := m.db.Exec("DELETE FROM alert_delivery_logs WHERE created_at < ?", logCutoff).Error; err != nil {
-		slog.Warn("清理过期告警投递日志失败", "error", err)
+		slog.Warn("runtime.failed_to_clear_expired_alarm_log", "error", err)
 	}
 }

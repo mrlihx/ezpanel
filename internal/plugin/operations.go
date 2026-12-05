@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -80,7 +81,7 @@ func copyTree(src, dst string) error {
 			return closeErr
 		}
 	} else {
-		return errors.New("私有数据包含不可快照的设备、socket 或管道")
+		return localize.Error("error.private_data_contains_devices_sockets_or_conduits")
 	}
 	if e = os.Chmod(dst, info.Mode().Perm()); e != nil {
 		return e
@@ -127,7 +128,7 @@ func (m *Module) snapshot(p store.Plugin, path string) error {
 }
 func (m *Module) restore(id, path string, pending *string) (err error) {
 	if _, e := os.Stat(filepath.Join(path, "complete")); e != nil {
-		return errors.New("快照未完成，禁止替换当前数据")
+		return localize.Error("error.the_snapshot_is_not_complete_do_not")
 	}
 	b, e := os.ReadFile(filepath.Join(path, "state.json"))
 	if e != nil {
@@ -140,7 +141,7 @@ func (m *Module) restore(id, path string, pending *string) (err error) {
 		KV       []store.PluginKV `json:"kv"`
 	}
 	if json.Unmarshal(b, &state) != nil || state.Plugin.ID != id {
-		return errors.New("快照元数据损坏")
+		return localize.Error("error.speed_line_metadata_damage")
 	}
 	m.stop(id)
 	// 在目标文件系统准备完整副本，确认两个目录都能复制后再替换。
@@ -223,13 +224,13 @@ func (m *Module) recoverOperation(p store.Plugin) error {
 		return nil
 	}
 	if json.Unmarshal([]byte(*p.Operation), &op) != nil {
-		return errors.New("插件操作记录损坏")
+		return localize.Error("error.plugin_operation_record_damage")
 	}
 	if op.Kind == "uninstall" {
 		return m.remove(p, op.Purge)
 	}
 	if op.Kind != "upgrade" {
-		return errors.New("未知中断操作，等待人工处理")
+		return localize.Error("error.unknown_abort_operation_pending_manual_processing")
 	}
 	if op.Phase == "snapshotting" {
 		return m.db.Model(&p).Update("operation", nil).Error
@@ -255,19 +256,19 @@ func (m *Module) upgrade(c *gin.Context) {
 	cmp, e := CompareVersion(u.Manifest.Version, p.Version)
 	if e != nil || u.Manifest.ID != p.ID || cmp <= 0 {
 		os.RemoveAll(dir)
-		response.Fail(c, 3002, "升级必须为同一插件的更高版本")
+		response.FailEvent(c, response.PluginConflict, "api.upgrade_must_be_a_higher_version_of")
 		return
 	}
 	var old map[string]string
 	if json.Unmarshal([]byte(p.Config), &old) != nil {
 		os.RemoveAll(dir)
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	var beforeManifest Manifest
 	if json.Unmarshal([]byte(p.Manifest), &beforeManifest) != nil {
 		os.RemoveAll(dir)
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	for _, nextEnv := range u.Manifest.Env {
@@ -282,7 +283,7 @@ func (m *Module) upgrade(c *gin.Context) {
 	candidate, e := m.candidate(u.Manifest, old, in.Values, false)
 	if e != nil {
 		os.RemoveAll(dir)
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	missingRequired := false
@@ -300,10 +301,10 @@ func (m *Module) upgrade(c *gin.Context) {
 			return nil, e
 		}
 		if current.Version != p.Version || current.Config != p.Config {
-			return nil, errors.New("插件配置已变化，请重新检查升级")
+			return nil, localize.Error("error.plugin_configuration_changed_please_recheck_for_upgrade")
 		}
 		if current.Operation != nil {
-			return nil, errors.New("插件存在未恢复的操作记录")
+			return nil, localize.Error("error.plugin_has_unrecovered_operation_records")
 		}
 		p = current
 		revoked, err := m.grantPreview(p.ID, beforeManifest, u.Manifest)
@@ -311,7 +312,7 @@ func (m *Module) upgrade(c *gin.Context) {
 			return nil, err
 		}
 		if !slices.Equal(revoked, u.RevokedGrants) {
-			return nil, errors.New("插件授权已变化，请重新检查升级")
+			return nil, localize.Error("error.plugin_authorization_changed_please_recheck_the_upgrade")
 		}
 		if err := m.checkDependencies(u.Manifest, p.Enabled); err != nil {
 			return nil, err
@@ -348,32 +349,32 @@ func (m *Module) upgrade(c *gin.Context) {
 			if p.Enabled {
 				if startErr := m.start(p); startErr != nil {
 					m.setStatus(p.ID, "failed")
-					cause = errors.Join(cause, errors.New("旧插件重新启动失败"), startErr)
+					cause = errors.Join(cause, localize.Error("error.restarting_old_plugin_failed"), startErr)
 				}
 			}
 			return nil, errors.Join(cause, clearErr)
 		}
 		if e := m.snapshot(p, backup); e != nil {
-			return abortBeforeReplace(errors.Join(errors.New("完整快照失败"), e))
+			return abortBeforeReplace(errors.Join(localize.Error("error.full_snapshot_failed"), e))
 		}
 		op.Phase = "replacing"
 		if e := m.record(&p, op); e != nil {
-			return abortBeforeReplace(errors.Join(errors.New("无法记录插件升级阶段"), e))
+			return abortBeforeReplace(errors.Join(localize.Error("error.could_not_record_the_upgrade_phase_of"), e))
 		}
 		rollback := func(message string, cause error) (any, error) {
 			m.stop(p.ID)
 			if e := m.restore(p.ID, backup, nil); e != nil {
 				m.setStatus(p.ID, "failed")
-				return nil, errors.Join(errors.New(message+"；完整快照恢复失败，已保留操作记录"), cause, e)
+				return nil, errors.Join(localize.Error("error.snapshot_restore_failed", message), cause, e)
 			}
 			m.pruneHistory(p.ID)
 			if p.Enabled {
 				if e := m.start(p); e != nil {
 					m.setStatus(p.ID, "failed")
-					return nil, errors.Join(errors.New(message+"；旧包已恢复，旧进程启动失败"), cause, e)
+					return nil, errors.Join(localize.Error("error.old_plugin_restart_failed", message), cause, e)
 				}
 			}
-			return nil, errors.Join(errors.New(message+"；已恢复完整旧快照"), cause)
+			return nil, errors.Join(localize.Error("error.snapshot_restored", message), cause)
 		}
 		for _, entry := range u.Manifest.Entry {
 			if e := os.Chmod(filepath.Join(dir, "contents", entry), 0755); e != nil {
@@ -424,15 +425,15 @@ func (m *Module) upgrade(c *gin.Context) {
 		m.pruneHistory(p.ID)
 		m.notifyStartup()
 		if missingRequired {
-			log.Line("插件升级已提交；因新增必填配置项尚未填写，插件已暂停，请在设置窗口完善配置后启动")
+			log.Event(localize.New("task.plugin_upgrade_has_been_submitted_the_plugin"))
 		} else {
-			log.Line("插件升级已提交；仅托管快照可回滚，外部业务副作用不在恢复范围")
+			log.Event(localize.New("task.plugin_upgrades_have_been_submitted_hosting_snapshots"))
 		}
 		return gin.H{"pluginId": p.ID, "version": next.Version}, nil
 	})
 	if e != nil {
 		os.RemoveAll(dir)
-		response.Fail(c, response.Conflict, "插件忙或任务提交失败")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy_or_job_submission_failed")
 		return
 	}
 	c.Set("panel.taskSubmitted", true)
@@ -441,24 +442,24 @@ func (m *Module) upgrade(c *gin.Context) {
 func (m *Module) remove(p store.Plugin, purge bool) error {
 	m.stop(p.ID)
 	if e := os.RemoveAll(filepath.Join(m.packages(), p.ID)); e != nil {
-		return errors.New("插件包删除失败，仍有残留")
+		return localize.Error("error.plugin_removal_failed_there_are_still_remnants")
 	}
 	if e := os.RemoveAll(filepath.Join(m.packages(), ".backup", p.ID)); e != nil {
-		return errors.New("插件快照删除失败，仍有残留")
+		return localize.Error("error.plugin_snapshot_deleted_failed_and_there_are")
 	}
 	if e := os.RemoveAll(filepath.Join(m.packages(), ".backup", ".rollback", p.ID)); e != nil {
-		return errors.New("插件恢复快照删除失败，仍有残留")
+		return localize.Error("error.plugin_recovery_snapshot_deleted_failed_and_there")
 	}
 	if e := os.RemoveAll(m.historyDir(p.ID)); e != nil {
-		return errors.New("插件历史快照删除失败，仍有残留")
+		return localize.Error("error.the_plug_in_history_snapshot_deleted_failed")
 	}
 	if purge {
 		if e := os.RemoveAll(filepath.Join(m.private(), p.ID)); e != nil {
-			return errors.New("插件私有数据删除失败，仍有残留")
+			return localize.Error("error.plugin_private_data_removal_failed_and_there")
 		}
 		for _, suffix := range []string{"", ".1", ".2"} {
 			if err := os.Remove(m.logPath(p.ID) + suffix); err != nil && !os.IsNotExist(err) {
-				return errors.New("插件日志删除失败")
+				return localize.Error("error.plugin_log_deleting_failed")
 			}
 		}
 	}
@@ -512,11 +513,11 @@ func (m *Module) uninstall(c *gin.Context) {
 		if e := m.remove(p, in.PurgeData); e != nil {
 			return nil, e
 		}
-		log.Line("插件包、配置和 KV 已删除；外部业务资源保留")
+		log.Event(localize.New("task.plugin_packages_configurations_and_kv_deleted_external"))
 		return gin.H{"pluginId": p.ID, "privateDataRetained": !in.PurgeData}, nil
 	})
 	if e != nil {
-		response.Fail(c, response.Conflict, "插件忙或任务提交失败")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy_or_job_submission_failed")
 		return
 	}
 	c.Set("panel.taskSubmitted", true)

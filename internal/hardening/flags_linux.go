@@ -3,11 +3,12 @@
 package hardening
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"syscall"
 	"unsafe"
+
+	"ezpanel/internal/localize"
 )
 
 func identity(fi os.FileInfo) (uint32, uint32, string) {
@@ -25,7 +26,7 @@ func fileFlags(path string, set *uint32) (uint32, string, error) {
 		return 0, "", e
 	}
 	if !fi.Mode().IsRegular() {
-		return 0, "", errors.New("文件属性保护仅支持普通文件")
+		return 0, "", localize.Error("error.file_properties_protection_only_supports_normal_files")
 	}
 	_, _, id := identity(fi)
 	const (
@@ -49,7 +50,7 @@ func fileFlags(path string, set *uint32) (uint32, string, error) {
 			return 0, id, errno
 		}
 		if uint32(actual) != uint32(flags) {
-			return uint32(actual), id, fmt.Errorf("文件属性写入后校验不一致")
+			return uint32(actual), id, localize.Error("error.file_properties_are_not_consistent_after_writing")
 		}
 	}
 	return uint32(flags), id, nil

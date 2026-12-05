@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Descriptions, Modal, Space, Tag, Typography } from 'antd';
 import { LAYOUT, MONO_FONT } from '../../styles/tokens';
 
@@ -24,7 +25,7 @@ export default function FirewallPortDetail({
   return (
     <Modal
       open={!!detail}
-      title="端口监听详情"
+      title={translate('ui.port_listening_details')}
       width={LAYOUT.shellWidth}
       footer={null}
       onCancel={() => setDetail(undefined)}
@@ -59,22 +60,22 @@ export default function FirewallPortDetail({
                 items={[
                   {
                     key: 'protocol',
-                    label: '协议',
+                    label: translate('ui.agreements'),
                     children: row.protocol.toUpperCase(),
                   },
                   {
                     key: 'address',
-                    label: '监听地址',
+                    label: translate('ui.listening_address'),
                     children: row.address,
                   },
                   {
                     key: 'port',
-                    label: '端口',
+                    label: translate('ui.port'),
                     children: row.port,
                   },
                   {
                     key: 'process',
-                    label: '监听进程',
+                    label: translate('ui.listening_process'),
                     children: processLabel ? (
                       <Tag
                         color={
@@ -95,7 +96,7 @@ export default function FirewallPortDetail({
                   },
                   {
                     key: 'command',
-                    label: '启动命令',
+                    label: translate('ui.start_command'),
                     children: row.command ? (
                       <Typography.Paragraph
                         copyable
@@ -109,7 +110,7 @@ export default function FirewallPortDetail({
                         {row.command}
                       </Typography.Paragraph>
                     ) : (
-                      '无法读取'
+                      translate('ui.unable_to_read')
                     ),
                   },
                 ]}

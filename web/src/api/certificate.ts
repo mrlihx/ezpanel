@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { request } from './client';
 
 export type CertificateAlgorithm =
@@ -11,9 +12,12 @@ export type Certificate = {
   notBefore: string;
   notAfter: string;
   source: 'import' | 'letsencrypt';
+  canRenew: boolean;
   validationMethod: '' | 'http-01' | 'dns-01';
   email: string;
   createdAt: string;
+  deployedSites?: string[];
+  orderStatus?: CertificateOrder['status'];
 };
 export type CertificateDetail = Certificate & {
   certificate: string;
@@ -51,9 +55,19 @@ export type CertificateOrderInput = Pick<
   acceptTerms: true;
 };
 
-export const certificates = (page: number, size: number, keyword: string) =>
+export const certificates = (
+  page: number,
+  size: number,
+  keyword: string,
+  management = false,
+) =>
   request<{ list: Certificate[]; total: number }>('/api/certificates', {
-    params: { page, page_size: size, keyword },
+    params: {
+      page,
+      page_size: size,
+      keyword,
+      view: management ? 'management' : undefined,
+    },
     silentError: true,
   });
 export const certificate = (id: string) =>
@@ -77,7 +91,7 @@ export async function downloadCertificate(id: string, siteId?: string) {
   await fetchDownload(
     `/api/certificates/${encodeURIComponent(id)}/download${siteId ? `?siteId=${encodeURIComponent(siteId)}` : ''}`,
     `certificate-${id}.zip`,
-    '证书下载失败',
+    translate('ui.certificate_download_failed'),
   );
 }
 export const certificateOrders = (siteId?: string) =>

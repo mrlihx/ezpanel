@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/net/http/httpguts"
@@ -128,19 +129,19 @@ func (s *Service) SaveSecurityPolicy(ctx context.Context, currentUA string, poli
 func (s *Service) ApplySecurityPolicy(ctx context.Context, currentUA string, policy SecurityPolicy, refreshSessions bool) error {
 	policy.UserAgentAllow = strings.TrimSpace(policy.UserAgentAllow)
 	if len(policy.UserAgentAllow) > 2048 {
-		return errors.New("User-Agent 限制规则过长（最多 2048 字符）")
+		return localize.Error("error.unlonger_than_the_user_agent_limit_maximum")
 	}
 	if policy.UnauthStatus == 0 {
 		policy.UnauthStatus = http.StatusNotFound
 	}
 	if !slices.Contains(allowedUnauthStatuses, policy.UnauthStatus) {
-		return errors.New("不支持的未认证响应状态码")
+		return localize.Error("error.unsupported_unauthenticed_response_state_code")
 	}
 	if len(policy.UnauthHTML) > 64<<10 {
-		return errors.New("自定义未认证 HTML 不能超过 64KiB")
+		return localize.Error("error.customised_uncertified_html_cannot_exceed_64kib")
 	}
 	if policy.UserAgentEnabled && policy.UserAgentAllow != "" && !matchesUserAgent(currentUA, policy.UserAgentAllow) {
-		return errors.New("当前浏览器 User-Agent 不在允许列表中，为防止锁定面板已拒绝保存")
+		return localize.Error("error.current_browser_user_agent_is_not_in")
 	}
 	raw, _ := json.Marshal(policy)
 	if s.db != nil {
@@ -156,7 +157,7 @@ func (s *Service) ApplySecurityPolicy(ctx context.Context, currentUA string, pol
 			}
 			return nil
 		}); err != nil {
-			return errors.New("无法保存安全访问策略")
+			return localize.Error("error.could_not_save_secure_access_policy")
 		}
 	}
 	s.policyMu.Lock()

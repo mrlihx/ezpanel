@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -269,7 +270,7 @@ func (m *Manager) serviceCommand(id string) []string {
 
 func (m *Manager) uninstallDocker(ctx context.Context, id string) (State, error) {
 	if IsRuntimeEnvironment(id) {
-		return State{}, errors.New("请选择要卸载的运行环境")
+		return State{}, localize.Error("error.select_the_runtime_to_uninstall")
 	}
 	return m.dockerService(ctx, id, "remove")
 }

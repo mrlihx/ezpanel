@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Form, Input, Modal, Skeleton, Switch } from 'antd';
 import { useQuery } from '@tanstack/react-query';
@@ -34,7 +35,11 @@ export default function RsyncReceiverEditor({
   return (
     <Modal
       open
-      title={receiver.name ? '编辑接收任务' : '创建接收任务'}
+      title={
+        receiver.name
+          ? translate('ui.edit_receiving_tasks')
+          : translate('ui.create_recipient_task')
+      }
       width={680}
       onCancel={onClose}
       onOk={() => form.submit()}
@@ -58,17 +63,25 @@ export default function RsyncReceiverEditor({
           autoComplete="off"
           onFinish={(fields) => void onSave({ ...fields, name: receiver.name })}
         >
-          <Form.Item name="path" label="接收目录" rules={[{ required: true }]}>
+          <Form.Item
+            name="path"
+            label={translate('ui.receiving_directory')}
+            rules={[{ required: true }]}
+          >
             <HostToolDirectory />
           </Form.Item>
           <Form.Item
             name="username"
-            label="用户名"
+            label={translate('ui.username')}
             rules={[{ required: true, whitespace: true }]}
           >
             <Input autoComplete="off" />
           </Form.Item>
-          <Form.Item name="password" label="密码" rules={[{ required: true }]}>
+          <Form.Item
+            name="password"
+            label={translate('ui.password')}
+            rules={[{ required: true }]}
+          >
             <Input.Password
               autoComplete="new-password"
               visibilityToggle={{ visible, onVisibleChange: setVisible }}
@@ -76,15 +89,19 @@ export default function RsyncReceiverEditor({
           </Form.Item>
           <Form.Item
             name="allow"
-            label="IP 白名单"
-            extra="每行一个 IP 或 CIDR 网段，留空沿用全局白名单。"
+            label={translate('ui.ip_white_list')}
+            extra={translate('ui.a_single_ip_or_cidr_section_in_each')}
           >
             <Input.TextArea
               rows={3}
               placeholder={'192.168.10.0/24\n192.168.10.10'}
             />
           </Form.Item>
-          <Form.Item name="enabled" label="启用接收" valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={translate('ui.enable_receiving')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </ApplicationSettingsForm>

@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -131,24 +132,33 @@ func hashMCPToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (m *Module) encryptToken(plain string) string {
+func (m *Module) encryptToken(plain string) (string, error) {
 	if plain == "" || m.cfg.AESKey == "" {
-		return plain
+		return plain, nil
 	}
-	if enc, err := store.Encrypt(m.cfg.AESKey, plain); err == nil {
-		return "enc:" + enc
+	enc, err := store.Encrypt(m.cfg.AESKey, plain)
+	if err != nil {
+		return "", err
 	}
-	return plain
+	return "enc:" + enc, nil
 }
 
-func (m *Module) decryptToken(stored string) string {
+func (m *Module) decryptToken(stored string) (string, error) {
 	const prefix = "enc:"
-	if strings.HasPrefix(stored, prefix) && m.cfg.AESKey != "" {
-		if plain, err := store.Decrypt(m.cfg.AESKey, strings.TrimPrefix(stored, prefix)); err == nil && plain != "" {
-			return plain
+	if strings.HasPrefix(stored, prefix) {
+		if m.cfg.AESKey == "" {
+			return "", errors.New("missing AES key for encrypted MCP token")
 		}
+		plain, err := store.Decrypt(m.cfg.AESKey, strings.TrimPrefix(stored, prefix))
+		if err != nil || plain == "" {
+			if err == nil {
+				err = errors.New("empty decrypted MCP token")
+			}
+			return "", err
+		}
+		return plain, nil
 	}
-	return stored
+	return stored, nil
 }
 
 func (m *Module) ensureTables() error {
@@ -175,15 +185,23 @@ func (m *Module) clearLegacyToken(tx *gorm.DB) error {
 		return nil
 	}
 	// 仅轮换仍存在的凭据。旧配置里的孤立令牌可能已被撤销，不能用它重建凭据。
+	legacyPlain, err := m.decryptToken(strings.TrimSpace(cfg.Token))
+	if err != nil {
+		return err
+	}
 	var cred MCPCredential
-	err = tx.Take(&cred, "token_hash = ?", hashMCPToken(m.decryptToken(strings.TrimSpace(cfg.Token)))).Error
+	err = tx.Take(&cred, "token_hash = ?", hashMCPToken(legacyPlain)).Error
 	if err == nil {
 		token, err := generateToken()
 		if err != nil {
 			return err
 		}
+		encToken, err := m.encryptToken(token)
+		if err != nil {
+			return err
+		}
 		if err := tx.Model(&cred).Updates(map[string]any{
-			"token_hash": hashMCPToken(token), "token_enc": m.encryptToken(token), "token_prefix": token[:12],
+			"token_hash": hashMCPToken(token), "token_enc": encToken, "token_prefix": token[:12],
 		}).Error; err != nil {
 			return err
 		}
@@ -213,18 +231,13 @@ func (m *Module) recordCallLog(credID, credName, clientIP, method, toolName stri
 		ErrorMsg:       strings.TrimSpace(errMsg),
 		CreatedAt:      time.Now().UTC(),
 	}
-	go func() {
-		if err := m.db.Create(&entry).Error; err != nil {
-			return
-		}
-		var total int64
-		if err := m.db.Model(&MCPLog{}).Count(&total).Error; err == nil && total > maxMCPLogRows+100 {
-			var cutoff MCPLog
-			if err := m.db.Order("id DESC").Offset(maxMCPLogRows).Limit(1).First(&cutoff).Error; err == nil && cutoff.ID > 0 {
-				_ = m.db.Where("id <= ?", cutoff.ID).Delete(&MCPLog{}).Error
-			}
-		}
-	}()
+	if err := m.db.Create(&entry).Error; err != nil || entry.ID%128 != 0 {
+		return
+	}
+	var cutoff MCPLog
+	if err := m.db.Select("id").Order("id DESC").Offset(maxMCPLogRows).Take(&cutoff).Error; err == nil {
+		_ = m.db.Where("id <= ?", cutoff.ID).Delete(&MCPLog{}).Error
+	}
 }
 
 // authenticateCredential verifies the MCP service is enabled and validates the Bearer token
@@ -234,66 +247,87 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, rpcResponse{
 			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32603, Message: "Internal server error"},
+			Error:   &rpcError{Code: -32603, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.internal_error"))},
 		})
 		return cfg, nil, false
 	}
 	if !cfg.Enabled {
 		c.JSON(http.StatusForbidden, rpcResponse{
 			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32000, Message: "MCP service is disabled"},
+			Error:   &rpcError{Code: -32000, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.disabled"))},
 		})
 		return cfg, nil, false
 	}
 
 	provided := extractBearerToken(c)
 	if provided == "" {
-		m.recordCallLog("", "未知", c.ClientIP(), "auth", "", false, 0, "缺少访问令牌")
+		m.recordCallLog("", "", c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.missing_token")))
 		c.JSON(http.StatusUnauthorized, rpcResponse{
 			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32001, Message: "Unauthorized"},
+			Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},
 		})
 		return cfg, nil, false
 	}
 
 	var cred MCPCredential
 	if err := m.db.Where("token_hash = ?", hashMCPToken(provided)).First(&cred).Error; err == nil {
-		storedPlain := m.decryptToken(cred.TokenEnc)
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(storedPlain)) != 1 {
-			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, "密钥校验失败")
+		storedPlain, decErr := m.decryptToken(cred.TokenEnc)
+		if decErr != nil || subtle.ConstantTimeCompare([]byte(provided), []byte(storedPlain)) != 1 {
+			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.invalid_key")))
 			c.JSON(http.StatusUnauthorized, rpcResponse{
 				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32001, Message: "Unauthorized"},
+				Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},
 			})
 			return cfg, nil, false
 		}
 		if !cred.Enabled {
-			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, "凭据已停用")
+			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.disabled")))
 			c.JSON(http.StatusForbidden, rpcResponse{
 				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32001, Message: "MCP credential is disabled"},
+				Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.credential_disabled"))},
 			})
 			return cfg, nil, false
 		}
 		if cred.ExpiresAt != nil && !cred.ExpiresAt.After(time.Now()) {
-			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, "凭据已过期")
+			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.expired")))
 			c.JSON(http.StatusUnauthorized, rpcResponse{
 				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32001, Message: "MCP credential has expired"},
+				Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.credential_expired"))},
 			})
 			return cfg, nil, false
 		}
 		now := time.Now().UTC()
-		go func(id string, ts time.Time) {
-			_ = m.db.Model(&MCPCredential{}).Where("id = ?", id).Update("last_used_at", ts).Error
-		}(cred.ID, now)
-		return cred.Permissions.toConfig(true, storedPlain), &cred, true
+		if cred.LastUsedAt == nil || now.Sub(*cred.LastUsedAt) >= time.Minute {
+			_ = m.db.Model(&MCPCredential{}).
+				Where("id = ? AND (last_used_at IS NULL OR last_used_at <= ?)", cred.ID, now.Add(-time.Minute)).
+				Update("last_used_at", now).Error
+		}
+		effective := cred.Permissions.toConfig(true, storedPlain)
+		for _, limit := range []struct {
+			name    string
+			allowed *bool
+		}{
+			{"allowSystemRead", &effective.AllowSystemRead},
+			{"allowWebsiteRead", &effective.AllowWebsiteRead},
+			{"allowDockerRead", &effective.AllowDockerRead},
+			{"allowDockerManage", &effective.AllowDockerManage},
+			{"allowFileRead", &effective.AllowFileRead},
+			{"allowWafRead", &effective.AllowWafRead},
+			{"allowServiceRead", &effective.AllowServiceRead},
+			{"allowServiceManage", &effective.AllowServiceManage},
+			{"allowCronRead", &effective.AllowCronRead},
+		} {
+			if allowed, set := cfg.ToolLimits[limit.name]; set && !allowed {
+				*limit.allowed = false
+			}
+		}
+		return effective, &cred, true
 	}
 
-	m.recordCallLog("", "未知", c.ClientIP(), "auth", "", false, 0, "无效的访问令牌")
+	m.recordCallLog("", "", c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.invalid_token")))
 	c.JSON(http.StatusUnauthorized, rpcResponse{
 		JSONRPC: "2.0",
-		Error:   &rpcError{Code: -32001, Message: "Unauthorized"},
+		Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},
 	})
 	return cfg, nil, false
 }
@@ -306,7 +340,7 @@ func (m *Module) handleGetStatus(c *gin.Context) {
 	bound, listenErr := m.bound, m.listenErr
 	m.mu.Unlock()
 	if err != nil {
-		response.Fail(c, response.Internal, "读取 MCP 状态失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_status")
 		return
 	}
 	var totalCreds, activeCreds, calls24h int64
@@ -328,7 +362,7 @@ func (m *Module) handleGetStatus(c *gin.Context) {
 		"enabled":               bound.port != 0,
 		"port":                  cfg.listenPort(cur.Port),
 		"scheme":                scheme,
-		"listenError":           listenErr,
+		"listenError":           localize.FromRequest(c.Request).Record(listenErr),
 		"endpoint":              endpointPath,
 		"credentialCount":       totalCreds,
 		"activeCredentialCount": activeCreds,
@@ -345,14 +379,14 @@ func (m *Module) handleSetService(c *gin.Context) {
 		return
 	}
 	if in.Enabled == nil && in.Port == nil {
-		response.Fail(c, response.Invalid, "请指定 MCP 启停状态或端口")
+		response.FailEvent(c, response.Invalid, "api.please_specify_mcp_startup_state_or_port")
 		return
 	}
 	m.mu.Lock()
 	cfg, err := m.loadConfigLocked()
 	if err != nil {
 		m.mu.Unlock()
-		response.Fail(c, response.Internal, "读取 MCP 配置失败")
+		response.FailEvent(c, response.Internal, "api.reading_mcp_configuration_failed")
 		return
 	}
 	next := cfg
@@ -365,18 +399,18 @@ func (m *Module) handleSetService(c *gin.Context) {
 	code, err := m.updateListenerLocked(c.Request.Context(), cfg, next, in.Port != nil)
 	m.mu.Unlock()
 	if err != nil {
-		response.Fail(c, code, err.Error())
+		response.FailError(c, code, err)
 		return
 	}
 	if in.Port != nil {
 		c.Set("panel.auditAction", "mcp-port")
-		c.Set("panel.auditDetail", "修改 MCP 监听端口为 "+strconv.Itoa(next.Port))
+		c.Set("panel.auditEvent", localize.New("audit.mcp.port", next.Port))
 	} else if next.Enabled {
 		c.Set("panel.auditAction", "mcp-start")
-		c.Set("panel.auditDetail", "启动 MCP 运维服务")
+		c.Set("panel.auditEvent", localize.New("audit.mcp.started"))
 	} else {
 		c.Set("panel.auditAction", "mcp-stop")
-		c.Set("panel.auditDetail", "停止 MCP 运维服务")
+		c.Set("panel.auditEvent", localize.New("audit.mcp.stopped"))
 	}
 	response.OK(c, gin.H{"enabled": next.Enabled, "port": next.listenPort(m.cfg.Current().Port)})
 }
@@ -384,7 +418,7 @@ func (m *Module) handleSetService(c *gin.Context) {
 func (m *Module) handleListCredentials(c *gin.Context) {
 	var rows []MCPCredential
 	if err := m.db.Order("created_at DESC").Find(&rows).Error; err != nil {
-		response.Fail(c, response.Internal, "读取 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_credential")
 		return
 	}
 	out := make([]credentialView, 0, len(rows))
@@ -409,23 +443,23 @@ func (m *Module) handleCreateCredential(c *gin.Context) {
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		response.Fail(c, response.Invalid, "凭据名称须为 1 至 64 个有效字符")
+		response.FailEvent(c, response.Invalid, "api.the_credential_name_must_be_between_1")
 		return
 	}
 	if in.ExpireDays < 0 || in.ExpireDays > 3650 {
-		response.Fail(c, response.Invalid, "有效期天数须在 0 至 3650 之间（0 表示永久）")
+		response.FailEvent(c, response.Invalid, "api.the_number_of_days_valid_must_be")
 		return
 	}
 	plain, err := generateToken()
 	if err != nil {
-		response.Fail(c, response.Internal, "生成 MCP 密钥失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_generate_mcp_key")
 		return
 	}
 	perms := defaultToolPermissions()
 	if in.Permissions != nil {
 		perms = *in.Permissions
 		if err := m.validateFileRoots(&perms); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
@@ -443,11 +477,16 @@ func (m *Module) handleCreateCredential(c *gin.Context) {
 	if len(prefix) > 12 {
 		prefix = prefix[:12]
 	}
+	encToken, err := m.encryptToken(plain)
+	if err != nil {
+		response.FailEvent(c, response.Internal, "api.saving_mcp_credential_failed")
+		return
+	}
 	cred := MCPCredential{
 		ID:          store.ID(),
 		Name:        name,
 		TokenPrefix: prefix,
-		TokenEnc:    m.encryptToken(plain),
+		TokenEnc:    encToken,
 		TokenHash:   hashMCPToken(plain),
 		Enabled:     enabled,
 		Permissions: perms,
@@ -456,11 +495,11 @@ func (m *Module) handleCreateCredential(c *gin.Context) {
 		UpdatedAt:   now,
 	}
 	if err := m.db.Create(&cred).Error; err != nil {
-		response.Fail(c, response.Internal, "保存 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.saving_mcp_credential_failed")
 		return
 	}
 	c.Set("panel.auditAction", "mcp-credential-create")
-	c.Set("panel.auditDetail", "创建 MCP 凭据["+name+"]")
+	c.Set("panel.auditEvent", localize.New("audit.mcp.created_credential", name))
 	response.OK(c, toCredentialView(cred, plain))
 }
 
@@ -469,10 +508,10 @@ func (m *Module) handleUpdateCredential(c *gin.Context) {
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "MCP 凭据不存在")
+			response.FailEvent(c, response.NotFound, "api.mcp_evidence_does_not_exist")
 			return
 		}
-		response.Fail(c, response.Internal, "读取 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_credential")
 		return
 	}
 	var in credentialInput
@@ -481,17 +520,17 @@ func (m *Module) handleUpdateCredential(c *gin.Context) {
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		response.Fail(c, response.Invalid, "凭据名称须为 1 至 64 个有效字符")
+		response.FailEvent(c, response.Invalid, "api.the_credential_name_must_be_between_1")
 		return
 	}
 	if in.ExpireDays < 0 || in.ExpireDays > 3650 {
-		response.Fail(c, response.Invalid, "有效期天数须在 0 至 3650 之间（0 表示永久）")
+		response.FailEvent(c, response.Invalid, "api.the_number_of_days_valid_must_be")
 		return
 	}
 	cred.Name = name
 	if in.Permissions != nil {
 		if err := m.validateFileRoots(in.Permissions); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		cred.Permissions = *in.Permissions
@@ -509,11 +548,11 @@ func (m *Module) handleUpdateCredential(c *gin.Context) {
 	}
 	cred.UpdatedAt = time.Now().UTC()
 	if err := m.db.Save(&cred).Error; err != nil {
-		response.Fail(c, response.Internal, "更新 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.update_mcp_credential_failed")
 		return
 	}
 	c.Set("panel.auditAction", "mcp-credential-update")
-	c.Set("panel.auditDetail", "更新 MCP 凭据["+cred.Name+"]")
+	c.Set("panel.auditEvent", localize.New("audit.mcp.updated_credential", cred.Name))
 	response.OK(c, toCredentialView(cred, ""))
 }
 
@@ -522,10 +561,10 @@ func (m *Module) handleToggleCredentialStatus(c *gin.Context) {
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "MCP 凭据不存在")
+			response.FailEvent(c, response.NotFound, "api.mcp_evidence_does_not_exist")
 			return
 		}
-		response.Fail(c, response.Internal, "读取 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_credential")
 		return
 	}
 	var in struct {
@@ -540,15 +579,15 @@ func (m *Module) handleToggleCredentialStatus(c *gin.Context) {
 		"enabled":    cred.Enabled,
 		"updated_at": cred.UpdatedAt,
 	}).Error; err != nil {
-		response.Fail(c, response.Internal, "更新凭据状态失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_update_credential_status")
 		return
 	}
-	stateText := "停用"
+	statusCode := "audit.mcp.disabled_credential"
 	if cred.Enabled {
-		stateText = "启用"
+		statusCode = "audit.mcp.enabled_credential"
 	}
 	c.Set("panel.auditAction", "mcp-credential-status")
-	c.Set("panel.auditDetail", stateText+" MCP 凭据["+cred.Name+"]")
+	c.Set("panel.auditEvent", localize.New(statusCode, cred.Name))
 	response.OK(c, toCredentialView(cred, ""))
 }
 
@@ -557,18 +596,18 @@ func (m *Module) handleDeleteCredential(c *gin.Context) {
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "MCP 凭据不存在")
+			response.FailEvent(c, response.NotFound, "api.mcp_evidence_does_not_exist")
 			return
 		}
-		response.Fail(c, response.Internal, "读取 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_credential")
 		return
 	}
 	if err := m.db.Delete(&MCPCredential{}, "id = ?", id).Error; err != nil {
-		response.Fail(c, response.Internal, "删除 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_remove_mcp_credential")
 		return
 	}
 	c.Set("panel.auditAction", "mcp-credential-delete")
-	c.Set("panel.auditDetail", "删除 MCP 凭据["+cred.Name+"]")
+	c.Set("panel.auditEvent", localize.New("audit.mcp.deleted_credential", cred.Name))
 	response.OK(c, nil)
 }
 
@@ -577,17 +616,22 @@ func (m *Module) handleGetCredentialSecret(c *gin.Context) {
 	var cred MCPCredential
 	if err := m.db.Where("id = ?", id).First(&cred).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "MCP 凭据不存在")
+			response.FailEvent(c, response.NotFound, "api.mcp_evidence_does_not_exist")
 			return
 		}
-		response.Fail(c, response.Internal, "读取 MCP 凭据失败")
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_credential")
+		return
+	}
+	plainToken, err := m.decryptToken(cred.TokenEnc)
+	if err != nil {
+		response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_credential")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{
 		"id":    cred.ID,
 		"name":  cred.Name,
-		"token": m.decryptToken(cred.TokenEnc),
+		"token": plainToken,
 	})
 }
 
@@ -597,6 +641,7 @@ func (m *Module) handleListLogs(c *gin.Context) {
 		query = query.Where("credential_id = ?", id)
 	}
 	rows := []MCPLog{}
+	out := gin.H{}
 	if response.PageRequested(c) {
 		page, size, ok := response.Page(c, 500, 20)
 		if !ok {
@@ -604,31 +649,39 @@ func (m *Module) handleListLogs(c *gin.Context) {
 		}
 		var total int64
 		if query.Count(&total).Error != nil || query.Order("id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-			response.Fail(c, response.Internal, "读取 MCP 日志失败")
+			response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_log")
 			return
 		}
-		response.OK(c, gin.H{"list": rows, "total": total})
-		return
-	}
-	limit := 100
-	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 500 {
-			limit = v
+		out["total"] = total
+	} else {
+		limit := 100
+		if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+			if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 500 {
+				limit = v
+			}
+		}
+		if err := query.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
+			response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_log")
+			return
 		}
 	}
-	if err := query.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
-		response.Fail(c, response.Internal, "读取 MCP 日志失败")
-		return
+	locale := localize.FromRequest(c.Request)
+	for i := range rows {
+		rows[i].ErrorMsg = locale.Record(rows[i].ErrorMsg)
+		if rows[i].CredentialID == "" && rows[i].CredentialName == "" {
+			rows[i].CredentialName = locale.Render(localize.New("mcp.auth.unknown"))
+		}
 	}
-	response.OK(c, gin.H{"list": rows})
+	out["list"] = rows
+	response.OK(c, out)
 }
 
 func (m *Module) handleClearLogs(c *gin.Context) {
 	if err := m.db.Exec("DELETE FROM mcp_logs").Error; err != nil {
-		response.Fail(c, response.Internal, "清空 MCP 日志失败")
+		response.FailEvent(c, response.Internal, "api.emptying_mcp_log_failed")
 		return
 	}
 	c.Set("panel.auditAction", "mcp-logs-clear")
-	c.Set("panel.auditDetail", "清空 MCP 调用日志")
+	c.Set("panel.auditEvent", localize.New("audit.mcp.cleared_logs"))
 	response.OK(c, nil)
 }

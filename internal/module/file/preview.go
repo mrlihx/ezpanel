@@ -33,7 +33,7 @@ func (m *Module) previewFile(c *gin.Context) {
 		return
 	}
 	if !info.Mode().IsRegular() {
-		response.Fail(c, response.Forbidden, "仅支持普通文件预览")
+		response.FailEvent(c, response.Forbidden, "api.only_a_preview_of_normal_files_is")
 		return
 	}
 	var header [512]byte
@@ -44,7 +44,7 @@ func (m *Module) previewFile(c *gin.Context) {
 	}
 	kind := previewMediaType(header[:n], strings.ToLower(filepath.Ext(info.Name())))
 	if kind == "" {
-		response.Fail(c, response.Forbidden, "文件格式不支持在线预览")
+		response.FailEvent(c, response.Forbidden, "api.file_format_does_not_support_online_previews")
 		return
 	}
 	c.Header("Content-Type", kind)

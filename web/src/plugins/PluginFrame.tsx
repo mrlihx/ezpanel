@@ -1,6 +1,9 @@
+import { t as translate } from '../i18n';
+import { t } from '../i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Result, Spin } from 'antd';
 import { APIError, request } from '../api/client';
+import { saveBlob } from '../utils/download';
 import { SPACING } from '../styles/tokens';
 import type { PanelResourceKind, PanelSDK } from '../../../sdk/ts/panel-sdk';
 import {
@@ -30,7 +33,11 @@ export default function PluginFrame({
       (data) => setURL(data.url),
       (err: unknown) => {
         if (!controller.signal.aborted)
-          setError(err instanceof Error ? err.message : '无法启动隔离页面');
+          setError(
+            err instanceof Error
+              ? err.message
+              : t('ui.could_not_open_the_sandboxed_page'),
+          );
       },
     );
     return () => controller.abort();
@@ -39,7 +46,7 @@ export default function PluginFrame({
     return (
       <Result
         status="error"
-        title="插件隔离页面加载失败"
+        title={translate('ui.failed_to_load_plugin_quarantine_page')}
         subTitle={error}
         extra={
           <Button
@@ -49,7 +56,7 @@ export default function PluginFrame({
               setAttempt((n) => n + 1);
             }}
           >
-            重新加载
+            {translate('ui.reload')}
           </Button>
         }
       />
@@ -89,7 +96,7 @@ function FrameDocument({
   useLayoutEffect(() => {
     const calls = new Map<number, AbortController>();
     const timer = window.setTimeout(
-      () => fail('插件隔离运行时或入口未能加载'),
+      () => fail(translate('ui.the_plugin_was_not_loaded_while_running_in')),
       15000,
     );
     const init = (event: MessageEvent) => {
@@ -110,7 +117,11 @@ function FrameDocument({
           return;
         }
         if (data.op === 'failed') {
-          fail('插件入口执行失败，请检查插件兼容性');
+          fail(
+            translate(
+              'ui.plugin_entry_failed_please_check_plugin_compatibility',
+            ),
+          );
           return;
         }
         if (data.op === 'size') {
@@ -131,7 +142,11 @@ function FrameDocument({
         if (calls.size >= 16) {
           channel.port1.postMessage({
             requestId,
-            error: { message: '插件请求过多', code: 429, status: 429 },
+            error: {
+              message: translate('ui.too_many_plugin_requests'),
+              code: 429,
+              status: 429,
+            },
           } satisfies FrameReply);
           return;
         }
@@ -142,7 +157,7 @@ function FrameDocument({
           if (data.op === 'api') {
             const { path, method, headers, body } = data.input;
             if (typeof path !== 'string')
-              throw new APIError(1001, '插件 API 路径无效');
+              throw new APIError(1001, translate('ui.plugin_api_path_invalid'));
             let content: BodyInit | undefined;
             if (body && typeof body === 'object' && 'form' in body) {
               const form = new FormData();
@@ -157,8 +172,31 @@ function FrameDocument({
               redirect: 'error',
             });
           }
+          if (data.op === 'downloadCSV') {
+            const { filename, content } = data.input ?? {};
+            if (
+              typeof filename !== 'string' ||
+              filename.length > 204 ||
+              !filename.toLowerCase().endsWith('.csv') ||
+              filename.length <= 4 ||
+              filename.includes('/') ||
+              filename.includes('\\') ||
+              [...filename].some(
+                (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+              ) ||
+              typeof content !== 'string' ||
+              content.length > 16 * 1024 * 1024
+            ) {
+              throw new APIError(
+                1001,
+                translate('ui.invalid_plugin_parameter'),
+              );
+            }
+            saveBlob('\uFEFF' + content, filename, 'text/csv;charset=utf-8');
+            return;
+          }
           if (typeof data.input !== 'string')
-            throw new APIError(1001, '插件参数无效');
+            throw new APIError(1001, translate('ui.invalid_plugin_parameter'));
           switch (data.op) {
             case 'navigate':
               return current.navigate(data.input);
@@ -185,7 +223,7 @@ function FrameDocument({
               );
               return current.showTask?.(data.input);
           }
-          throw new APIError(1001, '插件能力未开放');
+          throw new APIError(1001, translate('ui.plugin_capability_not_open'));
         };
         void run()
           .then(
@@ -199,7 +237,9 @@ function FrameDocument({
                 requestId,
                 error: {
                   message:
-                    error instanceof Error ? error.message : '插件请求失败',
+                    error instanceof Error
+                      ? error.message
+                      : translate('ui.plugin_request_failed'),
                   code: error instanceof APIError ? error.code : 5000,
                   status: error instanceof APIError ? error.status : undefined,
                 },
@@ -238,8 +278,8 @@ function FrameDocument({
       <iframe
         ref={frame}
         src={url}
-        title={`插件 ${sdk.pluginId}`}
-        sandbox="allow-scripts"
+        title={translate('ui.plugin_2', sdk.pluginId)}
+        sandbox="allow-scripts allow-downloads"
         referrerPolicy="no-referrer"
         style={{
           display: 'block',

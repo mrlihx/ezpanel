@@ -7,26 +7,27 @@ import (
 	"slices"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 
 	"github.com/gin-gonic/gin"
 )
 
 var websiteAuditActions = map[string]string{
-	"PUT /columns": "调整网站列表列",
-	"POST ":        "创建网站", "PUT /:id": "修改网站设置", "DELETE /:id": "删除网站",
-	"PUT /:id/remark": "修改备注", "POST /:id/enable": "启用网站", "POST /:id/disable": "停用网站",
-	"POST /:id/ssl": "配置 SSL", "DELETE /:id/ssl": "关闭 SSL", "POST /:id/ssl/check": "检查证书覆盖范围",
-	"PUT /:id/rewrite": "修改伪静态", "PUT /:id/redirect": "修改重定向",
-	"DELETE /:id/logs": "清空网站日志", "GET /:id/logs/download": "下载网站日志",
-	"POST /nginx/reload":        "重载 OpenResty",
-	"POST /:id/runtime-restart": "重启项目", "PUT /:id/runtime-registry": "修改依赖镜像源",
-	"PUT /:id/python-packages": "修改 Python 依赖文件", "POST /:id/python-packages": "管理 Python 依赖",
-	"POST /:id/node-packages":               "管理 Node.js 模块",
-	"POST /:id/clone":                       "克隆网站",
-	"POST /:id/snapshots":                   "创建配置快照",
-	"POST /:id/snapshots/:snapId/restore":   "还原配置快照",
-	"PUT /:id/extras":                       "修改维护/性能设置",
+	"PUT /columns": "audit.website.edit_columns",
+	"POST ":        "audit.website.create", "PUT /:id": "audit.website.edit", "DELETE /:id": "audit.website.delete",
+	"PUT /:id/remark": "audit.website.update_note", "POST /:id/enable": "audit.website.enable", "POST /:id/disable": "audit.website.disable",
+	"POST /:id/ssl": "audit.website.configure_ssl", "DELETE /:id/ssl": "audit.website.disable_ssl", "POST /:id/ssl/check": "audit.website.check_certificate_coverage",
+	"PUT /:id/rewrite": "audit.website.edit_rewrites", "PUT /:id/redirect": "audit.website.edit_redirect",
+	"DELETE /:id/logs": "audit.website.clear_logs", "GET /:id/logs/download": "audit.website.download_logs",
+	"POST /nginx/reload":        "audit.website.reload_openresty",
+	"POST /:id/runtime-restart": "audit.website.restart_project", "PUT /:id/runtime-registry": "audit.website.change_registry",
+	"PUT /:id/python-packages": "audit.website.edit_python_requirements", "POST /:id/python-packages": "audit.website.manage_python_packages",
+	"POST /:id/node-packages":             "audit.website.manage_node_packages",
+	"POST /:id/clone":                     "audit.website.clone",
+	"POST /:id/snapshots":                 "audit.website.create_snapshot",
+	"POST /:id/snapshots/:snapId/restore": "audit.website.restore_snapshot",
+	"PUT /:id/extras":                     "audit.website.edit_runtime_options",
 }
 
 func auditWebsiteRoute(c *gin.Context) {
@@ -37,80 +38,82 @@ func auditWebsiteRoute(c *gin.Context) {
 	c.Next()
 }
 
-func auditSite(c *gin.Context, action string, details ...string) {
+func auditSite(c *gin.Context, action string, details ...localize.Event) {
 	if action != "" {
 		c.Set("panel.auditAction", action)
 	}
 	if len(details) != 0 {
-		c.Set("panel.auditDetail", strings.Join(details, "\n"))
+		c.Set("panel.auditDetails", details)
 	}
 }
 
-func siteChanges(old, row store.Website) (string, []string) {
-	details := []string{}
-	change := func(label, from, to string) {
+func siteChanges(old, row store.Website) (string, []localize.Event) {
+	details := []localize.Event{}
+	change := func(label localize.Event, from, to string) {
 		if from != to {
-			details = append(details, fmt.Sprintf("%s %s → %s", label, auditValue(from), auditValue(to)))
+			details = append(details, localize.New("audit.website.change_value", label, auditValue(from), auditValue(to)))
 		}
 	}
 	added, removed := domainChanges(websiteDomains(old), websiteDomains(row))
 	if len(added) != 0 {
-		details = append(details, "添加域名 "+strings.Join(added, "、"))
+		details = append(details, localize.New("audit.website.domains_added", strings.Join(added, ", ")))
 	}
 	if len(removed) != 0 {
-		details = append(details, "移除域名 "+strings.Join(removed, "、"))
+		details = append(details, localize.New("audit.website.domains_removed", strings.Join(removed, ", ")))
 	}
-	change("PHP 版本", old.PHPVersion, row.PHPVersion)
-	change("名称", old.Name, row.Name)
-	change("项目目录", old.Root, row.Root)
-	change("站点类型", old.ProjectType, row.ProjectType)
-	change("运行环境版本", old.RuntimeVersion, row.RuntimeVersion)
-	change("启动方式", old.RuntimeLaunch, row.RuntimeLaunch)
-	change("入口文件", old.RuntimeEntry, row.RuntimeEntry)
-	change("执行文件", old.RuntimeFile, row.RuntimeFile)
-	change("项目端口", fmt.Sprint(old.RuntimePort), fmt.Sprint(row.RuntimePort))
-	change("工作进程", fmt.Sprint(old.RuntimeWorkers), fmt.Sprint(row.RuntimeWorkers))
-	change("工作线程", fmt.Sprint(old.RuntimeThreads), fmt.Sprint(row.RuntimeThreads))
-	change("执行超时", fmt.Sprint(old.RuntimeTimeout), fmt.Sprint(row.RuntimeTimeout))
-	change("开机自启动", auditSwitch(old.RuntimeAutoStart), auditSwitch(row.RuntimeAutoStart))
-	change("包管理器", old.RuntimePackageManager, row.RuntimePackageManager)
-	change("启动脚本", old.RuntimeScript, row.RuntimeScript)
-	change("备注", old.Remark, row.Remark)
+	change(localize.New("audit.website.label_php_version"), old.PHPVersion, row.PHPVersion)
+	change(localize.New("audit.website.label_name"), old.Name, row.Name)
+	change(localize.New("audit.website.label_project_directory"), old.Root, row.Root)
+	change(localize.New("audit.website.label_project_type"), old.ProjectType, row.ProjectType)
+	change(localize.New("audit.website.label_runtime_version"), old.RuntimeVersion, row.RuntimeVersion)
+	change(localize.New("audit.website.label_launch_method"), old.RuntimeLaunch, row.RuntimeLaunch)
+	change(localize.New("audit.website.label_entry_file"), old.RuntimeEntry, row.RuntimeEntry)
+	change(localize.New("audit.website.label_executable"), old.RuntimeFile, row.RuntimeFile)
+	change(localize.New("audit.website.label_project_port"), fmt.Sprint(old.RuntimePort), fmt.Sprint(row.RuntimePort))
+	change(localize.New("audit.website.label_workers"), fmt.Sprint(old.RuntimeWorkers), fmt.Sprint(row.RuntimeWorkers))
+	change(localize.New("audit.website.label_threads"), fmt.Sprint(old.RuntimeThreads), fmt.Sprint(row.RuntimeThreads))
+	change(localize.New("audit.website.label_execution_timeout"), fmt.Sprint(old.RuntimeTimeout), fmt.Sprint(row.RuntimeTimeout))
+	if old.RuntimeAutoStart != row.RuntimeAutoStart {
+		details = append(details, localize.New("audit.website.auto_start_changed", auditSwitch(old.RuntimeAutoStart), auditSwitch(row.RuntimeAutoStart)))
+	}
+	change(localize.New("audit.website.label_package_manager"), old.RuntimePackageManager, row.RuntimePackageManager)
+	change(localize.New("audit.website.label_start_script"), old.RuntimeScript, row.RuntimeScript)
+	change(localize.New("audit.website.label_note"), old.Remark, row.Remark)
 	if old.RuntimeEnvironment != row.RuntimeEnvironment && old.RuntimeVersion == row.RuntimeVersion {
-		details = append(details, "更换同版本运行环境")
+		details = append(details, localize.New("audit.website.runtime_replaced"))
 	}
 	// 启动命令和变量值可能含应用凭据，只记录发生过变更。
 	if old.RuntimeCommand != row.RuntimeCommand {
-		details = append(details, "修改启动命令")
+		details = append(details, localize.New("audit.website.command_changed"))
 	}
 	if old.RuntimeEnv != row.RuntimeEnv {
-		details = append(details, "修改环境变量")
+		details = append(details, localize.New("audit.website.env_changed"))
 	}
 	sameRoute := func(a, b store.ProxyRoute) bool { return reflect.DeepEqual(a, b) }
 	if !slices.EqualFunc(old.ProxyRoutes, row.ProxyRoutes, sameRoute) {
-		details = append(details, fmt.Sprintf("反向代理规则 %d 条 → %d 条", len(old.ProxyRoutes), len(row.ProxyRoutes)))
+		details = append(details, localize.New("audit.website.proxy_rules_changed", len(old.ProxyRoutes), len(row.ProxyRoutes)))
 		for _, route := range row.ProxyRoutes {
 			if !slices.ContainsFunc(old.ProxyRoutes, func(oldRoute store.ProxyRoute) bool { return sameRoute(oldRoute, route) }) {
-				details = append(details, fmt.Sprintf("保存规则 %s %s → %s（%s）", route.Name, route.Path, auditURL(route.Target), auditSwitch(route.Enabled)))
+				details = append(details, localize.New("audit.website.saved_proxy_rule", route.Name, route.Path, auditURL(route.Target), auditSwitch(route.Enabled)))
 			}
 		}
 		for _, route := range old.ProxyRoutes {
 			if !slices.ContainsFunc(row.ProxyRoutes, func(current store.ProxyRoute) bool { return current.Name == route.Name && current.Path == route.Path }) {
-				details = append(details, fmt.Sprintf("移除规则 %s %s", route.Name, route.Path))
+				details = append(details, localize.New("audit.website.removed_proxy_rule", route.Name, route.Path))
 			}
 		}
 	}
 	if len(details) == 1 {
 		switch {
 		case len(added) != 0:
-			return "添加域名", details
+			return "audit.website.add_domain", details
 		case len(removed) != 0:
-			return "移除域名", details
+			return "audit.website.remove_domain", details
 		case old.PHPVersion != row.PHPVersion:
-			return "更换 PHP 版本", details
+			return "audit.website.change_php_version", details
 		}
 	}
-	return "修改网站设置", details
+	return "audit.website.edit", details
 }
 
 func domainChanges(old, current []string) (added, removed []string) {
@@ -127,24 +130,24 @@ func domainChanges(old, current []string) (added, removed []string) {
 	return added, removed
 }
 
-func auditValue(value string) string {
+func auditValue(value string) any {
 	if value == "" {
-		return "未设置"
+		return localize.New("audit.website.not_set")
 	}
 	return value
 }
 
-func auditSwitch(enabled bool) string {
+func auditSwitch(enabled bool) localize.Event {
 	if enabled {
-		return "启用"
+		return localize.New("audit.website.enabled")
 	}
-	return "关闭"
+	return localize.New("audit.website.disabled")
 }
 
-func auditURL(raw string) string {
+func auditURL(raw string) any {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "已配置"
+		return localize.New("audit.website.configured")
 	}
 	u.User, u.RawQuery, u.Fragment, u.ForceQuery = nil, "", "", false
 	return auditValue(u.String())

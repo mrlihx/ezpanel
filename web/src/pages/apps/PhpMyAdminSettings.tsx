@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import {
@@ -42,7 +43,7 @@ export default function PhpMyAdminSettings({
         client.invalidateQueries({ queryKey: ['phpmyadmin-settings'] }),
         client.invalidateQueries({ queryKey: ['phpmyadmin-status'] }),
       ]);
-      void message.success('PHP版本已保存并生效');
+      void message.success(translate('ui.php_version_saved_and_effective'));
     },
   });
   const state = useQuery({
@@ -54,7 +55,7 @@ export default function PhpMyAdminSettings({
   });
   const selected = phpVersion ?? settings.data?.phpVersion ?? '';
   const options: { label: string; value: string; disabled?: boolean }[] = [
-    { label: '自动选择', value: '' },
+    { label: translate('ui.autoselect'), value: '' },
     ...(settings.data?.versions ?? []).map((version) => ({
       label: `PHP ${version}`,
       value: version,
@@ -62,7 +63,7 @@ export default function PhpMyAdminSettings({
   ];
   if (selected && !settings.data?.versions.includes(selected)) {
     options.push({
-      label: `PHP ${selected}（不可用）`,
+      label: translate('ui.php_not_available', selected),
       value: selected,
       disabled: true,
     });
@@ -71,7 +72,7 @@ export default function PhpMyAdminSettings({
     <Modal
       open
       centered
-      title="phpMyAdmin · 设置"
+      title={translate('ui.phpmyadmin_settings')}
       width={600}
       onCancel={onClose}
       footer={null}
@@ -79,27 +80,33 @@ export default function PhpMyAdminSettings({
     >
       <div className="app-settings-stack" style={{ paddingTop: 6 }}>
         <div className="app-settings-section">
-          <div className="app-settings-section-title">基本信息</div>
+          <div className="app-settings-section-title">
+            {translate('ui.basic_information')}
+          </div>
           <Descriptions
             size="small"
             column={1}
             items={[
-              { key: 'version', label: '当前版本', children: app.version },
+              {
+                key: 'version',
+                label: translate('ui.current_version'),
+                children: app.version,
+              },
               {
                 key: 'php',
-                label: 'PHP 环境',
+                label: translate('ui.php_environment'),
                 children: state.data
                   ? state.data.phpAvailable
-                    ? '可用'
+                    ? translate('ui.available')
                     : state.data.reason
-                  : state.error?.message || '读取中',
+                  : state.error?.message || translate('ui.reading_3'),
               },
               {
                 key: 'entry',
-                label: '访问入口',
+                label: translate('ui.access_entrance'),
                 children: (
                   <Link to="/databases/mysql" onClick={onClose}>
-                    数据库管理
+                    {translate('ui.database_management')}
                   </Link>
                 ),
               },
@@ -107,16 +114,18 @@ export default function PhpMyAdminSettings({
           />
         </div>
         <div className="app-settings-section">
-          <div className="app-settings-section-title">运行环境</div>
+          <div className="app-settings-section-title">
+            {translate('ui.runtimes')}
+          </div>
           <ApplicationSettingsForm onFinish={() => save.mutate(selected)}>
             <Form.Item
-              label="PHP 版本"
+              label={translate('ui.php_version')}
               validateStatus={settings.isError ? 'error' : undefined}
               help={settings.error?.message}
-              extra="仅显示已安装且满足 phpMyAdmin 运行要求的 PHP 版本。"
+              extra={translate('ui.shows_only_the_php_version_that_has_been')}
             >
               <Select
-                aria-label="PHP版本"
+                aria-label={translate('ui.php_version_2')}
                 value={selected}
                 options={options}
                 onChange={setPHPVersion}
@@ -138,20 +147,24 @@ export default function PhpMyAdminSettings({
                   selected === settings.data.phpVersion
                 }
               >
-                保存设置
+                {translate('ui.save_settings')}
               </Button>
             </Form.Item>
           </ApplicationSettingsForm>
           <Typography.Text type="secondary">
-            在数据库列表点击「管理」自动登录；每次访问均需有效面板会话。
+            {translate('ui.click_manage_to_log_in_automatically_on_the')}
           </Typography.Text>
         </div>
         <div className="app-settings-section app-settings-danger">
           <div className="app-settings-row">
             <div className="app-settings-row-info">
-              <span className="app-settings-row-title">卸载应用</span>
+              <span className="app-settings-row-title">
+                {translate('ui.uninstall_app')}
+              </span>
               <Typography.Text type="secondary">
-                卸载后将移除 phpMyAdmin 管理入口，不影响数据库数据。
+                {translate(
+                  'ui.the_phpmyadmin_management_portal_will_be_removed_after',
+                )}
               </Typography.Text>
             </div>
             <Button
@@ -159,7 +172,7 @@ export default function PhpMyAdminSettings({
               disabled={busy || !app.uninstallable}
               onClick={uninstall}
             >
-              卸载应用
+              {translate('ui.uninstall_app')}
             </Button>
           </div>
         </div>

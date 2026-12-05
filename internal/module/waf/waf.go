@@ -16,6 +16,7 @@ import (
 
 	"ezpanel/internal/config"
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/security"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -37,6 +38,7 @@ type Module struct {
 	firewall        *security.Module
 	alertSender     AlertSender
 	syncMu          sync.Mutex
+	configMu        sync.Mutex
 	geoRevision     uint64
 	geoIndexVersion string
 	alertMu         sync.Mutex
@@ -240,7 +242,7 @@ func (m *Module) overview(c *gin.Context) {
 		{m.wafDB.WithContext(ctx).Model(&Ban{}).Where("(status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", nowUnix), &activeBans},
 	} {
 		if err := q.query.Count(q.dest).Error; err != nil {
-			response.Fail(c, response.System, "查询防护统计失败")
+			response.FailEvent(c, response.System, "api.failed_to_query_protection_statistics")
 			return
 		}
 	}
@@ -248,17 +250,17 @@ func (m *Module) overview(c *gin.Context) {
 	// 站点防护统计
 	cfg, err := m.loadGlobalConfig(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "读取防护配置失败")
+		response.FailEvent(c, response.System, "api.reading_protection_configuration_failed")
 		return
 	}
 	var websites []store.Website
 	if err := m.db.WithContext(ctx).Select("id, name, enabled").Find(&websites).Error; err != nil {
-		response.Fail(c, response.System, "读取站点列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_list_of_sites")
 		return
 	}
 	var policies []SitePolicy
 	if err := m.db.WithContext(ctx).Find(&policies).Error; err != nil {
-		response.Fail(c, response.System, "读取站点防护策略失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_site_protection_strategy")
 		return
 	}
 	pm := make(map[string]SitePolicy, len(policies))
@@ -289,7 +291,7 @@ func (m *Module) overview(c *gin.Context) {
 	}
 	var statRows []HourlyStat
 	if err := m.wafDB.WithContext(ctx).Where("hour_ts >= ?", trendStart).Find(&statRows).Error; err != nil {
-		response.Fail(c, response.System, "查询趋势统计失败")
+		response.FailEvent(c, response.System, "api.failed_to_query_trend_statistics")
 		return
 	}
 	trendMap := map[int64]*trendPoint{}
@@ -325,9 +327,10 @@ func (m *Module) overview(c *gin.Context) {
 		Count int64  `json:"count"`
 	}
 	groups := make([]groupItem, 0, len(groupMap))
+	locale := localize.FromRequest(c.Request)
 	for g, cnt := range groupMap {
 		if cnt > 0 {
-			groups = append(groups, groupItem{Group: g, Label: ruleGroupLabel(g), Count: cnt})
+			groups = append(groups, groupItem{Group: g, Label: locale.Label("waf.group."+g, g), Count: cnt})
 		}
 	}
 	slices.SortFunc(groups, func(a, b groupItem) int {
@@ -383,6 +386,13 @@ func (m *Module) overview(c *gin.Context) {
 		Scan(&topIPs).Error
 	if topIPs == nil {
 		topIPs = []ipTop{}
+	}
+	if locale == localize.English {
+		for i := range topIPs {
+			if location := geoip.LocationFor(topIPs[i].IP, locale); location != "" {
+				topIPs[i].Location = location
+			}
+		}
 	}
 
 	realtime := m.readRealtimeMetrics(nowUnix)
@@ -455,20 +465,22 @@ func (m *Module) readRealtimeMetrics(nowUnix int64) wafRealtimeMetrics {
 func (m *Module) getConfig(c *gin.Context) {
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取 WAF 全局配置失败")
+		response.FailEvent(c, response.System, "api.reading_waf_global_configuration_failed")
 		return
 	}
 	response.OK(c, gin.H{"config": cfg, "engine": m.engineStatus(c.Request.Context())})
 }
 
 func (m *Module) saveConfig(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	oldCfg, _ := m.loadGlobalConfig(c.Request.Context())
 	var in GlobalConfig
 	if !response.Bind(c, &in) {
 		return
 	}
 	if err := validateGlobalConfig(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if in.ListRemarks == nil && oldCfg.ListRemarks != nil {
@@ -481,12 +493,12 @@ func (m *Module) saveConfig(c *gin.Context) {
 	}
 	row := wafConfigRow{ID: 1, Data: string(data), UpdatedAt: time.Now().UTC()}
 	if err := m.db.WithContext(c.Request.Context()).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-		response.Fail(c, response.System, "保存 WAF 配置失败")
+		response.FailEvent(c, response.System, "api.saving_waf_configuration_failed")
 		return
 	}
-	m.syncDenyIPsFirewall(c.Request.Context(), oldCfg.DenyIPs, in.DenyIPs, in.ListRemarks["deny_ip"])
+	m.syncDenyIPsFirewall(c.Request.Context(), oldCfg.DenyIPs, in.DenyIPs)
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"config": in, "engine": m.engineStatus(c.Request.Context())})
@@ -494,7 +506,7 @@ func (m *Module) saveConfig(c *gin.Context) {
 
 func (m *Module) syncEngineHandler(c *gin.Context) {
 	if err := m.SyncEngine(c.Request.Context(), true); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, m.engineStatus(c.Request.Context()))
@@ -504,16 +516,22 @@ func (m *Module) listRules(c *gin.Context) {
 	ctx := c.Request.Context()
 	builtins, err := m.mergedBuiltinRules(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "读取内置规则失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_inline_rules")
 		return
 	}
 	var customs []CustomRule
 	if err := m.db.WithContext(ctx).Order("priority ASC, created_at ASC").Find(&customs).Error; err != nil {
-		response.Fail(c, response.System, "读取自定义规则失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_user_defined_rules")
 		return
 	}
 	if customs == nil {
 		customs = []CustomRule{}
+	}
+	locale := localize.FromRequest(c.Request)
+	for i := range builtins {
+		builtins[i].GroupLabel = locale.Label("waf.group."+builtins[i].Group, builtins[i].GroupLabel)
+		builtins[i].Name = locale.Label("waf.rule."+builtins[i].ID+".name", builtins[i].Name)
+		builtins[i].Description = locale.Label("waf.rule."+builtins[i].ID+".description", builtins[i].Description)
 	}
 	type ruleHitCount struct {
 		RuleID string
@@ -558,7 +576,7 @@ func (m *Module) updateBuiltinRule(c *gin.Context) {
 		}
 	}
 	if !found {
-		response.Fail(c, response.NotFound, "内置规则不存在")
+		response.FailEvent(c, response.NotFound, "api.internal_rules_do_not_exist")
 		return
 	}
 	var in struct {
@@ -569,16 +587,16 @@ func (m *Module) updateBuiltinRule(c *gin.Context) {
 		return
 	}
 	if in.Action != "block" && in.Action != "observe" {
-		response.Fail(c, response.Invalid, "动作仅支持 block 或 observe")
+		response.FailEvent(c, response.Invalid, "api.action_only_supports_block_or_observ")
 		return
 	}
 	row := BuiltinOverride{RuleID: id, Enabled: in.Enabled, Action: in.Action, UpdatedAt: time.Now().UTC()}
 	if err := m.db.WithContext(c.Request.Context()).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-		response.Fail(c, response.System, "更新内置规则失败")
+		response.FailEvent(c, response.System, "api.failed_to_update_the_built_in_rule")
 		return
 	}
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, row)
@@ -614,7 +632,7 @@ func (m *Module) createCustomRule(c *gin.Context) {
 	}
 	normalizeCustomRuleSites(&in)
 	if err := validateCustomRule(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	now := time.Now().UTC()
@@ -622,11 +640,11 @@ func (m *Module) createCustomRule(c *gin.Context) {
 	in.CreatedAt = now
 	in.UpdatedAt = now
 	if err := m.db.WithContext(c.Request.Context()).Create(&in).Error; err != nil {
-		response.Fail(c, response.System, "创建自定义规则失败")
+		response.FailEvent(c, response.System, "api.failed_to_create_custom_rule")
 		return
 	}
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, in)
@@ -636,7 +654,7 @@ func (m *Module) updateCustomRule(c *gin.Context) {
 	id := c.Param("id")
 	var existing CustomRule
 	if err := m.db.WithContext(c.Request.Context()).First(&existing, "id = ?", id).Error; err != nil {
-		response.Fail(c, response.NotFound, "自定义规则不存在")
+		response.FailEvent(c, response.NotFound, "api.custom_rule_does_not_exist")
 		return
 	}
 	var in CustomRule
@@ -645,18 +663,18 @@ func (m *Module) updateCustomRule(c *gin.Context) {
 	}
 	normalizeCustomRuleSites(&in)
 	if err := validateCustomRule(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	in.ID = existing.ID
 	in.CreatedAt = existing.CreatedAt
 	in.UpdatedAt = time.Now().UTC()
 	if err := m.db.WithContext(c.Request.Context()).Save(&in).Error; err != nil {
-		response.Fail(c, response.System, "更新自定义规则失败")
+		response.FailEvent(c, response.System, "api.failed_to_update_custom_rule")
 		return
 	}
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, in)
@@ -666,15 +684,15 @@ func (m *Module) deleteCustomRule(c *gin.Context) {
 	id := c.Param("id")
 	res := m.db.WithContext(c.Request.Context()).Delete(&CustomRule{}, "id = ?", id)
 	if res.Error != nil {
-		response.Fail(c, response.System, "删除自定义规则失败")
+		response.FailEvent(c, response.System, "api.failed_to_delete_custom_rule")
 		return
 	}
 	if res.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "自定义规则不存在")
+		response.FailEvent(c, response.NotFound, "api.custom_rule_does_not_exist")
 		return
 	}
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"id": id})
@@ -699,36 +717,52 @@ func (m *Module) persistGlobalConfig(ctx context.Context, cfg *GlobalConfig) err
 }
 
 func (m *Module) resetConfig(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	cfg := DefaultGlobalConfig()
-	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
-		response.Fail(c, response.System, err.Error())
+	old, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.FailError(c, response.System, err)
 		return
 	}
+	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
+		response.FailError(c, response.System, err)
+		return
+	}
+	m.syncDenyIPsFirewall(c.Request.Context(), old.DenyIPs, cfg.DenyIPs)
 	response.OK(c, gin.H{"config": cfg, "engine": m.engineStatus(c.Request.Context())})
 }
 
 func (m *Module) exportConfig(c *gin.Context) {
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取 WAF 配置失败")
+		response.FailEvent(c, response.System, "api.reading_waf_configuration_failed")
 		return
 	}
 	response.OK(c, cfg)
 }
 
 func (m *Module) importConfig(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	var in GlobalConfig
 	if !response.Bind(c, &in) {
 		return
 	}
 	if err := validateGlobalConfig(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	old, err := m.loadGlobalConfig(c.Request.Context())
+	if err != nil {
+		response.FailError(c, response.System, err)
 		return
 	}
 	if err := m.persistGlobalConfig(c.Request.Context(), &in); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
+	m.syncDenyIPsFirewall(c.Request.Context(), old.DenyIPs, in.DenyIPs)
 	response.OK(c, gin.H{"config": in, "engine": m.engineStatus(c.Request.Context())})
 }
 
@@ -765,13 +799,12 @@ func listSlot(cfg *GlobalConfig, kind string) (*[]string, bool) {
 	}
 }
 
-func (m *Module) syncDenyIPsFirewall(ctx context.Context, oldList, newList []string, remarks map[string]string) {
+func (m *Module) syncDenyIPsFirewall(ctx context.Context, oldList, newList []string) {
 	if m.firewall == nil {
 		return
 	}
-	_ = remarks
 	if err := m.firewall.SyncWAFDenyIPs(ctx, newList); err != nil {
-		slog.Warn("WAF IP 黑名单同步系统防火墙失败", "error", err)
+		slog.Warn("runtime.waf_ip_blacklist_sync_system_firewall_failed", "error", err)
 	}
 	// 顺带清理历史遗留在 firewall.json 中的 Origin=waf 规则
 	newSet := make(map[string]struct{}, len(newList))
@@ -794,13 +827,13 @@ func (m *Module) syncDenyIPsFirewall(ctx context.Context, oldList, newList []str
 func (m *Module) getList(c *gin.Context) {
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取名单失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_list")
 		return
 	}
 	kind := c.Param("kind")
 	slot, ok := listSlot(&cfg, kind)
 	if !ok {
-		response.Fail(c, response.Invalid, "名单类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_list_type")
 		return
 	}
 	remarks := map[string]string{}
@@ -837,6 +870,8 @@ func (m *Module) getList(c *gin.Context) {
 }
 
 func (m *Module) saveList(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	var in struct {
 		List    []string          `json:"list"`
 		Remarks map[string]string `json:"remarks"`
@@ -846,13 +881,13 @@ func (m *Module) saveList(c *gin.Context) {
 	}
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取配置失败")
+		response.FailEvent(c, response.System, "api.reading_configuration_failed")
 		return
 	}
 	kind := c.Param("kind")
 	slot, ok := listSlot(&cfg, kind)
 	if !ok {
-		response.Fail(c, response.Invalid, "名单类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_list_type")
 		return
 	}
 	oldList := append([]string(nil), (*slot)...)
@@ -878,11 +913,11 @@ func (m *Module) saveList(c *gin.Context) {
 		cfg.ListRemarks[kind] = cleaned
 	}
 	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if kind == "deny_ip" {
-		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot, cfg.ListRemarks["deny_ip"])
+		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot)
 	}
 	remarks := cfg.ListRemarks[kind]
 	if remarks == nil {
@@ -892,6 +927,8 @@ func (m *Module) saveList(c *gin.Context) {
 }
 
 func (m *Module) importList(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	var in struct {
 		List    []string          `json:"list"`
 		Mode    string            `json:"mode"` // append | replace
@@ -902,13 +939,13 @@ func (m *Module) importList(c *gin.Context) {
 	}
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取配置失败")
+		response.FailEvent(c, response.System, "api.reading_configuration_failed")
 		return
 	}
 	kind := c.Param("kind")
 	slot, ok := listSlot(&cfg, kind)
 	if !ok {
-		response.Fail(c, response.Invalid, "名单类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_list_type")
 		return
 	}
 	oldList := append([]string(nil), (*slot)...)
@@ -931,11 +968,11 @@ func (m *Module) importList(c *gin.Context) {
 		}
 	}
 	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if kind == "deny_ip" {
-		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot, cfg.ListRemarks["deny_ip"])
+		m.syncDenyIPsFirewall(c.Request.Context(), oldList, *slot)
 	}
 	if c.Query("summary") == "1" {
 		response.OK(c, gin.H{"count": len(*slot)})
@@ -945,6 +982,8 @@ func (m *Module) importList(c *gin.Context) {
 }
 
 func (m *Module) deleteListItem(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	var input struct {
 		Value string `json:"value"`
 	}
@@ -954,42 +993,44 @@ func (m *Module) deleteListItem(c *gin.Context) {
 	ctx := c.Request.Context()
 	cfg, err := m.loadGlobalConfig(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "读取名单失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_list")
 		return
 	}
 	kind := c.Param("kind")
 	slot, ok := listSlot(&cfg, kind)
 	if !ok {
-		response.Fail(c, response.Invalid, "名单类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_list_type")
 		return
 	}
 	if !slices.Contains(*slot, input.Value) {
-		response.Fail(c, response.NotFound, "名单条目不存在")
+		response.FailEvent(c, response.NotFound, "api.list_entry_does_not_exist")
 		return
 	}
 	oldList := slices.Clone(*slot)
 	*slot = slices.DeleteFunc(*slot, func(value string) bool { return value == input.Value })
 	delete(cfg.ListRemarks[kind], input.Value)
 	if err := m.persistGlobalConfig(ctx, &cfg); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if kind == "deny_ip" {
-		m.syncDenyIPsFirewall(ctx, oldList, *slot, cfg.ListRemarks[kind])
+		m.syncDenyIPsFirewall(ctx, oldList, *slot)
 	}
 	response.OK(c, gin.H{"count": len(*slot)})
 }
 
 func (m *Module) clearList(c *gin.Context) {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "读取配置失败")
+		response.FailEvent(c, response.System, "api.reading_configuration_failed")
 		return
 	}
 	kind := c.Param("kind")
 	slot, ok := listSlot(&cfg, kind)
 	if !ok {
-		response.Fail(c, response.Invalid, "名单类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_list_type")
 		return
 	}
 	oldList := append([]string(nil), (*slot)...)
@@ -998,11 +1039,11 @@ func (m *Module) clearList(c *gin.Context) {
 		delete(cfg.ListRemarks, kind)
 	}
 	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	if kind == "deny_ip" {
-		m.syncDenyIPsFirewall(c.Request.Context(), oldList, nil, nil)
+		m.syncDenyIPsFirewall(c.Request.Context(), oldList, nil)
 	}
 	response.OK(c, gin.H{"list": []string{}, "remarks": map[string]string{}})
 }
@@ -1021,11 +1062,11 @@ type simCaseResult struct {
 func (m *Module) syncGeoIP(c *gin.Context) {
 	ctx := c.Request.Context()
 	if err := geoip.SyncNow(ctx, filepath.Join(m.cfg.DataDir(), "geoip")); err != nil {
-		response.Fail(c, response.System, "同步 IP 库失败："+err.Error())
+		response.FailEvent(c, response.System, "api.synchronising_ip_library_failed", err.Error())
 		return
 	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"synced": true})
@@ -1033,21 +1074,26 @@ func (m *Module) syncGeoIP(c *gin.Context) {
 
 func (m *Module) simulateAttack(c *gin.Context) {
 	ctx := c.Request.Context()
+	locale := localize.FromRequest(c.Request)
 	if c.Request.ContentLength > 0 {
 		var simReq SimulateRequest
 		if err := c.ShouldBindJSON(&simReq); err == nil && simReq.hasInput() {
 			res, err := m.evaluateSimulationRequest(ctx, simReq)
 			if err != nil {
-				response.Fail(c, response.System, "模拟评估失败："+err.Error())
+				response.FailEvent(c, response.System, "api.simulation_evaluation_failed", err.Error())
 				return
 			}
+			if res.RuleGroup != "custom" {
+				res.RuleName = locale.Label("waf.rule."+res.RuleID+".name", res.RuleName)
+			}
+			res.Detail = locale.Record(res.Detail)
 			response.OK(c, res)
 			return
 		}
 	}
 	cfg, err := m.loadGlobalConfig(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "读取配置失败")
+		response.FailEvent(c, response.System, "api.reading_configuration_failed")
 		return
 	}
 
@@ -1087,7 +1133,7 @@ func (m *Module) simulateAttack(c *gin.Context) {
 	results := make([]simCaseResult, 0, len(samples))
 	for _, s := range samples {
 		res := simCaseResult{
-			Name:     s.Name,
+			Name:     locale.Label("waf.sample."+s.Category, s.Name),
 			Category: s.Category,
 			Payload:  s.Payload,
 			Action:   "allow",
@@ -1096,6 +1142,9 @@ func (m *Module) simulateAttack(c *gin.Context) {
 			res.Hit = true
 			res.RuleID = simRes.RuleID
 			res.RuleName = simRes.RuleName
+			if simRes.RuleGroup != "custom" {
+				res.RuleName = locale.Label("waf.rule."+res.RuleID+".name", res.RuleName)
+			}
 			res.Action = simRes.Action
 			res.Effective = simRes.Action == "block" || simRes.Action == "close"
 		}
@@ -1117,7 +1166,7 @@ func (m *Module) listSiteOptions(c *gin.Context) {
 	rows := []option{}
 	if m.db.WithContext(c.Request.Context()).Model(&store.Website{}).
 		Select("id AS site_id, name").Order("name, id").Scan(&rows).Error != nil {
-		response.Fail(c, response.System, "读取站点列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_list_of_sites")
 		return
 	}
 	response.OK(c, gin.H{"list": rows})
@@ -1127,7 +1176,7 @@ func (m *Module) listSites(c *gin.Context) {
 	ctx := c.Request.Context()
 	global, err := m.loadGlobalConfig(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "读取全局防护配置失败")
+		response.FailEvent(c, response.System, "api.reading_global_protection_configuration_failed")
 		return
 	}
 	var websites []store.Website
@@ -1139,13 +1188,13 @@ func (m *Module) listSites(c *gin.Context) {
 			return
 		}
 		if query.Count(&total).Error != nil {
-			response.Fail(c, response.System, "读取站点列表失败")
+			response.FailEvent(c, response.System, "api.failed_to_read_list_of_sites")
 			return
 		}
 		query = query.Offset((page - 1) * size).Limit(size)
 	}
 	if err := query.Select("id, name, domains, enabled, project_type").Order("name, id").Find(&websites).Error; err != nil {
-		response.Fail(c, response.System, "读取站点列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_list_of_sites")
 		return
 	}
 	ids := make([]string, 0, len(websites))
@@ -1154,7 +1203,7 @@ func (m *Module) listSites(c *gin.Context) {
 	}
 	var policies []SitePolicy
 	if err := m.db.WithContext(ctx).Where("site_id IN ?", ids).Find(&policies).Error; err != nil {
-		response.Fail(c, response.System, "读取站点防护策略失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_site_protection_strategy")
 		return
 	}
 	pm := make(map[string]SitePolicy, len(policies))
@@ -1180,7 +1229,7 @@ func (m *Module) listSites(c *gin.Context) {
 
 	var totalCounts []siteCount
 	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
-		Select("site_id, COUNT(DISTINCT client_ip) AS count").
+		Select("site_id, COUNT(*) AS count").
 		Where("site_id IN ? AND action != 'observe'", ids).
 		Group("site_id").
 		Scan(&totalCounts).Error
@@ -1297,7 +1346,7 @@ func (m *Module) getSitePolicy(c *gin.Context) {
 	id := c.Param("id")
 	var site store.Website
 	if err := m.db.WithContext(ctx).Select("id").First(&site, "id = ?", id).Error; err != nil {
-		response.Fail(c, response.NotFound, "站点不存在")
+		response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 		return
 	}
 	var policy SitePolicy
@@ -1309,7 +1358,7 @@ func (m *Module) getSitePolicy(c *gin.Context) {
 		}
 	}
 	if err != nil {
-		response.Fail(c, response.System, "读取站点防护策略失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_site_protection_strategy")
 		return
 	}
 	response.OK(c, policy)
@@ -1320,7 +1369,7 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	siteID := c.Param("id")
 	var site store.Website
 	if err := m.db.WithContext(ctx).First(&site, "id = ?", siteID).Error; err != nil {
-		response.Fail(c, response.NotFound, "站点不存在")
+		response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 		return
 	}
 	var in SitePolicy
@@ -1329,13 +1378,13 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	}
 	in.SiteID = siteID
 	if err := validateSitePolicy(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	var prev SitePolicy
 	err := m.db.WithContext(ctx).Select("inherit_global", "config_json", "cdn_enabled", "protection_enabled").First(&prev, "site_id = ?", siteID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.System, "读取站点防护策略失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_site_protection_strategy")
 		return
 	}
 	var fc GlobalConfig
@@ -1343,7 +1392,7 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	if prev.InheritGlobal || prev.ConfigJSON == "" || json.Unmarshal([]byte(prev.ConfigJSON), &fc) != nil {
 		fc, err = m.loadGlobalConfig(ctx)
 		if err != nil {
-			response.Fail(c, response.System, "读取全局防护配置失败")
+			response.FailEvent(c, response.System, "api.reading_global_protection_configuration_failed")
 			return
 		}
 	}
@@ -1365,16 +1414,16 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	}
 	in.UpdatedAt = time.Now().UTC()
 	c.Set("panel.auditModule", "website")
-	c.Set("panel.auditAction", "修改 WAF 策略")
+	c.Set("panel.auditAction", "audit.change_waf_policy")
 	c.Set("panel.auditName", site.Name)
 	c.Set("panel.auditResource", siteID)
 	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON", "ProtectionEnabled").Clauses(clause.OnConflict{UpdateAll: true}).Create(&in).Error; err != nil {
-		response.Fail(c, response.System, "保存站点防护策略失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_site_protection_policy")
 		return
 	}
 
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, in)
@@ -1388,29 +1437,29 @@ func (m *Module) saveSiteProtectionStatus(c *gin.Context) {
 		return
 	}
 	if in.Enabled == nil {
-		response.Fail(c, response.Invalid, "请选择网站防护状态")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_site_protection_status")
 		return
 	}
 	ctx, id := c.Request.Context(), c.Param("id")
 	var site store.Website
 	if err := m.db.WithContext(ctx).Select("id", "name").First(&site, "id = ?", id).Error; err != nil {
-		response.Fail(c, response.NotFound, "站点不存在")
+		response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 		return
 	}
 	p := defaultSitePolicy(id, DefaultGlobalConfig())
 	p.ProtectionEnabled, p.UpdatedAt = in.Enabled, time.Now().UTC()
 	c.Set("panel.auditModule", "website")
-	c.Set("panel.auditAction", "切换网站防护状态")
+	c.Set("panel.auditAction", "audit.toggle_waf_protection")
 	c.Set("panel.auditName", site.Name)
 	c.Set("panel.auditResource", id)
 	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{
 		DoUpdates: clause.AssignmentColumns([]string{"protection_enabled", "updated_at"}),
 	}).Create(&p).Error; err != nil {
-		response.Fail(c, response.System, "保存网站防护状态失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_site_protection_status")
 		return
 	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, in)
@@ -1421,7 +1470,7 @@ func (m *Module) listBans(c *gin.Context) {
 	now := time.Now().Unix()
 	includeExpired := c.Query("includeExpired") == "1"
 	var list []Ban
-	q := m.wafDB.WithContext(ctx).Model(&Ban{}).Where("source != ?", "manual")
+	q := m.wafDB.WithContext(ctx).Model(&Ban{})
 	if !includeExpired {
 		q = q.Where("(status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", now)
 	}
@@ -1442,7 +1491,7 @@ func (m *Module) listBans(c *gin.Context) {
 			return
 		}
 		if q.Count(&total).Error != nil {
-			response.Fail(c, response.System, "读取封禁列表失败")
+			response.FailEvent(c, response.System, "api.failed_to_read_restricted_list")
 			return
 		}
 		q = q.Offset((page - 1) * size).Limit(size)
@@ -1450,11 +1499,12 @@ func (m *Module) listBans(c *gin.Context) {
 		q = q.Limit(500)
 	}
 	if err := q.Order("created_at DESC, id DESC").Find(&list).Error; err != nil {
-		response.Fail(c, response.System, "读取封禁列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_restricted_list")
 		return
 	}
 	ipSet := make(map[string]struct{}, len(list))
 	ips := make([]string, 0, len(list))
+	locale := localize.FromRequest(c.Request)
 	for _, b := range list {
 		if _, ok := ipSet[b.IP]; !ok {
 			ipSet[b.IP] = struct{}{}
@@ -1500,6 +1550,12 @@ func (m *Module) listBans(c *gin.Context) {
 			effStatus = "expired"
 		}
 		b.Status = effStatus
+		if locale == localize.English {
+			if location := geoip.LocationFor(b.IP, locale); location != "" {
+				b.Location = location
+			}
+			b.Reason = locale.Record(b.Reason)
+		}
 		item := banItem{
 			Ban:      b,
 			Duration: dur,
@@ -1513,6 +1569,9 @@ func (m *Module) listBans(c *gin.Context) {
 			item.UserAgent = ev.UserAgent
 			item.RuleGroup = ev.RuleGroup
 			item.RuleName = ev.RuleName
+			if ev.RuleGroup != "custom" {
+				item.RuleName = locale.Label("waf.rule."+ev.RuleID+".name", item.RuleName)
+			}
 			item.MatchBytes = ev.MatchBytes
 			item.StatusCode = ev.StatusCode
 			item.EventID = ev.ID
@@ -1540,7 +1599,7 @@ func (m *Module) createBan(c *gin.Context) {
 	if strings.Contains(rawTarget, "/") {
 		prefix, err := netip.ParsePrefix(rawTarget)
 		if err != nil {
-			response.Fail(c, response.Invalid, "请输入有效的 IP 或 CIDR 网段")
+			response.FailEvent(c, response.Invalid, "api.enter_a_valid_ip_or_cidr_session")
 			return
 		}
 		prefix = prefix.Masked()
@@ -1549,21 +1608,23 @@ func (m *Module) createBan(c *gin.Context) {
 	} else {
 		addr, err := netip.ParseAddr(rawTarget)
 		if err != nil || addr.Zone() != "" {
-			response.Fail(c, response.Invalid, "请输入有效的 IPv4 或 IPv6 地址")
+			response.FailEvent(c, response.Invalid, "api.enter_a_valid_ipv4_or_ipv6_address")
 			return
 		}
 		normalized = addr.Unmap().String()
 		geoTarget = normalized
 	}
 	if in.Duration < 0 || in.Duration > 86400*3650 {
-		response.Fail(c, response.Invalid, "封禁时长无效")
+		response.FailEvent(c, response.Invalid, "api.the_duration_of_the_ban_is_invalid")
 		return
 	}
 	// 永久拉黑直接写入全局 IP 黑名单并联动系统防火墙，不进入 IP 临时拉黑记录。
 	if in.Duration == 0 {
+		m.configMu.Lock()
+		defer m.configMu.Unlock()
 		cfg, err := m.loadGlobalConfig(ctx)
 		if err != nil {
-			response.Fail(c, response.System, "读取全局配置失败")
+			response.FailEvent(c, response.System, "api.reading_global_configuration_failed")
 			return
 		}
 		exists := false
@@ -1588,17 +1649,13 @@ func (m *Module) createBan(c *gin.Context) {
 			cfg.DenyIPs = append(cfg.DenyIPs, normalized)
 		}
 		if err := m.persistGlobalConfig(ctx, &cfg); err != nil {
-			response.Fail(c, response.System, "保存 IP 黑名单失败："+err.Error())
+			response.FailEvent(c, response.System, "api.failed_to_save_the_ip_blocklist", err.Error())
 			return
 		}
 		if m.firewall != nil {
 			if err := m.firewall.SyncWAFDenyIPs(ctx, cfg.DenyIPs); err != nil {
-				slog.Warn("WAF 永久拉黑同步系统防火墙失败", "ip", normalized, "error", err)
+				slog.Warn("runtime.waf_firewall_for_permanent_blacksync_failed", "ip", normalized, "error", err)
 			}
-		}
-		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-			response.Fail(c, response.System, err.Error())
-			return
 		}
 		response.OK(c, gin.H{"ip": normalized, "permanent": true})
 		return
@@ -1611,7 +1668,7 @@ func (m *Module) createBan(c *gin.Context) {
 		reason = "管理员手动封禁"
 	}
 	if in.SyncFirewall && m.firewall == nil {
-		response.Fail(c, response.System, "系统防火墙模块不可用")
+		response.FailEvent(c, response.System, "api.system_firewall_module_not_available")
 		return
 	}
 	ban := Ban{
@@ -1627,11 +1684,11 @@ func (m *Module) createBan(c *gin.Context) {
 		CreatedAt: now,
 	}
 	if err := m.saveBan(ctx, &ban); err != nil {
-		response.Fail(c, response.System, "保存封禁失败："+err.Error())
+		response.FailEvent(c, response.System, "api.save_ban_failed", err.Error())
 		return
 	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, ban)
@@ -1641,7 +1698,7 @@ func (m *Module) deleteBan(c *gin.Context) {
 	ctx := c.Request.Context()
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.Fail(c, response.Invalid, "封禁 ID 无效")
+		response.FailEvent(c, response.Invalid, "api.the_ban_id_is_invalid")
 		return
 	}
 	now := time.Now().Unix()
@@ -1659,30 +1716,30 @@ func (m *Module) deleteBan(c *gin.Context) {
 		return m.reconcileFirewallBan(ctx, tx, ban.IP)
 	}); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "封禁记录不存在")
+			response.FailEvent(c, response.NotFound, "api.ban_record_does_not_exist")
 		} else {
-			response.Fail(c, response.System, "解封失败："+err.Error())
+			response.FailEvent(c, response.System, "api.unlocking_failed", err.Error())
 		}
 		return
 	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"id": id})
 }
 
-var errBanExpired = errors.New("该封禁已到期")
+var errBanExpired = localize.Error("error.the_ban_expired")
 
 func (m *Module) syncBanToFirewall(c *gin.Context) {
 	ctx := c.Request.Context()
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.Fail(c, response.Invalid, "封禁 ID 无效")
+		response.FailEvent(c, response.Invalid, "api.the_ban_id_is_invalid")
 		return
 	}
 	if m.firewall == nil {
-		response.Fail(c, response.System, "系统防火墙模块不可用")
+		response.FailEvent(c, response.System, "api.system_firewall_module_not_available")
 		return
 	}
 	var ban Ban
@@ -1700,11 +1757,11 @@ func (m *Module) syncBanToFirewall(c *gin.Context) {
 	}); err != nil {
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			response.Fail(c, response.NotFound, "封禁记录不存在")
+			response.FailEvent(c, response.NotFound, "api.ban_record_does_not_exist")
 		case errors.Is(err, errBanExpired):
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 		default:
-			response.Fail(c, response.System, err.Error())
+			response.FailError(c, response.System, err)
 		}
 		return
 	}
@@ -1814,7 +1871,7 @@ func (m *Module) listEvents(c *gin.Context) {
 	var total int64
 	countSQL := "SELECT COUNT(*) FROM (SELECT 1 FROM waf_events " + whereSQL + groupBy + ")"
 	if err := m.wafDB.WithContext(ctx).Raw(countSQL, args...).Scan(&total).Error; err != nil {
-		response.Fail(c, response.System, "查询攻击日志失败")
+		response.FailEvent(c, response.System, "api.failed_to_query_attack_log")
 		return
 	}
 
@@ -1826,11 +1883,12 @@ func (m *Module) listEvents(c *gin.Context) {
 	groupSQL := "SELECT MAX(id) AS max_id, COUNT(*) AS hit_count FROM waf_events " + whereSQL + groupBy + " ORDER BY MAX(occurred_at) DESC, max_id DESC LIMIT ? OFFSET ?"
 	groupArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	if err := m.wafDB.WithContext(ctx).Raw(groupSQL, groupArgs...).Scan(&groups).Error; err != nil {
-		response.Fail(c, response.System, "查询攻击日志失败")
+		response.FailEvent(c, response.System, "api.failed_to_query_attack_log")
 		return
 	}
 
 	list := make([]Event, 0, len(groups))
+	locale := localize.FromRequest(c.Request)
 	if len(groups) > 0 {
 		ids := make([]int64, 0, len(groups))
 		hitsByID := make(map[int64]int64, len(groups))
@@ -1840,12 +1898,20 @@ func (m *Module) listEvents(c *gin.Context) {
 		}
 		var rows []Event
 		if err := m.wafDB.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
-			response.Fail(c, response.System, "查询攻击日志失败")
+			response.FailEvent(c, response.System, "api.failed_to_query_attack_log")
 			return
 		}
 		rowByID := make(map[int64]Event, len(rows))
 		for _, r := range rows {
 			r.HitCount = hitsByID[r.ID]
+			if locale == localize.English {
+				if location := geoip.LocationFor(r.ClientIP, locale); location != "" {
+					r.Location = location
+				}
+			}
+			if r.RuleGroup != "custom" {
+				r.RuleName = locale.Label("waf.rule."+r.RuleID+".name", r.RuleName)
+			}
 			rowByID[r.ID] = r
 		}
 		for _, id := range ids {
@@ -1862,13 +1928,13 @@ func (m *Module) getSiteConfig(c *gin.Context) {
 	siteID := c.Param("id")
 	global, err := m.loadGlobalConfig(ctx)
 	if err != nil {
-		response.Fail(c, response.System, "读取全局防护配置失败")
+		response.FailEvent(c, response.System, "api.reading_global_protection_configuration_failed")
 		return
 	}
 	var p SitePolicy
 	err = m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		response.Fail(c, response.System, "读取站点防护配置失败")
+		response.FailEvent(c, response.System, "api.reading_site_protection_configuration_failed")
 		return
 	}
 	inheritGlobal := true
@@ -1903,7 +1969,7 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 	siteID := c.Param("id")
 	var site store.Website
 	if err := m.db.WithContext(ctx).Select("id").First(&site, "id = ?", siteID).Error; err != nil {
-		response.Fail(c, response.NotFound, "站点不存在")
+		response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 		return
 	}
 	var in struct {
@@ -1916,19 +1982,19 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 	}
 	in.Config.RealIP = RealIPConfig{}
 	if err := validateGlobalConfig(&in.Config); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	var existing SitePolicy
 	if err := m.db.WithContext(ctx).First(&existing, "site_id = ?", siteID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		existing = defaultSitePolicy(siteID, in.Config)
 	} else if err != nil {
-		response.Fail(c, response.System, "读取站点防护配置失败")
+		response.FailEvent(c, response.System, "api.reading_site_protection_configuration_failed")
 		return
 	}
 	raw, err := json.Marshal(in.Config)
 	if err != nil {
-		response.Fail(c, response.Invalid, "站点配置序列化失败")
+		response.FailEvent(c, response.Invalid, "api.site_configuration_sequence_failed")
 		return
 	}
 	existing.ConfigJSON = string(raw)
@@ -1951,6 +2017,7 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 		existing.CCEnabled = in.Config.CCEnabled
 		existing.CCWindowSeconds = in.Config.CCWindowSeconds
 		existing.CCMaxRequests = in.Config.CCMaxRequests
+		existing.CCAction = in.Config.CCAction
 		existing.GeoBlockForeign = in.Config.GeoBlockForeign.Enabled
 		existing.GeoBlockDomestic = in.Config.GeoBlockDomestic.Enabled
 		existing.CrawlerProtect = in.Config.SpiderPool.Enabled
@@ -1958,11 +2025,11 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 	existing.InheritGlobal = in.InheritGlobal
 	existing.UpdatedAt = time.Now().UTC()
 	if err := m.db.WithContext(ctx).Omit("CDNEnabled", "CDNConfigJSON").Save(&existing).Error; err != nil {
-		response.Fail(c, response.System, "保存站点配置失败")
+		response.FailEvent(c, response.System, "api.saving_site_configuration_failed")
 		return
 	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	in.Config.RealIP = RealIPConfig{Enabled: existing.CDNEnabled, Headers: []string{}, TrustedProxies: []string{}}
@@ -1976,12 +2043,12 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 func (m *Module) clearEvents(c *gin.Context) {
 	filters, args := eventLogFilters(c)
 	if filters == "" {
-		response.Fail(c, response.Invalid, "请先设置攻击日志筛选条件")
+		response.FailEvent(c, response.Invalid, "api.please_set_the_criteria_for_screening_the")
 		return
 	}
 	result := m.wafDB.WithContext(c.Request.Context()).Where(filters, args...).Delete(&Event{})
 	if result.Error != nil {
-		response.Fail(c, response.System, "清理攻击日志失败")
+		response.FailEvent(c, response.System, "api.failed_to_clean_the_attack_log")
 		return
 	}
 	response.OK(c, gin.H{"cleared": true, "deleted": result.RowsAffected})
@@ -1991,12 +2058,12 @@ func (m *Module) allowFromEvent(c *gin.Context) {
 	ctx := c.Request.Context()
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.Fail(c, response.Invalid, "日志 ID 无效")
+		response.FailEvent(c, response.Invalid, "api.log_id_invalid_2")
 		return
 	}
 	var ev Event
 	if err := m.wafDB.WithContext(ctx).First(&ev, id).Error; err != nil {
-		response.Fail(c, response.NotFound, "攻击日志不存在")
+		response.FailEvent(c, response.NotFound, "api.the_attack_log_does_not_exist")
 		return
 	}
 	ex := Exemption{
@@ -2008,11 +2075,11 @@ func (m *Module) allowFromEvent(c *gin.Context) {
 		CreatedAt: time.Now().UTC(),
 	}
 	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&ex).Error; err != nil {
-		response.Fail(c, response.System, "添加误报放行失败")
+		response.FailEvent(c, response.System, "api.failed_to_add_misalign_release")
 		return
 	}
 	if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, ex)
@@ -2021,7 +2088,7 @@ func (m *Module) allowFromEvent(c *gin.Context) {
 func (m *Module) listExemptions(c *gin.Context) {
 	var list []Exemption
 	if err := m.db.WithContext(c.Request.Context()).Order("created_at DESC").Find(&list).Error; err != nil {
-		response.Fail(c, response.System, "读取误报豁免列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_read_false_positive_exclusions")
 		return
 	}
 	if list == nil {
@@ -2034,15 +2101,15 @@ func (m *Module) deleteExemption(c *gin.Context) {
 	id := c.Param("id")
 	res := m.db.WithContext(c.Request.Context()).Delete(&Exemption{}, "id = ?", id)
 	if res.Error != nil {
-		response.Fail(c, response.System, "删除误报豁免失败")
+		response.FailEvent(c, response.System, "api.failed_to_delete_the_waiver_for_misrepresentation")
 		return
 	}
 	if res.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "豁免记录不存在")
+		response.FailEvent(c, response.NotFound, "api.there_s_no_record_of_immunity")
 		return
 	}
 	if err := m.SyncEngine(c.Request.Context(), false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"id": id})

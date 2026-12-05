@@ -16,6 +16,7 @@ import (
 
 	"ezpanel/internal/catalog"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 )
 
 // 固定官方镜像版本，安装窗口的版本号与实际拉取的标签保持一致。
@@ -231,11 +232,11 @@ func projectImage(id, version string) string {
 func (m *Manager) docker(ctx context.Context, timeout time.Duration, args ...string) (executor.Result, error) {
 	path, err := m.LookPath("docker")
 	if err != nil {
-		return executor.Result{}, errors.New("请先在 Docker 页面安装 Docker 引擎")
+		return executor.Result{}, localize.Error("error.please_install_the_docker_engine_on_the")
 	}
 	result, err := m.Run(ctx, timeout, nil, path, args...)
 	if err != nil && strings.TrimSpace(result.Stderr) != "" {
-		err = fmt.Errorf("Docker 操作失败：%s", strings.TrimSpace(result.Stderr))
+		err = localize.Error("error.docker_operation_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr)))
 	}
 	return result, err
 }
@@ -306,10 +307,10 @@ func (m *Manager) inspectContainer(ctx context.Context, name string) (containerI
 		return containerInfo{}, false, err
 	}
 	if err := json.Unmarshal([]byte(result.Stdout), &rows); err != nil || len(rows) != 1 {
-		return containerInfo{}, false, errors.New("无法读取容器状态")
+		return containerInfo{}, false, localize.Error("error.could_not_read_container_state")
 	}
 	if rows[0].Config.Labels["ezpanel.managed"] != "true" {
-		return containerInfo{}, false, errors.New("同名容器由外部创建")
+		return containerInfo{}, false, localize.Error("error.container_with_the_same_name_is_created")
 	}
 	return rows[0], true, nil
 }
@@ -334,7 +335,7 @@ func (m *Manager) dockerStatus(ctx context.Context, id string) (State, error) {
 		}
 		_, err = m.docker(ctx, 5*time.Second, "info", "--format", "{{.ServerVersion}}")
 		if err != nil {
-			state.Reason = err.Error()
+			state.Reason = localize.StoreError(err)
 		} else {
 			state.Installable = true
 		}
@@ -342,7 +343,7 @@ func (m *Manager) dockerStatus(ctx context.Context, id string) (State, error) {
 	}
 	info, exists, err := m.inspectContainer(ctx, "ezpanel-"+id)
 	if err != nil {
-		state.Reason = err.Error()
+		state.Reason = localize.StoreError(err)
 		return state, nil
 	}
 	state.Installable = !exists
@@ -411,7 +412,7 @@ func (m *Manager) dockerRelease(ctx context.Context, id, version string, selecte
 			return release, nil
 		}
 	}
-	return Release{}, errors.New("请选择应用提供的镜像版本")
+	return Release{}, localize.Error("error.select_the_image_version_provided_by_the")
 }
 
 func releasePlatform(release Release) string {
@@ -444,7 +445,7 @@ func (m *Manager) changeContainer(ctx context.Context, id, version string, upgra
 		}
 		if upgrade {
 			if !exists {
-				return errors.New("应用容器尚未安装")
+				return localize.Error("error.application_containers_not_installed")
 			}
 			if IsPHP(id) {
 				return m.upgradePHPContainer(ctx, id, release, old, log)
@@ -452,7 +453,7 @@ func (m *Manager) changeContainer(ctx context.Context, id, version string, upgra
 			return m.upgradeContainerInstance(ctx, id, "default", release, old, log)
 		}
 		if exists {
-			return errors.New("应用已安装")
+			return localize.Error("error.apply_installed")
 		}
 		platform := releasePlatform(release)
 		reference, err := m.pullContainer(ctx, release.URL, platform, log)
@@ -586,9 +587,9 @@ func (m *Manager) pullContainer(ctx context.Context, reference, platform string,
 	}
 	path, err := m.LookPath("docker")
 	if err != nil {
-		return "", errors.New("请先在 Docker 页面安装 Docker 引擎")
+		return "", localize.Error("error.please_install_the_docker_engine_on_the")
 	}
-	log("正在拉取 " + reference + "（" + platform + "）")
+	localize.Emit(ctx, log, localize.New("task.pulling", reference, platform))
 	var missingAttestation bool
 	_, err = m.Stream(ctx, 20*time.Minute, nil, func(line string) {
 		if strings.Contains(line, "application/vnd.in-toto+json") && strings.Contains(line, "not found") {
@@ -600,10 +601,10 @@ func (m *Manager) pullContainer(ctx context.Context, reference, platform string,
 		return reference, err
 	}
 	// 有些镜像仓库缺少构建证明，按目标平台的运行镜像摘要重试。
-	log("镜像源缺少构建证明，正在查找 " + platform + " 运行镜像")
+	localize.Emit(ctx, log, localize.New("task.the_registry_has_no_build_attestation_looking", platform))
 	result, inspectErr := m.docker(ctx, 45*time.Second, "buildx", "imagetools", "inspect", "--raw", reference)
 	if inspectErr != nil {
-		return "", fmt.Errorf("读取镜像清单失败：%w", inspectErr)
+		return "", localize.Wrap("error.reading_image_list_failed", 0, inspectErr)
 	}
 	var index struct {
 		Manifests []struct {
@@ -612,7 +613,7 @@ func (m *Manager) pullContainer(ctx context.Context, reference, platform string,
 		}
 	}
 	if err := json.Unmarshal([]byte(result.Stdout), &index); err != nil {
-		return "", fmt.Errorf("解析镜像清单失败：%w", err)
+		return "", localize.Wrap("error.failed_to_parse_the_image_manifest", 0, err)
 	}
 	for _, manifest := range index.Manifests {
 		if manifest.Platform.OS+"/"+manifest.Platform.Architecture == platform && manifest.Digest != "" {
@@ -622,7 +623,7 @@ func (m *Manager) pullContainer(ctx context.Context, reference, platform string,
 			return resolved, err
 		}
 	}
-	return "", fmt.Errorf("镜像清单中没有 %s 运行镜像", platform)
+	return "", localize.Error("error.it_s_not_on_the_image_list", fmt.Sprintf("%s", platform))
 }
 
 func (m *Manager) dockerService(ctx context.Context, id, action string) (State, error) {
@@ -637,11 +638,11 @@ func (m *Manager) dockerService(ctx context.Context, id, action string) (State, 
 		if err != nil {
 			return err
 		} else if !exists {
-			return errors.New("应用容器尚未安装")
+			return localize.Error("error.application_containers_not_installed")
 		}
 		if action == "reload" {
 			if !info.State.Running {
-				return errors.New("请先启动服务再重载配置")
+				return localize.Error("error.please_start_the_service_and_reload_the")
 			}
 			if IsPHP(id) {
 				return m.applyPHPConfig(ctx, id, true)
@@ -691,7 +692,7 @@ func (m *Manager) OpenRestyCommand(ctx context.Context, args ...string) (executo
 	info, exists, err := m.inspectContainer(ctx, "ezpanel-openresty")
 	if err != nil || !exists {
 		if err == nil {
-			err = errors.New("请先安装 OpenResty")
+			err = localize.Error("error.please_install_openretty_first")
 		}
 		return executor.Result{}, err
 	}
@@ -716,7 +717,7 @@ func (m *Manager) OpenRestyWorkerID(ctx context.Context, user string) (int, erro
 		return 0, err
 	}
 	if !exists {
-		return 0, errors.New("请先安装 OpenResty")
+		return 0, localize.Error("error.please_install_openretty_first")
 	}
 	args := []string{"exec", name, "id", "-u", "--", user}
 	if !info.State.Running {
@@ -725,7 +726,7 @@ func (m *Manager) OpenRestyWorkerID(ctx context.Context, user string) (int, erro
 	result, err := m.docker(ctx, 15*time.Second, args...)
 	uid, parseErr := strconv.Atoi(strings.TrimSpace(result.Stdout))
 	if err != nil || parseErr != nil || uid < 0 {
-		return 0, errors.New("无法确认 OpenResty worker 用户，未修改站点扩展配置")
+		return 0, localize.Error("error.unable_to_confirm_openresty_workker_user_no")
 	}
 	return uid, nil
 }

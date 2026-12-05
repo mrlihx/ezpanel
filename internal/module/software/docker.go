@@ -21,23 +21,23 @@ func (m *Module) saveDockerRegistrySettings(c *gin.Context) {
 		return
 	}
 	if in.Mirrors == nil || in.InsecureRegistries == nil || len(in.Revision) != 64 {
-		response.Fail(c, response.Invalid, "仓库配置或修订号无效")
+		response.FailEvent(c, response.Invalid, "api.repository_configuration_or_amendment_number_invalid")
 		return
 	}
 	ctx := c.Request.Context()
 	current, err := m.packages.Settings(ctx, "docker")
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	if current.Revision != in.Revision {
-		response.Fail(c, response.Conflict, "配置已被修改，请重新加载后保存")
+		response.FailEvent(c, response.Conflict, "api.configuration_modified_save_after_reloading")
 		return
 	}
 	// 保留其他原生配置的 JSON 值，包括大整数和嵌套对象。
 	var document map[string]json.RawMessage
 	if err = json.Unmarshal([]byte(current.Content), &document); err != nil || document == nil {
-		response.Fail(c, response.Invalid, "请先在全部配置中修正 daemon.json")
+		response.FailEvent(c, response.Invalid, "api.please_correct_the_daemon_json_in_all")
 		return
 	}
 	for key, addresses := range map[string][]string{
@@ -52,11 +52,11 @@ func (m *Module) saveDockerRegistrySettings(c *gin.Context) {
 	}
 	content, err := json.MarshalIndent(document, "", "  ")
 	if err != nil || len(content) >= 1<<20 {
-		response.Fail(c, response.Invalid, "Docker配置无效或超过1MiB")
+		response.FailEvent(c, response.Invalid, "api.docker_configuration_is_invalid_or_more_than")
 		return
 	}
 	if err = m.packages.SaveSettings(ctx, "docker", string(content)+"\n", in.Revision); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	m.packages.MarkDefaultDockerMirrorsInitialized()

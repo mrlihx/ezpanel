@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -56,12 +57,12 @@ func (m *Module) submitComposeTaskWithResult(c *gin.Context, name, action string
 		defer cancel()
 		result, err := fn(ctx, log)
 		if err != nil {
-			log.Line(err.Error())
+			log.Error(err)
 		}
 		return result, err
 	})
 	if errors.Is(err, task.ErrBusy) {
-		response.Fail(c, response.Conflict, "项目另有任务正在执行")
+		response.FailEvent(c, response.Conflict, "api.other_tasks_of_the_project_are_ongoing")
 	} else if err != nil {
 		fail(c, err)
 	} else {
@@ -79,25 +80,25 @@ func (m *Module) createComposeProject(c *gin.Context) {
 
 func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 	if !composeProjectName.MatchString(in.Name) && !(in.legacyTemplate && validExistingComposeName(in.Name)) {
-		response.Fail(c, response.Invalid, "项目名须以小写字母或数字开头，最多 63 个字符，可包含 - 和 _")
+		response.FailEvent(c, response.Invalid, "api.item_names_shall_start_with_lowercase_letters")
 		return
 	}
 	if in.Source == "" {
 		in.Source = composeManaged
 	}
 	if in.Source != composeManaged && in.Source != composeExternal {
-		response.Fail(c, response.Invalid, "Compose 项目来源无效")
+		response.FailEvent(c, response.Invalid, "api.project_source_invalid")
 		return
 	}
 	in.Remark = strings.TrimSpace(in.Remark)
 	if utf8.RuneCountInString(in.Remark) > 256 || strings.IndexFunc(in.Remark, unicode.IsControl) >= 0 {
-		response.Fail(c, response.Invalid, "备注最多 256 个字符，且不能包含控制字符")
+		response.FailEvent(c, response.Invalid, "api.remarks_of_up_to_256_characters_and")
 		return
 	}
 	if in.TemplateID != "" {
 		item, err := m.loadComposeTemplate(in.TemplateID)
 		if err != nil {
-			response.Fail(c, response.Invalid, "无法读取所选 Compose 模板")
+			response.FailEvent(c, response.Invalid, "api.could_not_read_selected_compose_template")
 			return
 		}
 		if in.YAML == nil {
@@ -105,11 +106,11 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 		}
 	}
 	if err := validateComposeText(in.YAML, in.Env); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if (in.Source == composeManaged && in.YAML == nil) || (in.Source == composeExternal && (in.YAML != nil || in.Env != nil)) {
-		response.Fail(c, response.Invalid, "在线创建需要填写 YAML，路径导入会直接使用原有文件")
+		response.FailEvent(c, response.Invalid, "api.online_creation_requires_filling_in_yaml_and")
 		return
 	}
 	username := auth.Current(c).User.Username
@@ -118,7 +119,7 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 		if err := m.db.WithContext(ctx).First(&existing.DockerComposeProject, "name = ?", in.Name).Error; err == nil {
 			existing = composeView(existing.DockerComposeProject)
 			if !in.legacyTemplate || existing.Source != composeManaged || existing.WorkDir != filepath.Join(m.composeProjectRoot(), in.Name) {
-				return errors.New("该项目已在面板中登记")
+				return localize.Error("error.the_project_has_been_registered_on_the")
 			}
 			existing.TemplateID = in.TemplateID
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -131,7 +132,7 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 			}
 			existing = discovered[in.Name]
 			if existing.Name != "" && in.Source != composeExternal {
-				return errors.New("宿主机已存在同名 Compose 项目，请通过路径导入纳管")
+				return localize.Error("error.host_already_exists_with_the_same_name")
 			}
 		}
 		project, err := m.composeInputProject(in, existing)
@@ -147,7 +148,7 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 			if err != nil {
 				return err
 			}
-			log.Line("正在校验导入项目的编排配置")
+			log.Event(localize.New("task.verifying_the_configuration_of_import_items"))
 			if err := cli.check(ctx, project, project.WorkDir, ""); err != nil {
 				return err
 			}
@@ -163,13 +164,13 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 			defer release()
 			if !in.legacyTemplate {
 				if _, err := os.Lstat(project.ComposeFile); !errors.Is(err, os.ErrNotExist) {
-					return errors.New("目标 Compose 文件已存在，请通过路径导入纳管")
+					return localize.Error("error.target_compose_file_already_exists_please_import")
 				}
 				if in.Env != nil && *in.Env == "" {
 					in.Env = nil
 				} else if in.Env != nil {
 					if _, err := os.Lstat(project.EnvFile); !errors.Is(err, os.ErrNotExist) {
-						return errors.New("目标 .env 已存在，请选择空目录或保留原有环境变量")
+						return localize.Error("error.target_env_already_exists_please_select_an")
 					}
 				}
 			}
@@ -178,7 +179,7 @@ func (m *Module) submitComposeCreate(c *gin.Context, in composeCreateInput) {
 			if err := os.MkdirAll(project.WorkDir, 0700); err != nil {
 				return err
 			}
-			log.Line("正在校验并保存编排文件")
+			log.Event(localize.New("task.verifying_and_saving_the_layout_file"))
 			change := composeFileChange{YAML: in.YAML, Env: in.Env}
 			if in.appStoreID != "" {
 				change.prepare = func(staged composeProjectView) error {
@@ -220,14 +221,14 @@ func (m *Module) composeInputProject(in composeCreateInput, existing composeProj
 			dir, err := m.composePath(in.WorkDir, true)
 			actual, actualErr := m.composePath(existing.WorkDir, true)
 			if err != nil || actualErr != nil || dir != actual {
-				return existing, errors.New("所选工作目录与已存在的项目不一致")
+				return existing, localize.Error("error.the_selected_work_catalogue_is_not_consistent")
 			}
 		}
 		if in.ComposeFile != "" && existing.ComposeFile != "" {
 			file, err := m.composePath(composeAbsolute(existing.WorkDir, in.ComposeFile), true)
 			actual, actualErr := m.composePath(existing.ComposeFile, true)
 			if err != nil || actualErr != nil || file != actual {
-				return existing, errors.New("所选 Compose 文件与已存在的项目不一致")
+				return existing, localize.Error("error.the_selected_compose_file_is_not_consistent")
 			}
 		}
 		if len(existing.ComposeFiles) != 0 || in.ComposeFile == "" {
@@ -243,7 +244,7 @@ func (m *Module) composeInputProject(in composeCreateInput, existing composeProj
 	if in.WorkDir == "" {
 		if in.Source == composeExternal {
 			if !filepath.IsAbs(in.ComposeFile) {
-				return existing, errors.New("请选择已有项目的工作目录")
+				return existing, localize.Error("error.please_select_a_task_directory_of_existing")
 			}
 			in.WorkDir = filepath.Dir(in.ComposeFile)
 		} else {
@@ -270,7 +271,7 @@ func (m *Module) composeInputProject(in composeCreateInput, existing composeProj
 		files = []string{filepath.Join(workDir, "compose.yaml")}
 	}
 	if len(files) == 0 {
-		return existing, errors.New("所选目录内没有找到 Compose 文件")
+		return existing, localize.Error("error.no_compose_files_found_in_selected_directory")
 	}
 	existing.Name, existing.Source, existing.WorkDir = in.Name, in.Source, workDir
 	existing.ComposeFiles, existing.ComposeFile, existing.EnvFile = files, files[0], filepath.Join(workDir, ".env")
@@ -287,18 +288,18 @@ func (m *Module) validateComposeProject(c *gin.Context) {
 		return
 	}
 	if !validExistingComposeName(in.Name) {
-		response.Fail(c, response.Invalid, "Compose 项目名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_compose_project_name")
 		return
 	}
 	if err := validateComposeText(in.YAML, in.Env); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	ctx := c.Request.Context()
 	existing, lookupErr := m.getComposeProject(ctx, in.Name)
 	// Docker daemon 停止时，Compose 仍可校验新的离线配置。
 	if lookupErr != nil && in.YAML == nil && in.WorkDir == "" && in.ComposeFile == "" {
-		response.Fail(c, response.Invalid, "请先选择 Compose 文件或填写 YAML")
+		response.FailEvent(c, response.Invalid, "api.please_select_compose_file_or_fill_in")
 		return
 	}
 	project, err := m.composeInputProject(in, existing)
@@ -306,7 +307,7 @@ func (m *Module) validateComposeProject(c *gin.Context) {
 		project, err = m.checkComposeFiles(project, in.YAML == nil)
 	}
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	dir, err := os.MkdirTemp("", "ezpanel-compose-*")
@@ -331,7 +332,7 @@ func (m *Module) validateComposeProject(c *gin.Context) {
 		err = cli.check(ctx, staged, staged.WorkDir, newEnv)
 	}
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"valid": true, "previewOnly": previewOnly})
@@ -347,11 +348,11 @@ func (m *Module) updateComposeFiles(c *gin.Context) {
 		return
 	}
 	if change.YAML == nil && change.Env == nil {
-		response.Fail(c, response.Invalid, "请填写 Compose YAML 或 .env")
+		response.FailEvent(c, response.Invalid, "api.please_fill_in_compose_yaml_or_env")
 		return
 	}
 	if err := validateComposeText(change.YAML, change.Env); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	username := auth.Current(c).User.Username
@@ -379,7 +380,7 @@ func (m *Module) applyComposeChange(ctx context.Context, log *task.Log, project 
 	if err != nil {
 		return false, err
 	}
-	log.Line("正在校验并保存编排文件")
+	log.Event(localize.New("task.verifying_and_saving_the_layout_file"))
 	if err := m.persistComposeFiles(ctx, cli, project, change, username); err != nil {
 		return false, err
 	}
@@ -405,7 +406,7 @@ func (m *Module) composeProjectAction(c *gin.Context) {
 	switch in.Action {
 	case "up", "start", "stop", "restart", "down", "pull", "rebuild", "pull-up":
 	default:
-		response.Fail(c, response.Invalid, "不支持的 Compose 操作")
+		response.FailEvent(c, response.Invalid, "api.unsupported_compose_operation")
 		return
 	}
 	m.submitComposeTask(c, name, in.Action, func(ctx context.Context, log *task.Log) error {
@@ -446,7 +447,7 @@ func (m *Module) PluginDeployCompose(ctx context.Context, name string, log *task
 	defer cancel()
 	var row store.DockerComposeProject
 	if err := m.db.WithContext(ctx).First(&row, "name = ?", name).Error; err != nil {
-		return errors.New("Compose 项目已移除")
+		return localize.Error("error.compose_item_removed")
 	}
 	project, err := m.checkComposeFiles(composeView(row), true)
 	if err != nil {
@@ -474,7 +475,7 @@ func (m *Module) runDeployment(ctx context.Context, project string, log *task.Lo
 		return deploy()
 	}
 	if err := m.deploymentHooks(ctx, project, "before", "", log); err != nil {
-		log.Line(err.Error())
+		log.Error(err)
 		return err
 	}
 	err := deploy()
@@ -483,7 +484,7 @@ func (m *Module) runDeployment(ctx context.Context, project string, log *task.Lo
 		status = "failed"
 	}
 	if hookErr := m.deploymentHooks(ctx, project, "after", status, log); hookErr != nil {
-		log.Line(hookErr.Error())
+		log.Error(hookErr)
 	}
 	return err
 }
@@ -510,15 +511,15 @@ func (m *Module) deleteComposeProject(c *gin.Context) {
 	allowMissingConfig := c.Query("allowMissingConfig") == "true"
 	confirmName := c.Query("confirmName")
 	if removeVolumes && !removeContainers {
-		response.Fail(c, response.Invalid, "移除数据卷需要同时移除容器和网络")
+		response.FailEvent(c, response.Invalid, "api.removing_data_sheets_requires_removing_both_containers")
 		return
 	}
 	if removeFiles && !removeContainers {
-		response.Fail(c, response.Invalid, "删除工作目录需要同时移除容器和网络")
+		response.FailEvent(c, response.Invalid, "api.remove_the_work_directory_needs_to_remove")
 		return
 	}
 	if allowMissingConfig && (!removeContainers || removeVolumes || removeFiles || confirmName != name) {
-		response.Fail(c, response.Invalid, "配置缺失时只能移除容器，请确认项目名称")
+		response.FailEvent(c, response.Invalid, "api.if_the_configuration_is_missing_only_the")
 		return
 	}
 	m.submitComposeTask(c, name, "delete", func(ctx context.Context, log *task.Log) error {
@@ -527,7 +528,7 @@ func (m *Module) deleteComposeProject(c *gin.Context) {
 			return err
 		}
 		if !removeContainers && !project.Registered {
-			return errors.New("项目尚未纳管，请选择移除容器")
+			return localize.Error("error.the_project_has_not_yet_contained_the")
 		}
 		if removeFiles {
 			release, err := m.tasks.Acquire("docker:compose-dir:" + project.WorkDir)
@@ -581,49 +582,49 @@ func (m *Module) removeComposeProjectContainers(ctx context.Context, log *task.L
 			workDir := item.Labels[composeWorkDirLabel]
 			if item.Labels[composeProjectLabel] != project.Name || !resourceName.MatchString(item.ID) ||
 				(project.WorkDir != "" && filepath.Clean(workDir) != filepath.Clean(project.WorkDir)) {
-				return errors.New("发现同名或无法核对工作目录的容器，停止移除")
+				return localize.Error("error.packaging_found_with_the_same_name_or")
 			}
 		}
 		for _, item := range containers {
-			log.Line("正在移除容器 " + item.ID)
+			log.Event(localize.New("task.removing_container", item.ID))
 			path := "/containers/" + item.ID
 			switch item.State {
 			case "running", "paused", "restarting":
 				if err := m.json(ctx, http.MethodPost, path+"/stop", nil, nil); err != nil {
-					return fmt.Errorf("停止容器 %s 失败：%w", item.ID, err)
+					return localize.Wrap("error.stop_the_container_failed", 1, fmt.Sprintf("%s", item.ID), err)
 				}
 			}
 			if err := m.json(ctx, http.MethodDelete, path+"?v=false", nil, nil); err != nil {
-				return fmt.Errorf("移除容器 %s 失败：%w", item.ID, err)
+				return localize.Wrap("error.remove_container_failed", 1, fmt.Sprintf("%s", item.ID), err)
 			}
 		}
 	case errors.Is(err, errComposeConfigMissing):
-		return errors.New("Compose 配置文件不存在，请确认仅移除项目容器或取消纳管")
+		return localize.Error("error.compose_profile_does_not_exist_please_confirm")
 	case err != nil:
 		return err
 	default:
-		return errors.New("Compose 配置文件已恢复，请重新确认移除方式")
+		return localize.Error("error.compose_profile_has_been_restored_please_reconfirm")
 	}
 	projects, err := m.discoverComposeProjects(ctx)
 	if err != nil {
 		return err
 	}
 	if len(projects[project.Name].Containers) != 0 {
-		return errors.New("项目仍有容器，保留纳管记录")
+		return localize.Error("error.there_are_still_containers_on_the_project")
 	}
 	return nil
 }
 
 func (m *Module) checkComposeDeleteDir(ctx context.Context, project composeProjectView, confirmName string) error {
 	if project.Source != composeManaged || !project.OwnedDir {
-		return errors.New("只允许删除面板创建的项目专用工作目录")
+		return localize.Error("error.allow_only_the_deletion_of_the_project")
 	}
 	dir, err := m.composePath(project.WorkDir, true)
 	if err != nil || dir != project.WorkDir {
-		return errors.New("工作目录已变更或指向受保护路径")
+		return localize.Error("error.the_work_directory_has_been_changed_or")
 	}
 	if dir != filepath.Join(m.composeProjectRoot(), project.Name) && confirmName != project.Name {
-		return errors.New("删除自定义工作目录前须确认项目名称")
+		return localize.Error("error.the_item_name_must_be_confirmed_before")
 	}
 	var otherDirs []string
 	if err := m.db.WithContext(ctx).Model(&project.DockerComposeProject).Where("name <> ?", project.Name).Pluck("work_dir", &otherDirs).Error; err != nil {
@@ -643,7 +644,7 @@ func (m *Module) checkComposeDeleteDir(ctx context.Context, project composeProje
 			other = real
 		}
 		if pathsafe.Contains(dir, other) || pathsafe.Contains(other, dir) {
-			return errors.New("该工作目录与其他 Compose 项目重叠，无法删除")
+			return localize.Error("error.this_working_directory_overlaps_with_other_compoce")
 		}
 	}
 	return nil

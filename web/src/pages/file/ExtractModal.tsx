@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -38,12 +39,12 @@ export default function ExtractModal({
     <>
       <Modal
         open
-        title={`解压文件 [ ${path.split('/').pop()} ]`}
+        title={translate('ui.unpressure_file_s', path.split('/').pop())}
         width={LAYOUT.shellWidth}
         maskClosable={false}
         onCancel={onClose}
         confirmLoading={busy}
-        okText="解压"
+        okText={translate('ui.unpressure')}
         onOk={async () => {
           const values = await form.validateFields();
           setBusy(true);
@@ -75,17 +76,21 @@ export default function ExtractModal({
             overwrite: false,
           }}
         >
-          <Form.Item label="文件名">
+          <Form.Item label={translate('ui.file_name')}>
             <Input value={path.split('/').pop()} readOnly />
           </Form.Item>
-          <Form.Item name="dest" label="解压到" rules={[{ required: true }]}>
+          <Form.Item
+            name="dest"
+            label={translate('ui.unpressure_to')}
+            rules={[{ required: true }]}
+          >
             <Input
               addonAfter={
                 <Button
                   type="text"
                   size="small"
                   icon={<FolderOpenOutlined />}
-                  aria-label="选择解压目录"
+                  aria-label={translate('ui.select_the_depressure_directory')}
                   onClick={() => setPicking(true)}
                 />
               }
@@ -95,26 +100,36 @@ export default function ExtractModal({
             name="smartFolder"
             label=" "
             valuePropName="checked"
-            extra="仅含单一顶层文件夹时直接解压；有散碎文件或多个文件夹时自动新建文件夹。"
+            extra={translate(
+              'ui.directly_decompresses_when_containing_a_single_top_level',
+            )}
           >
-            <Checkbox>智能新建文件夹</Checkbox>
+            <Checkbox>{translate('ui.smart_new_folder')}</Checkbox>
           </Form.Item>
           <Form.Item
             name="password"
-            label="解压密码"
+            label={translate('ui.counterpression_password')}
             extra={
-              !supportsPassword ? '当前格式不支持解压密码，请留空。' : undefined
+              !supportsPassword
+                ? translate(
+                    'ui.leave_the_password_blank_this_archive_format_does',
+                  )
+                : undefined
             }
           >
             <Input.Password
               autoComplete="new-password"
               disabled={!supportsPassword}
               placeholder={
-                supportsPassword ? '无密码则留空' : '当前格式不支持解压密码'
+                supportsPassword
+                  ? translate('ui.leave_empty_without_password')
+                  : translate(
+                      'ui.this_archive_format_does_not_support_passwords',
+                    )
               }
             />
           </Form.Item>
-          <Form.Item name="encoding" label="编码">
+          <Form.Item name="encoding" label={translate('ui.encoding')}>
             <Select
               options={['UTF-8', 'GB18030', 'GBK'].map((value) => ({
                 value,
@@ -123,24 +138,28 @@ export default function ExtractModal({
             />
           </Form.Item>
           <Form.Item name="overwrite" label=" " valuePropName="checked">
-            <Checkbox>覆盖同名普通文件</Checkbox>
+            <Checkbox>
+              {translate('ui.overwrite_normal_file_with_the_same_name')}
+            </Checkbox>
           </Form.Item>
           <Collapse
             ghost
             items={[
               {
                 key: 'advanced',
-                label: '高级选项',
+                label: translate('ui.advanced_options'),
                 children: (
                   <>
                     <Form.Item
                       name="dirMode"
-                      label="解压目录权限"
+                      label={translate('ui.depressor_directory_privileges')}
                       rules={[
                         {
                           required: true,
                           pattern: /^[0-7]{3}$/,
-                          message: '请输入三位八进制权限',
+                          message: translate(
+                            'ui.please_enter_3_octimal_permissions',
+                          ),
                         },
                       ]}
                     >
@@ -148,7 +167,7 @@ export default function ExtractModal({
                     </Form.Item>
                     <Form.Item
                       name="owner"
-                      label="所有者"
+                      label={translate('ui.owner')}
                       rules={[{ required: true }]}
                     >
                       <Select
@@ -170,7 +189,7 @@ export default function ExtractModal({
           )}
           <Alert
             type="info"
-            message="默认保留同名文件。启用覆盖后，已覆盖的文件不会因后续条目解压失败而恢复。"
+            message={translate('ui.default_to_keep_the_same_name_file_when')}
           />
         </Form>
       </Modal>

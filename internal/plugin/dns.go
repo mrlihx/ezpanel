@@ -2,9 +2,9 @@ package plugin
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/certificate"
 )
 
@@ -18,7 +18,7 @@ func (m *Module) DNSProviderReady(id string) bool {
 func (m *Module) ChangeDNSRecord(ctx context.Context, id, action string, record certificate.DNSRecord) error {
 	run, manifest, err := m.readyPlugin(id)
 	if err != nil || manifest.DNSProvider == nil {
-		return errors.New("DNS 验证插件未运行")
+		return localize.Error("error.dns_validation_plugin_not_running")
 	}
 	if err := m.checkPermission(id, manifest, "acme.dns"); err != nil {
 		return err

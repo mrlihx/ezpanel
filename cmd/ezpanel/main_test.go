@@ -168,7 +168,18 @@ func TestClearUAAndDisableTOTP(t *testing.T) {
 	if err := db.Create(&store.User{Username: "eztest01", PasswordHash: "hash", AuthVersion: 1, Role: "admin", Permissions: "*", IsSystem: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Save(&store.Setting{Key: "auth.totp.config", Value: "encrypted-totp-secret"}).Error; err != nil {
+	secret, err := store.Encrypt(cfg.AESKey, `{"enabled":true,"userId":1,"secret":"TEST"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&store.User{Username: "eztest02", PasswordHash: "hash", Role: "admin", Permissions: "*"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]store.Setting{
+		{Key: "auth.totp.config", Value: secret},
+		{Key: "auth.totp.config.1", Value: secret},
+		{Key: "auth.totp.config.2", Value: "other"},
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("INSERT INTO auth_totp_uses (user_id, secret_hash, time_step) VALUES (1, 'hash', 100)").Error; err != nil {
@@ -193,8 +204,11 @@ func TestClearUAAndDisableTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int64
-	if err := db.Model(&store.Setting{}).Where("key = ?", "auth.totp.config").Count(&count).Error; err != nil || count != 0 {
+	if err := db.Model(&store.Setting{}).Where("key IN ?", []string{"auth.totp.config", "auth.totp.config.1"}).Count(&count).Error; err != nil || count != 0 {
 		t.Fatalf("auth.totp.config not deleted: count=%d err=%v", count, err)
+	}
+	if err := db.Model(&store.Setting{}).Where("key = ?", "auth.totp.config.2").Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("other user TOTP lost: count=%d err=%v", count, err)
 	}
 	if err := db.Raw("SELECT COUNT(*) FROM auth_totp_uses").Scan(&count).Error; err != nil || count != 0 {
 		t.Fatalf("auth_totp_uses not cleared: count=%d err=%v", count, err)
@@ -226,7 +240,7 @@ func TestRenderMenuAlignmentAndCommands(t *testing.T) {
 		}
 	}
 
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 99} {
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 98, 99} {
 		action, ok := findMenuAction(id)
 		if !ok {
 			t.Fatalf("menu action %d missing", id)

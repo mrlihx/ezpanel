@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   App,
@@ -20,19 +22,34 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { MONO_FONT, SPACING, TERMINAL_COLORS } from '../../styles/tokens';
-import type { SavedCommand } from '../../api/toolbox';
+import { commandDisplayName, type SavedCommand } from '../../api/toolbox';
+
+const connectedLabel = t('ui.connected');
+const shellExited = t('ui.shell_exited');
 
 const MOBILE_KEYS: { label: string; data: string; title?: string }[] = [
-  { label: 'Tab', data: '\t', title: '自动补全 (Tab)' },
-  { label: 'Ctrl+C', data: '\x03', title: '中断进程 (Ctrl+C)' },
-  { label: 'Ctrl+D', data: '\x04', title: '退出/EOF (Ctrl+D)' },
-  { label: 'Ctrl+Z', data: '\x1a', title: '挂起进程 (Ctrl+Z)' },
-  { label: 'Ctrl+L', data: '\x0c', title: '清屏 (Ctrl+L)' },
+  { label: 'Tab', data: '\t', title: translate('ui.auto_completion_tab') },
+  {
+    label: 'Ctrl+C',
+    data: '\x03',
+    title: translate('ui.interrupt_process_ctrl_c'),
+  },
+  { label: 'Ctrl+D', data: '\x04', title: translate('ui.exit_eof_ctrl_d') },
+  {
+    label: 'Ctrl+Z',
+    data: '\x1a',
+    title: translate('ui.suspend_process_ctrl_z'),
+  },
+  { label: 'Ctrl+L', data: '\x0c', title: translate('ui.clear_ctrl_l') },
   { label: 'Esc', data: '\x1b', title: 'Esc' },
-  { label: '↑', data: '\x1b[A', title: '上一条历史命令' },
-  { label: '↓', data: '\x1b[B', title: '下一条历史命令' },
-  { label: '←', data: '\x1b[D', title: '光标左移' },
-  { label: '→', data: '\x1b[C', title: '光标右移' },
+  {
+    label: '↑',
+    data: '\x1b[A',
+    title: translate('ui.previous_historical_command'),
+  },
+  { label: '↓', data: '\x1b[B', title: translate('ui.next_historical_order') },
+  { label: '←', data: '\x1b[D', title: translate('ui.move_cursor_left') },
+  { label: '→', data: '\x1b[C', title: translate('ui.move_cursor_right') },
   { label: '/', data: '/' },
   { label: '-', data: '-' },
   { label: '|', data: '|' },
@@ -79,7 +96,7 @@ export default function Session({
   const socket = useRef<WebSocket>();
   const connected = useRef(false);
   const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState('连接中');
+  const [status, setStatus] = useState(t('ui.connecting_3'));
   const [disconnected, setDisconnected] = useState(false);
   const [commandDraft, setCommandDraft] = useState('');
   const onUserInputRef = useRef(onUserInput);
@@ -262,7 +279,7 @@ export default function Session({
     const ready = () => {
       if (stopped) return;
       connected.current = true;
-      setStatus('已连接');
+      setStatus(connectedLabel);
       if (initialInput && !initialSent.current) {
         initialSent.current = true;
         sendRaw(initialInput + '\n');
@@ -298,7 +315,9 @@ export default function Session({
           return;
         }
         if (frame.type === 'host-key-confirm') {
-          setStatus('等待确认 SSH 指纹');
+          setStatus(
+            translate('ui.waiting_for_ssh_host_fingerprint_confirmation'),
+          );
           const decide = (approve: boolean) => {
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(
@@ -308,11 +327,13 @@ export default function Session({
                   approve,
                 }),
               );
-              if (approve) setStatus('正在连接');
+              if (approve) setStatus(translate('ui.connecting'));
             }
           };
           confirmation = modal.confirm({
-            title: frame.previous ? 'SSH 主机指纹已变化' : '确认 SSH 主机指纹',
+            title: frame.previous
+              ? translate('ui.ssh_host_fingerprint_changed')
+              : translate('ui.confirm_ssh_mainframe_fingerprints'),
             width: 460,
             centered: true,
             zIndex: 1400,
@@ -326,21 +347,23 @@ export default function Session({
                 <Typography.Text>{frame.address}</Typography.Text>
                 {frame.previous && (
                   <Typography.Text style={{ overflowWrap: 'anywhere' }}>
-                    已保存{' '}
+                    {translate('ui.saved')}{' '}
                     <Typography.Text code>{frame.previous}</Typography.Text>
                   </Typography.Text>
                 )}
                 <Typography.Text style={{ overflowWrap: 'anywhere' }}>
-                  新指纹{' '}
+                  {translate('ui.new_fingerprint')}{' '}
                   <Typography.Text code>{frame.fingerprint}</Typography.Text>
                 </Typography.Text>
                 <Typography.Text type="secondary">
-                  请核对服务器指纹，确认后将保存并继续连接。
+                  {translate(
+                    'ui.please_check_the_fingerprints_of_the_server_and',
+                  )}
                 </Typography.Text>
               </Flex>
             ),
-            okText: '信任并连接',
-            cancelText: '取消',
+            okText: translate('ui.trust_and_connect'),
+            cancelText: translate('ui.cancel_2'),
             onOk: () => decide(true),
             onCancel: () => decide(false),
           });
@@ -352,7 +375,7 @@ export default function Session({
           }
           ready();
         } else if (frame.type === 'exit') {
-          setStatus(`Shell 已退出，退出码 ${frame.code}`);
+          setStatus(t('ui.shell_exited_with_code', frame.code));
           setDisconnected(true);
         }
       }
@@ -362,9 +385,9 @@ export default function Session({
       connected.current = false;
       if (stopped) return;
       setStatus((previous) =>
-        previous.startsWith('Shell 已退出')
+        previous.startsWith(shellExited)
           ? previous
-          : event.reason || '连接已断开',
+          : event.reason || translate('ui.connection_disconnected'),
       );
       setDisconnected(true);
     };
@@ -431,12 +454,12 @@ export default function Session({
   }, [active]);
 
   const submitCommand = () => {
-    if (status !== '已连接') return;
+    if (status !== connectedLabel) return;
     sendRaw(commandDraft + '\r');
     setCommandDraft('');
   };
   const commandOptions = commands?.map(({ name }, index) => ({
-    label: name,
+    label: commandDisplayName(name),
     value: index,
   }));
 
@@ -461,7 +484,7 @@ export default function Session({
           status={
             disconnected
               ? 'error'
-              : status === '已连接'
+              : status === connectedLabel
                 ? 'success'
                 : 'processing'
           }
@@ -504,7 +527,7 @@ export default function Session({
                 key={item.label}
                 type="button"
                 title={item.title || item.label}
-                disabled={status !== '已连接'}
+                disabled={status !== connectedLabel}
                 onPointerDown={(e) => {
                   // 阻止按钮抢夺当前输入框或终端的软键盘焦点
                   e.preventDefault();
@@ -545,7 +568,7 @@ export default function Session({
                         }))
                       : [
                           {
-                            label: '暂无常用命令',
+                            label: translate('ui.no_commonly_used_commands'),
                             key: 'empty',
                             disabled: true,
                           },
@@ -559,12 +582,12 @@ export default function Session({
                   <button
                     type="button"
                     className="terminal-mobile-cmd-btn"
-                    aria-label="选择常用命令"
-                    title="选择常用命令"
-                    disabled={status !== '已连接'}
+                    aria-label={translate('ui.select_common_commands')}
+                    title={translate('ui.select_common_commands')}
+                    disabled={status !== connectedLabel}
                   >
                     <ListChecks size={15} />
-                    <span>常用</span>
+                    <span>{translate('ui.common')}</span>
                   </button>
                 </Dropdown>
               </ConfigProvider>
@@ -572,10 +595,12 @@ export default function Session({
             <Input
               className="terminal-mobile-input"
               value={commandDraft}
-              disabled={status !== '已连接'}
+              disabled={status !== connectedLabel}
               onChange={(e) => setCommandDraft(e.target.value)}
               onPressEnter={submitCommand}
-              placeholder="输入命令，回车或点发送执行…"
+              placeholder={translate(
+                'ui.enter_command_return_to_the_car_or_point',
+              )}
               autoCapitalize="off"
               autoCorrect="off"
               autoComplete="off"
@@ -588,11 +613,11 @@ export default function Session({
             />
             <Button
               type="primary"
-              disabled={status !== '已连接'}
+              disabled={status !== connectedLabel}
               icon={<SendHorizontal size={15} strokeWidth={2} />}
               onClick={submitCommand}
             >
-              发送
+              {translate('ui.send')}
             </Button>
           </Flex>
         </div>
@@ -603,13 +628,13 @@ export default function Session({
             <Select
               className="terminal-command-select"
               popupClassName="terminal-command-dropdown"
-              aria-label="选择常用命令"
-              placeholder="常用命令"
-              disabled={status !== '已连接'}
+              aria-label={translate('ui.select_common_commands')}
+              placeholder={translate('ui.common_commands')}
+              disabled={status !== connectedLabel}
               popupMatchSelectWidth={false}
               placement="topLeft"
               getPopupContainer={getPopupContainer}
-              notFoundContent="暂无常用命令"
+              notFoundContent={translate('ui.no_commonly_used_commands')}
               value={null}
               options={commandOptions}
               onSelect={(index) => {
@@ -619,9 +644,11 @@ export default function Session({
             <Input.TextArea
               className="terminal-command-input"
               autoSize={{ minRows: 1, maxRows: 4 }}
-              aria-label="终端命令"
-              placeholder="输入命令，按回车执行"
-              disabled={status !== '已连接'}
+              aria-label={translate('ui.terminal_command')}
+              placeholder={translate(
+                'ui.enter_the_command_and_press_the_return',
+              )}
+              disabled={status !== connectedLabel}
               value={commandDraft}
               autoCapitalize="off"
               autoCorrect="off"
@@ -641,11 +668,11 @@ export default function Session({
             />
             <Button
               type="primary"
-              disabled={status !== '已连接' || !commandDraft.trim()}
+              disabled={status !== connectedLabel || !commandDraft.trim()}
               icon={<SendHorizontal size={15} strokeWidth={2} />}
               onClick={submitCommand}
             >
-              发送
+              {translate('ui.send')}
             </Button>
           </Flex>
         </ConfigProvider>
@@ -662,18 +689,18 @@ export default function Session({
           }}
         >
           <Space direction="vertical" align="center">
-            <span>连接已断开</span>
+            <span>{translate('ui.connection_disconnected')}</span>
             <span>{status}</span>
             <Button
               type="primary"
               onClick={() => {
                 term.current?.reset();
-                setStatus('连接中');
+                setStatus(t('ui.connecting_3'));
                 setDisconnected(false);
                 setAttempt(attempt + 1);
               }}
             >
-              重新连接
+              {translate('ui.reconnect')}
             </Button>
           </Space>
         </div>

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Button } from 'antd';
 import { useNavigate } from 'react-router-dom';
@@ -22,7 +23,9 @@ export default function PhpMyAdminButton({
         // 在点击事件中先创建窗口，避免异步请求完成后被浏览器拦截。
         const manager = window.open('about:blank', '_blank');
         if (!manager) {
-          void message.warning('请允许此站点打开新窗口后重试');
+          void message.warning(
+            translate('ui.allow_pop_ups_for_this_site_and_try'),
+          );
           return;
         }
         manager.opener = null;
@@ -38,13 +41,15 @@ export default function PhpMyAdminButton({
             manager.close();
             modal.confirm({
               title: !state.phpAvailable
-                ? 'phpMyAdmin 需要 PHP 环境'
-                : '安装 phpMyAdmin',
+                ? translate('ui.phpmyadmin_requires_php_environment')
+                : translate('ui.install_phpmyadmin'),
               content: !state.phpAvailable
                 ? state.reason
-                : '请先在应用商店安装 phpMyAdmin，安装后可从此处自动登录。',
-              okText: '前往应用商店',
-              cancelText: '取消',
+                : translate(
+                    'ui.please_install_phpmyadmin_at_the_application_store_where',
+                  ),
+              okText: translate('ui.go_to_the_app_store'),
+              cancelText: translate('ui.cancel_2'),
               onOk: () =>
                 navigate(
                   `/apps?install=${state.phpAvailable ? 'phpmyadmin' : `php-${state.phpVersion || '8.3'}`}`,
@@ -68,7 +73,7 @@ export default function PhpMyAdminButton({
         }
       }}
     >
-      管理
+      {translate('ui.management_2')}
     </Button>
   );
 }

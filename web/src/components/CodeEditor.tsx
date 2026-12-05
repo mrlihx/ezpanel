@@ -1,19 +1,18 @@
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
-import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
-import JSONWorker from 'monaco-editor/language/json/json.worker.js?worker';
-import CSSWorker from 'monaco-editor/language/css/css.worker.js?worker';
-import HTMLWorker from 'monaco-editor/language/html/html.worker.js?worker';
-import TSWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
 import { useTheme } from '../stores/theme';
 self.MonacoEnvironment = {
-  getWorker: (_id, label) => {
-    if (label === 'json') return new JSONWorker();
-    if (['css', 'scss', 'less'].includes(label)) return new CSSWorker();
-    if (['html', 'handlebars', 'razor'].includes(label))
-      return new HTMLWorker();
-    if (['typescript', 'javascript'].includes(label)) return new TSWorker();
-    return new EditorWorker();
+  async getWorker(_id, label) {
+    const { default: WorkerClass } = await (label === 'json'
+      ? import('monaco-editor/language/json/json.worker.js?worker')
+      : ['css', 'scss', 'less'].includes(label)
+        ? import('monaco-editor/language/css/css.worker.js?worker')
+        : ['html', 'handlebars', 'razor'].includes(label)
+          ? import('monaco-editor/language/html/html.worker.js?worker')
+          : ['typescript', 'javascript'].includes(label)
+            ? import('monaco-editor/language/typescript/ts.worker.js?worker')
+            : import('monaco-editor/editor/editor.worker.js?worker'));
+    return new WorkerClass();
   },
 };
 loader.config({ monaco });

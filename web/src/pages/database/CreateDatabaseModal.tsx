@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -59,7 +60,7 @@ export default function CreateDatabaseModal({
   const current = servers.find((row) => row.id === server);
   return (
     <Modal
-      title="添加MySQL数据库"
+      title={translate('ui.add_mysql_database')}
       open
       maskClosable={false}
       width={LAYOUT.databaseModalWidth}
@@ -113,7 +114,7 @@ export default function CreateDatabaseModal({
             );
         }}
       >
-        <Form.Item label="数据库名" required>
+        <Form.Item label={translate('ui.database_name')} required>
           <Space.Compact style={{ width: '100%' }}>
             <Form.Item
               name="name"
@@ -122,15 +123,18 @@ export default function CreateDatabaseModal({
                 {
                   required: true,
                   pattern: /^[a-zA-Z0-9_]{1,64}$/,
-                  message: '请输入1至64位字母、数字或下划线',
+                  message: translate('ui.enter_1_to_64_bit_letters_numbers_or'),
                 },
               ]}
             >
-              <Input placeholder="新的数据库名称" style={{ flex: 1 }} />
+              <Input
+                placeholder={translate('ui.new_database_name')}
+                style={{ flex: 1 }}
+              />
             </Form.Item>
             <Form.Item name="charset" noStyle rules={[{ required: true }]}>
               <Select
-                aria-label="字符集"
+                aria-label={translate('ui.character_set')}
                 loading={chars.isFetching}
                 style={{ width: 170 }}
                 options={
@@ -145,20 +149,20 @@ export default function CreateDatabaseModal({
         </Form.Item>
         <Form.Item
           name="username"
-          label="用户名"
+          label={translate('ui.username')}
           rules={[
             {
               required: true,
               pattern: /^[a-zA-Z0-9_]{1,32}$/,
-              message: '请输入1至32位字母、数字或下划线',
+              message: translate('ui.please_enter_1_to_32_bit_letters_numbers'),
             },
           ]}
         >
-          <Input placeholder="数据库用户" />
+          <Input placeholder={translate('ui.database_users')} />
         </Form.Item>
         <Form.Item
           name="password"
-          label="密码"
+          label={translate('ui.password')}
           rules={[{ required: true }, { max: 1024 }]}
         >
           <Input
@@ -168,7 +172,7 @@ export default function CreateDatabaseModal({
                 type="text"
                 size="small"
                 icon={<ReloadOutlined />}
-                aria-label="生成随机数据库密码"
+                aria-label={translate('ui.generate_random_database_password')}
                 onClick={() => form.setFieldValue('password', randomPassword())}
               />
             }
@@ -176,24 +180,29 @@ export default function CreateDatabaseModal({
         </Form.Item>
         <Form.Item
           name="access"
-          label="访问权限"
-          extra="本地服务器与指定IP均默认允许宿主机及同机容器连接。"
+          label={translate('ui.access_rights')}
+          extra={translate('ui.local_servers_and_specified_ips_allow_host_and')}
         >
           <Select
             options={[
-              { value: 'all', label: '所有人' },
-              { value: 'local', label: '本地服务器' },
-              { value: 'ip', label: '指定IP' },
+              { value: 'all', label: translate('ui.all_of_them') },
+              { value: 'local', label: translate('ui.local_servers') },
+              { value: 'ip', label: translate('ui.assign_ip') },
             ]}
           />
         </Form.Item>
         {access === 'ip' && (
           <Form.Item
             name="ip"
-            label="指定IP"
-            extra="每行一个，支持 IPv4、IPv6 和 IPv4 网段。"
+            label={translate('ui.assign_ip')}
+            extra={translate('ui.one_in_each_row_supports_ipv4_ipv6_and')}
             rules={[
-              { required: true, message: '请输入允许访问的IP地址或网段' },
+              {
+                required: true,
+                message: translate(
+                  'ui.please_enter_an_ip_address_or_web_section',
+                ),
+              },
             ]}
           >
             <Input.TextArea
@@ -202,10 +211,10 @@ export default function CreateDatabaseModal({
             />
           </Form.Item>
         )}
-        <Form.Item label="添加至" required>
+        <Form.Item label={translate('ui.add_to')} required>
           <Space wrap>
             <Select
-              aria-label="添加至数据库服务器"
+              aria-label={translate('ui.add_to_database_server')}
               value={server}
               onChange={setServer}
               style={{ width: 280, maxWidth: '100%' }}
@@ -216,7 +225,7 @@ export default function CreateDatabaseModal({
               }))}
             />
             <Button type="link" onClick={onRemote}>
-              管理远程数据库
+              {translate('ui.manage_remote_databases')}
             </Button>
           </Space>
         </Form.Item>
@@ -224,14 +233,19 @@ export default function CreateDatabaseModal({
           <Space wrap>
             {status.error ? (
               <Typography.Text type="danger">
-                连接失败：{status.error.message}
+                {translate('ui.connection_failed_2')}
+                {status.error.message}
               </Typography.Text>
             ) : status.isFetching ? (
-              <Typography.Text type="secondary">正在连接…</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.connecting_2')}
+              </Typography.Text>
             ) : (
               current && (
                 <Typography.Text type="success">
-                  <CheckCircleFilled /> {current.host || '本地Socket'}状态：正常
+                  <CheckCircleFilled />{' '}
+                  {current.host || translate('ui.local_socket')}
+                  {translate('ui.status_normal')}
                 </Typography.Text>
               )
             )}
@@ -243,7 +257,7 @@ export default function CreateDatabaseModal({
                 void chars.refetch();
               }}
             >
-              刷新
+              {translate('ui.refresh_2')}
             </Button>
           </Space>
         </Form.Item>

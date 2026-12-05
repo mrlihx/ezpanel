@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
@@ -61,7 +63,7 @@ import './terminal.css';
 
 const Session = lazy(() => import('./session'));
 const hostKey = ['terminal', 'hosts'];
-const localLabel = '本地服务器';
+const localLabel = translate('ui.local_servers');
 
 type TerminalTab = {
   id: string;
@@ -143,7 +145,7 @@ export default function TerminalPage() {
       ),
     onSuccess: async () => {
       setEditingHost(undefined);
-      message.success('主机已保存');
+      message.success(translate('ui.host_saved'));
       await client.invalidateQueries({ queryKey: hostKey });
     },
   });
@@ -191,7 +193,9 @@ export default function TerminalPage() {
   const newSession = (host?: TerminalHost) => {
     if (!host && !isAdmin) return;
     if (tabs.length >= 5) {
-      message.warning('最多同时连接 5 个终端');
+      message.warning(
+        translate('ui.up_to_5_terminals_connected_simultaneously'),
+      );
       return;
     }
     const id = String(++next.current);
@@ -242,7 +246,7 @@ export default function TerminalPage() {
     if (!recording) {
       const activeTab = tabs.find((t) => t.id === active);
       if (!activeTab) {
-        message.warning('请先打开一个终端会话');
+        message.warning(translate('ui.please_open_a_terminal_session_first'));
         return;
       }
       recordingRef.current = {
@@ -253,14 +257,14 @@ export default function TerminalPage() {
         totalBytes: 0,
       };
       setRecording(true);
-      message.info(`开始录制终端：${activeTab.name}`);
+      message.info(translate('ui.start_recording_terminal', activeTab.name));
       return;
     }
     setRecording(false);
     const rec = recordingRef.current;
     recordingRef.current = null;
     if (!rec || rec.events.length === 0) {
-      message.info('录屏已停止（无输出内容）');
+      message.info(translate('ui.screen_stopped_no_output'));
       return;
     }
     const duration = Math.max(0.1, (now - rec.startedAt) / 1000);
@@ -274,7 +278,7 @@ export default function TerminalPage() {
     const nextList = [saved, ...recordings].slice(0, 5);
     setRecordings(nextList);
     saveTerminalRecordings(nextList);
-    message.success('录屏已保存，可在「回放录像」中查看或导出 .cast');
+    message.success(translate('ui.the_screen_has_been_saved_and_can_be'));
   };
 
   const handleRecordOutput = (tabId: string, text: string) => {
@@ -301,7 +305,9 @@ export default function TerminalPage() {
         <Alert
           type="warning"
           showIcon
-          message="已达 5 个终端上限，请先关闭部分标签页。"
+          message={translate(
+            'ui.with_5_terminal_ceilings_please_close_some_tabs',
+          )}
         />
       )}
       <Flex gap={SPACING.xs}>
@@ -314,7 +320,7 @@ export default function TerminalPage() {
             disabled={limitReached}
             onClick={() => newSession()}
           >
-            连接本地服务器
+            {translate('ui.connect_local_servers')}
           </Button>
         )}
         <Button
@@ -325,15 +331,15 @@ export default function TerminalPage() {
             setEditingHost('new');
           }}
         >
-          新建主机
+          {translate('ui.new_host')}
         </Button>
       </Flex>
       {(hosts.data?.length ?? 0) > 0 && (
         <Input
           size="small"
           allowClear
-          aria-label="搜索已保存主机"
-          placeholder="搜索 SSH 主机..."
+          aria-label={translate('ui.search_saved_host')}
+          placeholder={translate('ui.search_for_ssh_host')}
           prefix={<Search size={14} />}
           value={hostSearch}
           onChange={(event) => setHostSearch(event.target.value)}
@@ -347,10 +353,10 @@ export default function TerminalPage() {
         ) : hosts.isLoadingError ? (
           <Alert
             type="error"
-            message="读取主机失败"
+            message={translate('ui.failed_to_read_host')}
             action={
               <Button size="small" onClick={() => void hosts.refetch()}>
-                重试
+                {translate('ui.retry')}
               </Button>
             }
           />
@@ -368,7 +374,9 @@ export default function TerminalPage() {
                   {host.name}
                 </span>
                 <Tag style={{ margin: 0 }}>
-                  {host.authType === 'password' ? '密码' : '私钥'}
+                  {host.authType === 'password'
+                    ? translate('ui.password')
+                    : translate('ui.private_key')}
                 </Tag>
               </div>
               <span
@@ -388,7 +396,9 @@ export default function TerminalPage() {
             type="secondary"
             style={{ display: 'block', textAlign: 'center', padding: '12px 0' }}
           >
-            {search ? '没有匹配的 SSH 主机' : '暂无已保存的 SSH 主机'}
+            {search
+              ? translate('ui.no_matching_ssh_host')
+              : translate('ui.no_saved_ssh_host')}
           </Typography.Text>
         )}
       </div>
@@ -412,9 +422,9 @@ export default function TerminalPage() {
           activeKey={section}
           onChange={setSection}
           items={[
-            { key: 'sessions', label: '终端' },
-            { key: 'hosts', label: '主机' },
-            { key: 'commands', label: '常用命令' },
+            { key: 'sessions', label: translate('ui.terminal') },
+            { key: 'hosts', label: translate('ui.host') },
+            { key: 'commands', label: translate('ui.common_commands') },
           ]}
         />
       )}
@@ -458,8 +468,8 @@ export default function TerminalPage() {
                 <Button
                   size="small"
                   type={launcherOpen ? 'primary' : 'default'}
-                  aria-label="添加终端"
-                  title="新建终端连接"
+                  aria-label={translate('ui.add_terminal')}
+                  title={translate('ui.new_terminal_connection')}
                   icon={<Plus size={15} />}
                 />
               </Popover>
@@ -472,7 +482,10 @@ export default function TerminalPage() {
                       items: [
                         {
                           key: 'font-dec',
-                          label: `缩小字体（当前 ${fontSize}px）`,
+                          label: translate(
+                            'ui.zoom_out_fonts_current_px',
+                            fontSize,
+                          ),
                           disabled:
                             !settings.data ||
                             fontSizeChange.isPending ||
@@ -481,7 +494,10 @@ export default function TerminalPage() {
                         },
                         {
                           key: 'font-inc',
-                          label: `放大字体（当前 ${fontSize}px）`,
+                          label: translate(
+                            'ui.magnify_fonts_current_px',
+                            fontSize,
+                          ),
                           disabled:
                             !settings.data ||
                             fontSizeChange.isPending ||
@@ -491,7 +507,7 @@ export default function TerminalPage() {
                         { type: 'divider' },
                         {
                           key: 'clear',
-                          label: '清屏',
+                          label: translate('ui.clear_2'),
                           disabled: tabs.length === 0,
                           onClick: () =>
                             setClearCount({
@@ -502,7 +518,9 @@ export default function TerminalPage() {
                         {
                           key: 'split',
                           icon: <Columns2 size={14} />,
-                          label: split ? '退出分屏' : '分屏',
+                          label: split
+                            ? translate('ui.quit_the_partition')
+                            : translate('ui.break'),
                           disabled: tabs.length === 0,
                           onClick: toggleSplit,
                         },
@@ -510,7 +528,9 @@ export default function TerminalPage() {
                           key: 'sftp',
                           icon: <FolderOpen size={14} />,
                           disabled: !isAdmin,
-                          label: sftpOpen ? '关闭 SFTP 文件' : 'SFTP 文件',
+                          label: sftpOpen
+                            ? translate('ui.close_sftp_file')
+                            : translate('ui.sftp_file'),
                           onClick: () => setSftpOpen((v) => !v),
                         },
                         { type: 'divider' },
@@ -521,7 +541,9 @@ export default function TerminalPage() {
                           ) : (
                             <Circle size={13} />
                           ),
-                          label: recording ? '停止录屏' : '开始录屏',
+                          label: recording
+                            ? translate('ui.stop_video')
+                            : translate('ui.start_screen'),
                           danger: recording,
                           disabled: tabs.length === 0 && !recording,
                           onClick: toggleRecording,
@@ -529,7 +551,7 @@ export default function TerminalPage() {
                         {
                           key: 'replay',
                           icon: <PlayCircle size={14} />,
-                          label: '回放录像',
+                          label: translate('ui.play_back_the_video'),
                           onClick: () => setReplayOpen(true),
                         },
                       ],
@@ -537,8 +559,8 @@ export default function TerminalPage() {
                   >
                     <Button
                       size="small"
-                      aria-label="更多终端操作"
-                      title="更多操作"
+                      aria-label={translate('ui.more_terminal_operations')}
+                      title={translate('ui.more_operations')}
                       icon={<MoreHorizontal size={15} />}
                     />
                   </Dropdown>
@@ -546,7 +568,7 @@ export default function TerminalPage() {
                   <>
                     <Button
                       size="small"
-                      aria-label="缩小终端字体"
+                      aria-label={translate('ui.zoom_out_terminal_font')}
                       disabled={
                         !settings.data ||
                         fontSizeChange.isPending ||
@@ -558,7 +580,7 @@ export default function TerminalPage() {
                     </Button>
                     <Button
                       size="small"
-                      aria-label="放大终端字体"
+                      aria-label={translate('ui.magnify_terminal_fonts')}
                       disabled={
                         !settings.data ||
                         fontSizeChange.isPending ||
@@ -578,7 +600,7 @@ export default function TerminalPage() {
                         })
                       }
                     >
-                      清屏
+                      {translate('ui.clear_2')}
                     </Button>
                     <Button
                       size="small"
@@ -589,7 +611,7 @@ export default function TerminalPage() {
                       icon={<Columns2 size={14} />}
                       onClick={toggleSplit}
                     >
-                      分屏
+                      {translate('ui.break')}
                     </Button>
                     <Button
                       size="small"
@@ -598,7 +620,7 @@ export default function TerminalPage() {
                       icon={<FolderOpen size={14} />}
                       onClick={() => setSftpOpen((v) => !v)}
                     >
-                      SFTP 文件
+                      {translate('ui.sftp_file')}
                     </Button>
                     <Button
                       size="small"
@@ -612,10 +634,10 @@ export default function TerminalPage() {
                       {recording ? (
                         <Space size={4}>
                           <Badge status="processing" color="red" />
-                          停止录屏
+                          {translate('ui.stop_video')}
                         </Space>
                       ) : (
-                        '开始录屏'
+                        translate('ui.start_screen')
                       )}
                     </Button>
                     <Button
@@ -623,15 +645,23 @@ export default function TerminalPage() {
                       icon={<PlayCircle size={14} />}
                       onClick={() => setReplayOpen(true)}
                     >
-                      回放录像
+                      {translate('ui.play_back_the_video')}
                     </Button>
                   </>
                 )}
                 <Button
                   size="small"
                   type={isFull ? 'primary' : 'default'}
-                  aria-label={isFull ? '退出全屏' : '全屏'}
-                  title={isFull ? '退出全屏' : '全屏'}
+                  aria-label={
+                    isFull
+                      ? translate('ui.exit_full_screen')
+                      : translate('ui.fullscreen')
+                  }
+                  title={
+                    isFull
+                      ? translate('ui.exit_full_screen')
+                      : translate('ui.fullscreen')
+                  }
                   icon={
                     isFull ? <Minimize2 size={14} /> : <Maximize2 size={14} />
                   }
@@ -650,7 +680,7 @@ export default function TerminalPage() {
           >
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="当前没有打开的终端会话"
+              description={translate('ui.no_terminal_session_currently_open')}
             >
               <Space>
                 {isAdmin && (
@@ -659,14 +689,14 @@ export default function TerminalPage() {
                     icon={<Server size={15} />}
                     onClick={() => newSession()}
                   >
-                    连接本地服务器
+                    {translate('ui.connect_local_servers')}
                   </Button>
                 )}
                 <Button
                   icon={<Plus size={15} />}
                   onClick={() => setLauncherOpen(true)}
                 >
-                  选择 SSH 主机
+                  {translate('ui.select_ssh_host')}
                 </Button>
               </Space>
             </Empty>
@@ -687,7 +717,7 @@ export default function TerminalPage() {
           >
             <Space size={8} wrap>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                左屏：
+                {translate('ui.left_screen')}
               </Typography.Text>
               <Select
                 size="small"
@@ -701,7 +731,7 @@ export default function TerminalPage() {
                 getPopupContainer={getPopupContainer}
               />
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                右屏：
+                {translate('ui.right_screen')}
               </Typography.Text>
               <Select
                 size="small"
@@ -715,7 +745,7 @@ export default function TerminalPage() {
               />
               <Space size={6}>
                 <Typography.Text style={{ fontSize: 12 }}>
-                  广播输入
+                  {translate('ui.radio_inputs')}
                 </Typography.Text>
                 <Switch
                   size="small"
@@ -731,7 +761,9 @@ export default function TerminalPage() {
               >
                 <Input
                   size="small"
-                  placeholder="输入广播命令并回车，同时发送到左右双屏..."
+                  placeholder={translate(
+                    'ui.enter_the_broadcast_command_and_return_to_the',
+                  )}
                   value={broadcastCmd}
                   onChange={(e) => setBroadcastCmd(e.target.value)}
                   onPressEnter={() => {
@@ -752,7 +784,7 @@ export default function TerminalPage() {
                     setBroadcastCmd('');
                   }}
                 >
-                  广播
+                  {translate('ui.radio')}
                 </Button>
               </Space.Compact>
             )}
@@ -795,7 +827,7 @@ export default function TerminalPage() {
                     getPopupContainer={getPopupContainer}
                     paneLabel={
                       split && (isLeft || isRight)
-                        ? `${isLeft ? '左屏' : '右屏'} · ${tab.name}`
+                        ? `${isLeft ? t('ui.left_pane') : t('ui.right_pane')} · ${tab.name}`
                         : undefined
                     }
                     externalInput={externalInputs[tab.id]}
@@ -823,7 +855,11 @@ export default function TerminalPage() {
           <Alert
             type="error"
             message={hosts.error.message}
-            action={<Button onClick={() => void hosts.refetch()}>重试</Button>}
+            action={
+              <Button onClick={() => void hosts.refetch()}>
+                {translate('ui.retry')}
+              </Button>
+            }
           />
         ) : (
           <HostList
@@ -842,7 +878,9 @@ export default function TerminalPage() {
             type="error"
             message={commands.error.message}
             action={
-              <Button onClick={() => void commands.refetch()}>重试</Button>
+              <Button onClick={() => void commands.refetch()}>
+                {translate('ui.retry')}
+              </Button>
             }
           />
         ) : (

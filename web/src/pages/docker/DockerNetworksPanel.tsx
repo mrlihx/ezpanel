@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Flex, Space } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { formatTime } from '../../utils/format';
@@ -33,10 +34,10 @@ export default function DockerNetworksPanel({
             disabled={!online}
             onClick={() => open({ kind: 'network' })}
           >
-            添加网络
+            {translate('ui.add_network')}
           </Button>
           <Button disabled={!online} onClick={() => prune('networks')}>
-            清理未使用网络
+            {translate('ui.clear_unused_network')}
           </Button>
         </Space>
         {filter}
@@ -48,14 +49,14 @@ export default function DockerNetworksPanel({
         loading={networkList.isLoading}
         columns={[
           {
-            title: '网络名',
+            title: translate('ui.network_name'),
             dataIndex: 'Name',
             width: 180,
             ellipsis: true,
           },
-          { title: '驱动', dataIndex: 'Driver', width: 110 },
+          { title: translate('ui.driver'), dataIndex: 'Driver', width: 110 },
           {
-            title: 'IPv4 子网',
+            title: translate('ui.ipv4_subnet'),
             width: 220,
             ellipsis: true,
             render: (_, row) =>
@@ -64,7 +65,7 @@ export default function DockerNetworksPanel({
               ).join(', ') || '—',
           },
           {
-            title: 'IPv4 网关',
+            title: translate('ui.ipv4_gateway'),
             width: 180,
             ellipsis: true,
             render: (_, row) =>
@@ -72,16 +73,16 @@ export default function DockerNetworksPanel({
                 Gateway && !Gateway.includes(':') ? [Gateway] : [],
               ).join(', ') || '—',
           },
-          { title: '作用于', dataIndex: 'Scope', width: 110 },
+          { title: translate('ui.message'), dataIndex: 'Scope', width: 110 },
           {
-            title: '创建时间',
+            title: translate('ui.created'),
             dataIndex: 'Created',
             width: 185,
             render: (value?: string) =>
               value && !value.startsWith('0001-') ? formatTime(value) : '—',
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             fixed: fixedActions,
             width: 210,
             render: (_, row) => (
@@ -90,7 +91,7 @@ export default function DockerNetworksPanel({
                   type="link"
                   onClick={() => open({ kind: 'connect', id: row.Id })}
                 >
-                  连接/断开
+                  {translate('ui.connect_disconnect')}
                 </Button>
                 <Button
                   type="link"
@@ -103,7 +104,7 @@ export default function DockerNetworksPanel({
                   ].includes(row.Name)}
                   onClick={() => destroy('networks', row.Id, row.Name)}
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

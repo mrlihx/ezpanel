@@ -1,5 +1,7 @@
 # 开发与构建
 
+简体中文 · [English](development.en.md)
+
 ## 本地开发与构建
 
 ### 环境依赖
@@ -27,11 +29,13 @@ make build VERSION=1.0.0
 
 > 首次打开 Vite 开发地址前，请先在同一浏览器访问 `make init-dev` 输出的面板安全入口地址以获取入口 Cookie。
 
+`make frontend` 会压缩嵌入二进制的 Monaco Worker。面板在原有资源地址提供脚本，按浏览器支持情况返回 gzip 或原始内容。只运行 `npm run build` 会生成可由普通静态服务器直接预览的产物。
+
 ---
 
 ## 开发机与接口文档
 
-已有 Ubuntu 开发机按 [开发机说明](../dev/vm/README.md) 刷新。部署脚本在停止面板前检查活动任务，保存旧二进制和数据快照，再安装包含最新前端资源的二进制。
+本机开发可执行 `make dev`。团队内部的 Ubuntu 开发机部署脚本和服务配置由各开发环境单独提供。
 
 HTTP 模块由 main 注册，面板登录会话与 API 令牌经过路由权限判断。[OpenAPI 规范](openapi.yaml)记录面向外部自动化的接口。修改这类路由时，同时核对方法、路径、模块权限、参数和响应结构。插件 Host `/host/v1` 以及独立端口的 MCP 接口属于各自协议。
 
@@ -45,6 +49,12 @@ EzPanel 提供完整的 Go 与 TypeScript 插件 SDK 以及示例工程，支持
 - 插件打包脚本：`scripts/build-plugin.sh`、`scripts/pack-plugin.sh`
 
 ---
+
+## 界面与日志翻译
+
+前端和 Go 后端分别使用 `web/src/i18n` 和 `internal/localize` 中的语言包。新增面板提示时，先选固定编号，在中英文语言包中使用同一个编号，变量用 `{0}`、`{1}` 表示。修改文案时继续沿用原编号。
+
+前端用 `t(code, ...args)` 渲染。Go 业务错误用 `localize.Error` 或 `localize.Wrap` 创建，API 用 `response.FailEvent` 或 `response.FailError` 输出。面板任务用 `log.Event(localize.New(code, ...args))` 保存事件；命令输出用 `log.Line` 写原文。读历史、实时推送和导出按当前语言渲染，旧文本日志继续兼容。
 
 ## 技术架构
 
@@ -97,15 +107,18 @@ flowchart TB
 ```text
 .
 ├── cmd/
+│   ├── catalog-pack/     # 签名应用清单与校验打包工具
 │   ├── ezpanel/          # 面板主服务与 CLI（server / info / ready / version / reset-password / upgrade-check / hardening-recover）
 │   └── plugin-pack/      # 插件打包 CLI 工具
 ├── internal/
 │   ├── auth/             # 会话认证、安全入口、Origin/SourceGuard 与操作审计
+│   ├── catalog/          # 应用商店目录与镜像源同步校验
 │   ├── config/           # 配置加载与运行时热更新
 │   ├── eventstream/      # SSE 事件流封装
 │   ├── executor/         # 受控宿主机命令执行器
 │   ├── geoip/            # 离线 IPv4/IPv6 归属地查询与自动更新
 │   ├── hardening/        # 系统加固与目录守护
+│   ├── localize/         # 中英文双语消息编码与按请求渲染
 │   ├── logview/          # 日志读取与分页检索
 │   ├── pathsafe/         # 文件路径安全边界校验
 │   ├── pkgmgr/           # Docker 容器应用、数据库多实例、安全升级与宿主机工具管理

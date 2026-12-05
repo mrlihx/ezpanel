@@ -1,34 +1,28 @@
 package file
 
 import (
-	"ezpanel/internal/geoip"
-	"ezpanel/internal/response"
-	"ezpanel/internal/store"
-	"fmt"
 	"strconv"
 	"strings"
+
+	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
+	"ezpanel/internal/response"
+	"ezpanel/internal/store"
 
 	"github.com/gin-gonic/gin"
 )
 
-func setAudit(c *gin.Context, action, detail string) {
-	if action != "" {
-		c.Set("panel.auditAction", action)
-	}
-	if detail != "" {
-		c.Set("panel.auditDetail", detail)
-	}
+func setAudit(c *gin.Context, action, code string, args ...any) {
+	c.Set("panel.auditAction", action)
+	c.Set("panel.auditEvent", localize.New(code, args...))
 }
 
-func summarizePaths(paths []string) string {
-	if len(paths) == 0 {
-		return ""
-	}
+func summarizePaths(paths []string) any {
 	const limit = 3
 	if len(paths) <= limit {
 		return strings.Join(paths, ", ")
 	}
-	return fmt.Sprintf("%s 等 %d 项", strings.Join(paths[:limit], ", "), len(paths))
+	return localize.New("audit.file.path_summary", strings.Join(paths[:limit], ", "), len(paths))
 }
 
 func (m *Module) listOpLogs(c *gin.Context) {
@@ -40,7 +34,7 @@ func (m *Module) listOpLogs(c *gin.Context) {
 		if rawSize := strings.TrimSpace(c.Query("size")); rawSize != "" {
 			n, err := strconv.Atoi(rawSize)
 			if err != nil || n < 1 || n > 100 {
-				response.Fail(c, response.Invalid, "分页参数无效")
+				response.FailEvent(c, response.Invalid, "api.page_break_parameter_invalid")
 				return
 			}
 			size = n
@@ -50,14 +44,21 @@ func (m *Module) listOpLogs(c *gin.Context) {
 		response.OK(c, gin.H{"list": []store.OpLog{}, "total": 0})
 		return
 	}
-	rows, total := store.QueryOpLogs(m.db, store.OpLogFilter{
+	rows, total, err := store.QueryOpLogs(m.db, store.OpLogFilter{
 		Module:  "file",
 		Keyword: strings.TrimSpace(c.Query("keyword")),
 		Page:    page,
 		Size:    size,
 	})
-	for i := range rows {
-		rows[i].Location = geoip.Location(rows[i].IP)
+	locale := localize.FromRequest(c.Request)
+	var warning string
+	if err != nil {
+		warning = locale.Render(localize.New("api.audit_log_unavailable"))
 	}
-	response.OK(c, gin.H{"list": rows, "total": total})
+	for i := range rows {
+		rows[i].Location = geoip.LocationFor(rows[i].IP, locale)
+		rows[i].Target = locale.AuditTarget(rows[i].Target)
+		rows[i].ErrorMsg = locale.Record(rows[i].ErrorMsg)
+	}
+	response.OK(c, gin.H{"list": rows, "total": total, "warning": warning})
 }

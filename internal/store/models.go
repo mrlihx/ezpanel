@@ -5,6 +5,7 @@ import "time"
 type User struct {
 	ID           uint      `json:"id" gorm:"column:id;primaryKey"`
 	Username     string    `json:"username" gorm:"column:username"`
+	Language     string    `json:"language" gorm:"column:language;default:''"`
 	PasswordHash string    `json:"-" gorm:"column:password_hash"`
 	AuthVersion  uint      `json:"authVersion" gorm:"column:auth_version;default:1"`
 	Role         string    `json:"role" gorm:"column:role;default:'admin'"`
@@ -237,21 +238,22 @@ type Task struct {
 func (Task) TableName() string { return "tasks" }
 
 type OpLog struct {
-	UserAgent  string    `json:"userAgent" gorm:"column:user_agent"`
-	ResourceID string    `json:"resourceId" gorm:"column:resource_id"`
-	ID         uint      `json:"id" gorm:"column:id;primaryKey"`
-	Username   *string   `json:"username" gorm:"column:username"`
-	IP         string    `json:"ip" gorm:"column:ip"`
-	Location   string    `json:"location" gorm:"-"`
-	Module     string    `json:"module" gorm:"column:module"`
-	Action     string    `json:"action" gorm:"column:action"`
-	Target     string    `json:"target" gorm:"column:target"`
-	TaskID     *string   `json:"taskId" gorm:"column:task_id"`
-	Phase      string    `json:"phase" gorm:"column:phase"`
-	Success    bool      `json:"success" gorm:"column:success"`
-	ErrorCode  int       `json:"errorCode" gorm:"column:error_code"`
-	ErrorMsg   string    `json:"errorMsg" gorm:"column:error_msg"`
-	CreatedAt  time.Time `json:"createdAt" gorm:"column:created_at"`
+	UserAgent   string    `json:"userAgent" gorm:"column:user_agent"`
+	ResourceID  string    `json:"resourceId" gorm:"column:resource_id"`
+	ID          uint      `json:"id" gorm:"column:id;primaryKey"`
+	Username    *string   `json:"username" gorm:"column:username"`
+	IP          string    `json:"ip" gorm:"column:ip"`
+	Location    string    `json:"location" gorm:"-"`
+	Module      string    `json:"module" gorm:"column:module"`
+	Action      string    `json:"action" gorm:"column:action"`
+	ActionLabel string    `json:"actionLabel,omitempty" gorm:"-"`
+	Target      string    `json:"target" gorm:"column:target"`
+	TaskID      *string   `json:"taskId" gorm:"column:task_id"`
+	Phase       string    `json:"phase" gorm:"column:phase"`
+	Success     bool      `json:"success" gorm:"column:success"`
+	ErrorCode   int       `json:"errorCode" gorm:"column:error_code"`
+	ErrorMsg    string    `json:"errorMsg" gorm:"column:error_msg"`
+	CreatedAt   time.Time `json:"createdAt" gorm:"column:created_at"`
 }
 
 func (OpLog) TableName() string { return "op_logs" }

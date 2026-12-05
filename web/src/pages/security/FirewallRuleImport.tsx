@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { firewallRuleNames } from './firewallLabels';
 import { Button, Input, Modal, Typography, Upload } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
@@ -30,7 +31,7 @@ export default function FirewallRuleImport({
   return (
     <Modal
       open={importing}
-      title={`导入${firewallRuleNames[kind]}`}
+      title={translate('ui.import_4', firewallRuleNames[kind])}
       width={LAYOUT.shellWidth}
       maskClosable={false}
       confirmLoading={working}
@@ -40,11 +41,11 @@ export default function FirewallRuleImport({
         try {
           data = JSON.parse(json);
         } catch {
-          void message.error('请输入有效JSON数组');
+          void message.error(translate('ui.enter_a_valid_json_array'));
           return;
         }
         if (!Array.isArray(data)) {
-          void message.error('规则必须是JSON数组');
+          void message.error(translate('ui.rules_must_be_a_json_array'));
           return;
         }
         setWorking(true);
@@ -52,28 +53,30 @@ export default function FirewallRuleImport({
           await importFirewallRules(kind, data);
           setImporting(false);
           await query.refetch();
-          message.success('规则导入完成');
+          message.success(translate('ui.rules_imported'));
         } finally {
           setWorking(false);
         }
       }}
     >
       <Typography.Paragraph>
-        上传本面板导出的对应类型JSON文件，或粘贴规则数组。仅追加当前页面类型的规则。
+        {translate('ui.uploading_the_corresponding_type_of_json_file_exported')}
       </Typography.Paragraph>
       <Upload
         accept=".json"
         showUploadList={false}
         beforeUpload={async (file) => {
           if (file.size > 2 * 1024 * 1024) {
-            void message.error('文件不能超过2MiB');
+            void message.error(translate('ui.file_must_be_2_mib_or_smaller'));
             return false;
           }
           setJSON(await file.text());
           return false;
         }}
       >
-        <Button style={{ marginBottom: 12 }}>选择规则文件</Button>
+        <Button style={{ marginBottom: 12 }}>
+          {translate('ui.select_rule_file')}
+        </Button>
       </Upload>
       <Input.TextArea
         rows={12}

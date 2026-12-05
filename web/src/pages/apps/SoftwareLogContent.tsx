@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Space, Typography } from 'antd';
 import { request } from '../../api/client';
@@ -36,23 +37,23 @@ export default function SoftwareLogContent({
       <div className="app-settings-toolbar">
         <Space wrap>
           <Button onClick={() => setAttempt((value) => value + 1)}>
-            刷新日志
+            {translate('ui.refresh_logs')}
           </Button>
           <Button
             disabled={!text?.clearable}
             onClick={() =>
               modal.confirm({
-                title: '清空当前日志？',
+                title: translate('ui.clear_the_current_logs'),
                 okButtonProps: { danger: true },
                 onOk: async () => {
                   await request(url, { method: 'DELETE' });
-                  message.success('日志已清空');
+                  message.success(translate('ui.logs_cleared'));
                   setAttempt((value) => value + 1);
                 },
               })
             }
           >
-            清理日志
+            {translate('ui.clear_log')}
           </Button>
         </Space>
         {text?.path && (
@@ -60,7 +61,7 @@ export default function SoftwareLogContent({
             href={`/files?path=${encodeURIComponent(text.path.slice(0, text.path.lastIndexOf('/')) || '/')}`}
             target="_blank"
           >
-            打开日志目录
+            {translate('ui.open_log_directory')}
           </Button>
         )}
       </div>
@@ -71,10 +72,12 @@ export default function SoftwareLogContent({
       )}
       {error && <Alert type="error" message={error} />}
       {text?.truncated && (
-        <Typography.Text type="secondary">显示最近 1 MiB 日志</Typography.Text>
+        <Typography.Text type="secondary">
+          {translate('ui.show_the_latest_1_mib_log')}
+        </Typography.Text>
       )}
       <LogText style={{ height: '100%', minHeight }}>
-        {text?.content || '当前暂无日志'}
+        {text?.content || translate('ui.no_log_currently_available')}
       </LogText>
     </div>
   );

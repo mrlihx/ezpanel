@@ -228,13 +228,13 @@ func (h *HostClient) call(ctx context.Context, method, path string, in, out any)
 	if e = json.NewDecoder(res.Body).Decode(&envelope); e != nil {
 		return fmt.Errorf("Host 响应格式无效: %w", e)
 	}
+	if envelope.Code != 0 || res.StatusCode < 200 || res.StatusCode >= 300 {
+		return &APIError{Code: envelope.Code, Message: envelope.Msg, Status: res.StatusCode}
+	}
 	if out != nil && len(envelope.Data) > 0 && string(envelope.Data) != "null" {
 		if e = json.Unmarshal(envelope.Data, out); e != nil {
 			return e
 		}
-	}
-	if envelope.Code != 0 || res.StatusCode < 200 || res.StatusCode >= 300 {
-		return &APIError{Code: envelope.Code, Message: envelope.Msg, Status: res.StatusCode}
 	}
 	return nil
 }

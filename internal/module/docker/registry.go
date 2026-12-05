@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -34,7 +34,7 @@ func (m *Module) registries(c *gin.Context) {
 	for _, row := range rows {
 		var r registry
 		if err := json.Unmarshal([]byte(row.Value), &r); err != nil {
-			fail(c, errors.New("仓库配置无法读取"))
+			fail(c, localize.Error("error.repository_configuration_unread"))
 			return
 		}
 		out = append(out, gin.H{"id": r.ID, "name": r.Name, "address": r.Address, "username": r.Username, "remark": r.Remark, "hasPassword": r.PasswordEnc != "", "builtin": false})
@@ -55,11 +55,11 @@ func (m *Module) saveRegistry(c *gin.Context) {
 	}
 	u, err := url.Parse(in.Address)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.TrimSpace(in.Name) == "" || len(in.Name) > 64 {
-		response.Fail(c, response.Invalid, "请输入名称和HTTP或HTTPS仓库地址")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_name_and_address_for")
 		return
 	}
 	if utf8.RuneCountInString(in.Remark) > 512 {
-		response.Fail(c, response.Invalid, "备注最多512字")
+		response.FailEvent(c, response.Invalid, "api.remarks_maximum_512_words")
 		return
 	}
 	r := registry{ID: in.ID, Name: in.Name, Address: strings.TrimRight(in.Address, "/"), Username: in.Username, Remark: strings.TrimSpace(in.Remark)}
@@ -67,7 +67,7 @@ func (m *Module) saveRegistry(c *gin.Context) {
 		r.ID = store.ID()
 	} else {
 		if !resourceName.MatchString(r.ID) || r.ID == "dockerhub" {
-			response.Fail(c, response.Invalid, "仓库ID无效")
+			response.FailEvent(c, response.Invalid, "api.repository_id_invalid")
 			return
 		}
 		var row store.Setting
@@ -109,7 +109,7 @@ func (m *Module) deleteRegistry(c *gin.Context) {
 		return
 	}
 	if id == "dockerhub" {
-		response.Fail(c, response.Invalid, "内置仓库不能删除")
+		response.FailEvent(c, response.Invalid, "api.internal_repository_cannot_be_deleted")
 		return
 	}
 	res := m.db.Delete(&store.Setting{}, "key = ?", "docker.registry."+id)
@@ -118,7 +118,7 @@ func (m *Module) deleteRegistry(c *gin.Context) {
 		return
 	}
 	if res.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "镜像仓库不存在")
+		response.FailEvent(c, response.NotFound, "api.the_image_warehouse_does_not_exist")
 		return
 	}
 	response.OK(c, nil)
@@ -176,7 +176,7 @@ func (m *Module) testRegistry(c *gin.Context) {
 	}
 	var out struct{ Status string }
 	if err = m.json(ctx, "POST", "/auth", credentials, &out); err != nil {
-		fail(c, errors.New("仓库认证失败，请检查账号、密码和网络"))
+		fail(c, localize.Error("error.warehouse_authentication_failed_check_account_numbers_password"))
 		return
 	}
 	response.OK(c, gin.H{"status": out.Status})

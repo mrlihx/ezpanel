@@ -3,6 +3,7 @@ package file
 import (
 	"bytes"
 	"context"
+	"ezpanel/internal/localize"
 	"io"
 	"io/fs"
 	"os"
@@ -31,7 +32,7 @@ type contentSearchRow struct {
 func (m *Module) searchContent(c *gin.Context) {
 	keyword := []byte(c.Query("keyword"))
 	if len(keyword) == 0 || len(keyword) > 256 || bytes.ContainsAny(keyword, "\x00\r\n") || !utf8.Valid(keyword) {
-		response.Fail(c, response.Invalid, "请输入单行搜索内容，最多256字节")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_single_line_of_content")
 		return
 	}
 	path, err := m.policy.List(c.DefaultQuery("path", "/"))
@@ -113,7 +114,7 @@ func (m *Module) searchContent(c *gin.Context) {
 	for i := range rows {
 		items[i] = rows[i].Entry
 	}
-	if err := m.loadRemarks(items); err != nil {
+	if err := m.loadRemarks(items, localize.FromRequest(c.Request)); err != nil {
 		fail(c, err)
 		return
 	}

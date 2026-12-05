@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { Button, Skeleton, Space, Typography } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import { lazy, Suspense } from 'react';
@@ -48,13 +50,13 @@ export default function ToolHostsPanel({
                 })
               }
             >
-              保存
+              {translate('ui.save_2')}
             </Button>
             <Button
               onClick={() =>
                 confirm(
-                  '重新加载 hosts？',
-                  '未保存的修改将丢弃。',
+                  t('ui.reload_hosts'),
+                  t('ui.unsaved_changes_will_be_discarded'),
                   async () => {
                     setHostsDraft(undefined);
                     await hosts.refetch();
@@ -62,7 +64,7 @@ export default function ToolHostsPanel({
                 )
               }
             >
-              重新加载
+              {translate('ui.reload')}
             </Button>
           </Space>
         </>

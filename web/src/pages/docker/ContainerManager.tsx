@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import {
   Alert,
@@ -41,19 +43,22 @@ import './container-manager.css';
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const ContainerMonitor = lazy(() => import('./ContainerMonitor'));
 const restartOptions = [
-  { value: 'no', label: '不自动重启' },
-  { value: 'on-failure', label: '异常退出时重启' },
-  { value: 'unless-stopped', label: '自动重启（手动停止除外）' },
-  { value: 'always', label: '始终重启' },
+  { value: 'no', label: translate('ui.do_not_restart_automatically') },
+  { value: 'on-failure', label: translate('ui.restart_on_abnormal_exit') },
+  {
+    value: 'unless-stopped',
+    label: translate('ui.autostart_except_manual_stop'),
+  },
+  { value: 'always', label: translate('ui.restart_always') },
 ];
 export const containerStates: Record<string, string> = {
-  created: '已创建',
-  running: '运行中',
-  exited: '已停止',
-  paused: '已暂停',
-  restarting: '正在重启',
-  dead: '异常退出',
-  removing: '正在删除',
+  created: translate('ui.created_2'),
+  running: translate('ui.running_2'),
+  exited: translate('ui.stopped'),
+  paused: translate('ui.paused'),
+  restarting: translate('ui.restarting'),
+  dead: translate('ui.abnormal_exit'),
+  removing: translate('ui.deleting_2'),
 };
 
 function validTime(value?: string) {
@@ -196,10 +201,13 @@ export default function ContainerManager({
     const run = () =>
       change(
         () => request(`${path}/action`, { method: 'POST', data: { action } }),
-        `已${label}容器`,
+        translate('ui.already_containers', label),
       );
     if (action === 'stop' || action === 'restart')
-      modal.confirm({ title: `${label}容器 ${currentName}？`, onOk: run });
+      modal.confirm({
+        title: translate('ui.containers', label, currentName),
+        onOk: run,
+      });
     else void run().catch(() => {});
   };
   const enqueue = (kind: 'commit' | 'recreate', data: object) =>
@@ -212,8 +220,12 @@ export default function ContainerManager({
     });
   const recreate = (data: object, upgrade = false) =>
     modal.confirm({
-      title: upgrade ? '升级此容器？' : '保存容器配置并重建？',
-      content: '运行中的容器会短暂中断。旧容器将保留为停止状态，数据卷会保留。',
+      title: upgrade
+        ? translate('ui.upgrade_this_container')
+        : translate('ui.save_container_configuration_and_reconstruction'),
+      content: translate(
+        'ui.the_container_in_operation_will_be_temporarily_interrupted',
+      ),
       onOk: () => enqueue('recreate', data),
     });
   const host = item?.HostConfig;
@@ -254,7 +266,11 @@ export default function ContainerManager({
           showIcon
           type="error"
           message={detail.error.message}
-          action={<Button onClick={() => void detail.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void detail.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       ) : !item ? (
         <Skeleton active />
@@ -268,7 +284,7 @@ export default function ContainerManager({
           items={[
             {
               key: 'status',
-              label: '容器状态',
+              label: translate('ui.packaging_status'),
               children: (
                 <Space
                   direction="vertical"
@@ -290,33 +306,33 @@ export default function ContainerManager({
                     {item.State.Paused ? (
                       <Button
                         disabled={busy}
-                        onClick={() => action('unpause', '恢复')}
+                        onClick={() => action('unpause', t('ui.restore_2'))}
                       >
-                        恢复
+                        {translate('ui.restore_2')}
                       </Button>
                     ) : null}
                     {item.State.Running ||
                     item.State.Status === 'restarting' ? (
                       <Button
                         disabled={busy}
-                        onClick={() => action('stop', '停止')}
+                        onClick={() => action('stop', t('ui.stop'))}
                       >
-                        停止
+                        {translate('ui.stop')}
                       </Button>
                     ) : (
                       <Button
                         type="primary"
                         disabled={busy}
-                        onClick={() => action('start', '启动')}
+                        onClick={() => action('start', t('ui.start'))}
                       >
-                        启动
+                        {translate('ui.start')}
                       </Button>
                     )}
                     <Button
                       disabled={busy || item.State.Paused}
-                      onClick={() => action('restart', '重启')}
+                      onClick={() => action('restart', t('ui.restart'))}
                     >
-                      重启
+                      {translate('ui.restart')}
                     </Button>
                   </Space>
                   {item.State.Error && (
@@ -327,9 +343,12 @@ export default function ContainerManager({
                     size="small"
                     column={1}
                     items={[
-                      { label: '容器名称', children: currentName },
                       {
-                        label: '配置归属',
+                        label: translate('ui.name_of_container'),
+                        children: currentName,
+                      },
+                      {
+                        label: translate('ui.configure_attribution'),
                         children: site.data ? (
                           <Link
                             to={`/websites/${site.data.projectType}`}
@@ -339,25 +358,32 @@ export default function ContainerManager({
                             {site.data.name}
                           </Link>
                         ) : (
-                          (owner?.label ?? '独立容器')
+                          (owner?.label ??
+                          translate('ui.independent_packagings'))
                         ),
                       },
                       {
-                        label: '容器 ID',
+                        label: translate('ui.container_id'),
                         children: (
                           <Typography.Text copyable={{ text: item.Id }}>
                             {item.Id.slice(0, 12)}
                           </Typography.Text>
                         ),
                       },
-                      { label: '使用的镜像', children: initialImage },
-                      { label: '创建时间', children: validTime(item.Created) },
                       {
-                        label: '启动时间',
+                        label: translate('ui.image_used'),
+                        children: initialImage,
+                      },
+                      {
+                        label: translate('ui.created'),
+                        children: validTime(item.Created),
+                      },
+                      {
+                        label: translate('ui.start_time'),
                         children: validTime(item.State.StartedAt),
                       },
                       {
-                        label: '运行时间',
+                        label: translate('ui.run_time'),
                         children:
                           item.State.Running &&
                           validTime(item.State.StartedAt) !== '—'
@@ -371,12 +397,19 @@ export default function ContainerManager({
                                   ),
                                 );
                                 return minutes >= 60
-                                  ? `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`
-                                  : `${minutes} 分钟`;
+                                  ? translate(
+                                      'ui.hours_min',
+                                      Math.floor(minutes / 60),
+                                      minutes % 60,
+                                    )
+                                  : translate('ui.min_2', minutes);
                               })()
                             : '—',
                       },
-                      { label: '端口', children: tags(portLabels) },
+                      {
+                        label: translate('ui.port'),
+                        children: tags(portLabels),
+                      },
                       {
                         label: 'IPv4',
                         children: tags(
@@ -400,7 +433,7 @@ export default function ContainerManager({
             },
             {
               key: 'terminal',
-              label: '容器终端',
+              label: translate('ui.container_terminal'),
               children: (
                 <Space wrap>
                   <Button
@@ -408,7 +441,7 @@ export default function ContainerManager({
                     disabled={!running}
                     onClick={onTerminal}
                   >
-                    打开容器终端
+                    {translate('ui.open_container_terminal')}
                   </Button>
                   <Button
                     disabled={!running}
@@ -420,11 +453,13 @@ export default function ContainerManager({
                       })
                     }
                   >
-                    执行命令
+                    {translate('ui.execute_command')}
                   </Button>
                   {!running && (
                     <Typography.Text type="secondary">
-                      仅运行中的容器可以打开终端
+                      {translate(
+                        'ui.only_running_containers_can_open_terminals',
+                      )}
                     </Typography.Text>
                   )}
                 </Space>
@@ -432,7 +467,7 @@ export default function ContainerManager({
             },
             {
               key: 'detail',
-              label: '容器详情',
+              label: translate('ui.packaging_details'),
               children: (
                 <Tabs
                   size="small"
@@ -440,7 +475,7 @@ export default function ContainerManager({
                   items={[
                     {
                       key: 'visual',
-                      label: '配置概览',
+                      label: translate('ui.profile_overview'),
                       children: (
                         <Space direction="vertical" style={{ width: '100%' }}>
                           <Descriptions
@@ -449,10 +484,13 @@ export default function ContainerManager({
                             column={1}
                             items={[
                               {
-                                label: '镜像',
+                                label: translate('ui.image'),
                                 children: initialImage || item.Image,
                               },
-                              { label: '端口配置', children: tags(portLabels) },
+                              {
+                                label: translate('ui.port_configuration'),
+                                children: tags(portLabels),
+                              },
                               {
                                 label: 'CMD',
                                 children: item.Config.Cmd?.join(' ') || '—',
@@ -481,11 +519,14 @@ export default function ContainerManager({
                             )}
                             columns={[
                               {
-                                title: '环境变量',
+                                title: translate('ui.environmental_variables'),
                                 dataIndex: 'name',
                                 width: 240,
                               },
-                              { title: '值', dataIndex: 'value' },
+                              {
+                                title: translate('ui.value_2'),
+                                dataIndex: 'value',
+                              },
                             ]}
                           />
                         </Space>
@@ -493,7 +534,7 @@ export default function ContainerManager({
                     },
                     {
                       key: 'file',
-                      label: '原始 JSON',
+                      label: translate('ui.original_json'),
                       children: <ContainerJSON id={id} item={item} />,
                     },
                   ]}
@@ -502,7 +543,7 @@ export default function ContainerManager({
             },
             {
               key: 'volumes',
-              label: '数据存储卷',
+              label: translate('ui.data_repository'),
               children: (
                 <ContentSizedTable
                   fillColumn="Source"
@@ -512,16 +553,27 @@ export default function ContainerManager({
                   dataSource={item.Mounts ?? []}
                   columns={[
                     {
-                      title: '数据卷 / 宿主机路径',
+                      title: translate('ui.data_volume_host_path'),
                       dataIndex: 'Source',
                       render: (_, row) => row.Name || row.Source,
                     },
-                    { title: '容器目录', dataIndex: 'Destination', width: 260 },
-                    { title: '类型', dataIndex: 'Type', width: 100 },
                     {
-                      title: '访问',
+                      title: translate('ui.packagings_directory'),
+                      dataIndex: 'Destination',
+                      width: 260,
+                    },
+                    {
+                      title: translate('ui.type'),
+                      dataIndex: 'Type',
+                      width: 100,
+                    },
+                    {
+                      title: translate('ui.visits'),
                       dataIndex: 'RW',
-                      render: (value) => (value ? '可读写' : '只读'),
+                      render: (value) =>
+                        value
+                          ? translate('ui.read_and_write')
+                          : translate('ui.read_only'),
                     },
                   ]}
                 />
@@ -529,7 +581,7 @@ export default function ContainerManager({
             },
             {
               key: 'network',
-              label: '容器网络',
+              label: translate('ui.container_network'),
               children: (
                 <Space
                   direction="vertical"
@@ -549,7 +601,7 @@ export default function ContainerManager({
                             method: 'POST',
                             data: { container: id },
                           }),
-                        '已加入网络',
+                        t('ui.joined_network'),
                       )
                         .then(() => networkForm.resetFields())
                         .catch(() => {})
@@ -557,11 +609,16 @@ export default function ContainerManager({
                   >
                     <Form.Item
                       name="network"
-                      rules={[{ required: true, message: '请选择网络' }]}
+                      rules={[
+                        {
+                          required: true,
+                          message: translate('ui.please_select_a_network'),
+                        },
+                      ]}
                     >
                       <Select
-                        aria-label="选择容器网络"
-                        placeholder="选择可加入的网络"
+                        aria-label={translate('ui.select_container_network')}
+                        placeholder={translate('ui.select_a_network_to_join')}
                         style={{ width: 220, maxWidth: '100%' }}
                         loading={networkList.isFetching}
                         options={networkList.data
@@ -581,7 +638,7 @@ export default function ContainerManager({
                       htmlType="submit"
                       disabled={Boolean(owner) || busy}
                     >
-                      加入网络
+                      {translate('ui.join_the_network')}
                     </Button>
                   </Form>
                   <ContentSizedTable
@@ -591,7 +648,10 @@ export default function ContainerManager({
                     pagination={false}
                     dataSource={attachments}
                     columns={[
-                      { title: '网络名', dataIndex: 'name' },
+                      {
+                        title: translate('ui.network_name'),
+                        dataIndex: 'name',
+                      },
                       {
                         title: 'IPv4',
                         dataIndex: 'IPAddress',
@@ -603,19 +663,19 @@ export default function ContainerManager({
                         render: (value) => value || '—',
                       },
                       {
-                        title: '网关',
+                        title: translate('ui.gateway'),
                         render: (_, row) =>
                           [row.Gateway, row.IPv6Gateway]
                             .filter(Boolean)
                             .join(' / ') || '—',
                       },
                       {
-                        title: 'MAC 地址',
+                        title: translate('ui.mac_address'),
                         dataIndex: 'MacAddress',
                         render: (value) => value || '—',
                       },
                       {
-                        title: '操作',
+                        title: translate('ui.actions_2'),
                         render: (_, row) => (
                           <Button
                             type="link"
@@ -626,8 +686,10 @@ export default function ContainerManager({
                             }
                             onClick={() =>
                               modal.confirm({
-                                title: `退出网络 ${row.name}？`,
-                                content: '此网络上的连接会中断。',
+                                title: translate('ui.quit_network', row.name),
+                                content: translate(
+                                  'ui.the_connection_to_this_network_will_be_broken',
+                                ),
                                 onOk: () =>
                                   change(
                                     () =>
@@ -641,12 +703,12 @@ export default function ContainerManager({
                                           },
                                         },
                                       ),
-                                    '已退出网络',
+                                    t('ui.left_network'),
                                   ),
                               })
                             }
                           >
-                            退出网络
+                            {translate('ui.leave_network')}
                           </Button>
                         ),
                       },
@@ -657,7 +719,7 @@ export default function ContainerManager({
             },
             {
               key: 'restart',
-              label: '资源与重启策略',
+              label: translate('ui.resources_and_restart_policy'),
               children: (
                 <ApplicationSettingsForm<typeof resourceValues>
                   className="docker-container-form"
@@ -698,40 +760,50 @@ export default function ContainerManager({
                       );
                       if (result.Warnings?.length)
                         void message.warning(result.Warnings.join('，'));
-                      else void message.success('容器资源和重启策略已更新');
+                      else
+                        void message.success(
+                          translate(
+                            'ui.container_resource_limits_and_restart_policy_updated',
+                          ),
+                        );
                     }).catch(() => {});
                   }}
                 >
                   <Form.Item
                     name="cpus"
-                    label="CPU 限额"
+                    label={translate('ui.cpu_limit')}
                     rules={[{ type: 'number', min: 0, max: 1024 }]}
                   >
                     <InputNumber
                       min={0}
                       max={1024}
                       step={0.1}
-                      placeholder="留空保留原值"
-                      addonAfter="核"
+                      placeholder={translate('ui.leave_empty_original_value')}
+                      addonAfter={translate('ui.nuclear')}
                     />
                   </Form.Item>
                   <Form.Item
                     name="memoryMB"
-                    label="内存限额"
+                    label={translate('ui.memory_limit')}
                     rules={[{ type: 'integer', min: 0, max: 1048576 }]}
                   >
                     <InputNumber
                       min={0}
                       max={1048576}
                       precision={0}
-                      placeholder="留空保留原值"
+                      placeholder={translate('ui.leave_empty_original_value')}
                       addonAfter="MiB"
                     />
                   </Form.Item>
                   <Form.Item
                     name="restart"
-                    label="重启策略"
-                    extra={host?.AutoRemove && '自动删除的容器不能设置重启策略'}
+                    label={translate('ui.restart_policy')}
+                    extra={
+                      host?.AutoRemove &&
+                      translate(
+                        'ui.automatically_deleted_containers_cannot_set_a_restart_policy',
+                      )
+                    }
                   >
                     <Select
                       disabled={host?.AutoRemove}
@@ -749,8 +821,8 @@ export default function ContainerManager({
                       getFieldValue('restart') === 'on-failure' && (
                         <Form.Item
                           name="retries"
-                          label="最大重试次数"
-                          extra="0 表示不限次数"
+                          label={translate('ui.maximum_number_of_retries')}
+                          extra={translate('ui.0_indicates_unlimited_number')}
                         >
                           <InputNumber min={0} max={1000} precision={0} />
                         </Form.Item>
@@ -761,12 +833,14 @@ export default function ContainerManager({
                     <Alert
                       type="info"
                       showIcon
-                      message="此页设置作用于当前容器。归属配置重新部署时会重新应用。"
+                      message={translate(
+                        'ui.this_page_is_set_for_the_current_container',
+                      )}
                     />
                   )}
                   <Form.Item className="application-settings-actions">
                     <Button type="primary" htmlType="submit" loading={busy}>
-                      应用热更新
+                      {translate('ui.apply_thermal_update')}
                     </Button>
                   </Form.Item>
                 </ApplicationSettingsForm>
@@ -774,7 +848,7 @@ export default function ContainerManager({
             },
             {
               key: 'commit',
-              label: '创建镜像',
+              label: translate('ui.create_image'),
               children: (
                 <Form
                   layout="vertical"
@@ -797,31 +871,36 @@ export default function ContainerManager({
                     }).catch(() => {});
                   }}
                 >
-                  <Form.Item label="创建方式">
+                  <Form.Item label={translate('ui.create_with')}>
                     <Segmented
                       value={advanced ? 'advanced' : 'simple'}
                       onChange={(value) => setAdvanced(value === 'advanced')}
                       options={[
-                        { value: 'simple', label: '简单模式' },
-                        { value: 'advanced', label: '高级模式' },
+                        { value: 'simple', label: translate('ui.simple_mode') },
+                        {
+                          value: 'advanced',
+                          label: translate('ui.advanced_mode'),
+                        },
                       ]}
                     />
                   </Form.Item>
                   <Form.Item
                     name="name"
-                    label="镜像名称"
+                    label={translate('ui.image_name')}
                     rules={[{ required: true, whitespace: true }]}
                   >
-                    <Input placeholder="例如 my-project" />
+                    <Input
+                      placeholder={translate('ui.for_example_my_project')}
+                    />
                   </Form.Item>
-                  <Form.Item name="tag" label="镜像标签">
+                  <Form.Item name="tag" label={translate('ui.image_tabs')}>
                     <Input placeholder="latest" />
                   </Form.Item>
                   {advanced && (
                     <>
                       <Form.Item
                         name="registry"
-                        label="仓库地址"
+                        label={translate('ui.warehouse_address')}
                         preserve={false}
                       >
                         <Select
@@ -833,10 +912,18 @@ export default function ContainerManager({
                           ]}
                         />
                       </Form.Item>
-                      <Form.Item name="comment" label="描述" preserve={false}>
+                      <Form.Item
+                        name="comment"
+                        label={translate('ui.description')}
+                        preserve={false}
+                      >
                         <Input maxLength={1024} />
                       </Form.Item>
-                      <Form.Item name="author" label="作者" preserve={false}>
+                      <Form.Item
+                        name="author"
+                        label={translate('ui.author')}
+                        preserve={false}
+                      >
                         <Input maxLength={256} />
                       </Form.Item>
                       <Form.Item
@@ -844,12 +931,14 @@ export default function ContainerManager({
                         valuePropName="checked"
                         preserve={false}
                       >
-                        <Checkbox>生成后导出 tar.gz</Checkbox>
+                        <Checkbox>
+                          {translate('ui.generate_and_export_after_tar_gz')}
+                        </Checkbox>
                       </Form.Item>
                     </>
                   )}
                   <Button type="primary" htmlType="submit" loading={busy}>
-                    生成镜像
+                    {translate('ui.generate_images')}
                   </Button>
                 </Form>
               ),
@@ -858,7 +947,7 @@ export default function ContainerManager({
               ? [
                   {
                     key: 'edit',
-                    label: '编辑容器',
+                    label: translate('ui.edit_containers'),
                     children: (
                       <ContainerEditor
                         container={item}
@@ -870,7 +959,7 @@ export default function ContainerManager({
                   },
                   {
                     key: 'upgrade',
-                    label: '升级容器',
+                    label: translate('ui.upgrade_containers'),
                     children: (
                       <Form
                         layout="vertical"
@@ -880,31 +969,44 @@ export default function ContainerManager({
                           recreate({ ...values, upgrade: true }, true)
                         }
                       >
-                        <Form.Item label="当前镜像">
+                        <Form.Item label={translate('ui.current_image')}>
                           <Typography.Text>{initialImage}</Typography.Text>
                         </Form.Item>
                         <Form.Item
                           name="image"
-                          label="目标镜像"
+                          label={translate('ui.target_image')}
                           rules={[{ required: true, whitespace: true }]}
                         >
-                          <Input placeholder="镜像名称:标签" />
+                          <Input
+                            placeholder={translate('ui.image_name_tab_2')}
+                          />
                         </Form.Item>
-                        <Form.Item name="registryId" label="仓库凭据">
+                        <Form.Item
+                          name="registryId"
+                          label={translate('ui.warehouse_evidence')}
+                        >
                           <Select
                             allowClear
-                            placeholder="无需认证"
+                            placeholder={translate(
+                              'ui.no_authentication_required',
+                            )}
                             options={registryOptions}
                           />
                         </Form.Item>
                         <Form.Item name="pull" valuePropName="checked">
-                          <Checkbox>拉取目标镜像</Checkbox>
+                          <Checkbox>
+                            {translate('ui.pull_the_target_image')}
+                          </Checkbox>
                         </Form.Item>
                         <Form.Item name="force" valuePropName="checked">
-                          <Checkbox>镜像相同时仍重建容器</Checkbox>
+                          <Checkbox>
+                            {translate(
+                              'ui.rebuild_the_container_when_the_image_is_the',
+                            )}
+                          </Checkbox>
                         </Form.Item>
                         <Button type="primary" htmlType="submit" loading={busy}>
-                          升级容器
+                          {translate('ui.upgrade_containers')}
                         </Button>
                       </Form>
                     ),
@@ -915,7 +1017,7 @@ export default function ContainerManager({
               ? [
                   {
                     key: 'rename',
-                    label: '重命名',
+                    label: translate('ui.rename'),
                     children: (
                       <Form
                         key={currentName}
@@ -929,18 +1031,18 @@ export default function ContainerManager({
                               data: { action: 'rename', name: name.trim() },
                             });
                             onChanged(name.trim());
-                          }, '容器已重命名').catch(() => {})
+                          }, t('ui.container_renamed')).catch(() => {})
                         }
                       >
                         <Form.Item
                           name="name"
-                          label="容器名称"
+                          label={translate('ui.name_of_container')}
                           rules={[{ required: true, whitespace: true }]}
                         >
                           <Input />
                         </Form.Item>
                         <Button type="primary" htmlType="submit" loading={busy}>
-                          保存名称
+                          {translate('ui.save_name')}
                         </Button>
                       </Form>
                     ),
@@ -949,7 +1051,7 @@ export default function ContainerManager({
               : []),
             {
               key: 'stats',
-              label: '实时监控',
+              label: translate('ui.real_time_monitoring'),
               children: (
                 <Suspense fallback={<Skeleton active />}>
                   <ContainerMonitor
@@ -961,12 +1063,12 @@ export default function ContainerManager({
             },
             {
               key: 'logs',
-              label: '容器日志',
+              label: translate('ui.container_log'),
               children: <ContainerLogs id={id} name={currentName} />,
             },
             {
               key: 'proxy',
-              label: '反向代理',
+              label: translate('ui.reverse_proxy'),
               children: (
                 <Form
                   form={proxyForm}
@@ -998,32 +1100,34 @@ export default function ContainerManager({
                       });
                       proxyForm.setFieldValue('domains', '');
                       void client.invalidateQueries({ queryKey: ['websites'] });
-                      void message.success(`已创建反向代理 ${site.name}`);
+                      void message.success(
+                        translate('ui.reverse_proxy_created', site.name),
+                      );
                     }).catch(() => {})
                   }
                 >
                   <Form.Item
                     name="domains"
-                    label="访问域名或 IP"
+                    label={translate('ui.access_domain_name_or_ip')}
                     rules={[{ required: true, whitespace: true }]}
                   >
                     <Input.TextArea
                       rows={2}
-                      placeholder="每行一个，可指定端口"
+                      placeholder={translate('ui.one_in_each_row_specify_port')}
                     />
                   </Form.Item>
                   <Form.Item
                     name="target"
-                    label="代理目标"
+                    label={translate('ui.proxy_targets')}
                     rules={[{ required: true }]}
                     extra={
                       targets.length
                         ? undefined
-                        : '容器发布 TCP 端口后，可用它作为代理目标。'
+                        : translate('ui.the_container_can_be_used_as_a_proxy')
                     }
                   >
                     <Select
-                      placeholder="选择已发布的 TCP 端口"
+                      placeholder={translate('ui.select_the_released_tcp_port')}
                       options={targets.map((value) => ({
                         label: value,
                         value,
@@ -1037,10 +1141,10 @@ export default function ContainerManager({
                       loading={busy}
                       disabled={!targets.length}
                     >
-                      创建反向代理
+                      {translate('ui.create_reverse_proxy')}
                     </Button>
                     <Link to="/websites/proxy" onClick={onNavigate}>
-                      管理反向代理站点
+                      {translate('ui.manage_reverse_proxy_sites')}
                     </Link>
                   </Space>
                 </Form>
@@ -1054,7 +1158,7 @@ export default function ContainerManager({
   return (
     <Modal
       open
-      title={`容器 · ${currentName}`}
+      title={translate('ui.containers_3', currentName)}
       width={LAYOUT.toolboxWidth}
       centered
       footer={null}

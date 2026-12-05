@@ -20,7 +20,7 @@ func (m *Module) fail2banRoutes(r *gin.RouterGroup) {
 func (m *Module) protectionSettings(c *gin.Context) {
 	settings, err := m.packages.Fail2banSettings(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, settings)
@@ -33,7 +33,7 @@ func (m *Module) saveProtectionRule(c *gin.Context) {
 	}
 	rule.Service = c.Param("service")
 	if err := pkgmgr.ValidateFail2banRule(&rule); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	err := m.packages.UpdateFail2ban(c.Request.Context(), rule.Enabled, func(settings *pkgmgr.Fail2banSettings) {
@@ -45,7 +45,7 @@ func (m *Module) saveProtectionRule(c *gin.Context) {
 func (m *Module) deleteProtectionRule(c *gin.Context) {
 	service := c.Param("service")
 	if service != "sshd" && service != "ftpd" && service != "mysql" {
-		response.Fail(c, response.Invalid, "保护服务无效")
+		response.FailEvent(c, response.Invalid, "api.protection_services_are_ineffective")
 		return
 	}
 	err := m.packages.UpdateFail2ban(c.Request.Context(), false, func(settings *pkgmgr.Fail2banSettings) {
@@ -63,12 +63,12 @@ func (m *Module) saveProtectionIPs(c *gin.Context) {
 	}
 	list := c.Param("list")
 	if list != "blacklist" && list != "whitelist" {
-		response.Fail(c, response.Invalid, "IP 名单无效")
+		response.FailEvent(c, response.Invalid, "api.ip_list_invalid")
 		return
 	}
 	addresses, err := pkgmgr.ParseFail2banIPs(in.Addresses)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	err = m.packages.UpdateFail2ban(c.Request.Context(), list == "blacklist" && len(addresses) > 0, func(settings *pkgmgr.Fail2banSettings) {
@@ -99,7 +99,7 @@ func (m *Module) unbanProtectionIP(c *gin.Context) {
 	}
 	ip, err := netip.ParseAddr(in.IP)
 	if err != nil || ip.Zone() != "" {
-		response.Fail(c, response.Invalid, "IP 地址无效")
+		response.FailEvent(c, response.Invalid, "api.ip_address_invalid")
 		return
 	}
 	m.protectionResult(c, m.packages.UnbanFail2banIP(c.Request.Context(), c.Param("service"), ip))
@@ -107,7 +107,7 @@ func (m *Module) unbanProtectionIP(c *gin.Context) {
 
 func (m *Module) protectionResult(c *gin.Context, err error) {
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, nil)

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useRef, useState } from 'react';
 import {
   Button,
@@ -192,7 +193,7 @@ export default function TerminalReplayModal({
   return (
     <Modal
       open={open}
-      title="终端会话录像回放"
+      title={translate('ui.terminal_session_video_replay')}
       width={920}
       onCancel={() => {
         stopTimer();
@@ -201,14 +202,16 @@ export default function TerminalReplayModal({
       }}
       footer={[
         <Button key="close" type="primary" onClick={onClose}>
-          关闭
+          {translate('ui.close_2')}
         </Button>,
       ]}
     >
       {recordings.length === 0 ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无录像，请先在终端工具栏点击「开始录屏」录制会话"
+          description={translate(
+            'ui.no_video_please_click_start_the_screen_on',
+          )}
         />
       ) : (
         <div style={{ display: 'flex', gap: 12, minHeight: 420 }}>
@@ -254,7 +257,7 @@ export default function TerminalReplayModal({
                           <Button
                             size="small"
                             type="text"
-                            title="下载 .cast"
+                            title={translate('ui.download_cast')}
                             icon={<Download size={13} />}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -265,7 +268,7 @@ export default function TerminalReplayModal({
                             size="small"
                             type="text"
                             danger
-                            title="删除录像"
+                            title={translate('ui.remove_video')}
                             icon={<Trash2 size={13} />}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -282,7 +285,8 @@ export default function TerminalReplayModal({
                           type="secondary"
                           style={{ fontSize: 11 }}
                         >
-                          {rec.events.length} 帧
+                          {rec.events.length}
+                          {translate('ui.frames')}
                         </Typography.Text>
                       </Space>
                     </div>
@@ -318,7 +322,7 @@ export default function TerminalReplayModal({
                   onClick={togglePlay}
                   disabled={!selected}
                 >
-                  {playing ? '暂停' : '播放'}
+                  {playing ? translate('ui.pause') : translate('ui.play')}
                 </Button>
                 <Button
                   size="small"
@@ -326,7 +330,7 @@ export default function TerminalReplayModal({
                   onClick={resetPlayback}
                   disabled={!selected}
                 >
-                  重播
+                  {translate('ui.replay')}
                 </Button>
                 <Segmented
                   size="small"
@@ -350,7 +354,7 @@ export default function TerminalReplayModal({
                     icon={<Download size={13} />}
                     onClick={() => exportRecordingAsCast(selected)}
                   >
-                    下载 .cast
+                    {translate('ui.download_cast')}
                   </Button>
                 )}
               </Space>

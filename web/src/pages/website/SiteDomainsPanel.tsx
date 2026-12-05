@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Button, Input, Flex, Space, Tag, Typography } from 'antd';
 import { Activity } from 'lucide-react';
@@ -38,14 +39,12 @@ export default function SiteDomainsPanel({
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <Flex gap={SPACING.lg} align="center" wrap>
         <Input.TextArea
-          aria-label="新增域名绑定"
+          aria-label={translate('ui.add_domain_tie')}
           value={newDomains}
           onChange={(event) => setNewDomains(event.target.value)}
           autoSize={{ minRows: 5, maxRows: 8 }}
           style={{ flex: '1 1 320px' }}
-          placeholder={
-            '每行一个域名，默认80端口\n域名加端口：www.example.com:8080\nIP加端口：192.168.1.199:8080\nIPv6：[2001:db8::1]:8080'
-          }
+          placeholder={translate('ui.one_domain_name_per_row_default_80_port')}
         />
         <Button
           type="primary"
@@ -64,16 +63,18 @@ export default function SiteDomainsPanel({
               setNewDomains('');
           }}
         >
-          添加
+          {translate('ui.add_2')}
         </Button>
       </Flex>
       <Flex justify="space-between" align="center" wrap gap={SPACING.sm}>
-        <Typography.Text type="secondary">HTTPS端口：443</Typography.Text>
+        <Typography.Text type="secondary">
+          {translate('ui.https_port_443')}
+        </Typography.Text>
         <Button
           icon={<Activity size={14} />}
           onClick={() => setDiagnosing(true)}
         >
-          站点体检
+          {translate('ui.site_medical_check_ups')}
         </Button>
       </Flex>
       <ContentSizedTable
@@ -93,7 +94,7 @@ export default function SiteDomainsPanel({
         })}
         columns={[
           {
-            title: '域名 / IP',
+            title: translate('ui.domain_name_ip'),
             dataIndex: 'host',
             render: (host: string, { binding, port }) => {
               if (host.startsWith('*.')) return host;
@@ -114,27 +115,27 @@ export default function SiteDomainsPanel({
               );
             },
           },
-          { title: '端口', dataIndex: 'port', width: 90 },
+          { title: translate('ui.port'), dataIndex: 'port', width: 90 },
           {
             title: 'HTTPS',
             width: 100,
             render: (_, { host, port }) => {
               if (port !== '80' && port !== '443') {
-                return <Tag>非标准端口</Tag>;
+                return <Tag>{translate('ui.nonstandard_port')}</Tag>;
               }
               const covered =
                 coveredSet.size > 0
                   ? coveredSet.has(host.toLowerCase())
                   : !!site?.sslEnabled;
               return covered ? (
-                <Tag color="success">已启用</Tag>
+                <Tag color="success">{translate('ui.enabled_2')}</Tag>
               ) : (
-                <Tag>仅 HTTP</Tag>
+                <Tag>{translate('ui.http_only')}</Tag>
               );
             },
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 90,
             render: (_, row) => (
               <Button
@@ -147,7 +148,7 @@ export default function SiteDomainsPanel({
                 }
                 onClick={() =>
                   modal.confirm({
-                    title: `删除绑定 ${row.binding}？`,
+                    title: translate('ui.remove_binding', row.binding),
                     onOk: async () => {
                       if (
                         !(await save({
@@ -156,12 +157,14 @@ export default function SiteDomainsPanel({
                           ),
                         }))
                       )
-                        throw new Error('绑定删除失败');
+                        throw new Error(
+                          translate('ui.could_not_remove_the_binding'),
+                        );
                     },
                   })
                 }
               >
-                删除
+                {translate('ui.delete_3')}
               </Button>
             ),
           },

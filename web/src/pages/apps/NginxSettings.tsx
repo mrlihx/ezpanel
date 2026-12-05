@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import LogText from '../../components/LogText';
 import { lazy, Suspense, useState } from 'react';
@@ -41,24 +42,36 @@ import { MONO_FONT, SPACING, TERMINAL_COLORS } from '../../styles/tokens';
 
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const performanceFields = [
-  { name: 'worker_processes', label: '工作进程', hint: 'auto 或 1–1024' },
+  {
+    name: 'worker_processes',
+    label: translate('ui.work_process'),
+    hint: translate('ui.auto_or_1_1024'),
+  },
   {
     name: 'worker_connections',
-    label: '单进程连接上限',
-    hint: '1–1048576，同时受系统文件描述符上限约束',
+    label: translate('ui.single_process_connection_ceiling'),
+    hint: translate('ui.1_10_485_76_subject_to_the_upper'),
   },
   {
     name: 'keepalive_timeout',
-    label: '长连接超时',
-    hint: '如 65 或 65s；0 关闭长连接，可填写第二个响应头超时值',
+    label: translate('ui.long_connection_timed_out'),
+    hint: translate('ui.if_65_or_65s_0_close_long_connections'),
   },
   {
     name: 'client_max_body_size',
-    label: '请求体大小上限',
-    hint: '如 1m、100m；不带单位为字节，0 不限制',
+    label: translate('ui.maximum_size_of_request'),
+    hint: translate('ui.e_g_1m_100m_no_units_as_bytes'),
   },
-  { name: 'gzip', label: 'Gzip 压缩', hint: '对应 http 块的 gzip 指令' },
-  { name: 'sendfile', label: 'Sendfile', hint: '对应 http 块的 sendfile 指令' },
+  {
+    name: 'gzip',
+    label: translate('ui.gzip_compression'),
+    hint: translate('ui.gzip_command_for_http_block'),
+  },
+  {
+    name: 'sendfile',
+    label: 'Sendfile',
+    hint: translate('ui.sendfile_command_for_http_block'),
+  },
 ] as const;
 
 export default function NginxSettings({
@@ -116,7 +129,11 @@ export default function NginxSettings({
       setDraft(undefined);
       await client.invalidateQueries({ queryKey: ['app-settings', 'nginx'] });
       await client.invalidateQueries({ queryKey: ['nginx-performance'] });
-      message.success('配置已保存并检查通过，重载配置后生效');
+      message.success(
+        translate(
+          'ui.configuration_saved_and_checked_for_pass_effective_after',
+        ),
+      );
     },
   });
   const saveGuard = useMutation({
@@ -125,7 +142,7 @@ export default function NginxSettings({
     onSuccess: async () => {
       await guard.refetch();
       setGuardOpen(false);
-      message.success('进程守护设置已保存');
+      message.success(translate('ui.process_daemon_settings_saved'));
     },
   });
   const savePerformance = useMutation({
@@ -135,14 +152,21 @@ export default function NginxSettings({
       setPerformanceDirty(false);
       await performance.refetch();
       await client.invalidateQueries({ queryKey: ['app-settings', 'nginx'] });
-      message.success('性能配置已保存并检查通过，重载配置后生效');
+      message.success(
+        translate(
+          'ui.performance_configuration_saved_and_checked_for_pass_effective',
+        ),
+      );
     },
   });
   const saving = saveConfig.isPending || savePerformance.isPending;
   const close = () => {
     if (saving || saveGuard.isPending) return;
     if (dirty || performanceDirty)
-      modal.confirm({ title: '放弃尚未保存的配置？', onOk: onClose });
+      modal.confirm({
+        title: translate('ui.discard_unsaved_settings'),
+        onOk: onClose,
+      });
     else onClose();
   };
   const stack = { width: '100%' };
@@ -161,7 +185,7 @@ export default function NginxSettings({
     <Modal
       open
       centered
-      title="Nginx · 设置"
+      title={translate('ui.nginx_settings')}
       width={1040}
       styles={appSettingsModalStyles}
       onCancel={close}
@@ -177,34 +201,40 @@ export default function NginxSettings({
         items={[
           {
             key: 'service',
-            label: '服务',
+            label: translate('ui.services_2'),
             children: (
               <div className="app-settings-stack">
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">基本信息</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.basic_information')}
+                  </div>
                   <Descriptions
                     size="small"
                     column={{ xs: 1, sm: 2 }}
                     items={[
                       {
                         key: 'state',
-                        label: '服务状态',
+                        label: translate('ui.service_status'),
                         children: (
                           <Badge
                             status={app.running ? 'success' : 'default'}
-                            text={app.running ? '运行中' : '已停止'}
+                            text={
+                              app.running
+                                ? translate('ui.running_2')
+                                : translate('ui.stopped')
+                            }
                           />
                         ),
                       },
                       {
                         key: 'version',
-                        label: '当前版本',
-                        children: app.version ?? '未识别',
+                        label: translate('ui.current_version'),
+                        children: app.version ?? translate('ui.not_recognized'),
                       },
                       {
                         key: 'source',
-                        label: '安装来源',
-                        children: app.pkgManager,
+                        label: translate('ui.install_source'),
+                        children: app.pkgManagerLabel || app.pkgManager,
                       },
                     ]}
                   />
@@ -213,7 +243,9 @@ export default function NginxSettings({
                   <Alert type="info" showIcon message={app.reason} />
                 )}
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">服务控制</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.service_control')}
+                  </div>
                   <Space wrap>
                     {!app.running && (
                       <Button
@@ -221,7 +253,7 @@ export default function NginxSettings({
                         disabled={busy || !app.manageable}
                         onClick={() => control('start')}
                       >
-                        启动
+                        {translate('ui.start')}
                       </Button>
                     )}
                     {!!app.running && (
@@ -229,24 +261,26 @@ export default function NginxSettings({
                         disabled={busy || !app.manageable}
                         onClick={() => control('stop')}
                       >
-                        停止
+                        {translate('ui.stop')}
                       </Button>
                     )}
                     <Button
                       disabled={busy || !app.manageable}
                       onClick={() => control('restart')}
                     >
-                      重启
+                      {translate('ui.restart')}
                     </Button>
                     <Button
                       disabled={busy || !app.manageable || !app.running}
                       onClick={() => control('reload')}
                     >
-                      重载配置
+                      {translate('ui.reload_configuration')}
                     </Button>
                   </Space>
                   <Typography.Text type="secondary">
-                    重载会先检查配置，检查通过后平滑加载新配置。
+                    {translate(
+                      'ui.reloads_check_the_configuration_first_and_then_smooth',
+                    )}
                   </Typography.Text>
                 </div>
                 <div className="app-settings-section">
@@ -259,19 +293,26 @@ export default function NginxSettings({
                           size="small"
                           onClick={() => void guard.refetch()}
                         >
-                          重试
+                          {translate('ui.retry')}
                         </Button>
                       }
                     />
                   ) : (
                     <div className="app-settings-row">
                       <div className="app-settings-row-info">
-                        <span className="app-settings-row-title">进程守护</span>
+                        <span className="app-settings-row-title">
+                          {translate('ui.process_guardian')}
+                        </span>
                         <Typography.Text type="secondary">
-                          通过 systemd
-                          在异常退出后自动拉起服务，手动停止不会触发守护。
+                          {translate(
+                            'ui.automatically_pulls_up_the_service_through_systemd_after',
+                          )}
                           {guard.data &&
-                            ` 当前策略：${guard.data.policy}，间隔 ${guard.data.delay}。`}
+                            translate(
+                              'ui.current_strategy_interest',
+                              guard.data.policy,
+                              guard.data.delay,
+                            )}
                         </Typography.Text>
                       </div>
                       <Space size={SPACING.sm}>
@@ -279,8 +320,8 @@ export default function NginxSettings({
                           checked={guard.data?.enabled ?? false}
                           loading={guard.isFetching || saveGuard.isPending}
                           disabled={busy || !app.manageable || !guard.data}
-                          checkedChildren="开启"
-                          unCheckedChildren="关闭"
+                          checkedChildren={translate('ui.open_2')}
+                          unCheckedChildren={translate('ui.close_2')}
                           onChange={(enabled) =>
                             saveGuard.mutate({
                               enabled,
@@ -289,7 +330,7 @@ export default function NginxSettings({
                           }
                         />
                         <Popover
-                          title="进程守护设置"
+                          title={translate('ui.process_daemon_settings')}
                           trigger="click"
                           open={guardOpen}
                           onOpenChange={setGuardOpen}
@@ -308,16 +349,21 @@ export default function NginxSettings({
                             >
                               <Form.Item
                                 name="restartSeconds"
-                                label="重启间隔"
+                                label={translate('ui.restart_interval')}
                                 rules={[
-                                  { required: true, message: '请输入重启间隔' },
+                                  {
+                                    required: true,
+                                    message: translate(
+                                      'ui.please_enter_a_restart_interval',
+                                    ),
+                                  },
                                 ]}
                               >
                                 <InputNumber
                                   min={1}
                                   max={300}
                                   precision={0}
-                                  addonAfter="秒"
+                                  addonAfter={translate('ui.sec_3')}
                                 />
                               </Form.Item>
                               <Form.Item className="application-settings-actions">
@@ -327,7 +373,7 @@ export default function NginxSettings({
                                   loading={saveGuard.isPending}
                                   disabled={busy}
                                 >
-                                  保存设置
+                                  {translate('ui.save_settings')}
                                 </Button>
                               </Form.Item>
                             </ApplicationSettingsForm>
@@ -339,7 +385,7 @@ export default function NginxSettings({
                               busy || !guard.data || saveGuard.isPending
                             }
                           >
-                            间隔设置
+                            {translate('ui.interval_settings')}
                           </Button>
                         </Popover>
                       </Space>
@@ -349,9 +395,13 @@ export default function NginxSettings({
                 <div className="app-settings-section app-settings-danger">
                   <div className="app-settings-row">
                     <div className="app-settings-row-info">
-                      <span className="app-settings-row-title">卸载 Nginx</span>
+                      <span className="app-settings-row-title">
+                        {translate('ui.uninstall_nginx')}
+                      </span>
                       <Typography.Text type="secondary">
-                        卸载后将停止并移除 Nginx 服务，已有站点将无法访问。
+                        {translate(
+                          'ui.the_nginx_service_will_be_stopped_and_removed',
+                        )}
                       </Typography.Text>
                     </div>
                     <Button
@@ -359,7 +409,7 @@ export default function NginxSettings({
                       disabled={busy || !app.uninstallable}
                       onClick={uninstall}
                     >
-                      卸载 Nginx
+                      {translate('ui.uninstall_nginx')}
                     </Button>
                   </div>
                 </div>
@@ -368,7 +418,7 @@ export default function NginxSettings({
           },
           {
             key: 'config',
-            label: '配置文件',
+            label: translate('ui.profile'),
             disabled: !app.manageable,
             children: (
               <Space direction="vertical" size={SPACING.md} style={stack}>
@@ -378,7 +428,7 @@ export default function NginxSettings({
                     message={config.error.message}
                     action={
                       <Button onClick={() => void config.refetch()}>
-                        重试
+                        {translate('ui.retry')}
                       </Button>
                     }
                   />
@@ -402,19 +452,21 @@ export default function NginxSettings({
                               };
                               if (dirty)
                                 modal.confirm({
-                                  title: '丢弃未保存的修改并重新加载？',
+                                  title: translate(
+                                    'ui.discard_unsaved_changes_and_reload_them',
+                                  ),
                                   onOk: refresh,
                                 });
                               else void refresh();
                             }}
                           >
-                            重新加载
+                            {translate('ui.reload')}
                           </Button>
                           <Button
                             disabled={busy || saving || !app.running || dirty}
                             onClick={() => control('reload')}
                           >
-                            重载配置
+                            {translate('ui.reload_configuration')}
                           </Button>
                           <Button
                             type="primary"
@@ -424,7 +476,7 @@ export default function NginxSettings({
                             }
                             onClick={() => saveConfig.mutate()}
                           >
-                            保存配置
+                            {translate('ui.save_configuration')}
                           </Button>
                         </Space>
                       </div>
@@ -438,8 +490,9 @@ export default function NginxSettings({
                         </Suspense>
                       </div>
                       <Typography.Text type="secondary">
-                        保存时保留备份并执行 nginx
-                        -t，检查失败会恢复原配置。保存后需手动重载生效。
+                        {translate(
+                          'ui.saves_the_backup_while_executing_nginx_t_and',
+                        )}
                       </Typography.Text>
                     </>
                   )
@@ -449,7 +502,7 @@ export default function NginxSettings({
           },
           {
             key: 'load',
-            label: '负载状态',
+            label: translate('ui.load_status'),
             disabled: !app.manageable,
             children: (
               <Space direction="vertical" size={SPACING.lg} style={stack}>
@@ -457,7 +510,7 @@ export default function NginxSettings({
                   loading={load.isFetching}
                   onClick={() => void load.refetch()}
                 >
-                  刷新状态
+                  {translate('ui.refresh_status')}
                 </Button>
                 {load.error && (
                   <Alert type="error" message={load.error.message} />
@@ -472,52 +525,61 @@ export default function NginxSettings({
                         items={[
                           {
                             key: 'pid',
-                            label: '主进程 PID',
-                            children: load.data.pid || '未运行',
+                            label: translate('ui.main_process_pid'),
+                            children: load.data.pid || translate('ui.not_run'),
                           },
                           {
                             key: 'processes',
-                            label: '进程数量',
+                            label: translate('ui.number_of_processes'),
                             children: load.data.processes,
                           },
                           {
                             key: 'memory',
-                            label: '驻留内存',
+                            label: translate('ui.stay_ram'),
                             children:
                               load.data.residentBytes === null
-                                ? '未知'
+                                ? translate('ui.unknown')
                                 : `${(load.data.residentBytes / 1048576).toFixed(1)} MiB`,
                           },
                           {
                             key: 'cpu',
-                            label: '累计 CPU 时间',
+                            label: translate('ui.cumulative_cpu_time'),
                             children:
                               load.data.cpuSeconds === null
-                                ? '未知'
-                                : `${load.data.cpuSeconds.toFixed(2)} 秒`,
+                                ? translate('ui.unknown')
+                                : translate(
+                                    'ui.sec_2',
+                                    load.data.cpuSeconds.toFixed(2),
+                                  ),
                           },
                           {
                             key: 'connections',
-                            label: 'TCP 已建立连接',
-                            children: load.data.connections ?? '未知',
+                            label: translate('ui.tcp_established_connection'),
+                            children:
+                              load.data.connections ?? translate('ui.unknown'),
                           },
                           {
                             key: 'listeners',
-                            label: 'TCP 监听地址',
-                            children: load.data.listeners ?? '未知',
+                            label: translate('ui.tcp_listening_address'),
+                            children:
+                              load.data.listeners ?? translate('ui.unknown'),
                           },
                           {
                             key: 'uptime',
-                            label: '主进程运行时间',
+                            label: translate('ui.main_process_running_time'),
                             children:
                               load.data.uptimeSeconds === null
-                                ? '未知'
-                                : `${Math.floor(load.data.uptimeSeconds / 60)} 分钟`,
+                                ? translate('ui.unknown')
+                                : translate(
+                                    'ui.min_2',
+                                    Math.floor(load.data.uptimeSeconds / 60),
+                                  ),
                           },
                         ]}
                       />
                       <Typography.Paragraph type="secondary">
-                        {load.data.notice} 每 5 秒刷新。
+                        {load.data.notice}
+                        {translate('ui.refresh_every_5_seconds')}
                       </Typography.Paragraph>
                     </>
                   )
@@ -527,13 +589,14 @@ export default function NginxSettings({
           },
           {
             key: 'performance',
-            label: '性能调整',
+            label: translate('ui.performance_adjustment'),
             disabled: !app.manageable,
             children: (
               <Space direction="vertical" size={SPACING.lg} style={stack}>
                 <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-                  调整主配置中的常用指令。留空会移除该项，使用 Nginx
-                  默认值或其他 include 配置；站点覆盖值请在配置文件中调整。
+                  {translate(
+                    'ui.adjusts_the_commonly_used_commands_in_the_main',
+                  )}
                 </Typography.Paragraph>
                 {performance.error && (
                   <Alert
@@ -541,7 +604,7 @@ export default function NginxSettings({
                     message={performance.error.message}
                     action={
                       <Button onClick={() => void performance.refetch()}>
-                        重试
+                        {translate('ui.retry')}
                       </Button>
                     }
                   />
@@ -574,14 +637,19 @@ export default function NginxSettings({
                           {name === 'gzip' || name === 'sendfile' ? (
                             <Select
                               options={[
-                                { value: '', label: '未设置' },
-                                { value: 'on', label: '开启' },
-                                { value: 'off', label: '关闭' },
+                                { value: '', label: translate('ui.not_set') },
+                                { value: 'on', label: translate('ui.open_2') },
+                                {
+                                  value: 'off',
+                                  label: translate('ui.close_2'),
+                                },
                               ]}
                             />
                           ) : (
                             <Input
-                              placeholder="未在主配置中设置"
+                              placeholder={translate(
+                                'ui.not_set_in_master_configuration',
+                              )}
                               maxLength={32}
                             />
                           )}
@@ -597,7 +665,7 @@ export default function NginxSettings({
                               busy || saveConfig.isPending || !performanceDirty
                             }
                           >
-                            保存调整
+                            {translate('ui.save_adjustments')}
                           </Button>
                           <Button
                             disabled={
@@ -605,7 +673,7 @@ export default function NginxSettings({
                             }
                             onClick={() => control('reload')}
                           >
-                            重载配置
+                            {translate('ui.reload_configuration')}
                           </Button>
                           <Button
                             disabled={busy || saving}
@@ -617,13 +685,15 @@ export default function NginxSettings({
                               };
                               if (performanceDirty)
                                 modal.confirm({
-                                  title: '丢弃未保存的性能调整？',
+                                  title: translate(
+                                    'ui.discard_unsaved_performance_adjustments',
+                                  ),
                                   onOk: refresh,
                                 });
                               else void refresh();
                             }}
                           >
-                            重新加载
+                            {translate('ui.reload')}
                           </Button>
                         </Space>
                       </Form.Item>
@@ -631,14 +701,16 @@ export default function NginxSettings({
                   )
                 )}
                 <Typography.Text type="secondary">
-                  保存前备份并检查配置，检查通过后再手动重载生效。
+                  {translate(
+                    'ui.backup_before_saving_and_check_configuration_and_then',
+                  )}
                 </Typography.Text>
               </Space>
             ),
           },
           {
             key: 'logs',
-            label: '错误日志',
+            label: translate('ui.error_logs'),
             disabled: !app.manageable,
             children: (
               <Space direction="vertical" size={SPACING.md} style={stack}>
@@ -646,7 +718,7 @@ export default function NginxSettings({
                   loading={logs.isFetching}
                   onClick={() => void logs.refetch()}
                 >
-                  刷新日志
+                  {translate('ui.refresh_logs')}
                 </Button>
                 {logs.error && (
                   <Alert type="error" message={logs.error.message} />
@@ -665,7 +737,9 @@ export default function NginxSettings({
                       {logs.data.files.length === 0 && (
                         <Empty
                           image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="没有可读取的主错误日志"
+                          description={translate(
+                            'ui.no_readable_main_error_log',
+                          )}
                         />
                       )}
                       {logs.data.files.map((file, index) => (
@@ -680,7 +754,8 @@ export default function NginxSettings({
                             {file.notice}
                           </Typography.Text>
                           <LogText style={logStyle}>
-                            {file.content || '暂无错误日志'}
+                            {file.content ||
+                              translate('ui.there_is_no_error_log')}
                           </LogText>
                         </Space>
                       ))}

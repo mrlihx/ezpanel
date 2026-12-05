@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Flex, Form, Modal, Space, Switch } from 'antd';
 import {
@@ -41,7 +42,9 @@ export default function SiteCDNModal({
         : resetSiteCDN(id),
     onSuccess: async (_, values) => {
       void message.success(
-        values ? '站点 CDN 设置已保存' : '已恢复默认 CDN 设置',
+        values
+          ? translate('ui.site_cdn_settings_saved')
+          : translate('ui.default_cdn_settings_restored'),
       );
       await client.invalidateQueries({ queryKey: ['monitor-sites'] });
       onClose();
@@ -53,8 +56,8 @@ export default function SiteCDNModal({
   return (
     <Modal
       open
-      title="CDN 来源 IP 解析"
-      okText="保存"
+      title={translate('ui.cdn_source_ip_parsing')}
+      okText={translate('ui.save_2')}
       width={600}
       confirmLoading={save.isPending}
       loading={settings.isPending}
@@ -74,7 +77,7 @@ export default function SiteCDNModal({
                 disabled={save.isPending}
                 onClick={() => save.mutate(undefined)}
               >
-                恢复默认
+                {translate('ui.restore_default')}
               </Button>
             )}
           </div>
@@ -92,7 +95,7 @@ export default function SiteCDNModal({
           message={settings.error.message}
           action={
             <Button size="small" onClick={() => void settings.refetch()}>
-              重试
+              {translate('ui.retry')}
             </Button>
           }
         />
@@ -122,26 +125,32 @@ export default function SiteCDNModal({
         >
           <Form.Item
             name="enabled"
-            label="启用解析"
+            label={translate('ui.enable_resolution')}
             valuePropName="checked"
-            extra="用于当前站点的访问日志和网站监控。"
+            extra={translate(
+              'ui.access_logs_and_website_monitoring_for_the_current',
+            )}
           >
             <Switch />
           </Form.Item>
           <Form.Item
             name="header"
-            label="来源请求头"
+            label={translate('ui.source_request_header')}
             rules={[
               {
                 required: active,
                 whitespace: true,
-                message: '请选择或输入来源请求头',
+                message: translate(
+                  'ui.please_select_or_enter_the_source_header',
+                ),
               },
             ]}
           >
             <ClientIPHeaderSelect
               disabled={!active || save.isPending}
-              placeholder="选择或输入 CDN 写入的请求头"
+              placeholder={translate(
+                'ui.select_or_enter_the_header_of_the_request',
+              )}
             />
           </Form.Item>
         </Form>

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 type ClamAVStatus struct {
@@ -72,7 +74,7 @@ func (m *Manager) ScanClamAVDirectory(ctx context.Context, path string, quick bo
 			return false, err
 		}
 		if state.Running == nil || !*state.Running {
-			return false, errors.New("快速扫描需要启动 ClamAV 服务")
+			return false, localize.Error("error.quick_scan_requires_the_clamav_service_to")
 		}
 		command = "clamdscan"
 		conf := hostToolConfigs["clamav"][""][1]
@@ -83,7 +85,7 @@ func (m *Manager) ScanClamAVDirectory(ctx context.Context, path string, quick bo
 	}
 	bin, err := m.LookPath(command)
 	if err != nil {
-		return false, errors.New("找不到 ClamAV 扫描工具")
+		return false, localize.Error("error.clamav_scanning_tool_not_found")
 	}
 	result, err := m.Stream(ctx, time.Hour, nil, log, bin, append(args, "--", path)...)
 	if result.ExitCode == 1 {

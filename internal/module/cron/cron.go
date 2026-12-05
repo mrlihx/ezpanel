@@ -16,6 +16,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	backupmodule "ezpanel/internal/module/backup"
 	"ezpanel/internal/module/database"
 	"ezpanel/internal/pathsafe"
@@ -99,7 +100,7 @@ type input struct {
 	KeepMonthly     int    `json:"keepMonthly"`
 }
 
-const invalidScheduleReason = "调度无效，请修正表达式后启用"
+const invalidScheduleReason = "cron.schedule.invalid"
 
 var parser = robcron.NewParser(robcron.Minute | robcron.Hour | robcron.Dom | robcron.Month | robcron.Dow)
 
@@ -126,11 +127,11 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, databases *databas
 	}
 	for _, r := range rows {
 		if _, _, e = m.preview(r.Schedule); e != nil {
-			slog.Warn("跳过无效的计划任务", "id", r.ID, "name", r.Name, "error", e)
+			slog.Warn("runtime.skip_invalid_scheduled_tasks", "id", r.ID, "name", r.Name, "error", e)
 			if err := db.Model(&r).Updates(map[string]any{
 				"enabled": false, "disabled_reason": invalidScheduleReason,
 			}).Error; err != nil {
-				slog.Error("标记计划任务失败", "id", r.ID, "error", err)
+				slog.Error("runtime.tag_scheduled_task_failed", "id", r.ID, "error", err)
 			}
 			continue
 		}
@@ -227,11 +228,11 @@ func (m *Module) requireJobHistory(c *gin.Context) {
 
 func (m *Module) preview(expression string) (robcron.Schedule, []time.Time, error) {
 	if len(strings.Fields(expression)) != 5 || strings.Contains(expression, "CRON_TZ") || strings.Contains(expression, "TZ=") || strings.Contains(expression, "@") {
-		return nil, nil, errors.New("仅支持五段Cron（分 时 日 月 周）")
+		return nil, nil, localize.Error("error.only_five_cron_segments_are_supported")
 	}
 	s, e := parser.Parse(expression)
 	if e != nil {
-		return nil, nil, errors.New("Cron表达式无效")
+		return nil, nil, localize.Error("error.cron_expression_invalid")
 	}
 	times := []time.Time{}
 	next := time.Now().In(m.location)
@@ -243,34 +244,34 @@ func (m *Module) preview(expression string) (robcron.Schedule, []time.Time, erro
 		times = append(times, next.In(m.location))
 	}
 	if len(times) == 0 {
-		return nil, nil, errors.New("Cron表达式没有下一次执行时间")
+		return nil, nil, localize.Error("error.cron_expression_does_not_have_the_next")
 	}
 	return s, times, nil
 }
-func description(expression string) string {
+func description(expression string, locale localize.Locale) string {
 	p := strings.Fields(expression)
 	if len(p) != 5 {
 		return expression
 	}
 	if p[2] == "*" && p[3] == "*" && p[4] == "*" {
 		if p[0] == "*" && p[1] == "*" {
-			return "每分钟"
+			return locale.Render(localize.New("cron.schedule.every_minute"))
 		}
 		if strings.HasPrefix(p[0], "*/") && p[1] == "*" {
-			return "每" + strings.TrimPrefix(p[0], "*/") + "分钟"
+			return locale.Render(localize.New("cron.schedule.minutes", strings.TrimPrefix(p[0], "*/")))
 		}
 		if p[1] == "*" {
-			return "每小时第" + p[0] + "分钟"
+			return locale.Render(localize.New("cron.schedule.hourly", p[0]))
 		}
 		if strings.HasPrefix(p[1], "*/") {
-			return "每" + strings.TrimPrefix(p[1], "*/") + "小时的第" + p[0] + "分钟"
+			return locale.Render(localize.New("cron.schedule.every_hours", strings.TrimPrefix(p[1], "*/"), p[0]))
 		}
-		return "每天 " + p[1] + ":" + p[0]
+		return locale.Render(localize.New("cron.schedule.daily", p[1], p[0]))
 	}
 	if p[2] != "*" && p[4] != "*" {
-		return "自定义 " + expression + "（日与周为OR关系）"
+		return locale.Render(localize.New("cron.schedule.custom_or", expression))
 	}
-	return "自定义 " + expression
+	return locale.Render(localize.New("cron.schedule.custom", expression))
 }
 func (m *Module) previewHandler(c *gin.Context) {
 	var p struct {
@@ -281,10 +282,10 @@ func (m *Module) previewHandler(c *gin.Context) {
 	}
 	_, times, e := m.preview(p.Schedule)
 	if e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
-	response.OK(c, gin.H{"timezone": m.cfg.Timezone, "scheduleDesc": description(p.Schedule), "nextRuns": times})
+	response.OK(c, gin.H{"timezone": m.cfg.Timezone, "scheduleDesc": description(p.Schedule, localize.FromRequest(c.Request)), "nextRuns": times})
 }
 func (m *Module) schedule(r store.CronJob) error {
 	if old, ok := m.entries[r.ID]; ok {
@@ -303,11 +304,11 @@ func (m *Module) schedule(r store.CronJob) error {
 func failure(c *gin.Context, e error) {
 	switch {
 	case errors.Is(e, task.ErrBusy):
-		response.Fail(c, response.Conflict, "任务或备份目标正在运行")
+		response.FailEvent(c, response.Conflict, "api.task_or_backup_target_running")
 	case errors.Is(e, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "计划任务不存在")
+		response.FailEvent(c, response.NotFound, "api.the_planned_mission_does_not_exist")
 	default:
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 	}
 }
 func (m *Module) row(id string) (store.CronJob, error) {
@@ -323,35 +324,40 @@ func decode(r store.CronJob) jobConfig {
 	}
 	return cfg
 }
-func (m *Module) view(r store.CronJob) gin.H {
+func cronTarget(r store.CronJob, cfg jobConfig) (string, localize.Event) {
+	switch {
+	case r.Type == "backup_directory":
+		return cfg.DirectoryPath, localize.Event{}
+	case r.Type == "renew_certificate":
+		return "", localize.New("cron.target.managed_certificates")
+	case cfg.AllSites:
+		return "", localize.New("cron.target.all_static_sites")
+	case cfg.AllDatabases:
+		return "", localize.New("cron.target.all_databases")
+	case cfg.URL != "":
+		return safeURL(cfg.URL), localize.Event{}
+	case cfg.TargetName != "":
+		return cfg.TargetName, localize.Event{}
+	case r.Name != "":
+		return r.Name, localize.Event{}
+	default:
+		return cfg.TargetID, localize.Event{}
+	}
+}
+func (m *Module) view(r store.CronJob, locale localize.Locale) gin.H {
 	cfg := decode(r)
-	target := cfg.TargetName
-	if target == "" {
-		target = r.Name
-	}
-	if cfg.AllSites {
-		target = "所有静态网站"
-	} else if cfg.AllDatabases {
-		target = "所有业务数据库"
-	} else if cfg.URL != "" {
-		target = safeURL(cfg.URL)
-	} else if cfg.TargetID != "" && target == "" {
-		target = cfg.TargetID
-	}
-	if r.Type == "renew_certificate" {
-		target = "所有托管的 Let's Encrypt 证书"
-	}
-	if r.Type == "backup_directory" {
-		target = cfg.DirectoryPath
+	target, event := cronTarget(r, cfg)
+	if event.Code != "" {
+		target = locale.Render(event)
 	}
 	backupPath := m.localBackupPath(r.Type, cfg)
 	backupTarget := ""
 	if backupSubdirs[r.Type] != "" {
-		backupTarget = "本地备份"
+		backupTarget = locale.Render(localize.New("cron.local_backup"))
 		if cfg.BackupStorageID != "" && cfg.BackupStorageID != "local" {
 			backupTarget = m.backups.StorageName(cfg.BackupStorageID)
 			if cfg.KeepLocal {
-				backupTarget += " + 本地备份"
+				backupTarget = locale.Render(localize.New("cron.remote_and_local_backup", backupTarget))
 			}
 		}
 	}
@@ -359,7 +365,7 @@ func (m *Module) view(r store.CronJob) gin.H {
 	if retentionMode == "" {
 		retentionMode = "count"
 	}
-	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": r.DisabledReason, "scheduleInvalid": r.DisabledReason == invalidScheduleReason, "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
+	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule, locale), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": locale.Label(r.DisabledReason, r.DisabledReason), "scheduleInvalid": r.DisabledReason == invalidScheduleReason || r.DisabledReason == localize.Chinese.Label(invalidScheduleReason, ""), "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
 }
 func (m *Module) list(c *gin.Context) {
 	page, size, ok := response.Page(c, 100, 20)
@@ -385,18 +391,18 @@ func (m *Module) list(c *gin.Context) {
 		q = q.Where("last_status = ?", "failed")
 	case "":
 	default:
-		response.Fail(c, response.Invalid, "任务状态无效")
+		response.FailEvent(c, response.Invalid, "api.job_status_invalid")
 		return
 	}
 	var total int64
 	var rows []store.CronJob
 	if q.Count(&total).Error != nil || q.Order("created_at DESC,id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-		failure(c, errors.New("计划任务列表读取失败"))
+		failure(c, localize.Error("error.failed_to_read_the_scheduled_tasks"))
 		return
 	}
 	out := make([]gin.H, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, m.view(r))
+		out = append(out, m.view(r, localize.FromRequest(c.Request)))
 	}
 	response.OK(c, gin.H{"list": out, "total": total})
 }
@@ -410,7 +416,7 @@ func (m *Module) detail(c *gin.Context) {
 		return
 	}
 	cfg := decode(r)
-	v := m.view(r)
+	v := m.view(r, localize.FromRequest(c.Request))
 	v["targetId"] = cfg.TargetID
 	v["targetName"] = cfg.TargetName
 	v["allSites"] = cfg.AllSites
@@ -431,7 +437,7 @@ func (m *Module) detail(c *gin.Context) {
 	if cfg.ScriptPath != "" {
 		b, e := os.ReadFile(cfg.ScriptPath)
 		if e != nil {
-			failure(c, errors.New("任务脚本无法读取"))
+			failure(c, localize.Error("error.task_script_not_readable"))
 			return
 		}
 		v["script"] = string(b)
@@ -441,7 +447,7 @@ func (m *Module) detail(c *gin.Context) {
 func (m *Module) validate(p *input) (jobConfig, error) {
 	cfg := jobConfig{}
 	if p.Name == "" || len([]rune(p.Name)) > 64 {
-		return cfg, errors.New("任务名称须为1至64字")
+		return cfg, localize.Error("error.task_name_must_be_1_to_64")
 	}
 	if _, _, e := m.preview(p.Schedule); e != nil {
 		return cfg, e
@@ -449,7 +455,7 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 	switch p.Type {
 	case "shell":
 		if len(p.Script) > 64<<10 || !utf8.ValidString(p.Script) || strings.ContainsRune(p.Script, 0) {
-			return cfg, errors.New("脚本须为64KiB内UTF-8文本")
+			return cfg, localize.Error("error.script_shall_be_64kib_utf_8_text")
 		}
 		if err := m.checkShell(p.Script); err != nil {
 			return cfg, err
@@ -458,7 +464,7 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 			p.TimeoutSec = 3600
 		}
 		if p.TimeoutSec < 1 || p.TimeoutSec > 86400 {
-			return cfg, errors.New("脚本超时须为1至86400秒")
+			return cfg, localize.Error("error.scripts_must_be_1_to_86_400")
 		}
 		cfg.TimeoutSec = p.TimeoutSec
 	case "backup_site":
@@ -466,16 +472,16 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 		cfg.SkipDisabledSite = p.SkipDisabledSite
 		if p.AllSites {
 			if p.TargetID != "" {
-				return cfg, errors.New("所有网站模式不应传入单一目标")
+				return cfg, localize.Error("error.all_website_models_should_not_be_carried")
 			}
 			var n int64
 			if m.db.Model(&store.Website{}).Where("root <> ?", "").Count(&n).Error != nil || n == 0 {
-				return cfg, errors.New("没有可备份的静态网站")
+				return cfg, localize.Error("error.no_static_website_to_back_up")
 			}
 		} else {
 			var site store.Website
 			if m.db.First(&site, "id = ? AND root <> ?", p.TargetID, "").Error != nil {
-				return cfg, errors.New("静态网站不存在")
+				return cfg, localize.Error("error.static_website_does_not_exist")
 			}
 			cfg.TargetID = site.ID
 			cfg.TargetName = site.Name
@@ -483,37 +489,37 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 	case "backup_db":
 		var s store.DBServer
 		if m.db.First(&s, "id = ?", p.TargetID).Error != nil {
-			return cfg, errors.New("数据库服务器不存在")
+			return cfg, localize.Error("error.database_server_does_not_exist")
 		}
 		cfg.TargetID = p.TargetID
 		cfg.AllDatabases = p.AllDatabases
 		if !cfg.AllDatabases {
 			if !dbIdentifier.MatchString(p.TargetName) {
-				return cfg, errors.New("数据库名无效")
+				return cfg, localize.Error("error.database_name_invalid")
 			}
 			switch strings.ToLower(p.TargetName) {
 			case "mysql", "information_schema", "performance_schema", "sys":
-				return cfg, errors.New("系统数据库不能作为计划备份目标")
+				return cfg, localize.Error("error.the_system_database_is_not_intended_to")
 			}
 			cfg.TargetName = p.TargetName
 		}
 	case "restart_project":
 		var site store.Website
 		if m.db.First(&site, "id = ? AND runtime_environment <> '' AND runtime_command <> ''", p.TargetID).Error != nil {
-			return cfg, errors.New("项目不存在或尚未配置启动命令")
+			return cfg, localize.Error("error.the_project_does_not_exist_or_the")
 		}
 		cfg.TargetID, cfg.TargetName = site.ID, site.Name
 	case "backup_directory":
 		root, e := m.policy.Check(p.DirectoryPath, false)
 		if e != nil {
-			return cfg, errors.New("备份目录不可读或指向受保护目录")
+			return cfg, localize.Error("error.backup_directory_is_not_readable_or_pointed")
 		}
 		if e = m.policy.CheckTree(root); e != nil {
-			return cfg, errors.New("备份来源包含受保护目录")
+			return cfg, localize.Error("error.backup_source_contains_a_protected_directory")
 		}
 		info, e := os.Stat(root)
 		if e != nil || !info.IsDir() {
-			return cfg, errors.New("备份来源必须是目录")
+			return cfg, localize.Error("error.backup_source_must_be_a_directory")
 		}
 		cfg.DirectoryPath = root
 	case "url":
@@ -527,11 +533,11 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 			p.RenewBeforeDays = 15
 		}
 		if p.RenewBeforeDays < 1 || p.RenewBeforeDays > 90 {
-			return cfg, errors.New("续签提前天数须为1至90天")
+			return cfg, localize.Error("error.extensions_must_take_1_to_90_days")
 		}
 		cfg.RenewBeforeDays = p.RenewBeforeDays
 	default:
-		return cfg, errors.New("任务类型无效")
+		return cfg, localize.Error("error.invalid_task_type")
 	}
 	if backupSubdirs[p.Type] != "" {
 		if p.BackupStorageID == "" {
@@ -556,12 +562,12 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 			}
 			dir = filepath.Join(dir, "directory", pathsafe.BackupName(filepath.Base(cfg.DirectoryPath)))
 			if pathsafe.Contains(cfg.DirectoryPath, dir) {
-				return cfg, errors.New("备份目录位于来源目录内，拒绝递归备份")
+				return cfg, localize.Error("error.backup_directory_is_in_the_source_directory")
 			}
 		}
 		if p.Type != "backup_db" {
 			if len(p.ExcludeRules) > 8192 {
-				return cfg, errors.New("排除规则最多 8 KiB")
+				return cfg, localize.Error("error.discretion_rule_maximum_8_kib")
 			}
 			rules := []string{}
 			for line := range strings.SplitSeq(p.ExcludeRules, "\n") {
@@ -571,10 +577,10 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 				}
 				rule = strings.TrimPrefix(rule, "./")
 				if rule == "" || rule == "." || rule == ".." || strings.ContainsAny(rule, "\\\x00\r") || path.IsAbs(rule) || path.Clean(rule) != rule || strings.HasPrefix(rule, "../") {
-					return cfg, errors.New("排除规则须为相对路径或通配符，目录末尾不要加斜杠")
+					return cfg, localize.Error("error.the_exclusion_rule_must_be_a_relative")
 				}
 				if _, err := path.Match(rule, ""); err != nil {
-					return cfg, errors.New("排除规则包含无效的通配符")
+					return cfg, localize.Error("error.exclusion_rules_contain_invalid_wildcards")
 				}
 				rules = append(rules, rule)
 			}
@@ -584,14 +590,14 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 			p.KeepCount = 3
 		}
 		if p.KeepCount < 1 || p.KeepCount > 100 {
-			return cfg, errors.New("备份保留数量须为1至100")
+			return cfg, localize.Error("error.backup_numbers_must_be_1_to_100")
 		}
 		mode := strings.TrimSpace(p.RetentionMode)
 		if mode == "" {
 			mode = "count"
 		}
 		if mode != "count" && mode != "gfs" {
-			return cfg, errors.New("备份保留策略无效")
+			return cfg, localize.Error("error.backup_retention_policy_invalid")
 		}
 		cfg.RetentionMode = mode
 		if mode == "gfs" {
@@ -600,7 +606,7 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 				daily, weekly, monthly = 7, 4, 6
 			}
 			if daily < 0 || daily > 365 || weekly < 0 || weekly > 104 || monthly < 0 || monthly > 60 || (daily+weekly+monthly) == 0 {
-				return cfg, errors.New("GFS 保留策略参数无效")
+				return cfg, localize.Error("error.invalid_gss_reservation_policy_parameter")
 			}
 			cfg.KeepDaily = daily
 			cfg.KeepWeekly = weekly
@@ -610,7 +616,7 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 		p.KeepCount = 0
 	}
 	if p.RetryCount < 0 || p.RetryCount > 5 {
-		return cfg, errors.New("失败重试次数须为0至5")
+		return cfg, localize.Error("error.the_number_of_failed_retests_must_be")
 	}
 	cfg.RetryCount = p.RetryCount
 	cfg.AlertOnFailure = p.AlertOnFailure
@@ -634,18 +640,18 @@ func (m *Module) localBackupPath(kind string, cfg jobConfig) string {
 func (m *Module) backupDirectory(raw string) (string, error) {
 	dir, err := m.policy.Check(raw, true)
 	if err != nil || m.policy.CheckTree(dir) != nil {
-		return "", errors.New("备份保存路径不可用或受保护")
+		return "", localize.Error("error.backup_save_path_is_not_available_or")
 	}
 	for _, root := range []string{m.cfg.InstallDir} {
 		if pathsafe.Contains(root, dir) || pathsafe.Contains(dir, root) {
-			return "", errors.New("备份保存路径不能与程序目录重叠")
+			return "", localize.Error("error.backup_save_path_cannot_overlap_with_program")
 		}
 	}
 	if root := m.cfg.Current().SiteRoot; pathsafe.Contains(root, dir) || pathsafe.Contains(dir, root) {
-		return "", errors.New("备份保存路径不能与建站目录重叠")
+		return "", localize.Error("error.backup_save_path_cannot_overlap_with_the")
 	}
 	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-		return "", errors.New("备份保存路径必须是目录")
+		return "", localize.Error("error.backup_saving_paths_must_be_directory")
 	} else if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
@@ -662,7 +668,7 @@ func (m *Module) save(c *gin.Context) {
 	}
 	cfg, e := m.validate(&p)
 	if e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	m.mu.Lock()
@@ -687,7 +693,7 @@ func (m *Module) save(c *gin.Context) {
 		if oldCfg.ScriptPath != "" {
 			oldScript, e = os.ReadFile(oldCfg.ScriptPath)
 			if e != nil {
-				failure(c, errors.New("旧脚本读取失败"))
+				failure(c, localize.Error("error.old_script_reading_failed"))
 				return
 			}
 		}
@@ -705,7 +711,7 @@ func (m *Module) save(c *gin.Context) {
 		}
 		if e != nil {
 			os.Remove(temp)
-			failure(c, errors.New("任务脚本保存失败"))
+			failure(c, localize.Error("error.task_script_save_failed"))
 			return
 		}
 	}
@@ -719,7 +725,7 @@ func (m *Module) save(c *gin.Context) {
 				os.Remove(cfg.ScriptPath)
 			}
 		}
-		failure(c, errors.New("任务配置保存失败"))
+		failure(c, localize.Error("error.job_configuration_save_failed"))
 		return
 	}
 	if oldCfg.ScriptPath != "" && cfg.ScriptPath == "" {
@@ -762,13 +768,13 @@ func (m *Module) toggle(c *gin.Context) {
 		if cfg.ScriptPath != "" {
 			b, e := os.ReadFile(cfg.ScriptPath)
 			if e != nil {
-				failure(c, errors.New("脚本不存在"))
+				failure(c, localize.Error("error.script_does_not_exist"))
 				return
 			}
 			p.Script = string(b)
 		}
 		if _, e = m.validate(&p); e != nil {
-			response.Fail(c, response.Invalid, e.Error())
+			response.FailError(c, response.Invalid, e)
 			return
 		}
 		r.DisabledReason = ""
@@ -832,7 +838,7 @@ func (m *Module) runHandler(c *gin.Context) {
 	response.OK(c, gin.H{"runId": id})
 }
 
-var errCronAdminRequired = errors.New("计划任务需要管理员权限")
+var errCronAdminRequired = localize.Error("error.plan_tasks_require_administrator_privileges")
 
 func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 	m.mu.Lock()
@@ -869,7 +875,8 @@ func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 		lock = "directory:" + cfg.DirectoryPath
 	}
 	m.running[id] = true
-	taskID, e := m.tasks.Submit(task.Meta{Module: "cron", Action: r.Type, Target: m.view(r)["target"].(string), ResourceID: r.ID, CronJobID: r.ID, Username: user, IP: ip, LockKey: lock}, func(ctx context.Context, log *task.Log) (any, error) {
+	target, targetEvent := cronTarget(r, cfg)
+	taskID, e := m.tasks.Submit(task.Meta{Module: "cron", Action: r.Type, Target: target, TargetEvent: targetEvent, ResourceID: r.ID, CronJobID: r.ID, Username: user, IP: ip, LockKey: lock}, func(ctx context.Context, log *task.Log) (any, error) {
 		defer func() { m.mu.Lock(); delete(m.running, id); m.mu.Unlock() }()
 		started := time.Now()
 		location, locErr := time.LoadLocation(m.cfg.Current().Timezone)
@@ -877,15 +884,15 @@ func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 			location = time.UTC
 		}
 		log.Line("────────────────────────────────────────────────")
-		log.Line(fmt.Sprintf("[%s] 开始执行 %s", started.In(location).Format(logTime), r.Name))
+		log.Event(localize.New("task.commence_implementation", fmt.Sprintf("%s", started.In(location).Format(logTime)), fmt.Sprintf("%s", r.Name)))
 		result, e := m.executeWithRetryAndAlert(ctx, r, cfg, log)
 		finished := time.Now()
-		status := "执行成功"
+		status := localize.New("cron.run.succeeded")
 		if e != nil {
-			status = "执行失败"
-			log.Line("失败原因 " + e.Error())
+			status = localize.New("cron.run.failed")
+			log.Event(localize.New("task.reason_for_failure", e))
 		}
-		log.Line(fmt.Sprintf("[%s] %s，总耗时 %.2f 秒", finished.In(location).Format(logTime), status, finished.Sub(started).Seconds()))
+		log.Event(localize.New("task.total_time_seconds", fmt.Sprintf("%s", finished.In(location).Format(logTime)), status, fmt.Sprintf("%.2f", finished.Sub(started).Seconds())))
 		log.Line("────────────────────────────────────────────────")
 		return result, e
 	})
@@ -898,7 +905,7 @@ func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 	return taskID, e
 }
 func (m *Module) skipped(r store.CronJob, reason string) {
-	slog.Info("跳过计划任务", "id", r.ID, "name", r.Name, "reason", reason)
+	slog.Info("runtime.skip_scheduled_tasks", "id", r.ID, "name", r.Name, "reason", reason)
 }
 
 func (m *Module) hasRunning(id string) bool {

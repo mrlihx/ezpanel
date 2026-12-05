@@ -1,3 +1,4 @@
+import { language, t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -49,7 +50,12 @@ export default function Login() {
       .catch((error) => {
         if (!live) return;
         if (error instanceof APIError && error.code === 1002) setUser(null);
-        else setError(error instanceof Error ? error.message : '连接失败');
+        else
+          setError(
+            error instanceof Error
+              ? error.message
+              : translate('ui.connection_failed'),
+          );
       });
     return () => {
       live = false;
@@ -65,7 +71,11 @@ export default function Login() {
     return (
       <Result
         status={missing ? '404' : 'error'}
-        title={missing ? '页面不存在' : '无法连接面板'}
+        title={
+          missing
+            ? translate('ui.page_does_not_exist')
+            : translate('ui.could_not_connect_panel')
+        }
       />
     );
   }
@@ -77,10 +87,18 @@ export default function Login() {
     setBusy(true);
     setError('');
     try {
-      setUser(await login(values));
-      navigate(safeRedirect(params.get('redirect')), { replace: true });
+      const nextUser = await login(values);
+      const redirect = safeRedirect(params.get('redirect'));
+      if (nextUser.language !== language) {
+        window.location.replace(redirect);
+        return;
+      }
+      setUser(nextUser);
+      navigate(redirect, { replace: true });
     } catch (error) {
-      setError(error instanceof Error ? error.message : '登录失败');
+      setError(
+        error instanceof Error ? error.message : translate('ui.sign_in_failed'),
+      );
     } finally {
       setBusy(false);
     }
@@ -133,7 +151,7 @@ export default function Login() {
               {alias}
             </Typography.Title>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-              登录以管理你的服务器
+              {translate('ui.login_to_manage_your_server')}
             </Typography.Text>
           </Flex>
           {(error || params.get('sso') === 'failed') && (
@@ -141,15 +159,23 @@ export default function Login() {
               type="error"
               showIcon
               message={
-                error || '单点登录失败，请核对身份账号或使用面板密码登录。'
+                error ||
+                translate(
+                  'ui.single_sign_on_failed_check_your_identity_provider',
+                )
               }
             />
           )}
           <Form layout="vertical" onFinish={submit} validateTrigger="onBlur">
             <Form.Item
               name="username"
-              label="用户名"
-              rules={[{ required: true, message: '请输入用户名' }]}
+              label={translate('ui.username')}
+              rules={[
+                {
+                  required: true,
+                  message: translate('ui.please_enter_a_username'),
+                },
+              ]}
             >
               <Input
                 autoComplete="username"
@@ -160,14 +186,19 @@ export default function Login() {
                     style={{ color: token.colorTextTertiary }}
                   />
                 }
-                placeholder="请输入用户名"
+                placeholder={translate('ui.please_enter_a_username')}
                 size="large"
               />
             </Form.Item>
             <Form.Item
               name="password"
-              label="密码"
-              rules={[{ required: true, message: '请输入密码' }]}
+              label={translate('ui.password')}
+              rules={[
+                {
+                  required: true,
+                  message: translate('ui.please_enter_the_password'),
+                },
+              ]}
             >
               <Input.Password
                 autoComplete="current-password"
@@ -178,16 +209,21 @@ export default function Login() {
                     style={{ color: token.colorTextTertiary }}
                   />
                 }
-                placeholder="请输入密码"
+                placeholder={translate('ui.please_enter_the_password')}
                 size="large"
               />
             </Form.Item>
             {panel.data?.totpEnabled && (
               <Form.Item
                 name="totpCode"
-                label="动态口令验证码"
+                label={translate('ui.two_factor_code')}
                 rules={[
-                  { pattern: /^\d{6}$/, message: '请输入 6 位数字验证码' },
+                  {
+                    pattern: /^\d{6}$/,
+                    message: translate(
+                      'ui.please_enter_a_6_bit_digital_authentication_code',
+                    ),
+                  },
                 ]}
               >
                 <Input
@@ -201,7 +237,9 @@ export default function Login() {
                       style={{ color: token.colorTextTertiary }}
                     />
                   }
-                  placeholder="已开启动态口令的账号请填写"
+                  placeholder={translate(
+                    'ui.please_fill_in_the_account_number_for_which',
+                  )}
                   size="large"
                 />
               </Form.Item>
@@ -214,12 +252,14 @@ export default function Login() {
               loading={busy}
               style={{ marginTop: SPACING.xs, height: 44 }}
             >
-              登录面板
+              {translate('ui.login_panel')}
             </Button>
           </Form>
           {panel.data?.ssoTitle && (
             <Button block size="large" href="/auth-sso/start">
-              使用{panel.data.ssoTitle}登录
+              {translate('ui.use')}
+              {panel.data.ssoTitle}
+              {translate('ui.sign_in')}
             </Button>
           )}
         </Flex>

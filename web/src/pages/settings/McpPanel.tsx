@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -69,15 +71,23 @@ const PERM_OPTIONS: Array<{
   label: string;
   danger?: boolean;
 }> = [
-  { key: 'allowSystemRead', label: '系统监控' },
-  { key: 'allowWebsiteRead', label: '网站查看' },
-  { key: 'allowDockerRead', label: 'Docker 查看' },
-  { key: 'allowDockerManage', label: 'Docker 控制', danger: true },
-  { key: 'allowFileRead', label: '文件只读', danger: true },
-  { key: 'allowWafRead', label: 'WAF 查看' },
-  { key: 'allowServiceRead', label: '服务查看' },
-  { key: 'allowServiceManage', label: '服务重启', danger: true },
-  { key: 'allowCronRead', label: '计划任务' },
+  { key: 'allowSystemRead', label: translate('ui.system_monitoring') },
+  { key: 'allowWebsiteRead', label: translate('ui.website_view') },
+  { key: 'allowDockerRead', label: translate('ui.docker_view') },
+  {
+    key: 'allowDockerManage',
+    label: translate('ui.docker_control'),
+    danger: true,
+  },
+  { key: 'allowFileRead', label: translate('ui.file_only'), danger: true },
+  { key: 'allowWafRead', label: translate('ui.waf_view') },
+  { key: 'allowServiceRead', label: translate('ui.service_view') },
+  {
+    key: 'allowServiceManage',
+    label: translate('ui.service_restart'),
+    danger: true,
+  },
+  { key: 'allowCronRead', label: translate('ui.scheduled_tasks') },
 ];
 
 const DEFAULT_PERMS: McpToolPermissions = {
@@ -93,11 +103,11 @@ const DEFAULT_PERMS: McpToolPermissions = {
 };
 
 const EXPIRE_OPTIONS = [
-  { value: 0, label: '永久有效' },
-  { value: 7, label: '7 天' },
-  { value: 30, label: '30 天' },
-  { value: 90, label: '90 天' },
-  { value: 365, label: '365 天' },
+  { value: 0, label: translate('ui.never_expires') },
+  { value: 7, label: translate('ui.7_days') },
+  { value: 30, label: translate('ui.30_days') },
+  { value: 90, label: translate('ui.90_days') },
+  { value: 365, label: translate('ui.365_days') },
 ];
 
 const CLIENT_OPTIONS = Object.entries(MCP_CLIENTS).map(([value, [label]]) => ({
@@ -246,9 +256,11 @@ export default function McpPanel({ publicUrl }: Props) {
   const doCopy = async (text: string, label: string) => {
     const ok = await copyText(text);
     if (ok) {
-      message.success(`${label}已复制`);
+      message.success(translate('ui.copyed', label));
     } else {
-      message.error(`复制${label}失败，请手动选中复制`);
+      message.error(
+        translate('ui.copy_failed_please_check_for_copy_manually', label),
+      );
     }
   };
 
@@ -257,7 +269,11 @@ export default function McpPanel({ publicUrl }: Props) {
     setServiceBusy(true);
     try {
       await setMcpService({ enabled: next });
-      message.success(next ? 'MCP 服务已启动' : 'MCP 服务已停止');
+      message.success(
+        next
+          ? translate('ui.mcp_service_started')
+          : translate('ui.mcp_service_stopped'),
+      );
     } catch {
       // 请求层显示监听或保存错误。
     } finally {
@@ -278,7 +294,7 @@ export default function McpPanel({ publicUrl }: Props) {
       await setMcpService({ port: portDraft });
       await queryClient.invalidateQueries({ queryKey: ['mcp-status'] });
       setPortDraft(undefined);
-      message.success('MCP 端口已保存');
+      message.success(translate('ui.mcp_port_saved'));
     } catch {
       // 请求层已显示错误，保留端口供用户修改。
     } finally {
@@ -348,7 +364,7 @@ export default function McpPanel({ publicUrl }: Props) {
           keepExpiresAt: values.expireDays < 0,
           permissions,
         });
-        message.success('凭据已更新');
+        message.success(translate('ui.updated_on_the_basis_of_the_evidence'));
       } else {
         const created = await createMcpCredential({
           name: values.name.trim(),
@@ -358,7 +374,7 @@ export default function McpPanel({ publicUrl }: Props) {
         if (created.token) {
           setCreatedToken({ name: created.name, token: created.token });
         }
-        message.success('凭据已创建');
+        message.success(translate('ui.created_by_document'));
       }
       setCredModalOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['mcp-credentials'] });
@@ -372,7 +388,11 @@ export default function McpPanel({ publicUrl }: Props) {
     await toggleMcpCredentialStatus(cred.id, !cred.enabled);
     void queryClient.invalidateQueries({ queryKey: ['mcp-credentials'] });
     void queryClient.invalidateQueries({ queryKey: ['mcp-status'] });
-    message.success(cred.enabled ? '凭据已停用' : '凭据已启用');
+    message.success(
+      cred.enabled
+        ? translate('ui.credential_disabled')
+        : translate('ui.credential_enabled'),
+    );
   };
 
   const handleDeleteCred = async (cred: McpCredential) => {
@@ -386,12 +406,12 @@ export default function McpPanel({ publicUrl }: Props) {
       queryKey: ['mcp-status'],
       refetchType: 'none',
     });
-    message.success('凭据已删除');
+    message.success(translate('ui.credential_deleted'));
   };
 
   const columns: TableColumnsType<McpCredential> = [
     {
-      title: '名称',
+      title: translate('ui.name'),
       dataIndex: 'name',
       width: 180,
       render: (name: string, row) => (
@@ -407,7 +427,7 @@ export default function McpPanel({ publicUrl }: Props) {
       ),
     },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       dataIndex: 'enabled',
       width: 100,
       render: (enabled: boolean, row) => (
@@ -421,17 +441,21 @@ export default function McpPanel({ publicUrl }: Props) {
           }}
           onClick={() => void handleToggleCredStatus(row)}
         >
-          {enabled ? '启用' : '停用'}
+          {enabled ? translate('ui.enable') : translate('ui.disable_3')}
         </Button>
       ),
     },
     {
-      title: '授权',
+      title: translate('ui.permissions'),
       dataIndex: 'permissions',
       render: (perms: McpToolPermissions) => {
         const active = PERM_OPTIONS.filter((opt) => perms?.[opt.key]);
         if (active.length === 0) {
-          return <Typography.Text type="secondary">无工具权限</Typography.Text>;
+          return (
+            <Typography.Text type="secondary">
+              {translate('ui.no_tool_permissions')}
+            </Typography.Text>
+          );
         }
         return (
           <Flex gap={4} wrap>
@@ -449,25 +473,31 @@ export default function McpPanel({ publicUrl }: Props) {
       },
     },
     {
-      title: '密钥到期时间',
+      title: translate('ui.key_expiration_time'),
       dataIndex: 'expiresAt',
       width: 180,
       render: (expiresAt: string | null | undefined, row) => {
         if (!expiresAt) {
-          return <Typography.Text type="secondary">永久有效</Typography.Text>;
+          return (
+            <Typography.Text type="secondary">
+              {translate('ui.never_expires')}
+            </Typography.Text>
+          );
         }
         return (
           <Space size={6}>
             <Typography.Text type={row.expired ? 'danger' : undefined}>
               {formatTime(expiresAt)}
             </Typography.Text>
-            {row.expired && <Tag color="error">已过期</Tag>}
+            {row.expired && (
+              <Tag color="error">{translate('ui.expired_2')}</Tag>
+            )}
           </Space>
         );
       },
     },
     {
-      title: '操作',
+      title: translate('ui.actions_2'),
       key: 'actions',
       width: 254,
       render: (_, row) => (
@@ -478,7 +508,7 @@ export default function McpPanel({ publicUrl }: Props) {
             icon={<EyeOutlined />}
             onClick={() => openConnectModal(row)}
           >
-            查看
+            {translate('ui.view')}
           </Button>
           <Button
             type="link"
@@ -489,7 +519,7 @@ export default function McpPanel({ publicUrl }: Props) {
               setLogsScope(row);
             }}
           >
-            日志
+            {translate('ui.logs')}
           </Button>
           <Button
             type="link"
@@ -497,18 +527,18 @@ export default function McpPanel({ publicUrl }: Props) {
             icon={<EditOutlined />}
             onClick={() => openEditModal(row)}
           >
-            编辑
+            {translate('ui.edit_3')}
           </Button>
           <Popconfirm
-            title={`确认删除凭据「${row.name}」？`}
-            description="删除后使用该密钥的 AI 客户端将立即失去访问权限。"
-            okText="删除"
+            title={translate('ui.confirm_delete_credential', row.name)}
+            description={translate('ui.an_ai_client_using_this_key_will_lose')}
+            okText={translate('ui.delete_3')}
             okButtonProps={{ danger: true }}
-            cancelText="取消"
+            cancelText={translate('ui.cancel_2')}
             onConfirm={() => handleDeleteCred(row)}
           >
             <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-              删除
+              {translate('ui.delete_3')}
             </Button>
           </Popconfirm>
         </Space>
@@ -518,24 +548,24 @@ export default function McpPanel({ publicUrl }: Props) {
 
   const logColumns: TableColumnsType<McpLogItem> = [
     {
-      title: '时间',
+      title: translate('ui.time_2'),
       dataIndex: 'createdAt',
       width: 170,
       render: (v: string) => formatTime(v),
     },
     {
-      title: '凭据',
+      title: translate('ui.credentials'),
       dataIndex: 'credentialName',
       width: 120,
       render: (v: string) => v || '—',
     },
     {
-      title: '来源 IP',
+      title: translate('ui.source_ip'),
       dataIndex: 'clientIp',
       width: 130,
     },
     {
-      title: '方法 / 工具',
+      title: translate('ui.methodology_tools'),
       key: 'call',
       render: (_, row) => (
         <Space size={6}>
@@ -547,18 +577,21 @@ export default function McpPanel({ publicUrl }: Props) {
       ),
     },
     {
-      title: '结果',
+      title: translate('ui.result'),
       dataIndex: 'success',
       width: 90,
       render: (ok: boolean, row) =>
         ok ? (
-          <Tag color="success">成功 ({row.durationMs}ms)</Tag>
+          <Tag color="success">
+            {translate('ui.success_2')}
+            {row.durationMs}ms)
+          </Tag>
         ) : (
-          <Tag color="error">失败</Tag>
+          <Tag color="error">{translate('ui.failed')}</Tag>
         ),
     },
     {
-      title: '说明',
+      title: translate('ui.description_2'),
       dataIndex: 'errorMsg',
       ellipsis: true,
       render: (v: string) => v || '—',
@@ -572,7 +605,9 @@ export default function McpPanel({ publicUrl }: Props) {
         <Flex align="center" justify="space-between" wrap gap={16}>
           <Space size={24} wrap>
             <Space size={8}>
-              <Typography.Text strong>MCP 运维服务</Typography.Text>
+              <Typography.Text strong>
+                {translate('ui.mcp_transport_services')}
+              </Typography.Text>
               <Badge
                 status={status?.enabled ? 'processing' : 'error'}
                 text={
@@ -584,13 +619,17 @@ export default function McpPanel({ publicUrl }: Props) {
                       fontWeight: 500,
                     }}
                   >
-                    {status?.enabled ? '运行中' : '已停止'}
+                    {status?.enabled
+                      ? translate('ui.running_2')
+                      : translate('ui.stopped')}
                   </Typography.Text>
                 }
               />
             </Space>
             <Space size={6}>
-              <Typography.Text type="secondary">独立端口：</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.independent_port')}
+              </Typography.Text>
               <Typography.Text code>{status?.port || '—'}</Typography.Text>
               <Button
                 type="link"
@@ -598,20 +637,25 @@ export default function McpPanel({ publicUrl }: Props) {
                 disabled={!status || serviceBusy}
                 onClick={() => setPortDraft(status?.port)}
               >
-                修改
+                {translate('ui.edit_2')}
               </Button>
             </Space>
             <Space size={6}>
-              <Typography.Text type="secondary">有效凭据：</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.valid_evidence')}
+              </Typography.Text>
               <Typography.Text strong>
                 {status?.activeCredentialCount ?? 0} /{' '}
                 {status?.credentialCount ?? 0}
               </Typography.Text>
             </Space>
             <Space size={6}>
-              <Typography.Text type="secondary">近 24h 调用：</Typography.Text>
+              <Typography.Text type="secondary">
+                {translate('ui.near_24h_call')}
+              </Typography.Text>
               <Typography.Text strong>
-                {status?.recentCalls24h ?? 0} 次
+                {status?.recentCalls24h ?? 0}
+                {translate('ui.numbers')}
               </Typography.Text>
             </Space>
           </Space>
@@ -626,14 +670,14 @@ export default function McpPanel({ publicUrl }: Props) {
               loading={serviceBusy}
               onClick={() => void handleToggleService()}
             >
-              {status?.enabled ? '停止' : '启动'}
+              {status?.enabled ? translate('ui.stop') : translate('ui.start')}
             </Button>
             <Button
               icon={<LinkOutlined />}
               disabled={!endpointUrl}
               onClick={() => openConnectModal()}
             >
-              连接详情
+              {translate('ui.connection_details_2')}
             </Button>
             <Button
               icon={<FileTextOutlined />}
@@ -642,7 +686,7 @@ export default function McpPanel({ publicUrl }: Props) {
                 setLogsScope(null);
               }}
             >
-              日志
+              {translate('ui.logs')}
             </Button>
           </Space>
         </Flex>
@@ -657,10 +701,10 @@ export default function McpPanel({ publicUrl }: Props) {
       </Card>
 
       <Modal
-        title="修改 MCP 端口"
+        title={translate('ui.modify_mcp_port')}
         open={portDraft !== undefined}
-        okText="保存"
-        cancelText="取消"
+        okText={translate('ui.save_2')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={serviceBusy}
         okButtonProps={{ disabled: !portValid || portDraft === status?.port }}
         onOk={() => void handleSavePort()}
@@ -675,9 +719,9 @@ export default function McpPanel({ publicUrl }: Props) {
           colon={false}
         >
           <Form.Item
-            label="监听端口"
+            label={translate('ui.listen_port')}
             htmlFor="mcp-listen-port"
-            extra="保存后请更新客户端的 MCP 接入地址。"
+            extra={translate('ui.save_and_update_the_mcp_access_address_of')}
           >
             <InputNumber
               id="mcp-listen-port"
@@ -699,7 +743,7 @@ export default function McpPanel({ publicUrl }: Props) {
           showIcon
           closable
           onClose={() => setCreatedToken(null)}
-          message={`凭据「${createdToken.name}」已创建`}
+          message={translate('ui.credential_created', createdToken.name)}
           description={
             <Space.Compact style={{ width: '100%', maxWidth: 560 }}>
               <Input
@@ -710,9 +754,11 @@ export default function McpPanel({ publicUrl }: Props) {
               <Button
                 type="primary"
                 icon={<CopyOutlined />}
-                onClick={() => void doCopy(createdToken.token, '凭据密钥')}
+                onClick={() =>
+                  void doCopy(createdToken.token, t('ui.credential_secret'))
+                }
               >
-                复制密钥
+                {translate('ui.copy_key')}
               </Button>
             </Space.Compact>
           }
@@ -722,7 +768,7 @@ export default function McpPanel({ publicUrl }: Props) {
       {/* 下方 MCP 凭据列表 */}
       <Card
         size="small"
-        title="MCP 凭据列表"
+        title={translate('ui.mcp_document_list')}
         extra={
           <Space>
             <Button
@@ -732,14 +778,14 @@ export default function McpPanel({ publicUrl }: Props) {
                 void credsQuery.refetch();
               }}
             >
-              刷新
+              {translate('ui.refresh_2')}
             </Button>
             <Button
               type="primary"
               icon={<PlusOutlined />}
               onClick={openCreateModal}
             >
-              创建凭据
+              {translate('ui.create_evidence')}
             </Button>
           </Space>
         }
@@ -751,18 +797,20 @@ export default function McpPanel({ publicUrl }: Props) {
           dataSource={credentials}
           columns={columns}
           pagination={false}
-          locale={{ emptyText: '暂无 MCP 凭据，点击右上角「创建凭据」新增' }}
+          locale={{
+            emptyText: translate('ui.no_mcp_proof_click_on_the_top_right'),
+          }}
         />
       </Card>
 
       {/* 连接详情弹窗（同行表单） */}
       <Modal
         open={connectOpen}
-        title="MCP 连接详情"
+        title={translate('ui.mcp_connection_details')}
         width={680}
         footer={[
           <Button key="close" onClick={closeConnectModal}>
-            关闭
+            {translate('ui.close_2')}
           </Button>,
         ]}
         onCancel={closeConnectModal}
@@ -773,7 +821,7 @@ export default function McpPanel({ publicUrl }: Props) {
           wrapperCol={{ span: 19 }}
           colon={false}
         >
-          <Form.Item label="接入地址">
+          <Form.Item label={translate('ui.connection_url')}>
             <Space.Compact style={{ width: '100%' }}>
               <Input
                 value={endpointUrl}
@@ -782,30 +830,30 @@ export default function McpPanel({ publicUrl }: Props) {
               />
               <Button
                 icon={<CopyOutlined />}
-                onClick={() => void doCopy(endpointUrl, '接入地址')}
+                onClick={() => void doCopy(endpointUrl, t('ui.connection_url'))}
               >
-                复制
+                {translate('ui.copy_2')}
               </Button>
             </Space.Compact>
           </Form.Item>
-          <Form.Item label="选择凭据">
+          <Form.Item label={translate('ui.select_the_evidence')}>
             <Select
               value={selectedCredId || undefined}
               placeholder={
                 credentials.length === 0
-                  ? '暂无凭据，请先创建凭据'
-                  : '选择写入接入说明的凭据'
+                  ? translate('ui.please_create_a_credential')
+                  : translate('ui.choose_a_credential_to_include_in_the_setup')
               }
               loading={loadingSecret}
               allowClear
               options={credentials.map((c) => ({
                 value: c.id,
-                label: `${c.name} (${c.tokenPrefix}••••)${!c.enabled ? ' [已停用]' : c.expired ? ' [已过期]' : ''}`,
+                label: `${c.name} (${c.tokenPrefix}••••)${!c.enabled ? translate('ui.deactivated') : c.expired ? translate('ui.expired') : ''}`,
               }))}
               onChange={selectCredential}
             />
           </Form.Item>
-          <Form.Item label="MCP 客户端">
+          <Form.Item label={translate('ui.mcp_client')}>
             <Select<McpClientKind>
               value={clientKind}
               options={CLIENT_OPTIONS}
@@ -813,7 +861,7 @@ export default function McpPanel({ publicUrl }: Props) {
             />
           </Form.Item>
           <Form.Item
-            label="接入说明"
+            label={translate('ui.setup_instructions')}
             htmlFor="mcp-client-guide"
             style={{ marginBottom: 0 }}
           >
@@ -821,23 +869,27 @@ export default function McpPanel({ publicUrl }: Props) {
               <Input.TextArea
                 id="mcp-client-guide"
                 value={loadingSecret ? '' : clientGuide}
-                placeholder="正在读取凭据密钥…"
+                placeholder={translate('ui.reading_credential_key')}
                 readOnly
                 rows={12}
                 style={{ fontFamily: MONO_FONT, resize: 'none' }}
               />
               {credentialSecret && !credentialSecret.token && (
                 <Typography.Text type="danger">
-                  读取凭据密钥失败，请重新打开连接详情重试。
+                  {translate(
+                    'ui.reading_the_credential_key_failed_retrying_the_connection',
+                  )}
                 </Typography.Text>
               )}
               <Flex justify="end" gap={8}>
                 <Button
                   icon={<CopyOutlined />}
                   disabled={!canExportGuide}
-                  onClick={() => void doCopy(clientGuide, '接入说明')}
+                  onClick={() =>
+                    void doCopy(clientGuide, t('ui.setup_instructions'))
+                  }
                 >
-                  复制
+                  {translate('ui.copy_2')}
                 </Button>
                 <Button
                   icon={<DownloadOutlined />}
@@ -850,7 +902,7 @@ export default function McpPanel({ publicUrl }: Props) {
                     )
                   }
                 >
-                  下载
+                  {translate('ui.download_3')}
                 </Button>
               </Flex>
             </Flex>
@@ -861,10 +913,16 @@ export default function McpPanel({ publicUrl }: Props) {
       {/* 创建/编辑凭据弹窗（所有标题与编辑框严格同一行） */}
       <Modal
         open={credModalOpen}
-        title={editingCred ? '编辑 MCP 凭据' : '创建 MCP 凭据'}
+        title={
+          editingCred
+            ? translate('ui.edit_mcp_credential')
+            : translate('ui.create_mcp_credential')
+        }
         width={580}
-        okText={editingCred ? '保存修改' : '创建'}
-        cancelText="取消"
+        okText={
+          editingCred ? translate('ui.save_changes') : translate('ui.create')
+        }
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={credSaving}
         onOk={() => void handleSaveCredential()}
         onCancel={() => setCredModalOpen(false)}
@@ -878,17 +936,25 @@ export default function McpPanel({ publicUrl }: Props) {
           colon={false}
         >
           <Form.Item
-            label="凭据名称"
+            label={translate('ui.document_name')}
             name="name"
             rules={[
-              { required: true, whitespace: true, message: '请输入凭据名称' },
-              { max: 64, message: '最多 64 个字符' },
+              {
+                required: true,
+                whitespace: true,
+                message: translate('ui.please_enter_the_credential_name'),
+              },
+              { max: 64, message: translate('ui.maximum_64_characters') },
             ]}
           >
-            <Input placeholder="例如：Cursor 本地运维 / Claude 监控只读" />
+            <Input
+              placeholder={translate(
+                'ui.for_example_cursor_local_transport_claude_monitor_read',
+              )}
+            />
           </Form.Item>
           <Form.Item
-            label="密钥有效期"
+            label={translate('ui.key_validity')}
             name="expireDays"
             rules={[{ required: true }]}
           >
@@ -896,7 +962,12 @@ export default function McpPanel({ publicUrl }: Props) {
               options={
                 editingCred
                   ? [
-                      { value: -1, label: '保持原到期时间不变' },
+                      {
+                        value: -1,
+                        label: translate(
+                          'ui.keep_the_original_expiry_date_unchanged',
+                        ),
+                      },
                       ...EXPIRE_OPTIONS,
                     ]
                   : EXPIRE_OPTIONS
@@ -904,7 +975,7 @@ export default function McpPanel({ publicUrl }: Props) {
             />
           </Form.Item>
           <Form.Item
-            label="工具授权"
+            label={translate('ui.tool_authorization')}
             name="permKeys"
             style={{ marginBottom: 0 }}
           >
@@ -920,19 +991,21 @@ export default function McpPanel({ publicUrl }: Props) {
           </Form.Item>
           {fileReadEnabled && (
             <Form.Item
-              label="可读取目录"
+              label={translate('ui.readable_directory')}
               name="fileRoots"
               rules={[
                 {
                   required: true,
                   whitespace: true,
-                  message: '请至少填写一个绝对路径',
+                  message: translate(
+                    'ui.please_fill_in_at_least_one_absolute_path',
+                  ),
                 },
               ]}
             >
               <Input.TextArea
                 rows={3}
-                placeholder="每行一个绝对路径，例如 /srv/www/example"
+                placeholder={translate('ui.one_absolute_path_per_line_e_g_srv')}
               />
             </Form.Item>
           )}
@@ -942,7 +1015,11 @@ export default function McpPanel({ publicUrl }: Props) {
       {/* MCP 调用日志抽屉 */}
       <Drawer
         open={logsScope !== undefined}
-        title={logsScope ? `MCP 调用日志 · ${logsScope.name}` : 'MCP 调用日志'}
+        title={
+          logsScope
+            ? translate('ui.mcp_call_log_2', logsScope.name)
+            : translate('ui.mcp_call_log')
+        }
         width="min(820px, 100vw)"
         onClose={() => setLogsScope(undefined)}
         extra={
@@ -952,14 +1029,14 @@ export default function McpPanel({ publicUrl }: Props) {
               icon={<ReloadOutlined />}
               onClick={() => void logsQuery.refetch()}
             >
-              刷新
+              {translate('ui.refresh_2')}
             </Button>
             {logsScope === null && (
               <Popconfirm
-                title="确认清空全部 MCP 调用日志？"
-                okText="清空"
+                title={translate('ui.confirming_to_empty_all_mcp_call_logs')}
+                okText={translate('ui.clear_3')}
                 okButtonProps={{ danger: true }}
-                cancelText="取消"
+                cancelText={translate('ui.cancel_2')}
                 onConfirm={async () => {
                   await clearMcpLogs();
                   void queryClient.invalidateQueries({
@@ -968,11 +1045,11 @@ export default function McpPanel({ publicUrl }: Props) {
                   void queryClient.invalidateQueries({
                     queryKey: ['mcp-status'],
                   });
-                  message.success('日志已清空');
+                  message.success(translate('ui.logs_cleared'));
                 }}
               >
                 <Button size="small" danger icon={<DeleteOutlined />}>
-                  清空日志
+                  {translate('ui.clear_logs')}
                 </Button>
               </Popconfirm>
             )}
@@ -994,7 +1071,7 @@ export default function McpPanel({ publicUrl }: Props) {
             showSizeChanger: false,
             onChange: setLogsPage,
           }}
-          locale={{ emptyText: '暂无 MCP 调用记录' }}
+          locale={{ emptyText: translate('ui.mcp_call_record_not_available') }}
         />
       </Drawer>
     </Flex>

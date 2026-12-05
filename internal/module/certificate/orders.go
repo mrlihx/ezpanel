@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -81,21 +82,21 @@ func (m *Module) order(c *gin.Context) {
 }
 func validateOrder(domains []string, email, method, site string, terms bool) ([]string, string, error) {
 	if !terms {
-		return nil, "", errors.New("申请前请同意Let's Encrypt服务条款")
+		return nil, "", localize.Error("error.please_agree_to_let_s_encrypt_service")
 	}
 	trimmedEmail := strings.TrimSpace(email)
 	if trimmedEmail != "" {
 		address, err := mail.ParseAddress(trimmedEmail)
 		if err != nil || address.Address != trimmedEmail || len(trimmedEmail) > 254 {
-			return nil, "", errors.New("请输入有效联系邮箱")
+			return nil, "", localize.Error("error.enter_a_valid_contact_email_address")
 		}
 		trimmedEmail = address.Address
 	}
 	if method != "http-01" && method != "dns-01" {
-		return nil, "", errors.New("验证方式无效")
+		return nil, "", localize.Error("error.authentication_method_invalid")
 	}
 	if len(domains) < 1 || len(domains) > 100 {
-		return nil, "", errors.New("每张证书支持1至100个域名")
+		return nil, "", localize.Error("error.1_to_100_domain_names_per_certificate")
 	}
 	seen := map[string]bool{}
 	names := []string{}
@@ -103,14 +104,14 @@ func validateOrder(domains []string, email, method, site string, terms bool) ([]
 		domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 		host := strings.TrimPrefix(domain, "*.")
 		if strings.HasPrefix(domain, "*.") && method != "dns-01" {
-			return nil, "", errors.New("泛域名证书请使用DNS验证")
+			return nil, "", localize.Error("error.certificate_for_a_pan_domain_name_please")
 		}
 		if len(host) > 253 || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
-			return nil, "", errors.New("请输入有效的公网域名，暂不支持IP证书")
+			return nil, "", localize.Error("error.please_enter_a_valid_public_domain_name")
 		}
 		for _, label := range strings.Split(host, ".") {
 			if !acmeDomainLabel.MatchString(label) {
-				return nil, "", errors.New("域名格式无效，国际化域名请使用Punycode格式")
+				return nil, "", localize.Error("error.domain_name_format_is_invalid_use_the")
 			}
 		}
 		if !seen[domain] {
@@ -142,22 +143,33 @@ func (m *Module) createOrder(c *gin.Context) {
 	switch in.Algorithm {
 	case "rsa2048", "rsa4096", "ecdsa256", "ecdsa384":
 	default:
-		response.Fail(c, response.Invalid, "证书算法无效")
+		response.FailEvent(c, response.Invalid, "api.certificate_algorithm_invalid")
 		return
 	}
 	domains, email, err := validateOrder(in.Domains, in.Email, in.Method, in.SiteID, in.AcceptTerms)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
+	autoDeploy := false
 	if in.RenewalID != "" {
 		var previous store.Certificate
-		if err = m.db.First(&previous, "id = ? AND source = ?", in.RenewalID, "letsencrypt").Error; err != nil {
+		if err = m.db.First(&previous, "id = ?", in.RenewalID).Error; err != nil {
 			fail(c, err)
 			return
 		}
+		if previous.Source != "letsencrypt" {
+			if !auth.RequireAdminSession(c) {
+				return
+			}
+			if !certificateCanRenew(previous) {
+				response.FailEvent(c, response.Invalid, "api.imported_certificate_renewal_unsupported")
+				return
+			}
+			autoDeploy = true
+		}
 		if in.Algorithm != certificateAlgorithm(previous) {
-			response.Fail(c, response.Invalid, "续签请保留原证书算法")
+			response.FailEvent(c, response.Invalid, "api.recontinue_the_original_certificate_algorithm")
 			return
 		}
 		var pending int64
@@ -166,14 +178,15 @@ func (m *Module) createOrder(c *gin.Context) {
 			return
 		}
 		if pending > 0 {
-			response.Fail(c, response.Conflict, "已有续签申请正在进行，请先完成现有申请")
+			response.FailEvent(c, response.Conflict, "api.requests_for_renewal_are_in_progress_please")
 			return
 		}
 		// 续签保持原域名，避免同一记录变更覆盖范围后破坏已部署站点。
 		var prior []string
 		_ = json.Unmarshal([]byte(previous.Domains), &prior)
-		if len(prior) != len(domains) {
-			response.Fail(c, response.Invalid, "续签不能改变证书域名，请新建申请")
+		prior, _, err = validateOrder(prior, "", "dns-01", "", true)
+		if err != nil || len(prior) != len(domains) {
+			response.FailEvent(c, response.Invalid, "api.renewal_cannot_change_certificate_domains_create_a")
 			return
 		}
 		allowed := map[string]bool{}
@@ -182,7 +195,7 @@ func (m *Module) createOrder(c *gin.Context) {
 		}
 		for _, name := range domains {
 			if !allowed[name] {
-				response.Fail(c, response.Invalid, "续签不能改变证书域名，请新建申请")
+				response.FailEvent(c, response.Invalid, "api.renewal_cannot_change_certificate_domains_create_a")
 				return
 			}
 		}
@@ -195,12 +208,12 @@ func (m *Module) createOrder(c *gin.Context) {
 		}
 	}
 	if in.DNSProvider != "" && (in.Method != "dns-01" || m.dnsProviders == nil || !m.dnsProviders.DNSProviderReady(in.DNSProvider)) {
-		response.Fail(c, response.Invalid, "请选择运行中的 DNS 验证插件")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_running_dns_validation_plugin")
 		return
 	}
 	encoded, _ := json.Marshal(domains)
 	now := time.Now().UTC()
-	row := store.CertificateOrder{ID: store.ID(), Domains: string(encoded), Email: email, Method: in.Method, Algorithm: in.Algorithm, SiteID: in.SiteID, RenewalID: in.RenewalID, Status: "creating", Challenges: "[]", CreatedAt: now, UpdatedAt: now}
+	row := store.CertificateOrder{ID: store.ID(), Domains: string(encoded), Email: email, Method: in.Method, Algorithm: in.Algorithm, SiteID: in.SiteID, RenewalID: in.RenewalID, AutoDeploy: autoDeploy, Status: "creating", Challenges: "[]", CreatedAt: now, UpdatedAt: now}
 	if err = m.createOrderRecord(row, in.DNSProvider); err != nil {
 		fail(c, err)
 		return
@@ -214,7 +227,7 @@ func (m *Module) completeOrder(c *gin.Context) {
 		return
 	}
 	if row.Status != "pending" || row.Method != "dns-01" {
-		response.Fail(c, response.Invalid, "仅等待DNS记录的申请可以继续验证")
+		response.FailEvent(c, response.Invalid, "api.only_applications_awaiting_dns_records_can_be")
 		return
 	}
 	m.submitOrder(c, row, true)
@@ -246,7 +259,7 @@ func (m *Module) cancelOrder(c *gin.Context) {
 		return
 	}
 	if result.RowsAffected == 0 {
-		response.Fail(c, response.Conflict, "只能取消仍在等待 DNS 验证的申请")
+		response.FailEvent(c, response.Conflict, "api.only_the_application_still_awaiting_dns_validation")
 		return
 	}
 	response.OK(c, nil)
@@ -266,7 +279,7 @@ func (m *Module) submitOrder(c *gin.Context, row store.CertificateOrder, complet
 				return nil, err
 			}
 			if current.Status != row.Status {
-				return nil, errors.New("证书申请状态已变化，请刷新后重试")
+				return nil, localize.Error("error.certificate_application_status_changed_please_refresh_and")
 			}
 		}
 		var err error
@@ -333,7 +346,7 @@ func (m *Module) client(ctx context.Context, email string) (*acme.Client, error)
 	}
 	block, _ := pem.Decode([]byte(secret))
 	if block == nil {
-		return nil, errors.New("ACME账号私钥格式无效")
+		return nil, localize.Error("error.acme_account_private_key_format_invalid")
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -341,7 +354,7 @@ func (m *Module) client(ctx context.Context, email string) (*acme.Client, error)
 	}
 	signer, ok := key.(crypto.Signer)
 	if !ok {
-		return nil, errors.New("ACME账号私钥不可用")
+		return nil, localize.Error("error.acme_account_private_key_not_available")
 	}
 	client := &acme.Client{Key: signer, KID: acme.KeyID(account.URI), DirectoryURL: acme.LetsEncryptURL, HTTPClient: &http.Client{Timeout: 45 * time.Second}, UserAgent: "ezpanel"}
 	if account.URI == "" {
@@ -376,7 +389,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 		return err
 	}
 	if provider != "" && (m.dnsProviders == nil || !m.dnsProviders.DNSProviderReady(provider)) {
-		return errors.New("DNS 验证插件未运行")
+		return localize.Error("error.dns_validation_plugin_not_running")
 	}
 	client, err := m.client(ctx, row.Email)
 	if err != nil {
@@ -385,7 +398,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 	root := ""
 	if row.Method == "http-01" {
 		if m.prepareHTTP == nil {
-			return errors.New("HTTP验证未接入网站服务，请使用DNS验证")
+			return localize.Error("error.for_http_verification_of_unconnected_website_service")
 		}
 		var cleanup func()
 		root, cleanup, err = m.prepareHTTP(ctx, row.SiteID, domains)
@@ -398,7 +411,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 	}
 	var order *acme.Order
 	if row.OrderURI == "" {
-		log.Line("开始Let's Encrypt申请")
+		log.Event(localize.New("task.start_let_s_encrypt_application"))
 		order, err = client.AuthorizeOrder(ctx, acme.DomainIDs(domains...))
 		if err != nil {
 			return err
@@ -458,7 +471,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			continue
 		}
 		if authorization.Status != acme.StatusPending {
-			return fmt.Errorf("域名%s授权状态为%s，请新建申请", authorization.Identifier.Value, authorization.Status)
+			return localize.Error("error.domain_name_authorized_status_is_as_new", fmt.Sprintf("%s", authorization.Identifier.Value), fmt.Sprintf("%s", authorization.Status))
 		}
 		var selectedChallenge *acme.Challenge
 		for _, candidate := range authorization.Challenges {
@@ -468,7 +481,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			}
 		}
 		if selectedChallenge == nil {
-			return fmt.Errorf("域名%s不支持所选验证方式", authorization.Identifier.Value)
+			return localize.Error("error.domain_name_unsupported_selected_authentication", fmt.Sprintf("%s", authorization.Identifier.Value))
 		}
 		token := selectedChallenge.Token
 		domain := authorization.Identifier.Value
@@ -480,7 +493,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			records = append(records, challenge{Domain: domain, Type: "dns-01", RecordName: "_acme-challenge." + strings.TrimPrefix(domain, "*."), Value: value})
 		} else {
 			if !acmeHTTPToken.MatchString(token) {
-				return errors.New("CA返回了无效验证文件名")
+				return localize.Error("error.ca_returned_invalid_authentication_file_name")
 			}
 			value, e := client.HTTP01ChallengeResponse(token)
 			if e != nil {
@@ -513,7 +526,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 		return err
 	}
 	if status == "pending" {
-		log.Line("请在DNS服务商添加界面所示TXT记录，生效后点击继续验证")
+		log.Event(localize.New("task.please_add_txt_records_to_the_dns"))
 		return nil
 	}
 	if provider != "" {
@@ -542,7 +555,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 	}
 	block, _ := pem.Decode([]byte(private))
 	if block == nil {
-		return errors.New("申请私钥无法读取")
+		return localize.Error("error.application_for_private_key_cannot_be_read")
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -578,6 +591,6 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 	if row.AutoDeploy {
 		return m.deployIssued(ctx, row, log)
 	}
-	log.Line("证书签发完成，已保存到证书夹；可选择部署到面板或站点")
+	log.Event(localize.New("task.certificate_issued_completed_and_saved_to_certificate"))
 	return nil
 }

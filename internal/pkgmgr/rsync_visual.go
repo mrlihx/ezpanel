@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"unicode"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 )
 
@@ -96,7 +97,7 @@ func parseRsyncVisual(raw Settings) (RsyncVisual, error) {
 			if encoded, ok := strings.CutPrefix(line, "# Receiver "); ok {
 				var row RsyncReceiver
 				if err := json.Unmarshal([]byte(encoded), &row); err != nil {
-					return out, errors.New("Rsync 接收任务配置无法读取")
+					return out, localize.Error("error.rsync_receives_tasks_configuration_not_readable")
 				}
 				out.Receivers = append(out.Receivers, row)
 			}
@@ -112,7 +113,7 @@ func (m *Manager) SaveRsyncVisual(ctx context.Context, in RsyncVisual) error {
 			return err
 		}
 		if raw.Revision != in.Revision {
-			return errors.New("配置已修改，请刷新后保存")
+			return localize.Error("error.configuration_modified_save_after_refreshing")
 		}
 		existing, err := m.Settings(ctx, "rsync", "receiver-secrets")
 		if err != nil {
@@ -154,7 +155,7 @@ func (m *Manager) SaveRsyncVisual(ctx context.Context, in RsyncVisual) error {
 					return errors.Join(err, rollbackErr)
 				}
 				_, restartErr := m.Service(context.WithoutCancel(ctx), "rsync", "restart")
-				return errors.Join(fmt.Errorf("监听更新失败，已恢复原配置：%w", err), restartErr)
+				return errors.Join(localize.Wrap("error.the_listening_update_failed_the_configuration_was", 0, err), restartErr)
 			}
 		}
 		return nil
@@ -174,7 +175,7 @@ func (m *Manager) RsyncReceiverPassword(ctx context.Context, name string) (strin
 		}
 	}
 	if username == "" {
-		return "", errors.New("接收任务不存在")
+		return "", localize.Error("error.the_receiving_task_does_not_exist")
 	}
 	secrets, err := m.Settings(ctx, "rsync", "receiver-secrets")
 	if err != nil {
@@ -185,18 +186,18 @@ func (m *Manager) RsyncReceiverPassword(ctx context.Context, name string) (strin
 			return password, nil
 		}
 	}
-	return "", errors.New("接收任务密码不可用")
+	return "", localize.Error("error.the_receiver_password_is_unavailable")
 }
 
 func (m *Manager) renderRsyncVisual(content, secrets string, in RsyncVisual) (string, string, error) {
 	if in.Address != "" {
 		if ip, err := netip.ParseAddr(in.Address); err != nil || ip.Zone() != "" {
-			return "", "", errors.New("监听地址须为有效 IP")
+			return "", "", localize.Error("error.the_listening_address_must_be_a_valid")
 		}
 	}
 	if in.Port < 1 || in.Port > 65535 || in.MaxConnections < 0 || in.MaxConnections > 10000 || in.Timeout < 0 || in.Timeout > 86400 ||
 		!rsyncConfigValue.MatchString(in.DontCompress) || len(in.Receivers) > 100 {
-		return "", "", errors.New("Rsync 全局配置无效")
+		return "", "", localize.Error("error.rsync_global_configuration_is_invalid")
 	}
 	allow, err := ParseFail2banIPs(in.Allow)
 	if err != nil {
@@ -213,7 +214,7 @@ func (m *Manager) renderRsyncVisual(content, secrets string, in RsyncVisual) (st
 	if found {
 		_, after, ok := strings.Cut(managed, rsyncEnd)
 		if !ok {
-			return "", "", errors.New("Rsync 接收任务配置标记不完整")
+			return "", "", localize.Error("error.rsync_receives_task_profile_tag_incomplete")
 		}
 		before += after
 	}
@@ -266,15 +267,15 @@ func (m *Manager) renderRsyncVisual(content, secrets string, in RsyncVisual) (st
 		if !rsyncName.MatchString(row.Name) || !rsyncName.MatchString(row.Username) || names[row.Name] || users[row.Username] ||
 			!rsyncConfigValue.MatchString(row.Path) ||
 			strings.IndexFunc(row.Password, unicode.IsControl) >= 0 {
-			return "", "", errors.New("接收任务名称、认证用户或配置无效，名称与账号不能重复")
+			return "", "", localize.Error("error.the_recipient_name_authentication_user_or_configuration")
 		}
 		real, err := policy.Check(row.Path, true)
 		if err != nil || policy.CheckTree(real) != nil {
-			return "", "", errors.New("接收目录无效或指向受保护目录")
+			return "", "", localize.Error("error.the_receiving_directory_is_invalid_or_points")
 		}
 		info, err := os.Stat(real)
 		if err != nil || !info.IsDir() {
-			return "", "", errors.New("接收目录必须是已存在的目录")
+			return "", "", localize.Error("error.the_receiving_directory_must_be_an_existing")
 		}
 		owner := info.Sys().(*syscall.Stat_t)
 		row.Path = real
@@ -283,12 +284,12 @@ func (m *Manager) renderRsyncVisual(content, secrets string, in RsyncVisual) (st
 			password = previousPasswords[row.Username]
 		}
 		if password == "" || len(password) > 256 {
-			return "", "", errors.New("请设置接收任务密码")
+			return "", "", localize.Error("error.please_set_the_receiving_task_password")
 		}
 		moduleNames := []string{row.Name}
 		if row.Username != row.Name {
 			if names[row.Username] {
-				return "", "", errors.New("接收用户名与已有任务标识冲突")
+				return "", "", localize.Error("error.receive_usernames_in_conflict_with_existing_job")
 			}
 			moduleNames = append(moduleNames, row.Username)
 		}

@@ -3,12 +3,12 @@ package plugin
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
 	"sync"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
 	"gorm.io/gorm"
@@ -38,7 +38,7 @@ func (m *Module) bootStatus(id, status string, err error) {
 	if err == nil {
 		delete(m.startupErrors, id)
 	} else {
-		m.startupErrors[id] = err.Error()
+		m.startupErrors[id] = localize.StoreError(err)
 	}
 }
 
@@ -81,7 +81,7 @@ func (m *Module) startOnBoot(rows []store.Plugin) {
 		if row.Enabled && m.status(row) == "waiting" {
 			var mf Manifest
 			if err := json.Unmarshal([]byte(row.Manifest), &mf); err != nil {
-				m.bootStatus(row.ID, "failed", errors.New("插件清单无效"))
+				m.bootStatus(row.ID, "failed", localize.Error("error.the_plugin_list_is_invalid"))
 			} else {
 				pending[row.ID] = mf
 			}
@@ -114,9 +114,9 @@ func (m *Module) startOnBoot(rows []store.Plugin) {
 				m.mu.Lock()
 				if m.statuses[id] == "waiting" || m.statuses[id] == "blocked" {
 					m.statuses[id] = "blocked"
-					m.startupErrors[id] = fmt.Sprintf("等待依赖插件 %s 启动", dependency)
+					m.startupErrors[id] = localize.Encode(localize.New("plugin.dependency.waiting", dependency))
 					if m.statuses[dependency] == "failed" && m.startupErrors[dependency] != "" {
-						m.startupErrors[id] = fmt.Sprintf("依赖插件 %s 启动失败：%s", dependency, m.startupErrors[dependency])
+						m.startupErrors[id] = localize.Encode(localize.New("plugin.dependency.failed", dependency, localize.StoredArgument(m.startupErrors[dependency])))
 					}
 				}
 				m.mu.Unlock()
@@ -147,7 +147,7 @@ func (m *Module) startFromQueue(id string) {
 	release, err := m.waitRestartLock(id, 0)
 	if err != nil {
 		if !errors.Is(err, task.ErrBusy) {
-			slog.Debug("取消启动插件", "plugin", id, "error", err)
+			slog.Debug("runtime.cancel_start_plugin", "plugin", id, "error", err)
 		}
 		return
 	}
@@ -162,7 +162,7 @@ func (m *Module) startFromQueue(id string) {
 	}
 	if err := m.start(row); err != nil {
 		m.bootStatus(id, "failed", err)
-		slog.Warn("插件启动失败", "plugin", id, "error", err)
+		slog.Warn("runtime.plugin_start_failed", "plugin", id, "error", err)
 	} else {
 		m.notifyStartup()
 	}

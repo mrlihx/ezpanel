@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Tooltip } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { directorySize, saveFileRemark, type FileEntry } from '../../api/file';
@@ -15,7 +16,9 @@ export function DirectorySize({ entry }: { entry: FileEntry }) {
     <Tooltip
       title={
         size.error?.message ||
-        (size.data ? '点击重新计算，符号链接不展开' : '后台计算文件夹大小')
+        (size.data
+          ? translate('ui.click_to_recalculate_not_expand_the_symbol_link')
+          : translate('ui.compute_folder_sizes_in_the_background'))
       }
     >
       <Button
@@ -25,12 +28,12 @@ export function DirectorySize({ entry }: { entry: FileEntry }) {
         onClick={() => void size.refetch()}
       >
         {size.isFetching
-          ? '计算中'
+          ? translate('ui.calculating')
           : size.error
-            ? '重试'
+            ? translate('ui.retry')
             : size.data
               ? formatSize(size.data.size)
-              : '计算'}
+              : translate('ui.calculator')}
       </Button>
     </Tooltip>
   );
@@ -45,7 +48,7 @@ export function FileRemark({
   return (
     <InlineRemark
       value={entry.remark}
-      label={`编辑${entry.name}备注`}
+      label={translate('ui.edit_remarks', entry.name)}
       disabled={entry.protected || entry.remarkReadonly}
       onSave={async (value) => {
         await saveFileRemark(entry.path, value);

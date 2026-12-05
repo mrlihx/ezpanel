@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { language } from '../../i18n';
 import { Alert, Button, Form, Select, Space, Tag, Typography } from 'antd';
 import { request } from '../../api/client';
 import { type TimeSyncResult } from '../../api/toolbox';
@@ -20,21 +22,25 @@ export default function ToolTimePanel({
         <>
           <Space wrap>
             <Typography.Text>
-              服务器时间：
-              {new Date(time.data.now).toLocaleString('zh-CN', {
+              {translate('ui.server_time')}
+              {new Date(time.data.now).toLocaleString(language, {
                 timeZone: time.data.zone,
               })}{' '}
               ({time.data.zone})
             </Typography.Text>
             <Tag color={time.data.synchronized ? 'success' : 'default'}>
-              {time.data.synchronized ? '已同步' : '尚未同步'}
+              {time.data.synchronized
+                ? translate('ui.synchronized')
+                : translate('ui.not_synced_yet')}
             </Tag>
             <Typography.Text type="secondary">
               {time.data.service
-                ? `${time.data.service}（${time.data.serviceActive ? '运行中' : '未启动'}）`
-                : '未检测到 NTP 服务'}
+                ? `${time.data.service}（${time.data.serviceActive ? translate('ui.running_2') : translate('ui.not_started')}）`
+                : translate('ui.ntp_service_not_detected')}
             </Typography.Text>
-            <Button onClick={() => void time.refetch()}>刷新</Button>
+            <Button onClick={() => void time.refetch()}>
+              {translate('ui.refresh_2')}
+            </Button>
             <Button
               loading={busy}
               onClick={async () => {
@@ -52,7 +58,7 @@ export default function ToolTimePanel({
                 }
               }}
             >
-              同步时间
+              {translate('ui.sync_time')}
             </Button>
           </Space>
           <Form
@@ -63,7 +69,7 @@ export default function ToolTimePanel({
           >
             <Form.Item
               name="zone"
-              label="设置时区"
+              label={translate('ui.set_timezone')}
               rules={[{ required: true }]}
             >
               <Select
@@ -75,13 +81,15 @@ export default function ToolTimePanel({
             </Form.Item>
             <Form.Item label=" ">
               <Button type="primary" htmlType="submit" loading={busy}>
-                确定
+                {translate('ui.ok_2')}
               </Button>
             </Form.Item>
           </Form>
           <Alert
             type="info"
-            message="北京时间请选择 Asia/Shanghai。同步时间使用当前 NTP 服务，时钟偏差较大时可能跳时；已有计划任务仍遵循面板配置的调度时区。"
+            message={translate(
+              'ui.beijing_time_select_asia_shanghai_sync_time_with',
+            )}
           />
         </>
       )}

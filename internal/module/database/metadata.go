@@ -1,9 +1,9 @@
 package database
 
 import (
-	"errors"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -16,7 +16,7 @@ func (m *Module) databaseMetadata(c *gin.Context) {
 	}
 	name := c.Param("name")
 	if !identifier.MatchString(name) || protectedDB(name) {
-		response.Fail(c, response.Invalid, "数据库名称无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_is_invalid")
 		return
 	}
 	var in struct {
@@ -26,7 +26,7 @@ func (m *Module) databaseMetadata(c *gin.Context) {
 		return
 	}
 	if len([]rune(in.Remark)) > 512 || strings.ContainsRune(in.Remark, 0) {
-		response.Fail(c, response.Invalid, "备注最多512字")
+		response.FailEvent(c, response.Invalid, "api.remarks_maximum_512_words")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey(c.Param("sid")))
@@ -48,11 +48,11 @@ func (m *Module) revealPassword(c *gin.Context) {
 	}
 	var row store.DatabaseMetadata
 	if err := m.db.First(&row, "server_id = ? AND name = ?", c.Param("sid"), c.Param("name")).Error; err != nil {
-		failure(c, errors.New("未记录此库的专属账号密码"))
+		failure(c, localize.Error("error.unrecorded_unique_account_code_for_this_library"))
 		return
 	}
 	if row.Username == "" {
-		failure(c, errors.New("未记录此库的专属账号密码"))
+		failure(c, localize.Error("error.unrecorded_unique_account_code_for_this_library"))
 		return
 	}
 	value := ""

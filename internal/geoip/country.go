@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"io"
 	"net/netip"
 	"os"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
+
+	"ezpanel/internal/localize"
 )
 
 type Region uint8
@@ -84,7 +85,7 @@ type countryBuilder struct {
 
 func (b *countryBuilder) add(first, last netip.Addr, region Region) error {
 	if first.Compare(last) > 0 || len(b.index) != 0 && (!b.next.IsValid() || first.Compare(b.next) < 0) {
-		return errors.New("归属地库网段顺序无效")
+		return localize.Error("error.invalid_order_of_subdivision_to_the_basement")
 	}
 	if b.next.IsValid() && first.Compare(b.next) > 0 {
 		b.index.appendBoundary(b.next.As16(), RegionUnknown)
@@ -103,11 +104,11 @@ func (b *countryBuilder) finish() countryIndex {
 
 func readXDBCountries(file *os.File, size int64, header *xdb.Header, version *xdb.Version) (countryIndex, error) {
 	if size > xdbMaxDownload {
-		return nil, errors.New("IP 归属地库超过大小限制")
+		return nil, localize.Error("error.ip_belongs_to_a_reservoir_that_exceeds")
 	}
 	indexLen := int64(header.EndIndexPtr) - int64(header.StartIndexPtr) + int64(version.SegmentIndexSize)
 	if indexLen <= 0 || int64(header.StartIndexPtr)+indexLen > size {
-		return nil, errors.New("XDB 索引范围无效")
+		return nil, localize.Error("error.xdb_index_range_invalid")
 	}
 	reader := bufio.NewReaderSize(io.NewSectionReader(file, int64(header.StartIndexPtr), indexLen), 64<<10)
 	var builder countryBuilder
@@ -124,7 +125,7 @@ func readXDBCountries(file *os.File, size int64, header *xdb.Header, version *xd
 		length := int(binary.LittleEndian.Uint16(entry[doubleWidth:]))
 		ptr := binary.LittleEndian.Uint32(entry[doubleWidth+2:])
 		if int64(ptr)+int64(length) > size {
-			return nil, errors.New("XDB 归属地记录越界")
+			return nil, localize.Error("error.xdb_place_of_attribution_records_crossing_border")
 		}
 		region, found := cache[ptr]
 		if !found && length > 0 {

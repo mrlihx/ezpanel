@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -79,12 +80,16 @@ export default function SiteExtrasPanel({ id, manageable, onSaved }: Props) {
         gzipEnabled: !!values.gzipEnabled,
         staticCacheDays: Number(values.staticCacheDays || 0),
       });
-      void message.success('维护与性能设置已保存并生效');
+      void message.success(
+        translate(
+          'ui.maintenance_and_performance_settings_saved_and_effective',
+        ),
+      );
       form.setFieldValue('basicAuthPassword', '');
       void query.refetch();
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '保存失败');
+      setError(e instanceof Error ? e.message : translate('ui.save_failed'));
     } finally {
       setSaving(false);
     }
@@ -97,9 +102,15 @@ export default function SiteExtrasPanel({ id, manageable, onSaved }: Props) {
         type="error"
         showIcon
         message={
-          query.error instanceof Error ? query.error.message : '加载失败'
+          query.error instanceof Error
+            ? query.error.message
+            : translate('ui.loading_failed')
         }
-        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void query.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     );
   }
@@ -123,29 +134,29 @@ export default function SiteExtrasPanel({ id, manageable, onSaved }: Props) {
       )}
 
       <Divider orientation="left" plain style={{ marginTop: 0 }}>
-        维护模式
+        {translate('ui.maintenance_mode')}
       </Divider>
       <Form.Item
-        label="开启维护模式"
+        label={translate('ui.open_maintenance_mode')}
         name="maintenanceEnabled"
         valuePropName="checked"
-        extra="开启后非白名单 IP 访问将返回 503 维护页"
+        extra={translate('ui.the_non_white_list_ip_access_will_return')}
       >
         <Switch />
       </Form.Item>
       {maintenanceEnabled && (
         <>
           <Form.Item
-            label="放行白名单 IP"
+            label={translate('ui.release_white_list_ip')}
             name="maintenanceAllowIPsText"
-            extra="每行一个 IP，白名单内可正常预览站点"
+            extra={translate('ui.one_ip_per_line_normal_preview_site_in')}
           >
             <Input.TextArea rows={2} placeholder={'127.0.0.1\n192.168.1.10'} />
           </Form.Item>
           <Form.Item
-            label="自定义维护 HTML"
+            label={translate('ui.custom_maintenance_html')}
             name="maintenanceHtml"
-            extra="留空则使用系统默认维护提示页"
+            extra={translate('ui.leave_empty_and_use_the_system_default_to')}
           >
             <Input.TextArea rows={3} placeholder="<html>...</html>" />
           </Form.Item>
@@ -153,10 +164,10 @@ export default function SiteExtrasPanel({ id, manageable, onSaved }: Props) {
       )}
 
       <Divider orientation="left" plain>
-        访问认证 (BasicAuth)
+        {translate('ui.access_authentication_basicauth')}
       </Divider>
       <Form.Item
-        label="开启 BasicAuth"
+        label={translate('ui.open_basicauth')}
         name="basicAuthEnabled"
         valuePropName="checked"
       >
@@ -165,53 +176,60 @@ export default function SiteExtrasPanel({ id, manageable, onSaved }: Props) {
       {basicAuthEnabled && (
         <>
           <Form.Item
-            label="认证用户名"
+            label={translate('ui.authenticate_username')}
             name="basicAuthUser"
-            rules={[{ required: true, message: '请输入用户名' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_a_username'),
+              },
+            ]}
           >
             <Input placeholder="admin" />
           </Form.Item>
           <Form.Item
-            label="认证密码"
+            label={translate('ui.authentication_password')}
             name="basicAuthPassword"
             rules={[
               {
                 required: !query.data?.hasBasicAuthPassword,
-                message: '请设置访问密码',
+                message: translate('ui.please_set_access_password'),
               },
             ]}
             extra={
               query.data?.hasBasicAuthPassword
-                ? '已设置密码，留空则保持不变。新密码最多 72 字节。'
-                : '新密码最多 72 字节。'
+                ? translate('ui.the_password_has_been_set_and_the_blank')
+                : translate('ui.new_password_up_to_72_bytes')
             }
           >
-            <Input.Password placeholder="输入新密码" />
+            <Input.Password
+              placeholder={translate('ui.enter_a_new_password')}
+            />
           </Form.Item>
         </>
       )}
 
       <Divider orientation="left" plain>
-        性能优化
+        {translate('ui.performance_optimization')}
       </Divider>
       <Form.Item
-        label="启用 Gzip 压缩"
+        label={translate('ui.enable_gzip_compression')}
         name="gzipEnabled"
         valuePropName="checked"
       >
         <Switch />
       </Form.Item>
       <Form.Item
-        label="静态资源缓存(天)"
+        label={translate('ui.static_resource_cache_days')}
         name="staticCacheDays"
-        extra="对 css/js/图片/字体设置浏览器缓存天数，0 表示不启用"
+        extra={translate('ui.set_the_browser_cache_days_for_css_js')}
       >
         <InputNumber min={0} max={3650} style={{ width: 160 }} />
       </Form.Item>
 
       <Form.Item wrapperCol={{ offset: 6, span: 18 }}>
         <Button type="primary" htmlType="submit" loading={saving}>
-          保存并重载
+          {translate('ui.save_reload')}
         </Button>
       </Form.Item>
     </Form>

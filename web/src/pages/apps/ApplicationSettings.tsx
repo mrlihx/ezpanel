@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import LogText from '../../components/LogText';
 import { lazy, Suspense, useState } from 'react';
 import {
@@ -48,26 +49,32 @@ const toolSettings: Record<
   { label: string; help: string; extra?: { label: string; value: string }[] }
 > = {
   ftp: {
-    label: '配置文件',
-    help: '修改配置后重启 Pure-FTPd 应用。监听地址使用 IP,端口 格式，被动端口范围用空格分隔起止端口。',
+    label: translate('ui.profile'),
+    help: translate(
+      'ui.modify_configuration_to_restart_pure_ftpd_application_the',
+    ),
     extra: [
-      { label: '监听地址', value: 'bind' },
-      { label: '被动端口', value: 'passive' },
+      { label: translate('ui.listening_address'), value: 'bind' },
+      { label: translate('ui.passive_port'), value: 'passive' },
     ],
   },
   supervisor: {
-    label: '配置文件',
-    help: '编辑 Supervisor 主配置文件。守护任务可在「进程管理」中添加和修改。',
+    label: translate('ui.profile'),
+    help: translate('ui.edits_the_supervisor_master_profile_the_daemons_can'),
   },
   clamav: {
-    label: '扫描设置',
-    help: '配置宿主机的扫描线程、文件大小上限和病毒库更新。网站目录扫描只读取并报告文件。',
-    extra: [{ label: '病毒库更新', value: 'updates' }],
+    label: translate('ui.scan_settings'),
+    help: translate('ui.configure_the_scan_threads_file_size_caps_and'),
+    extra: [
+      { label: translate('ui.virus_repository_update'), value: 'updates' },
+    ],
   },
   rsync: {
-    label: '同步模块',
-    help: '用宿主机的绝对路径设置同步模块，配置读写权限、访问来源和认证账号。',
-    extra: [{ label: '认证账号', value: 'credentials' }],
+    label: translate('ui.synchronization_module'),
+    help: translate('ui.sets_the_synchronized_module_using_the_absolute_path'),
+    extra: [
+      { label: translate('ui.authentication_account'), value: 'credentials' },
+    ],
   },
 };
 export const appSettingsModalStyles = {
@@ -139,7 +146,11 @@ function GenericSettings({
   });
   const dirty = draft !== undefined && draft !== config.data?.content;
   const close = () => {
-    if (dirty) modal.confirm({ title: '放弃尚未保存的配置？', onOk: onClose });
+    if (dirty)
+      modal.confirm({
+        title: translate('ui.discard_unsaved_settings'),
+        onOk: onClose,
+      });
     else onClose();
   };
   async function save() {
@@ -156,10 +167,12 @@ function GenericSettings({
       await config.refetch();
       message.success(
         app.id === 'supervisor'
-          ? '主配置已保存'
+          ? translate('ui.main_configuration_saved')
           : canReload
-            ? '配置已保存，重载配置后生效'
-            : '配置已保存',
+            ? translate(
+                'ui.configuration_saved_effective_after_reloading_configuration',
+              )
+            : translate('ui.configure_saved'),
       );
     } finally {
       setSaving(false);
@@ -169,7 +182,7 @@ function GenericSettings({
     <Modal
       open
       centered
-      title={`${app.name} · 设置`}
+      title={translate('ui.settings', app.name)}
       width={app.id === 'supervisor' ? 1280 : 1040}
       styles={appSettingsModalStyles}
       onCancel={close}
@@ -187,60 +200,69 @@ function GenericSettings({
             ? [
                 {
                   key: 'rules',
-                  label: '服务保护',
+                  label: translate('ui.protection_of_services'),
                   children: <Fail2banRules />,
                 },
                 {
                   key: 'blacklist',
-                  label: 'IP 黑名单',
+                  label: translate('ui.ip_blacklist'),
                   children: <Fail2banIPList list="blacklist" />,
                 },
                 {
                   key: 'whitelist',
-                  label: 'IP 白名单',
+                  label: translate('ui.ip_white_list'),
                   children: <Fail2banIPList list="whitelist" />,
                 },
               ]
             : []),
           {
             key: 'service',
-            label: '服务',
+            label: translate('ui.services_2'),
             children: (
               <div className="app-settings-stack">
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">基本信息</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.basic_information')}
+                  </div>
                   <Descriptions
                     size="small"
                     column={{ xs: 1, sm: 2 }}
                     items={[
                       {
                         key: 'state',
-                        label: '服务状态',
+                        label: translate('ui.service_status'),
                         children:
                           app.running === null ? (
-                            <Badge status="default" text="无独立服务" />
+                            <Badge
+                              status="default"
+                              text={translate('ui.no_independent_service')}
+                            />
                           ) : (
                             <Badge
                               status={app.running ? 'success' : 'default'}
-                              text={app.running ? '运行中' : '已停止'}
+                              text={
+                                app.running
+                                  ? translate('ui.running_2')
+                                  : translate('ui.stopped')
+                              }
                             />
                           ),
                       },
                       {
                         key: 'version',
-                        label: '当前版本',
-                        children: app.version ?? '未识别',
+                        label: translate('ui.current_version'),
+                        children: app.version ?? translate('ui.not_recognized'),
                       },
                       {
                         key: 'source',
-                        label: '安装来源',
-                        children: app.pkgManager,
+                        label: translate('ui.install_source'),
+                        children: app.pkgManagerLabel || app.pkgManager,
                       },
                       ...(app.installDir
                         ? [
                             {
                               key: 'installDir',
-                              label: '安装目录',
+                              label: translate('ui.install_directory'),
                               span: 2,
                               children: (
                                 <Typography.Text code copyable>
@@ -254,7 +276,7 @@ function GenericSettings({
                         ? [
                             {
                               key: 'dataDir',
-                              label: '数据目录',
+                              label: translate('ui.data_directory'),
                               span: 2,
                               children: (
                                 <Typography.Text code copyable>
@@ -273,7 +295,9 @@ function GenericSettings({
                 {((app.manageable && app.running !== null) ||
                   onAuthentication) && (
                   <div className="app-settings-section">
-                    <div className="app-settings-section-title">服务控制</div>
+                    <div className="app-settings-section-title">
+                      {translate('ui.service_control')}
+                    </div>
                     <Space wrap>
                       {app.manageable && app.running !== null && (
                         <>
@@ -282,32 +306,34 @@ function GenericSettings({
                             disabled={busy || app.running}
                             onClick={() => control('start')}
                           >
-                            启动
+                            {translate('ui.start')}
                           </Button>
                           <Button
                             disabled={busy || !app.running}
                             onClick={() => control('stop')}
                           >
-                            停止
+                            {translate('ui.stop')}
                           </Button>
                           <Button
                             disabled={busy}
                             onClick={() => control('restart')}
                           >
-                            重启
+                            {translate('ui.restart')}
                           </Button>
                           {canReload && (
                             <Button
                               disabled={busy || !app.running}
                               onClick={() => control('reload')}
                             >
-                              重载配置
+                              {translate('ui.reload_configuration')}
                             </Button>
                           )}
                         </>
                       )}
                       {onAuthentication && (
-                        <Button onClick={onAuthentication}>本机认证</Button>
+                        <Button onClick={onAuthentication}>
+                          {translate('ui.local_authentication')}
+                        </Button>
                       )}
                     </Space>
                   </div>
@@ -326,13 +352,17 @@ function GenericSettings({
                   <div className="app-settings-section">
                     <div className="app-settings-row">
                       <div className="app-settings-row-info">
-                        <span className="app-settings-row-title">进程守护</span>
+                        <span className="app-settings-row-title">
+                          {translate('ui.process_guardian')}
+                        </span>
                         <Typography.Text type="secondary">
-                          服务异常退出后由 systemd 自动拉起，手动停止保持停止。
+                          {translate(
+                            'ui.the_service_is_automatically_drawn_from_systemd_after',
+                          )}
                         </Typography.Text>
                       </div>
                       <Switch
-                        aria-label="进程守护"
+                        aria-label={translate('ui.process_guardian')}
                         checked={guard.data?.enabled ?? false}
                         loading={guard.isPending || guardSaving}
                         disabled={busy || !guard.data}
@@ -345,7 +375,9 @@ function GenericSettings({
                               guard.data!.restartSeconds,
                             );
                             await guard.refetch();
-                            message.success('进程守护设置已保存');
+                            message.success(
+                              translate('ui.process_daemon_settings_saved'),
+                            );
                           } finally {
                             setGuardSaving(false);
                           }
@@ -361,7 +393,7 @@ function GenericSettings({
                             size="small"
                             onClick={() => void guard.refetch()}
                           >
-                            重试
+                            {translate('ui.retry')}
                           </Button>
                         }
                       />
@@ -371,9 +403,13 @@ function GenericSettings({
                 <div className="app-settings-section app-settings-danger">
                   <div className="app-settings-row">
                     <div className="app-settings-row-info">
-                      <span className="app-settings-row-title">卸载应用</span>
+                      <span className="app-settings-row-title">
+                        {translate('ui.uninstall_app')}
+                      </span>
                       <Typography.Text type="secondary">
-                        卸载后将停止并移除 {app.name} 服务与程序文件。
+                        {translate('ui.uninstall_will_stop_and_remove')}
+                        {app.name}
+                        {translate('ui.services_and_process_documents')}
                       </Typography.Text>
                     </div>
                     <Button
@@ -381,7 +417,7 @@ function GenericSettings({
                       disabled={busy || !app.uninstallable}
                       onClick={uninstall}
                     >
-                      卸载应用
+                      {translate('ui.uninstall_app')}
                     </Button>
                   </div>
                 </div>
@@ -392,7 +428,7 @@ function GenericSettings({
             ? [
                 {
                   key: 'programs',
-                  label: '进程管理',
+                  label: translate('ui.process_management'),
                   children: (
                     <Suspense fallback={<Skeleton active />}>
                       <SupervisorPrograms
@@ -405,18 +441,24 @@ function GenericSettings({
               ]
             : []),
           ...(app.manageable && ftp
-            ? [{ key: 'ftp-users', label: '用户管理', children: <FTPUsers /> }]
+            ? [
+                {
+                  key: 'ftp-users',
+                  label: translate('ui.user_management'),
+                  children: <FTPUsers />,
+                },
+              ]
             : []),
           ...(app.manageable && rsync
             ? [
                 {
                   key: 'rsync-send',
-                  label: '发送任务',
+                  label: translate('ui.send_task'),
                   children: <RsyncWorkspace section="send" busy={busy} />,
                 },
                 {
                   key: 'rsync-receive',
-                  label: '接收任务',
+                  label: translate('ui.accept_tasks'),
                   children: (
                     <RsyncVisual
                       running={!!app.running}
@@ -427,7 +469,7 @@ function GenericSettings({
                 },
                 {
                   key: 'rsync-rules',
-                  label: '排除规则',
+                  label: translate('ui.exclusion_rules'),
                   children: <RsyncWorkspace section="rules" busy={busy} />,
                 },
               ]
@@ -436,17 +478,17 @@ function GenericSettings({
             ? [
                 {
                   key: 'clamav-scan',
-                  label: '病毒检测',
+                  label: translate('ui.virus_detection'),
                   children: <ClamAVSettings tab="scan" />,
                 },
                 {
                   key: 'clamav-quarantine',
-                  label: '隔离目录',
+                  label: translate('ui.segregation_directory'),
                   children: <ClamAVQuarantine />,
                 },
                 {
                   key: 'clamav-history',
-                  label: '检测记录',
+                  label: translate('ui.test_logs'),
                   children: <ClamAVHistory />,
                 },
               ]
@@ -455,7 +497,7 @@ function GenericSettings({
             ? [
                 {
                   key: 'config',
-                  label: tool?.label ?? '配置修改',
+                  label: tool?.label ?? translate('ui.configure_changes'),
                   disabled: !app.manageable || app.id === 'mysql-client',
                   children: (
                     <Space
@@ -484,7 +526,9 @@ function GenericSettings({
                               };
                               if (dirty)
                                 modal.confirm({
-                                  title: '放弃尚未保存的配置？',
+                                  title: translate(
+                                    'ui.discard_unsaved_settings',
+                                  ),
                                   onOk: change,
                                 });
                               else change();
@@ -497,7 +541,7 @@ function GenericSettings({
                           message={config.error.message}
                           action={
                             <Button onClick={() => void config.refetch()}>
-                              重试
+                              {translate('ui.retry')}
                             </Button>
                           }
                         />
@@ -517,7 +561,9 @@ function GenericSettings({
                                   onClick={() => {
                                     if (dirty)
                                       modal.confirm({
-                                        title: '丢弃未保存的修改并重新加载？',
+                                        title: translate(
+                                          'ui.discard_unsaved_changes_and_reload_them',
+                                        ),
                                         onOk: async () => {
                                           setDraft(undefined);
                                           await config.refetch();
@@ -526,7 +572,7 @@ function GenericSettings({
                                     else void config.refetch();
                                   }}
                                 >
-                                  重新加载
+                                  {translate('ui.reload')}
                                 </Button>
                                 <Button
                                   type="primary"
@@ -536,7 +582,7 @@ function GenericSettings({
                                   }
                                   onClick={() => void save()}
                                 >
-                                  保存配置
+                                  {translate('ui.save_configuration')}
                                 </Button>
                               </Space>
                             </div>
@@ -551,16 +597,26 @@ function GenericSettings({
                             </div>
                             <Typography.Text type="secondary">
                               {app.id === 'supervisor'
-                                ? '进程配置可通过「重载配置」应用，Supervisor 自身的日志、监听等选项修改后需重启服务。'
+                                ? translate(
+                                    'ui.process_configuration_can_be_applied_by_loading_and',
+                                  )
                                 : canReload
-                                  ? '保存后点击服务页的「重载配置」。'
-                                  : '保存后按应用要求使配置生效。'}
+                                  ? translate(
+                                      'ui.save_and_click_on_the_reload_configuration_of',
+                                    )
+                                  : translate(
+                                      'ui.after_saving_make_the_configuration_effective_as_required',
+                                    )}
                             </Typography.Text>
                             {app.id === 'mysql' &&
                               app.pkgManager === '官方软件源' && (
                                 <Alert
                                   type="info"
-                                  message={`首次安装的 MySQL root 密码保存在服务器私有文件 ${app.initialPasswordPath ?? '/opt/ezpanel/apps/mysql/default/.state/root-password'}，请通过终端查看。修改密码后该初始文件不会同步更新。`}
+                                  message={translate(
+                                    'ui.mysql_root_password_first_installed_saved_on_a',
+                                    app.initialPasswordPath ??
+                                      '/opt/ezpanel/apps/mysql/default/.state/root-password',
+                                  )}
                                 />
                               )}
                           </>
@@ -573,7 +629,10 @@ function GenericSettings({
             : []),
           {
             key: 'logs',
-            label: app.id === 'supervisor' ? '日志' : '运行日志',
+            label:
+              app.id === 'supervisor'
+                ? translate('ui.logs')
+                : translate('ui.runtime_logs'),
             disabled: !app.manageable || app.running === null,
             children:
               app.id === 'supervisor' ? (
@@ -590,13 +649,13 @@ function GenericSettings({
                 >
                   <div className="app-settings-toolbar">
                     <Typography.Text type="secondary">
-                      展示最近的服务运行输出日志
+                      {translate('ui.show_recent_service_runout_log')}
                     </Typography.Text>
                     <Button
                       loading={logs.isFetching}
                       onClick={() => void logs.refetch()}
                     >
-                      刷新日志
+                      {translate('ui.refresh_logs')}
                     </Button>
                   </div>
                   {logs.error && (
@@ -609,7 +668,8 @@ function GenericSettings({
                       whiteSpace: 'pre-wrap',
                     }}
                   >
-                    {logs.data?.content || '暂无服务日志'}
+                    {logs.data?.content ||
+                      translate('ui.no_service_log_for_now')}
                   </LogText>
                 </Space>
               ),

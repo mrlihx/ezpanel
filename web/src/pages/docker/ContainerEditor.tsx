@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   Alert,
   Button,
@@ -97,33 +98,35 @@ export default function ContainerEditor({
     >
       <Form.Item
         name="name"
-        label="容器名称"
+        label={translate('ui.name_of_container')}
         rules={[{ required: true, whitespace: true }]}
       >
         <Input />
       </Form.Item>
       <Form.Item
         name="image"
-        label="镜像"
+        label={translate('ui.image')}
         rules={[{ required: true, whitespace: true }]}
       >
         <Input />
       </Form.Item>
       <Form.Item name="pull" valuePropName="checked">
-        <Checkbox>保存前拉取镜像</Checkbox>
+        <Checkbox>{translate('ui.save_pre_plug_images')}</Checkbox>
       </Form.Item>
       <Form.Item name="publishAll" valuePropName="checked">
-        <Checkbox>发布镜像声明的全部端口</Checkbox>
+        <Checkbox>
+          {translate('ui.all_ports_where_image_declarations_are_published')}
+        </Checkbox>
       </Form.Item>
       {!publishAll && (
         <Form.List name="ports">
           {(fields, { add, remove }) => (
             <div className="docker-port-editor">
               <div className="docker-port-row docker-port-heading">
-                <span>本地端口</span>
-                <span>容器端口</span>
-                <span>监听地址</span>
-                <span>协议</span>
+                <span>{translate('ui.local_port')}</span>
+                <span>{translate('ui.container_port')}</span>
+                <span>{translate('ui.listening_address')}</span>
+                <span>{translate('ui.agreements')}</span>
                 <span />
               </div>
               {fields.map((field) => (
@@ -135,10 +138,10 @@ export default function ContainerEditor({
                     ]}
                   >
                     <InputNumber
-                      aria-label="本地端口"
+                      aria-label={translate('ui.local_port')}
                       min={0}
                       max={65535}
-                      placeholder="本地端口"
+                      placeholder={translate('ui.local_port')}
                     />
                   </Form.Item>
                   <Form.Item
@@ -148,21 +151,24 @@ export default function ContainerEditor({
                     ]}
                   >
                     <InputNumber
-                      aria-label="容器端口"
+                      aria-label={translate('ui.container_port')}
                       min={1}
                       max={65535}
-                      placeholder="容器端口"
+                      placeholder={translate('ui.container_port')}
                     />
                   </Form.Item>
                   <Form.Item name={[field.name, 'hostIp']}>
-                    <Input aria-label="监听 IP" placeholder="所有地址" />
+                    <Input
+                      aria-label={translate('ui.listening_ip')}
+                      placeholder={translate('ui.all_addresses')}
+                    />
                   </Form.Item>
                   <Form.Item
                     name={[field.name, 'protocol']}
                     rules={[{ required: true }]}
                   >
                     <Select
-                      aria-label="协议"
+                      aria-label={translate('ui.agreements')}
                       options={['tcp', 'udp', 'sctp'].map((value) => ({
                         value,
                         label: value.toUpperCase(),
@@ -170,7 +176,7 @@ export default function ContainerEditor({
                     />
                   </Form.Item>
                   <Button
-                    aria-label="移除此端口"
+                    aria-label={translate('ui.remove_this_port')}
                     icon={<DeleteOutlined />}
                     onClick={() => remove(field.name)}
                   />
@@ -180,7 +186,7 @@ export default function ContainerEditor({
                 icon={<PlusOutlined />}
                 onClick={() => add({ protocol: 'tcp', hostIp: '', host: 0 })}
               >
-                添加端口
+                {translate('ui.add_port')}
               </Button>
             </div>
           )}
@@ -189,7 +195,10 @@ export default function ContainerEditor({
       {['host', 'none'].includes(container.HostConfig.NetworkMode) && (
         <Alert
           type="info"
-          message={`当前网络模式为 ${container.HostConfig.NetworkMode}，端口映射由 Docker 按网络模式处理。`}
+          message={translate(
+            'ui.docker_handles_port_mappings_according_to_the_network',
+            container.HostConfig.NetworkMode,
+          )}
         />
       )}
       <Collapse
@@ -197,16 +206,22 @@ export default function ContainerEditor({
         items={[
           {
             key: 'advanced',
-            label: '更多设置',
+            label: translate('ui.more_settings'),
             forceRender: true,
             children: (
               <>
-                <Form.Item name="env" label="环境变量">
-                  <Input.TextArea rows={4} placeholder="每行一个 NAME=value" />
+                <Form.Item
+                  name="env"
+                  label={translate('ui.environmental_variables')}
+                >
+                  <Input.TextArea
+                    rows={4}
+                    placeholder={translate('ui.one_per_row')}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="command"
-                  label="启动命令（JSON 参数数组）"
+                  label={translate('ui.start_command_json_parameter_array')}
                   rules={[
                     {
                       validator: (_, value: string) => {
@@ -222,7 +237,9 @@ export default function ContainerEditor({
                         }
                         return Promise.reject(
                           new Error(
-                            '请输入字符串数组，例如 ["sh", "-c", "echo ok"]',
+                            translate(
+                              'ui.enter_an_array_of_strings_for_example_sh',
+                            ),
                           ),
                         );
                       },
@@ -233,14 +250,21 @@ export default function ContainerEditor({
                 </Form.Item>
                 {inheritsMounts ? (
                   <Typography.Text type="secondary">
-                    此容器的挂载来自 VolumesFrom，请在原配置中修改。
+                    {translate(
+                      'ui.this_container_is_mounted_from_volumesfrom_with_modifications',
+                    )}
                   </Typography.Text>
                 ) : (
-                  <Form.Item label="存储挂载" className="docker-create-list">
+                  <Form.Item
+                    label={translate('ui.storage_mount')}
+                    className="docker-create-list"
+                  >
                     <ContainerMountFields />
                   </Form.Item>
                 )}
-                <Button onClick={onResource}>调整资源限制</Button>
+                <Button onClick={onResource}>
+                  {translate('ui.adjustment_of_resource_constraints')}
+                </Button>
               </>
             ),
           },
@@ -248,7 +272,7 @@ export default function ContainerEditor({
       />
       <Space style={{ marginTop: 16 }}>
         <Button type="primary" htmlType="submit" loading={busy}>
-          保存容器配置
+          {translate('ui.save_container_configuration')}
         </Button>
       </Space>
     </Form>

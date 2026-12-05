@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   Alert,
   App,
@@ -88,30 +89,34 @@ export default function ProxyRules({
         disabled={disabled || pending || routes.length >= 50}
         onClick={() => open(routes.length)}
       >
-        添加反向代理
+        {translate('ui.add_reverse_proxy')}
       </Button>
       <ContentSizedTable<ProxyRoute>
         fillColumn="target"
         rowKey="path"
         dataSource={routes}
         pagination={false}
-        locale={{ emptyText: '暂无反向代理规则' }}
+        locale={{ emptyText: translate('ui.there_is_no_reverse_agent_rule') }}
         columns={[
-          { title: '名称', dataIndex: 'name', width: 156 },
-          { title: '代理目录', dataIndex: 'path', width: 150 },
-          { title: '目标 URL', dataIndex: 'target' },
+          { title: translate('ui.name'), dataIndex: 'name', width: 156 },
+          { title: translate('ui.proxy_path'), dataIndex: 'path', width: 150 },
+          { title: translate('ui.target_url'), dataIndex: 'target' },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             key: 'status',
             render: (_, route) => (
               <Badge
                 status={route.enabled ? 'success' : 'default'}
-                text={route.enabled ? '已启用' : '已停用'}
+                text={
+                  route.enabled
+                    ? translate('ui.enabled_2')
+                    : translate('ui.disabled_2')
+                }
               />
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             render: (_, route, index) => (
               <Space size={12}>
                 <Button
@@ -119,7 +124,7 @@ export default function ProxyRules({
                   disabled={disabled || pending}
                   onClick={() => open(index)}
                 >
-                  修改
+                  {translate('ui.edit_2')}
                 </Button>
                 <Button
                   type="link"
@@ -127,7 +132,7 @@ export default function ProxyRules({
                   disabled={disabled || pending}
                   onClick={() =>
                     modal.confirm({
-                      title: `删除反向代理「${route.name}」？`,
+                      title: translate('ui.delete_reverse_proxy', route.name),
                       okButtonProps: { danger: true },
                       onOk: async () => {
                         await onSave(
@@ -137,7 +142,7 @@ export default function ProxyRules({
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -149,14 +154,18 @@ export default function ProxyRules({
         forceRender
         centered
         width={LAYOUT.databaseModalWidth}
-        title={editing === routes.length ? '添加反向代理' : '修改反向代理'}
+        title={
+          editing === routes.length
+            ? translate('ui.add_reverse_proxy')
+            : translate('ui.modify_reverse_proxy')
+        }
         confirmLoading={pending}
         maskClosable={false}
         styles={{ body: { maxHeight: '70dvh', overflowY: 'auto' } }}
         onCancel={() => setEditing(undefined)}
         onOk={() => form.submit()}
-        okText="保存"
-        cancelText="取消"
+        okText={translate('ui.save_2')}
+        cancelText={translate('ui.cancel_2')}
       >
         {error && editing !== undefined && (
           <Alert
@@ -218,59 +227,84 @@ export default function ProxyRules({
             if (await onSave(next)) setEditing(undefined);
           }}
         >
-          <Form.Item name="enabled" label="开启代理" valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={translate('ui.open_agent')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
           <Form.Item
             name="name"
-            label="代理名称"
+            label={translate('ui.proxy_name')}
             rules={[{ required: true, whitespace: true }]}
           >
             <Input maxLength={150} />
           </Form.Item>
           <Form.Item
             name="path"
-            label="代理目录"
+            label={translate('ui.proxy_path')}
             rules={[{ required: true, whitespace: true }]}
           >
             <Input placeholder="/api/" maxLength={255} />
           </Form.Item>
           <Form.Item
             name="target"
-            label="目标 URL"
+            label={translate('ui.target_url')}
             rules={[{ required: true, whitespace: true }]}
           >
             <Input placeholder="http://127.0.0.1:8080/" />
           </Form.Item>
-          <Form.Item name="host" label="发送域名">
-            <Input placeholder="留空使用目标主机，可填写域名或 $host" />
+          <Form.Item name="host" label={translate('ui.send_domain_name')}>
+            <Input
+              placeholder={translate(
+                'ui.leave_empty_to_use_the_target_host_fill',
+              )}
+            />
           </Form.Item>
           {isHTTPS && (
             <>
               <Form.Item
                 name="tlsPolicy"
-                label="上游证书"
+                label={translate('ui.upstream_certificates')}
                 extra={
                   tlsPolicy === 'off'
-                    ? '关闭后，无法确认 HTTPS 上游的身份。'
+                    ? translate(
+                        'ui.after_closing_it_is_not_possible_to_confirm',
+                      )
                     : undefined
                 }
               >
                 <Select
                   options={[
-                    { value: 'verify', label: '验证证书' },
+                    {
+                      value: 'verify',
+                      label: translate('ui.authentication_certificate'),
+                    },
                     ...(inheritsTLS
-                      ? [{ value: 'inherit', label: '沿用 OpenResty 原有设置' }]
+                      ? [
+                          {
+                            value: 'inherit',
+                            label: translate(
+                              'ui.follow_openresty_original_settings',
+                            ),
+                          },
+                        ]
                       : []),
-                    { value: 'off', label: '跳过验证' },
+                    {
+                      value: 'off',
+                      label: translate('ui.skip_authentication'),
+                    },
                   ]}
                 />
               </Form.Item>
               {tlsPolicy === 'verify' && (
                 <Form.Item
                   name="tlsCaPem"
-                  label="私有 CA"
-                  extra="留空使用 OpenResty 容器的系统 CA。"
+                  label={translate('ui.private_ca')}
+                  extra={translate(
+                    'ui.leave_empty_the_system_ca_using_openresty_packaging',
+                  )}
                 >
                   <Input.TextArea
                     rows={3}
@@ -290,7 +324,7 @@ export default function ProxyRules({
                 onClick={() => setAdvancedOpen(!advancedOpen)}
                 style={{ paddingInline: 0 }}
               >
-                高级配置
+                {translate('ui.advanced_configuration')}
               </Button>
             }
             style={{ marginBottom: 0 }}
@@ -305,36 +339,41 @@ export default function ProxyRules({
             </Form.Item>
             <Form.Item
               name="cacheTTL"
-              label="缓存时长"
-              extra="填 0 关闭。带 Cookie、Authorization 或 Upgrade 的请求会绕过缓存，上游缓存响应头优先。"
+              label={translate('ui.cache_length')}
+              extra={translate('ui.fill_in_0_to_close_requests_with_cookie')}
             >
               <InputNumber
                 min={0}
                 max={86400}
                 precision={0}
-                suffix="秒"
+                suffix={translate('ui.sec_3')}
                 style={{ width: '100%' }}
               />
             </Form.Item>
             <Form.Item
               name="requestsPerSecond"
-              label="请求限速"
-              extra="按客户端 IP 统计，填 0 关闭。超限返回 HTTP 429。"
+              label={translate('ui.request_speed_limit')}
+              extra={translate('ui.filling_0_off_by_client_ip_over_limit')}
             >
-              <InputNumber min={0} max={10000} precision={0} suffix="次/秒" />
-            </Form.Item>
-            <Form.Item name="burst" label="允许突发">
               <InputNumber
                 min={0}
                 max={10000}
                 precision={0}
-                suffix="次"
+                suffix={translate('ui.seconds')}
+              />
+            </Form.Item>
+            <Form.Item name="burst" label={translate('ui.allow_breakup')}>
+              <InputNumber
+                min={0}
+                max={10000}
+                precision={0}
+                suffix={translate('ui.numbers_2')}
                 disabled={!requestsPerSecond}
               />
             </Form.Item>
             <Form.Item
-              label="自定义 Header"
-              extra="填写固定值，留空可移除同名 Header。"
+              label={translate('ui.custom_header')}
+              extra={translate('ui.fills_in_a_fixed_value_and_leaves_blank')}
             >
               <Form.List name="headers">
                 {(fields, { add, remove }) => (
@@ -343,11 +382,17 @@ export default function ProxyRules({
                       <div key={key} className="proxy-header-fields">
                         <Form.Item name={[name, 'direction']} noStyle>
                           <Select
-                            aria-label="Header 方向"
+                            aria-label={translate('ui.header_direction')}
                             popupMatchSelectWidth={false}
                             options={[
-                              { value: 'request', label: '请求' },
-                              { value: 'response', label: '响应' },
+                              {
+                                value: 'request',
+                                label: translate('ui.request'),
+                              },
+                              {
+                                value: 'response',
+                                label: translate('ui.response'),
+                              },
                             ]}
                           />
                         </Form.Item>
@@ -357,27 +402,27 @@ export default function ProxyRules({
                             {
                               required: true,
                               pattern: /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/,
-                              message: 'Header 名称无效',
+                              message: translate('ui.header_name_invalid'),
                             },
                           ]}
                         >
                           <Input
-                            aria-label="Header 名称"
-                            placeholder="名称"
+                            aria-label={translate('ui.header_name')}
+                            placeholder={translate('ui.name')}
                             maxLength={64}
                           />
                         </Form.Item>
                         <Form.Item name={[name, 'value']} noStyle>
                           <Input
-                            aria-label="Header 值"
-                            placeholder="值"
+                            aria-label={translate('ui.header_value')}
+                            placeholder={translate('ui.value_2')}
                             maxLength={2048}
                           />
                         </Form.Item>
                         <Button
                           type="text"
                           icon={<MinusCircleOutlined />}
-                          aria-label="移除 Header"
+                          aria-label={translate('ui.remove_header')}
                           onClick={() => remove(name)}
                         />
                       </div>
@@ -393,7 +438,7 @@ export default function ProxyRules({
                         })
                       }
                     >
-                      添加 Header
+                      {translate('ui.add_header')}
                     </Button>
                   </>
                 )}

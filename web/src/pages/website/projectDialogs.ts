@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState, type ReactNode } from 'react';
 import type { ModalProps } from 'antd';
 import { useQuery } from '@tanstack/react-query';
@@ -44,7 +45,12 @@ export function useSettingsDialog(
   const modalProps: ModalProps = {
     open: true,
     title: site.data
-      ? `${title} · ${site.data.name} · 添加于 ${formatTime(site.data.createdAt)}`
+      ? translate(
+          'ui.added_to',
+          title,
+          site.data.name,
+          formatTime(site.data.createdAt),
+        )
       : title,
     width: LAYOUT.toolboxWidth,
     centered: true,

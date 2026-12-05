@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/alerts"
 	"ezpanel/internal/module/backup"
 	"ezpanel/internal/module/certificate"
@@ -63,14 +64,14 @@ func (g capabilityGrant) permissionDisabled(code string) bool {
 
 func (m *Module) checkPermission(id string, mf Manifest, perm string) error {
 	if !slices.Contains(mf.Permissions, perm) {
-		return errors.New(permissionDeniedMessage(perm, false))
+		return permissionDenied(perm, false)
 	}
 	grant, err := m.grant(id)
 	if err != nil {
-		return errors.New("无法读取插件授权")
+		return localize.Error("error.could_not_read_plugin_authorization")
 	}
 	if grant.permissionDisabled(perm) {
-		return errors.New(permissionDeniedMessage(perm, true))
+		return permissionDenied(perm, true)
 	}
 	return nil
 }
@@ -87,47 +88,47 @@ func validateCapabilities(m Manifest, permissions map[string]bool) error {
 	for kind, title := range m.ResourceActions {
 		if !slices.Contains([]string{"sites", "containers", "databases", "certificates"}, kind) ||
 			!permissions[kind+".read"] || strings.TrimSpace(title) == "" || len([]rune(title)) > 64 {
-			return errors.New("资源菜单类型、标题或读权限无效")
+			return localize.Error("error.invalid_resource_menu_type_title_or_read")
 		}
 	}
 	if len(m.CredentialSlots) > 16 || permissions["credentials.read"] != (len(m.CredentialSlots) > 0) {
-		return errors.New("凭据绑定需要 credentials.read 权限，最多 16 项")
+		return localize.Error("error.credentials_read_permissions_required_by_the_credential")
 	}
 	slots := map[string]bool{}
 	for _, slot := range m.CredentialSlots {
 		if !idPattern.MatchString(slot.ID) || strings.TrimSpace(slot.Title) == "" || len([]rune(slot.Title)) > 64 || slots[slot.ID] {
-			return errors.New("凭据槽名称无效或重复")
+			return localize.Error("error.invalid_or_duplicated_name_of_the_slot")
 		}
 		slots[slot.ID] = true
 	}
 	if len(m.Jobs) > 20 || len(m.Jobs) > 0 && !permissions["jobs.run"] {
-		return errors.New("定时任务需要 jobs.run 权限，最多声明 20 项")
+		return localize.Error("error.timed_tasks_require_jobs_run_permissions_with")
 	}
 	ids := map[string]bool{}
 	webhook := false
 	for _, job := range m.Jobs {
 		webhook = webhook || job.Webhook
 		if !idPattern.MatchString(job.ID) || strings.TrimSpace(job.Title) == "" || len([]rune(job.Title)) > 64 || ids[job.ID] {
-			return errors.New("定时任务的 ID 或标题无效")
+			return localize.Error("error.invalid_id_or_title_for_a_time")
 		}
 		ids[job.ID] = true
 		steps := map[string]bool{}
 		if len(job.Steps) > 10 {
-			return errors.New("工作流最多 10 个步骤")
+			return localize.Error("error.workstream_maximum_of_10_steps")
 		}
 		for _, step := range job.Steps {
 			if !idPattern.MatchString(step) || steps[step] {
-				return errors.New("工作流步骤名称无效或重复")
+				return localize.Error("error.invalid_or_repeated_workstream_step_name")
 			}
 			steps[step] = true
 		}
 		keys := map[string]bool{}
 		if len(job.Params) > 8 {
-			return errors.New("每个任务最多声明 8 个参数")
+			return localize.Error("error.a_maximum_of_8_parameters_for_each")
 		}
 		for _, field := range job.Params {
 			if !envPattern.MatchString(field.Key) || keys[field.Key] || field.Secret || field.Type == "password" || len(field.Default) > 512 || strings.ContainsRune(field.Default, 0) {
-				return errors.New("任务参数无效，凭据请通过插件设置提供")
+				return localize.Error("error.task_parameters_are_invalid_provided_through_plugin")
 			}
 			if err := validateEnvField(field); err != nil {
 				return err
@@ -138,53 +139,53 @@ func validateCapabilities(m Manifest, permissions map[string]bool) error {
 	if webhook != permissions["jobs.webhook"] || webhook && !slices.ContainsFunc(m.Env, func(field Env) bool {
 		return field.Key == webhookSecretKey && (field.Secret || field.Type == "password") && field.Required && field.Default == ""
 	}) {
-		return errors.New("Webhook 任务需要 jobs.webhook 权限及无默认值的必填秘密字段 WEBHOOK_SECRET")
+		return localize.Error("error.webhook_jobs_require_jobs_webhook_permissions_and")
 	}
 	events := map[string]bool{}
 	for _, name := range m.Events {
 		permission, ok := eventPermissions[name]
 		if !ok || events[name] || !permissions["events.subscribe"] || !permissions[permission] {
-			return errors.New("事件无效、重复或缺少订阅权限：" + name)
+			return localize.Error("error.invalid_event_subscription", name)
 		}
 		events[name] = true
 	}
 	if m.SiteAction != nil && (!permissions["sites.read"] || strings.TrimSpace(m.SiteAction.Title) == "" || len([]rune(m.SiteAction.Title)) > 64) {
-		return errors.New("网站设置入口需要有效标题及 sites.read 权限")
+		return localize.Error("error.website_settings_portal_requires_valid_titles_and")
 	}
 	if m.FileAction != nil && (!permissions["fs.read"] || strings.TrimSpace(m.FileAction.Title) == "" || len([]rune(m.FileAction.Title)) > 64) {
-		return errors.New("文件菜单需要有效标题及 fs.read 权限")
+		return localize.Error("error.file_menu_requires_valid_title_and_fs")
 	}
 	if widget := m.Dashboard; permissions["dashboard.widget"] != (widget != nil) || widget != nil && (strings.TrimSpace(widget.Title) == "" || len([]rune(widget.Title)) > 64) {
-		return errors.New("概览卡片需要有效标题及 dashboard.widget 权限")
+		return localize.Error("error.the_overview_card_needs_a_valid_title")
 	}
 	if provider := m.NotificationProvider; permissions["notifications.provider"] != (provider != nil) || provider != nil && (strings.TrimSpace(provider.Title) == "" || len([]rune(provider.Title)) > 64) {
-		return errors.New("通知渠道需要有效标题及 notifications.provider 权限")
+		return localize.Error("error.notification_channel_requires_valid_title_and_notifications")
 	}
 	if provider := m.DNSProvider; permissions["acme.dns"] != (provider != nil) || provider != nil && (strings.TrimSpace(provider.Title) == "" || len([]rune(provider.Title)) > 64) {
-		return errors.New("DNS 验证需要有效标题及 acme.dns 权限")
+		return localize.Error("error.dns_authentication_requires_valid_title_and_acme")
 	}
 	if permissions["services.provide"] != (len(m.Services) > 0) || len(m.Services) > 20 {
-		return errors.New("插件服务需要 services.provide 权限，最多声明 20 项")
+		return localize.Error("error.plugin_service_requires_service_provide_privileges_with")
 	}
 	serviceNames := map[string]bool{}
 	for _, name := range m.Services {
 		if !idPattern.MatchString(name) || serviceNames[name] {
-			return errors.New("插件服务名称无效或重复")
+			return localize.Error("error.plugin_service_name_invalid_or_duplicate")
 		}
 		serviceNames[name] = true
 	}
 	if permissions["monitoring.provide"] != (len(m.Checks) > 0) || len(m.Checks) > 20 {
-		return errors.New("自定义检测需要 monitoring.provide 权限，最多声明 20 项")
+		return localize.Error("error.custom_testing_requires_monitoring_provide_permissions_with")
 	}
 	checkIDs := map[string]bool{}
 	for _, check := range m.Checks {
 		if !idPattern.MatchString(check.ID) || strings.TrimSpace(check.Title) == "" || len([]rune(check.Title)) > 64 || checkIDs[check.ID] {
-			return errors.New("自定义检测名称无效或重复")
+			return localize.Error("error.custom_detection_name_invalid_or_duplicate")
 		}
 		checkIDs[check.ID] = true
 	}
 	if permissions["backup.storage"] != (m.BackupProvider != nil) {
-		return errors.New("backup.storage 权限与 backupProvider 必须同时声明")
+		return localize.Error("error.backup_stoppage_permissions_and_backupprovider_must_be")
 	}
 	if m.BackupProvider != nil {
 		return validateBackupProvider(*m.BackupProvider)
@@ -218,9 +219,11 @@ func (m *Module) capabilities(c *gin.Context) {
 	var mf Manifest
 	grant, err := m.grant(p.ID)
 	if err != nil || json.Unmarshal([]byte(p.Manifest), &mf) != nil {
-		response.Fail(c, response.System, "无法读取插件授权")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_authorization")
 		return
 	}
+	locale := localize.FromRequest(c.Request)
+	mf = mf.presentation(locale)
 	scopes := []gin.H{}
 	for _, scope := range resourceScopes {
 		if !scope.declared(mf) {
@@ -238,7 +241,7 @@ func (m *Module) capabilities(c *gin.Context) {
 		options, err := m.resourceCatalog(c.Request.Context(), scope.Kind)
 		scopes = append(scopes, gin.H{
 			"kind":                scope.Kind,
-			"label":               scope.Label,
+			"label":               locale.Label("plugin.scope."+scope.Kind, scope.Label),
 			"options":             options,
 			"unavailable":         err != nil,
 			"disabled":            len(declaredPerms) > 0 && len(disabledPerms) == len(declaredPerms),
@@ -249,30 +252,33 @@ func (m *Module) capabilities(c *gin.Context) {
 	if slices.Contains(mf.Permissions, "notifications.send") {
 		channels, err = m.services.Alerts.PluginChannels(c.Request.Context())
 		if err != nil {
-			response.Fail(c, response.System, "无法读取通知渠道")
+			response.FailEvent(c, response.System, "api.could_not_read_the_notification_channel")
 			return
 		}
 	}
 	var rows []store.Task
 	if err := m.db.Where("module = ?", "plugin:"+p.ID).Order("started_at DESC").Limit(20).Find(&rows).Error; err != nil {
-		response.Fail(c, response.System, "无法读取插件任务")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_task")
 		return
 	}
 	history := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		history = append(history, task.Summary(row))
+		history = append(history, task.Summary(row, locale))
 	}
 	deliveries := []eventDelivery{}
 	if len(mf.Events) > 0 {
 		if err := m.db.Where("plugin_id = ?", p.ID).Order("created_at DESC, id DESC").Limit(20).Find(&deliveries).Error; err != nil {
-			response.Fail(c, response.System, "无法读取事件投递记录")
+			response.FailEvent(c, response.System, "api.could_not_read_the_event_delivery_history")
 			return
+		}
+		for i := range deliveries {
+			deliveries[i].LastError = locale.Record(deliveries[i].LastError)
 		}
 	}
 	if len(mf.CredentialSlots) > 0 {
 		var bindings []credentialBinding
 		if err := m.db.Where("plugin_id = ?", p.ID).Find(&bindings).Error; err != nil {
-			response.Fail(c, response.System, "无法读取插件凭据授权")
+			response.FailEvent(c, response.System, "api.could_not_read_the_plugin_s_credential")
 			return
 		}
 		grant.Credentials = map[string]string{}
@@ -294,7 +300,7 @@ func (m *Module) saveCapabilities(c *gin.Context) {
 	id := c.Param("id")
 	release, err := m.tasks.Acquire("plugin:" + id)
 	if err != nil {
-		response.Fail(c, response.Conflict, "插件忙")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy")
 		return
 	}
 	defer release()
@@ -303,30 +309,30 @@ func (m *Module) saveCapabilities(c *gin.Context) {
 		return
 	}
 	if p.Operation != nil {
-		response.Fail(c, response.Conflict, "插件存在未恢复的操作记录")
+		response.FailEvent(c, response.Conflict, "api.plugin_has_unrecovered_operation_records")
 		return
 	}
 	var mf Manifest
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil {
-		response.Fail(c, response.System, "无法读取插件清单")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_list")
 		return
 	}
 	existing, err := loadTransitionGrant(m.db, id)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取插件当前授权")
+		response.FailEvent(c, response.System, "api.could_not_read_current_authorization_for_plugin")
 		return
 	}
 	in.DisabledPermissions = slices.Clone(existing.DisabledPermissions)
 	if err := m.validateGrant(c, mf, &in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := validateGrantPermissions(mf, existing, in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := m.saveGrants(id, mf, in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	m.replaceSchedules(id, mf, in)
@@ -351,35 +357,35 @@ func validateGrantPermissions(mf Manifest, existing, in capabilityGrant) error {
 			slices.Sort(oldIDs)
 			newIDs := *in.resourceIDs(scope.Kind)
 			if (isAll || len(newIDs) > 0) && (isAll != wasAll || !slices.Equal(oldIDs, newIDs)) {
-				return errors.New(scope.Label + "授权对应的能力权限已全部关闭，请先在「能力」页开启")
+				return localize.Error("error.plugin_scope_disabled", scope.Label)
 			}
 		}
 	}
 	if existing.permissionDisabled("credentials.read") {
 		for slot, credID := range in.Credentials {
 			if credID != "" && credID != existing.Credentials[slot] {
-				return errors.New(permissionDeniedMessage("credentials.read", true))
+				return permissionDenied("credentials.read", true)
 			}
 		}
 	}
 	if existing.permissionDisabled("notifications.send") && in.ChannelID != "" && in.ChannelID != existing.ChannelID {
-		return errors.New(permissionDeniedMessage("notifications.send", true))
+		return permissionDenied("notifications.send", true)
 	}
 	for _, ev := range in.Events {
 		if slices.Contains(existing.Events, ev) {
 			continue
 		}
 		if existing.permissionDisabled("events.subscribe") {
-			return errors.New(permissionDeniedMessage("events.subscribe", true))
+			return permissionDenied("events.subscribe", true)
 		}
 		if perm := eventPermissions[ev]; perm != "" && existing.permissionDisabled(perm) {
-			return errors.New(permissionDeniedMessage(perm, true))
+			return permissionDenied(perm, true)
 		}
 	}
 	if existing.permissionDisabled("jobs.run") {
 		for jobID, expr := range in.Schedules {
 			if expr != "" && expr != existing.Schedules[jobID] {
-				return errors.New(permissionDeniedMessage("jobs.run", true))
+				return permissionDenied("jobs.run", true)
 			}
 		}
 	}
@@ -393,7 +399,7 @@ func (m *Module) validateGrant(c *gin.Context, mf Manifest, in *capabilityGrant)
 		if !slices.ContainsFunc(resourceScopes, func(scope resourceScope) bool {
 			return scope.Kind == kind && scope.declared(mf)
 		}) {
-			return errors.New("插件未声明该资源类别：" + kind)
+			return localize.Error("error.undeclared_resource", kind)
 		}
 	}
 	for _, scope := range resourceScopes {
@@ -406,7 +412,7 @@ func (m *Module) validateGrant(c *gin.Context, mf Manifest, in *capabilityGrant)
 			continue
 		}
 		if !scope.declared(mf) {
-			return errors.New("插件未声明" + scope.Label + "权限")
+			return localize.Error("error.plugin_scope_undeclared", scope.Label)
 		}
 		slices.Sort(*ids)
 		*ids = slices.Compact(*ids)
@@ -414,26 +420,26 @@ func (m *Module) validateGrant(c *gin.Context, mf Manifest, in *capabilityGrant)
 		for _, id := range *ids {
 			if !slices.ContainsFunc(rows, func(row resource) bool { return row.ID == id }) {
 				if err != nil {
-					return errors.New("暂时无法校验" + scope.Label + "授权")
+					return localize.Error("error.plugin_scope_unavailable", scope.Label)
 				}
-				return errors.New(scope.Label + "授权包含无效资源")
+				return localize.Error("error.plugin_scope_invalid_resource", scope.Label)
 			}
 		}
 	}
 	if in.ChannelID != "" {
 		if !slices.Contains(mf.Permissions, "notifications.send") {
-			return errors.New("插件未声明通知权限")
+			return localize.Error("error.plugin_undeclared_notification_permissions")
 		}
 		channels, err := m.services.Alerts.PluginChannels(c.Request.Context())
 		if err != nil || !slices.ContainsFunc(channels, func(ch alerts.PluginChannel) bool { return ch.ID == in.ChannelID }) {
-			return errors.New("请选择已启用的通知渠道")
+			return localize.Error("error.select_the_channel_of_notification_that_has")
 		}
 	}
 	slices.Sort(in.Events)
 	in.Events = slices.Compact(in.Events)
 	for _, event := range in.Events {
 		if !slices.Contains(mf.Events, event) {
-			return errors.New("插件未声明该事件：" + event)
+			return localize.Error("error.undeclared_event", event)
 		}
 	}
 	for id, expression := range in.Schedules {
@@ -444,10 +450,10 @@ func (m *Module) validateGrant(c *gin.Context, mf Manifest, in *capabilityGrant)
 		}
 		index := slices.IndexFunc(mf.Jobs, func(job Job) bool { return job.ID == id })
 		if index < 0 {
-			return errors.New("插件未声明该计划任务：" + id)
+			return localize.Error("error.undeclared_schedule", id)
 		}
 		if slices.ContainsFunc(mf.Jobs[index].Params, func(field Env) bool { return field.Required && field.Default == "" }) {
-			return errors.New("定时执行需要为必填参数声明默认值：" + id)
+			return localize.Error("error.schedule_default_required", id)
 		}
 		if err := m.services.Cron.ValidatePluginSchedule(expression); err != nil {
 			return fmt.Errorf("%s：%w", id, err)
@@ -470,7 +476,7 @@ func (m *Module) runJob(c *gin.Context) {
 	}
 	id, err := m.submitJob(p.ID, c.Param("job"), auth.Current(c).User.Username, m.auth.ClientIP(c), "", "manual", input.Params)
 	if err != nil {
-		response.Fail(c, response.Conflict, err.Error())
+		response.FailError(c, response.Conflict, err)
 		return
 	}
 	c.Set("panel.taskSubmitted", true)
@@ -480,7 +486,7 @@ func (m *Module) runJob(c *gin.Context) {
 func (m *Module) siteActions(c *gin.Context) {
 	var rows []store.Plugin
 	if m.db.Where("enabled = ?", true).Find(&rows).Error != nil {
-		response.Fail(c, response.System, "无法读取插件入口")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_entry")
 		return
 	}
 	out := []gin.H{}
@@ -491,7 +497,7 @@ func (m *Module) siteActions(c *gin.Context) {
 		}
 		grant, err := m.grant(p.ID)
 		if err == nil && !grant.permissionDisabled("sites.read") && grant.allowsResource("sites", c.Param("site")) {
-			out = append(out, gin.H{"pluginId": p.ID, "title": mf.SiteAction.Title, "version": p.Version, "embed": mf.SiteAction.Embed})
+			out = append(out, gin.H{"pluginId": p.ID, "title": mf.presentation(localize.FromRequest(c.Request)).SiteAction.Title, "version": p.Version, "embed": mf.SiteAction.Embed})
 		}
 	}
 	response.OK(c, out)

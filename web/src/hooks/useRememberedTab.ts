@@ -8,6 +8,7 @@ export type Section =
   | 'docker'
   | 'dockerImages'
   | 'security'
+  | 'securityCertificates'
   | 'waf'
   | 'site-monitor'
   | 'databases'

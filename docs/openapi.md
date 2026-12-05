@@ -1,5 +1,7 @@
 # EzPanel OpenAPI
 
+简体中文 · [English](openapi.en.md)
+
 [下载 OpenAPI 3.1 规范](openapi.yaml)。可导入 Swagger UI、Postman 等支持 OpenAPI 3.1 的工具，服务器地址填写当前面板的完整来源地址，例如 `https://panel.example.com` 或 `https://panel.example.com:18081`。
 
 ## 创建令牌与调用
@@ -16,7 +18,7 @@ curl --fail-with-body -sS \
   'https://panel.example.com/api/websites?page=1&page_size=20'
 ```
 
-经过反向代理时，请转发 Authorization，并使用和面板配置匹配的协议与域名。HTTP 来源校验仍适用，局域网代理配置参见[运维文档](operations.md#tls反向代理与运维命令)。
+经过反向代理时，请转发 Authorization，并使用和面板配置匹配的协议与域名。HTTP 来源校验仍适用，代理配置参见 [TLS 与反向代理](operations.md#tls-与反向代理)。
 
 ## 接口范围
 
@@ -40,3 +42,9 @@ JSON 接口使用 `{ "code": 0, "msg": "ok", "data": … }`，失败时 `data` �
 返回 `data.taskId` 表示任务已提交。可通过 `GET /api/tasks/{taskId}` 读取状态及日志，使用响应中的 `nextOffset` 增量读取。计划任务的手动运行使用 `data.runId`，可在该计划任务的运行历史中查询。
 
 一次性展示的 API 令牌、MCP 接入说明和部署用数据库密码都属于敏感信息。请存入凭据存储，在日志、脚本仓库和工单中使用掩码。
+
+## 网站监控分页接口 v2
+
+网站监控的 `sites`、`visitors`、`spiders/logs`、`spiders/urls`、`logs/error`、`logs/access` 和 `logs/slow` 提供 `GET /api/v2/site-monitor/<路径>`。沿用原接口的权限、筛选、记录字段和统计范围。分页统一使用 `page` 和 `page_size`。每页最多 100 条，响应的 `data` 包含 `list` 和 `total`。
+
+JSON 失败响应额外提供 `error` 事件码，例如 `api.page.size_limit`。程序可根据该字段处理失败，`msg` 用于展示。原 `/api/site-monitor/` 路径继续返回各接口原有的字段和结构。

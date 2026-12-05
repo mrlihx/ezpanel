@@ -1,13 +1,16 @@
+import { t as translate } from '../i18n';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { useAuth } from '../stores/auth';
+import { language } from '../i18n';
 
 type Options = AxiosRequestConfig & { silentError?: boolean };
-type Envelope<T> = { code: number; msg: string; data: T };
+type Envelope<T> = { code: number; msg: string; data: T; error?: string };
 export class APIError extends Error {
   constructor(
     public code: number,
     message: string,
     public status?: number,
+    public eventCode?: string,
   ) {
     super(message);
   }
@@ -18,7 +21,7 @@ export function configureErrors(handler: typeof showError) {
 }
 const client = axios.create({
   baseURL: '/',
-  headers: { 'X-Panel-Request': '1' },
+  headers: { 'X-Panel-Request': '1', 'Accept-Language': language },
 });
 
 let activityUntil = 0;
@@ -52,7 +55,12 @@ export async function request<T>(
   try {
     const result = await client.request<Envelope<T>>({ url, ...options });
     if (result.data.code !== 0)
-      throw new APIError(result.data.code, result.data.msg);
+      throw new APIError(
+        result.data.code,
+        result.data.msg,
+        result.status,
+        result.data.error,
+      );
     return result.data.data;
   } catch (error) {
     if (axios.isCancel(error)) throw error;
@@ -64,8 +72,12 @@ export async function request<T>(
         ? error
         : new APIError(
             body?.code ?? 5000,
-            body?.msg ?? '请求失败，请检查连接后重试',
+            body?.msg ??
+              translate(
+                'ui.request_failed_check_your_connection_and_try_again',
+              ),
             axios.isAxiosError(error) ? error.response?.status : undefined,
+            body?.error,
           );
     const sessionEnded =
       failure.status === 404 &&

@@ -1,13 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -21,16 +21,16 @@ import (
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/security"
+	"ezpanel/internal/module/sysinfo"
+	"ezpanel/internal/store"
 	"ezpanel/internal/version"
+	installscript "ezpanel/scripts"
 	"golang.org/x/crypto/bcrypt"
 )
 
-const (
-	panelUnit        = "ezpanel.service"
-	githubInstallURL = "https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install.sh"
-	giteeInstallURL  = "https://gitee.com/mrlihx/ezpanel/raw/main/scripts/install.sh"
-)
+const panelUnit = "ezpanel.service"
 
 type adminOptions struct {
 	port                int
@@ -45,42 +45,43 @@ type panelCommand struct {
 }
 
 var panelCommands = []panelCommand{
-	{"help", "[command]", "列出所有命令，或查看指定命令的帮助", false},
-	{"info", "", "查看版本、管理员账号、访问地址和监听端口", true},
-	{"start", "", "启动面板服务", false},
-	{"stop", "", "停止面板服务", false},
-	{"restart", "", "重启面板服务", false},
-	{"status", "", "查看面板服务状态", false},
-	{"logs", "[--follow]", "查看最近 100 行面板日志，--follow 可持续跟踪", false},
-	{"reset-port", "--port <port>", "设置面板监听端口（1–65535）", true},
-	{"external-access", "--mode <on|off>", "开启或关闭非回环网卡的面板直连", true},
-	{"reset-entry", "[--entry <entry>]", "设置安全入口，至少 5 位字母或数字，省略时随机生成", true},
-	{"reset-username", "--username <name>", "修改管理员用户名并注销旧会话", true},
-	{"reset-password", "", "交互式重置管理员密码并注销旧会话", true},
-	{"unlock-login", "--ip <address>", "清除指定来源 IP 的登录锁定", true},
-	{"clear-ua", "", "一键移除面板 User-Agent 访问限制", true},
-	{"disable-totp", "", "关闭并清除面板动态口令（TOTP）认证", true},
-	{"clear-domain", "", "移除面板域名绑定并恢复直连访问", true},
-	{"disable-ssl", "", "关闭面板 HTTPS/SSL 访问", true},
-	{"upgrade", "", "下载并运行官方升级脚本升级面板", false},
-	{"uninstall", "", "交互式卸载面板服务和程序，保留面板及业务数据", false},
-	{"ready", "", "检查面板入口和匿名会话拦截是否就绪", true},
-	{"upgrade-check", "", "检查面板是否有阻止升级的活动任务", true},
-	{"hardening-recover", "", "关闭系统加固并解除本功能添加的保护，运行中的面板会短暂停止后恢复", true},
-	{"version", "[--tag]", "查看程序版本", false},
-	{"server", "[--init]", "运行面板进程，--init 交互初始化后退出", true},
+	{"help", "[command]", "cli.command.help.help", false},
+	{"info", "[--listen-address]", "cli.command.info.help", true},
+	{"start", "", "cli.command.start.help", false},
+	{"stop", "", "cli.command.stop.help", false},
+	{"restart", "", "cli.command.restart.help", false},
+	{"status", "", "cli.command.status.help", false},
+	{"logs", "[--follow]", "cli.command.logs.help", false},
+	{"reset-port", "--port <port>", "cli.command.reset_port.help", true},
+	{"external-access", "--mode <on|off>", "cli.command.external_access.help", true},
+	{"reset-entry", "[--entry <entry>]", "cli.command.reset_entry.help", true},
+	{"reset-username", "--username <name>", "cli.command.reset_username.help", true},
+	{"reset-password", "", "cli.command.reset_password.help", true},
+	{"unlock-login", "--ip <address>", "cli.command.unlock_login.help", true},
+	{"clear-ua", "", "cli.command.clear_ua.help", true},
+	{"disable-totp", "", "cli.command.disable_totp.help", true},
+	{"clear-domain", "", "cli.command.clear_domain.help", true},
+	{"disable-ssl", "", "cli.command.disable_ssl.help", true},
+	{"upgrade", "", "cli.command.upgrade.help", false},
+	{"uninstall", "", "cli.command.uninstall.help", false},
+	{"purge", "[--preview]", "cli.command.purge.help", true},
+	{"ready", "", "cli.command.ready.help", true},
+	{"upgrade-check", "", "cli.command.upgrade_check.help", true},
+	{"hardening-recover", "", "cli.command.hardening_recover.help", true},
+	{"version", "[--tag]", "cli.command.version.help", false},
+	{"server", "[--init]", "cli.command.server.help", true},
 }
 
 func printHelp() {
-	fmt.Println("用法：ezpanel <命令> [选项]")
+	fmt.Println(cliText("cli.help.usage"))
 	fmt.Println()
 	for _, command := range panelCommands {
 		usage := strings.TrimSpace(command.name + " " + command.options)
-		fmt.Printf("  %-35s %s\n", usage, command.description)
+		fmt.Printf("  %-35s %s\n", usage, cliText(command.description))
 	}
-	fmt.Println("\n运行 ezpanel help <命令> 或 ezpanel <命令> --help 查看详情。")
-	fmt.Println("在终端直接运行 ezpanel 可打开数字操作菜单。")
-	fmt.Println("读取面板配置的命令可用 --install-dir <path> 指定安装目录，默认为 /opt/ezpanel。")
+	fmt.Println(cliText("cli.help.more"))
+	fmt.Println(cliText("cli.help.menu"))
+	fmt.Println(cliText("cli.help.install_dir_hint"))
 }
 
 func (command panelCommand) printHelp() {
@@ -88,10 +89,10 @@ func (command panelCommand) printHelp() {
 	if command.usesConfig {
 		usage += " [--install-dir <path>] [--dev]"
 	}
-	fmt.Printf("用法：ezpanel %s\n\n%s\n", usage, command.description)
+	fmt.Print(cliText("cli.help.command_usage", usage, localize.New(command.description)))
 	if command.usesConfig {
-		fmt.Println("\n  --install-dir <path>  安装目录，默认为 /opt/ezpanel")
-		fmt.Println("  --dev                 开发模式，保留认证与来源校验")
+		fmt.Println(cliText("cli.help.install_dir"))
+		fmt.Println(cliText("cli.help.dev"))
 	}
 }
 
@@ -103,7 +104,7 @@ func printPanelInfo(cfg config.Config) error {
 	defer db.Close()
 	var username string
 	if err := db.QueryRow("SELECT username FROM users ORDER BY id LIMIT 1").Scan(&username); err != nil {
-		return fmt.Errorf("无法读取面板管理员：%w", err)
+		return localize.Wrap("error.could_not_read_the_panel_administrator", 0, err)
 	}
 	if stdout, err := os.Stdout.Stat(); err == nil && stdout.Mode()&os.ModeCharDevice != 0 && terminal() {
 		bold, accent, reset := "", "", ""
@@ -111,21 +112,20 @@ func printPanelInfo(cfg config.Config) error {
 			bold, accent, reset = "\x1b[1m", "\x1b[36m", "\x1b[0m"
 		}
 		origin := cfg.PanelOrigin("")
-		tls := "未启用"
+		tls := cliText("cli.tls.disabled")
 		if cfg.TLSCert != "" {
-			tls = "已启用"
+			tls = cliText("cli.tls.enabled")
 		}
-		fmt.Printf("\n  %sEzPanel 面板信息%s\n  ────────────────────────────────\n", bold, reset)
-		fmt.Printf("  访问地址  %s%s/%s%s\n", accent, origin, cfg.Entry, reset)
+		fmt.Print(cliText("cli.info.title", bold, reset))
+		fmt.Print(cliText("cli.info.address", accent, origin, cfg.Entry, reset))
 		if cfg.DirectIPAccess() {
-			fmt.Printf("  外网直连  %s://<服务器公网IP>:%d/%s\n", origin.Scheme, cfg.Port, cfg.Entry)
+			fmt.Print(cliText("cli.info.public_address", origin.Scheme, cfg.Port, cfg.Entry))
 		}
-		fmt.Printf("  监听地址  %s\n  TLS       %s\n  管理账号  %s\n  面板版本  %s\n  安装目录  %s\n\n",
-			net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port)), tls, username, version.Version, cfg.InstallDir)
+		fmt.Print(cliText("cli.info.details", net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port)), tls, username, version.Version, cfg.InstallDir))
 		return nil
 	}
 	printPanelAddress(cfg)
-	fmt.Printf("管理员: %s\n版本: %s\n安装目录: %s\n", username, version.Version, cfg.InstallDir)
+	fmt.Print(cliAccessText("cli.info.machine_details", username, version.Version, cfg.InstallDir))
 	return nil
 }
 
@@ -133,14 +133,14 @@ func printPanelAddress(cfg config.Config) {
 	addr := net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port))
 	origin := cfg.PanelOrigin("")
 	if cfg.DirectIPAccess() {
-		fmt.Printf("外网直连: %s://<服务器公网IP>:%d/%s\n", origin.Scheme, cfg.Port, cfg.Entry)
+		fmt.Print(cliAccessText("cli.info.machine_public", origin.Scheme, cfg.Port, cfg.Entry))
 	}
-	fmt.Printf("访问地址: %s/%s\n监听: %s\nTLS: %t\n", origin, cfg.Entry, addr, cfg.TLSCert != "")
+	fmt.Print(cliAccessText("cli.info.machine_addresses", origin, cfg.Entry, addr, cfg.TLSCert != ""))
 }
 
 func panelServiceCommand(action string, follow bool) error {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return errors.New("面板服务管理需要 Linux 本机 root")
+		return localize.Error("error.panel_service_management_requires_linux_based_root")
 	}
 	name, args := "systemctl", []string{action, "--no-pager", panelUnit}
 	if action == "logs" {
@@ -151,16 +151,41 @@ func panelServiceCommand(action string, follow bool) error {
 	}
 	path, err := executor.LookPath(name)
 	if err != nil {
-		return fmt.Errorf("找不到 %s：%w", name, err)
+		return localize.Wrap("error.not_found", 1, fmt.Sprintf("%s", name), err)
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	cmd.Stderr = os.Stderr
+	if action != "logs" {
+		cmd.Stdout = os.Stdout
+		return cmd.Run()
+	}
+
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	reader := bufio.NewReader(output)
+	for {
+		line, err := reader.ReadString('\n')
+		if line != "" {
+			fmt.Print(cliLocale.RuntimeLog(line))
+		}
+		if err != nil {
+			waitErr := cmd.Wait()
+			if err == io.EOF {
+				return waitErr
+			}
+			return errors.Join(err, waitErr)
+		}
+	}
 }
 
 func resetPanelAccess(command string, old config.Config, options adminOptions) error {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return errors.New("修改面板监听或入口需要 Linux 本机 root")
+		return localize.Error("error.change_panel_listening_or_access_requires_linux")
 	}
 	next := old
 	switch command {
@@ -177,7 +202,7 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 		case "off":
 			next.ListenAddr = "127.0.0.1"
 		default:
-			return errors.New("请使用 --mode on 开启，或 --mode off 关闭")
+			return localize.Error("error.use_mode_on_or_mode_off_to")
 		}
 	case "reset-port":
 		next.Port = options.port
@@ -214,9 +239,9 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 		next.PanelCertificateID == old.PanelCertificateID {
 		switch command {
 		case "clear-domain":
-			fmt.Println("当前未绑定面板域名。")
+			fmt.Println(cliText("cli.domain_not_bound"))
 		case "disable-ssl":
-			fmt.Println("当前未开启面板 SSL。")
+			fmt.Println(cliText("cli.tls_not_enabled"))
 		}
 		printPanelAddress(old)
 		return nil
@@ -224,7 +249,7 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 	if portChanged {
 		listener, err := net.Listen("tcp", net.JoinHostPort(next.ListenAddr, strconv.Itoa(next.Port)))
 		if err != nil {
-			return fmt.Errorf("新端口无法监听：%w", err)
+			return localize.Wrap("error.new_port_cannot_listen", 0, err)
 		}
 		listener.Close()
 	}
@@ -235,18 +260,18 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 	}
 	output, err := exec.Command(path, "show", "-p", "WorkingDirectory", "-p", "ActiveState", panelUnit).Output()
 	if err != nil {
-		return fmt.Errorf("无法查询面板服务：%w", err)
+		return localize.Wrap("error.could_not_query_the_panel_service", 0, err)
 	}
 	active := false
 	for _, line := range strings.Split(string(output), "\n") {
 		if dir, ok := strings.CutPrefix(line, "WorkingDirectory="); ok && dir != "" && filepath.Clean(dir) != filepath.Clean(old.InstallDir) {
-			return fmt.Errorf("面板服务使用安装目录 %s，请用 --install-dir 指定", dir)
+			return localize.Error("error.panel_service_use_installer_directory_specify_by", fmt.Sprintf("%s", dir))
 		}
 		switch line {
 		case "ActiveState=active":
 			active = true
 		case "ActiveState=activating", "ActiveState=deactivating", "ActiveState=reloading":
-			return errors.New("面板服务正在切换状态，请稍后重试")
+			return localize.Error("error.panel_service_is_switching_please_try_again")
 		}
 	}
 	if active {
@@ -285,7 +310,7 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 	if err != nil {
 		restoreErr := config.Save(old)
 		if restoreErr != nil {
-			return errors.Join(err, fmt.Errorf("恢复原面板配置失败：%w", restoreErr))
+			return errors.Join(err, localize.Wrap("error.restore_original_panel_configuration_failed", 0, restoreErr))
 		}
 		if portChanged {
 			restoreErr = refreshFirewall(old)
@@ -294,15 +319,15 @@ func resetPanelAccess(command string, old config.Config, options adminOptions) e
 			restoreErr = errors.Join(restoreErr, panelServiceCommand("restart", false))
 		}
 		if restoreErr != nil {
-			return errors.Join(err, fmt.Errorf("恢复原面板运行状态失败：%w", restoreErr))
+			return errors.Join(err, localize.Wrap("error.failed_to_restore_original_panel_to_active", 0, restoreErr))
 		}
-		return fmt.Errorf("修改失败，已恢复原面板配置：%w", err)
+		return localize.Wrap("error.change_failed_original_panel_configuration_restored", 0, err)
 	}
 	switch command {
 	case "clear-domain":
-		fmt.Println("面板域名绑定已移除。")
+		fmt.Println(cliText("cli.domain_unbound"))
 	case "disable-ssl":
-		fmt.Println("面板 SSL 已关闭。")
+		fmt.Println(cliText("cli.tls_disabled"))
 	}
 	printPanelAddress(next)
 	return nil
@@ -353,7 +378,7 @@ func replaceDirectPort(raw string, oldPort, newPort int) string {
 
 func resetPanelAccount(command string, cfg config.Config, options adminOptions) error {
 	if os.Geteuid() != 0 {
-		return errors.New("管理面板账号需要本机 root")
+		return localize.Error("error.manage_panel_accounts_requires_the_host_root")
 	}
 	var ip netip.Addr
 	column, value := "username", options.username
@@ -362,7 +387,7 @@ func resetPanelAccount(command string, cfg config.Config, options adminOptions) 
 		var err error
 		ip, err = netip.ParseAddr(options.ip)
 		if err != nil || ip.Zone() != "" {
-			return errors.New("请通过 --ip 指定有效的来源 IP")
+			return localize.Error("error.please_specify_a_valid_source_by_ip")
 		}
 		ip = ip.Unmap()
 	case "reset-username":
@@ -370,16 +395,16 @@ func resetPanelAccount(command string, cfg config.Config, options adminOptions) 
 			return err
 		}
 	case "reset-password":
-		password, err := readPassword("新密码: ")
+		password, err := readPassword(cliText("cli.prompt.new_password"))
 		if err != nil {
 			return err
 		}
-		confirm, err := readPassword("确认密码: ")
+		confirm, err := readPassword(cliText("cli.prompt.confirm_password"))
 		if err != nil {
 			return err
 		}
 		if password != confirm {
-			return errors.New("两次密码不一致")
+			return localize.Error("error.two_different_password")
 		}
 		if err = auth.ValidatePassword(password); err != nil {
 			return err
@@ -400,7 +425,7 @@ func resetPanelAccount(command string, cfg config.Config, options adminOptions) 
 		if _, err = db.Exec("DELETE FROM login_attempts WHERE ip = ?", ip.String()); err != nil {
 			return err
 		}
-		fmt.Printf("已清除 %s 的登录失败记录\n", ip)
+		fmt.Print(cliText("cli.sign_in_unlocked", ip))
 		return nil
 	}
 
@@ -411,7 +436,7 @@ func resetPanelAccount(command string, cfg config.Config, options adminOptions) 
 	defer tx.Rollback()
 	var id int64
 	if err = tx.QueryRow("SELECT id FROM users ORDER BY id LIMIT 1").Scan(&id); err != nil {
-		return fmt.Errorf("无法读取面板管理员：%w", err)
+		return localize.Wrap("error.could_not_read_the_panel_administrator", 0, err)
 	}
 	if _, err = tx.Exec("UPDATE users SET "+column+" = ?, auth_version = auth_version + 1 WHERE id = ?", value, id); err != nil {
 		return err
@@ -422,7 +447,7 @@ func resetPanelAccount(command string, cfg config.Config, options adminOptions) 
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	fmt.Println("管理员凭据已更新，请重新登录")
+	fmt.Println(cliText("cli.credentials_updated"))
 	return nil
 }
 
@@ -436,29 +461,29 @@ func isPanelServiceActive() bool {
 
 func resetPanelSecurity(command string, cfg config.Config) error {
 	if !cfg.Dev && os.Geteuid() != 0 {
-		return errors.New("修改面板安全策略需要本机 root")
+		return localize.Error("error.modifying_panel_security_policy_requires_your_own")
 	}
 	switch command {
 	case "clear-ua":
 		if err := clearUserAgentRestriction(cfg); err != nil {
 			return err
 		}
-		fmt.Println("已移除面板 User-Agent 访问限制。")
+		fmt.Println(cliText("cli.ua_removed"))
 		if !cfg.Dev && runtime.GOOS == "linux" && isPanelServiceActive() {
 			if err := panelServiceCommand("restart", false); err != nil {
-				return fmt.Errorf("策略已保存，但重启面板服务失败：%w", err)
+				return localize.Wrap("error.the_policy_was_saved_but_restarting_the", 0, err)
 			}
-			fmt.Println("面板服务已重启，新策略已生效。")
+			fmt.Println(cliText("cli.service_restarted"))
 		}
 		return nil
 	case "disable-totp":
 		if err := disablePanelTOTP(cfg); err != nil {
 			return err
 		}
-		fmt.Println("已关闭面板动态口令（TOTP）认证并清除绑定密钥。")
+		fmt.Println(cliText("cli.totp_disabled"))
 		return nil
 	default:
-		return fmt.Errorf("未知安全命令 %q", command)
+		return localize.Error("error.unknown_security_command", fmt.Sprintf("%q", command))
 	}
 }
 
@@ -472,7 +497,7 @@ func clearUserAgentRestriction(cfg config.Config) error {
 	defer cancel()
 	policy, err := auth.ReadSecurityPolicy(ctx, db)
 	if err != nil {
-		return fmt.Errorf("无法读取安全访问策略：%w", err)
+		return localize.Wrap("error.could_not_read_the_security_access_policy", 0, err)
 	}
 	policy.UserAgentEnabled = false
 	policy.UserAgentAllow = ""
@@ -487,7 +512,7 @@ func clearUserAgentRestriction(cfg config.Config) error {
 		string(raw),
 	)
 	if err != nil {
-		return fmt.Errorf("无法更新安全访问策略：%w", err)
+		return localize.Wrap("error.could_not_update_the_security_access_policy", 0, err)
 	}
 	return nil
 }
@@ -505,87 +530,69 @@ func disablePanelTOTP(cfg config.Config) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", "auth.totp.config"); err != nil {
-		return fmt.Errorf("无法清除动态口令配置：%w", err)
+	var id uint
+	if err = tx.QueryRowContext(ctx, "SELECT id FROM users ORDER BY id LIMIT 1").Scan(&id); err != nil {
+		return localize.Wrap("error.could_not_read_the_panel_administrator", 0, err)
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM auth_totp_uses"); err != nil {
-		return fmt.Errorf("无法清除动态口令记录：%w", err)
+	const legacyKey = "auth.totp.config"
+	var legacy string
+	if tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", legacyKey).Scan(&legacy) == nil {
+		raw, decryptErr := store.Decrypt(cfg.AESKey, legacy)
+		var entry struct{ UserID uint }
+		if decryptErr == nil && json.Unmarshal([]byte(raw), &entry) == nil && entry.UserID == id {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", legacyKey); err != nil {
+				return localize.Wrap("error.could_not_clear_the_one_time_password", 0, err)
+			}
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", fmt.Sprintf("%s.%d", legacyKey, id)); err != nil {
+		return localize.Wrap("error.could_not_clear_the_one_time_password", 0, err)
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM auth_totp_uses WHERE user_id = ?", id); err != nil {
+		return localize.Wrap("error.could_not_clear_the_one_time_password_2", 0, err)
 	}
 	return tx.Commit()
 }
 
 func runPanelInstaller(installDir, action string) error {
-	operation := "升级"
+	operation := localize.New("cli.upgrade")
 	if action == "uninstall" {
-		operation = "卸载"
+		operation = localize.New("cli.uninstall")
 		if !terminal() {
-			return errors.New("卸载面板需要交互终端确认")
+			return localize.Error("error.uninstall_panel_requires_interactive_terminal_confirmation")
 		}
 	}
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return fmt.Errorf("%s面板需要 Linux 本机 root", operation)
+		return localize.Error("error.panel_needs_linux_machine_root", operation)
 	}
 	bashPath, err := executor.LookPath("bash")
 	if err != nil {
-		return fmt.Errorf("找不到 bash：%w", err)
+		return localize.Wrap("error.rash", 0, err)
 	}
-	fmt.Println("正在获取官方安装脚本...")
-	urls := [2]string{githubInstallURL, giteeInstallURL}
-	source, _ := os.ReadFile(filepath.Join(installDir, "data", "panel-release-source"))
-	if strings.TrimSpace(string(source)) == "gitee" {
-		urls[0], urls[1] = urls[1], urls[0]
-	}
-	scriptPath, cleanup, err := downloadInstallScript(urls[0])
+	work, err := os.MkdirTemp("", "ezpanel-installer-*")
 	if err != nil {
-		scriptPath, cleanup, err = downloadInstallScript(urls[1])
+		return err
 	}
-	if err != nil {
-		localScript := filepath.Join(installDir, "scripts", "install.sh")
-		if info, statErr := os.Stat(localScript); statErr == nil && !info.IsDir() {
-			fmt.Printf("下载官方脚本失败（%v），改用本地脚本：%s\n", err, localScript)
-			scriptPath = localScript
-			cleanup = func() {}
-		} else {
-			return fmt.Errorf("无法下载官方安装脚本：%w", err)
+	defer os.RemoveAll(work)
+	scriptPath := filepath.Join(work, "install.sh")
+	args := []string{scriptPath, action, "--install-dir", installDir}
+	if action == "uninstall" {
+		// 安装脚本随面板二进制分发，卸载时可以离线使用。
+		if err := os.WriteFile(scriptPath, installscript.Installer, 0600); err != nil {
+			return err
 		}
+	} else {
+		fmt.Println(cliText("cli.installer_download"))
+		source, _ := os.ReadFile(filepath.Join(installDir, "data", "panel-release-source"))
+		tag, err := sysinfo.DownloadVerifiedInstaller(context.Background(), strings.TrimSpace(string(source)), work)
+		if err != nil {
+			return localize.Wrap("error.could_not_download_the_official_installer", 0, err)
+		}
+		args = append(args, "--version", tag)
 	}
-	defer cleanup()
-
-	fmt.Printf("正在执行面板%s...\n", operation)
-	cmd := exec.Command(bashPath, scriptPath, action, "--install-dir", installDir)
+	fmt.Print(cliText("cli.installer_running", operation))
+	cmd := exec.Command(bashPath, args...)
+	cmd.Env = append(os.Environ(), "EZPANEL_INSTALL_LANGUAGE="+string(cliLocale))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
-}
-
-func downloadInstallScript(sourceURL string) (string, func(), error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(sourceURL)
-	if err != nil {
-		return "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	tmp, err := os.CreateTemp("", "ezpanel-install-*.sh")
-	if err != nil {
-		return "", nil, err
-	}
-	path := tmp.Name()
-	cleanup := func() { _ = os.Remove(path) }
-	if _, err = io.Copy(tmp, io.LimitReader(resp.Body, 4<<20)); err != nil {
-		tmp.Close()
-		cleanup()
-		return "", nil, err
-	}
-	if err = tmp.Chmod(0700); err != nil {
-		tmp.Close()
-		cleanup()
-		return "", nil, err
-	}
-	if err = tmp.Close(); err != nil {
-		cleanup()
-		return "", nil, err
-	}
-	return path, cleanup, nil
 }

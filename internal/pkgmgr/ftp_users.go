@@ -2,7 +2,6 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"unicode"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 )
 
@@ -74,10 +74,10 @@ func readFTPUsers(db string) ([]FTPUser, error) {
 func (m *Manager) ChangeFTPUser(ctx context.Context, action string, in FTPUser) error {
 	if !ftpUsername.MatchString(in.Name) || len(in.Remark) > 256 || strings.Contains(in.Remark, ":") ||
 		strings.IndexFunc(in.Remark+in.Password, unicode.IsControl) >= 0 {
-		return errors.New("FTP 用户名、备注或密码格式无效")
+		return localize.Error("error.ftp_invalid_user_name_comment_or_password")
 	}
 	if (action == "create" || in.Password != "") && (len(in.Password) < 10 || len(in.Password) > 128) {
-		return errors.New("请输入 10 到 128 字节的 FTP 密码")
+		return localize.Error("error.enter_the_ftp_password_for_10_to")
 	}
 	return m.ApplicationChange("ftp", func() error {
 		state, err := m.Status(ctx, "ftp")
@@ -95,137 +95,137 @@ func (m *Manager) ChangeFTPUser(ctx context.Context, action string, in FTPUser) 
 		if err != nil {
 			return err
 		}
-	present := false
-	off := map[string]bool{}
-	for _, row := range rows {
-		off[row.Name] = !row.Enabled
-		present = present || row.Name == in.Name
-	}
-	if action == "create" && present {
-		return errors.New("FTP 用户已存在")
-	}
-	if action != "create" && !present {
-		return errors.New("FTP 用户不存在")
-	}
-	bin, err := m.LookPath("pure-pw")
-	if err != nil {
-		return errors.New("找不到 Pure-FTPd 虚拟用户管理工具")
-	}
-	passwd, disabledPath := ftpUserFiles(db)
-	stage, err := os.MkdirTemp(filepath.Dir(db), ".ezpanel-ftp-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	draft := filepath.Join(stage, "passwd")
-	if old, err := os.ReadFile(passwd); err == nil {
-		if err = os.WriteFile(draft, old, 0600); err != nil {
-			return err
+		present := false
+		off := map[string]bool{}
+		for _, row := range rows {
+			off[row.Name] = !row.Enabled
+			present = present || row.Name == in.Name
 		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	run := func(password string, args ...string) error {
-		result, err := executor.Pipe(ctx, 20*time.Second, nil, strings.NewReader(password+"\n"+password+"\n"), nil, bin, args...)
+		if action == "create" && present {
+			return localize.Error("error.ftp_user_exists")
+		}
+		if action != "create" && !present {
+			return localize.Error("error.ftp_user_does_not_exist")
+		}
+		bin, err := m.LookPath("pure-pw")
 		if err != nil {
-			message := strings.TrimSpace(result.Stderr)
-			if password != "" {
-				message = strings.ReplaceAll(message, password, "***")
-			}
-			return fmt.Errorf("Pure-FTPd 用户操作失败: %s", message)
+			return localize.Error("error.could_not_find_pure_ftpd_virtual_user")
 		}
-		return nil
-	}
-	switch action {
-	case "create", "edit":
-		policy, err := pathsafe.New(m.cfg.InstallDir)
+		passwd, disabledPath := ftpUserFiles(db)
+		stage, err := os.MkdirTemp(filepath.Dir(db), ".ezpanel-ftp-")
 		if err != nil {
 			return err
 		}
-		root, err := policy.Check(in.Root, true)
-		if err != nil || policy.CheckTree(root) != nil || strings.ContainsAny(root, ":\r\n") {
-			return errors.New("FTP 根目录无效或受到保护")
-		}
-		if info, err := os.Stat(root); err != nil || !info.IsDir() {
-			return errors.New("FTP 根目录必须是已存在的目录")
-		}
-		args := []string{"usermod", in.Name, "-f", draft, "-d", root, "-c", in.Remark}
-		if action == "create" {
-			args[0] = "useradd"
-			args = append(args, "-u", "65534", "-g", "65534")
-		}
-		if err = run(in.Password, args...); err != nil {
-			return err
-		}
-		if action == "edit" && in.Password != "" {
-			if err = run(in.Password, "passwd", in.Name, "-f", draft); err != nil {
+		defer os.RemoveAll(stage)
+		draft := filepath.Join(stage, "passwd")
+		if old, err := os.ReadFile(passwd); err == nil {
+			if err = os.WriteFile(draft, old, 0600); err != nil {
 				return err
 			}
-		}
-		off[in.Name] = !in.Enabled
-	case "delete":
-		if err = run("", "userdel", in.Name, "-f", draft); err != nil {
+		} else if !os.IsNotExist(err) {
 			return err
 		}
-		delete(off, in.Name)
-	case "toggle":
-		off[in.Name] = !in.Enabled
-	default:
-		return errors.New("FTP 用户操作无效")
-	}
-	all, err := os.ReadFile(draft)
-	if err != nil {
-		return err
-	}
-	var active, disabled strings.Builder
-	for line := range strings.SplitSeq(string(all), "\n") {
-		if user, _, ok := strings.Cut(line, ":"); ok {
-			if off[user] {
-				disabled.WriteString(user + "\n")
-			} else {
-				active.WriteString(line + "\n")
+		run := func(password string, args ...string) error {
+			result, err := executor.Pipe(ctx, 20*time.Second, nil, strings.NewReader(password+"\n"+password+"\n"), nil, bin, args...)
+			if err != nil {
+				message := strings.TrimSpace(result.Stderr)
+				if password != "" {
+					message = strings.ReplaceAll(message, password, "***")
+				}
+				return localize.Error("error.pure_ftpd_user_operation_failed", fmt.Sprintf("%s", message))
 			}
+			return nil
 		}
-	}
-	filtered := filepath.Join(stage, "active")
-	next := filepath.Join(stage, "puredb")
-	if err = os.WriteFile(filtered, []byte(active.String()), 0600); err != nil {
-		return err
-	}
-	if err = run("", "mkdb", next, "-f", filtered); err != nil {
-		return err
-	}
-	if err = writeHostConfig(passwd, all); err != nil {
-		return err
-	}
-	if err = writeHostConfig(disabledPath, []byte(disabled.String())); err != nil {
-		return err
-	}
-	if err = os.Rename(next, db); err != nil {
-		return err
-	}
-	values, err := m.ftpValues(state)
-	if err != nil {
-		return err
-	}
-	if state.PkgManager == "apt-get" {
-		auth := filepath.Join(filepath.Dir(ftpConfDir), "auth")
-		if err = os.MkdirAll(auth, 0755); err != nil {
+		switch action {
+		case "create", "edit":
+			policy, err := pathsafe.New(m.cfg.InstallDir)
+			if err != nil {
+				return err
+			}
+			root, err := policy.Check(in.Root, true)
+			if err != nil || policy.CheckTree(root) != nil || strings.ContainsAny(root, ":\r\n") {
+				return localize.Error("error.ftp_root_directory_invalid_or_protected")
+			}
+			if info, err := os.Stat(root); err != nil || !info.IsDir() {
+				return localize.Error("error.ftp_root_directory_must_be_an_existing")
+			}
+			args := []string{"usermod", in.Name, "-f", draft, "-d", root, "-c", in.Remark}
+			if action == "create" {
+				args[0] = "useradd"
+				args = append(args, "-u", "65534", "-g", "65534")
+			}
+			if err = run(in.Password, args...); err != nil {
+				return err
+			}
+			if action == "edit" && in.Password != "" {
+				if err = run(in.Password, "passwd", in.Name, "-f", draft); err != nil {
+					return err
+				}
+			}
+			off[in.Name] = !in.Enabled
+		case "delete":
+			if err = run("", "userdel", in.Name, "-f", draft); err != nil {
+				return err
+			}
+			delete(off, in.Name)
+		case "toggle":
+			off[in.Name] = !in.Enabled
+		default:
+			return localize.Error("error.ftp_user_operation_invalid")
+		}
+		all, err := os.ReadFile(draft)
+		if err != nil {
 			return err
 		}
-		if names, err := os.ReadDir(auth); err == nil {
-			for _, entry := range names {
-				if target, e := filepath.EvalSymlinks(filepath.Join(auth, entry.Name())); e == nil && target == filepath.Join(ftpConfDir, "PureDB") {
-					return nil
+		var active, disabled strings.Builder
+		for line := range strings.SplitSeq(string(all), "\n") {
+			if user, _, ok := strings.Cut(line, ":"); ok {
+				if off[user] {
+					disabled.WriteString(user + "\n")
+				} else {
+					active.WriteString(line + "\n")
 				}
 			}
 		}
-		if err = os.Symlink("../conf/PureDB", filepath.Join(auth, "50ezpanel-puredb")); err != nil && !os.IsExist(err) {
+		filtered := filepath.Join(stage, "active")
+		next := filepath.Join(stage, "puredb")
+		if err = os.WriteFile(filtered, []byte(active.String()), 0600); err != nil {
 			return err
 		}
-	} else if values["PureDB"] != "" {
-		return nil
-	}
-	return m.writeFTPValues(ctx, state, map[string]string{"PureDB": db})
+		if err = run("", "mkdb", next, "-f", filtered); err != nil {
+			return err
+		}
+		if err = writeHostConfig(passwd, all); err != nil {
+			return err
+		}
+		if err = writeHostConfig(disabledPath, []byte(disabled.String())); err != nil {
+			return err
+		}
+		if err = os.Rename(next, db); err != nil {
+			return err
+		}
+		values, err := m.ftpValues(state)
+		if err != nil {
+			return err
+		}
+		if state.PkgManager == "apt-get" {
+			auth := filepath.Join(filepath.Dir(ftpConfDir), "auth")
+			if err = os.MkdirAll(auth, 0755); err != nil {
+				return err
+			}
+			if names, err := os.ReadDir(auth); err == nil {
+				for _, entry := range names {
+					if target, e := filepath.EvalSymlinks(filepath.Join(auth, entry.Name())); e == nil && target == filepath.Join(ftpConfDir, "PureDB") {
+						return nil
+					}
+				}
+			}
+			if err = os.Symlink("../conf/PureDB", filepath.Join(auth, "50ezpanel-puredb")); err != nil && !os.IsExist(err) {
+				return err
+			}
+		} else if values["PureDB"] != "" {
+			return nil
+		}
+		return m.writeFTPValues(ctx, state, map[string]string{"PureDB": db})
 	})
 }

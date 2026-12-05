@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -81,7 +82,7 @@ func (m *Module) ensureLocal(ctx context.Context) (bool, error) {
 		if row.Username == "root" && row.PasswordEnc == "" && state.InitialPasswordPath != "" {
 			password, err := os.ReadFile(state.InitialPasswordPath)
 			if err != nil && !os.IsNotExist(err) {
-				return true, errors.New("本机MySQL初始化凭据无法读取")
+				return true, localize.Error("error.mysql_initialisation_credential_cannot_be_read")
 			}
 			if len(password) > 0 {
 				row.PasswordEnc, err = store.Encrypt(m.cfg.AESKey, string(password))
@@ -109,7 +110,7 @@ func (m *Module) localCredentials(c *gin.Context) {
 		return
 	}
 	if !row.IsLocal {
-		response.Fail(c, response.Invalid, "此接口仅维护本机连接凭据")
+		response.FailEvent(c, response.Invalid, "api.this_interface_only_maintains_the_in_house")
 		return
 	}
 	var in struct {
@@ -120,7 +121,7 @@ func (m *Module) localCredentials(c *gin.Context) {
 		return
 	}
 	if in.Username == "" || len(in.Username) > 128 || len(in.Password) > 1024 || strings.ContainsRune(in.Username+in.Password, 0) {
-		response.Fail(c, response.Invalid, "账号或密码格式无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_account_or_password_format")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey(row.ID))

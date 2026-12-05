@@ -3,10 +3,11 @@ package pkgmgr
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const projectVenv = "/opt/ezpanel-venv"
@@ -81,7 +82,7 @@ func (m *Manager) ChangePythonProjectPackage(ctx context.Context, id string, run
 	_, err = m.Stream(ctx, 10*time.Minute, nil, onLine, docker, args...)
 	if err != nil {
 		_, _ = m.docker(context.WithoutCancel(ctx), 15*time.Second, "rm", "-f", container)
-		return errors.New("Python 依赖操作失败，请查看任务日志")
+		return localize.Error("error.python_dependent_operation_failed_see_task_log")
 	}
 	return nil
 }

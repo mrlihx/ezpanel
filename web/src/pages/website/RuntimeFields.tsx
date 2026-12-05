@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -215,15 +217,15 @@ export default function RuntimeFields({
       {runtime === 'java' && (
         <Form.Item
           name="runtimeLaunch"
-          label="启动方式"
+          label={translate('ui.start_mode')}
           rules={[{ required: true }]}
         >
           <Select<RuntimeLaunch>
             disabled={running}
             options={[
-              { value: 'file', label: '可执行 JAR' },
-              { value: 'tomcat', label: 'Tomcat 部署 WAR' },
-              { value: 'command', label: '命令行启动' },
+              { value: 'file', label: translate('ui.executable_jar') },
+              { value: 'tomcat', label: translate('ui.tomcat_deploy') },
+              { value: 'command', label: translate('ui.command_line_start') },
             ]}
             onChange={(value) => {
               if ((value === 'tomcat') !== tomcat) {
@@ -243,9 +245,16 @@ export default function RuntimeFields({
         <>
           <Form.Item
             name="runtimeEnvironment"
-            label="Tomcat 版本"
-            rules={[{ required: true, message: '请选择 Tomcat 版本' }]}
-            extra="选用已安装的环境，或在项目首次启动时准备镜像。"
+            label={translate('ui.tomcat_version')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_select_tomcat_version'),
+              },
+            ]}
+            extra={translate(
+              'ui.select_to_use_the_installed_environment_or_prepare',
+            )}
           >
             <Select
               loading={tomcatVersions.isFetching}
@@ -254,7 +263,7 @@ export default function RuntimeFields({
                   ...(tomcatVersions.data.installed.length
                     ? [
                         {
-                          label: '已安装环境',
+                          label: translate('ui.installed_environment'),
                           options: tomcatVersions.data.installed.map(
                             (item) => ({
                               value: item.id,
@@ -265,7 +274,7 @@ export default function RuntimeFields({
                       ]
                     : []),
                   {
-                    label: '首次启动时准备',
+                    label: translate('ui.prepare_for_initial_startup'),
                     options: tomcatVersions.data.presets
                       .filter(
                         (item) =>
@@ -291,20 +300,20 @@ export default function RuntimeFields({
                   size="small"
                   onClick={() => void tomcatVersions.refetch()}
                 >
-                  重试
+                  {translate('ui.retry')}
                 </Button>
               }
             />
           )}
         </>
       ) : (
-        <Form.Item label="运行环境" required>
+        <Form.Item label={translate('ui.runtimes')} required>
           <Space direction="vertical" style={{ width: '100%' }}>
             <Space.Compact style={{ width: '100%' }}>
               <Select
                 style={{ flex: 1 }}
-                aria-label="运行环境版本"
-                placeholder="请选择版本"
+                aria-label={translate('ui.run_environment_version')}
+                placeholder={translate('ui.please_select_a_version')}
                 value={activeKey}
                 options={versionOptions}
                 showSearch
@@ -332,19 +341,30 @@ export default function RuntimeFields({
                 }
                 onClick={() => void createEnvironment()}
               >
-                {choices.length ? '创建新环境' : '创建环境'}
+                {choices.length
+                  ? translate('ui.create_a_new_environment')
+                  : translate('ui.create_an_environment')}
               </Button>
             </Space.Compact>
             <Form.Item
               name="runtimeEnvironment"
               noStyle
-              rules={[{ required: true, message: '请选择或创建运行环境' }]}
+              rules={[
+                {
+                  required: true,
+                  message: translate(
+                    'ui.please_select_or_create_a_running_environment',
+                  ),
+                },
+              ]}
             >
               {choices.length ? (
                 <Select
                   style={{ width: '100%' }}
-                  aria-label="已有运行环境"
-                  placeholder="请选择已有环境"
+                  aria-label={translate('ui.existing_environments')}
+                  placeholder={translate(
+                    'ui.please_select_an_existing_environment',
+                  )}
                   disabled={running}
                   showSearch
                   optionFilterProp="label"
@@ -353,7 +373,11 @@ export default function RuntimeFields({
                       .map((project) => project.name)
                       .join('、');
                     const label = projects
-                      ? `${runtimeEnvironmentLabel(item, runtime)} · 关联项目：${projects}`
+                      ? t(
+                          'ui.linked_project',
+                          runtimeEnvironmentLabel(item, runtime),
+                          projects,
+                        )
                       : runtimeEnvironmentLabel(item, runtime);
                     return { value: item.id, label, title: label };
                   })}
@@ -373,10 +397,13 @@ export default function RuntimeFields({
               <Alert
                 showIcon
                 type="error"
-                message={progress.error.message || '获取环境创建进度失败'}
+                message={
+                  progress.error.message ||
+                  translate('ui.failed_to_access_environment_creation_progress')
+                }
                 action={
                   <Button size="small" onClick={() => void progress.refetch()}>
-                    重试
+                    {translate('ui.retry')}
                   </Button>
                 }
               />
@@ -387,8 +414,9 @@ export default function RuntimeFields({
                 type={task.status === 'success' ? 'success' : 'error'}
                 message={
                   task.status === 'success'
-                    ? '环境已创建并选中'
-                    : task.errorMsg || '创建环境失败'
+                    ? translate('ui.environment_created_and_selected')
+                    : task.errorMsg ||
+                      translate('ui.failed_to_create_environment')
                 }
                 action={
                   task.status !== 'success' && (
@@ -396,7 +424,7 @@ export default function RuntimeFields({
                       size="small"
                       onClick={() => useMessageBox.getState().show(task.taskId)}
                     >
-                      查看日志
+                      {translate('ui.view_log')}
                     </Button>
                   )
                 }
@@ -410,14 +438,18 @@ export default function RuntimeFields({
           {runtime === 'python' && (
             <Form.Item
               name="runtimeLaunch"
-              label="启动方式"
+              label={translate('ui.start_mode')}
               rules={[
                 { required: true },
                 {
                   validator: (_, value) =>
                     value === 'uwsgi' && !supportsUwsgi
                       ? Promise.reject(
-                          new Error('uWSGI 支持 Python 3.8 至 3.14'),
+                          new Error(
+                            translate(
+                              'ui.uwsgi_supports_python_3_8_through_3_14',
+                            ),
+                          ),
                         )
                       : Promise.resolve(),
                 },
@@ -425,7 +457,10 @@ export default function RuntimeFields({
             >
               <Select
                 options={[
-                  { value: 'command', label: '命令行启动' },
+                  {
+                    value: 'command',
+                    label: translate('ui.command_line_start'),
+                  },
                   {
                     value: 'uwsgi',
                     label: supportsUwsgi ? 'uWSGI' : 'uWSGI（Python 3.8–3.14）',
@@ -440,23 +475,32 @@ export default function RuntimeFields({
             <>
               <Form.Item
                 name="runtimeLaunch"
-                label="启动方式"
+                label={translate('ui.start_mode')}
                 rules={[{ required: true }]}
               >
                 <Select
                   options={[
-                    { value: 'script', label: '运行 package.json 脚本' },
-                    { value: 'file', label: '运行入口文件' },
-                    { value: 'command', label: '命令行启动' },
+                    {
+                      value: 'script',
+                      label: translate('ui.run_package_json_script'),
+                    },
+                    { value: 'file', label: translate('ui.run_entry_files') },
+                    {
+                      value: 'command',
+                      label: translate('ui.command_line_start'),
+                    },
                   ]}
                 />
               </Form.Item>
               <Form.Item
                 name="runtimePackageManager"
-                label="包管理器"
+                label={translate('ui.package_manager')}
                 extra={
                   manifest.data?.packageManager
-                    ? `项目检测到 ${manifest.data.packageManager}`
+                    ? translate(
+                        'ui.project_detected',
+                        manifest.data.packageManager,
+                      )
                     : undefined
                 }
               >
@@ -474,11 +518,11 @@ export default function RuntimeFields({
           {runtime === 'nodejs' && launch === 'script' && (
             <Form.Item
               name="runtimeScript"
-              label="启动脚本"
+              label={translate('ui.start_script')}
               rules={[{ required: true, whitespace: true }]}
             >
               <AutoComplete
-                placeholder="例如 start"
+                placeholder={translate('ui.like_what_start')}
                 options={manifest.data?.scripts.map((value) => ({ value }))}
               />
             </Form.Item>
@@ -491,12 +535,12 @@ export default function RuntimeFields({
             <Form.Item
               label={
                 tomcat
-                  ? 'WAR 文件'
+                  ? translate('ui.war_file')
                   : runtime === 'go'
-                    ? '项目执行文件'
+                    ? translate('ui.project_implementation_documents')
                     : runtime === 'java'
-                      ? 'JAR 文件'
-                      : '入口文件'
+                      ? translate('ui.jar_file')
+                      : translate('ui.entry_file')
               }
               required={runtime !== 'go'}
             >
@@ -522,8 +566,10 @@ export default function RuntimeFields({
                       required: runtime !== 'go',
                       message:
                         runtime === 'java'
-                          ? '请填写项目文件的相对路径'
-                          : '请选择入口文件',
+                          ? translate(
+                              'ui.please_fill_in_the_relative_path_of_the',
+                            )
+                          : translate('ui.please_select_the_entry_file'),
                     },
                   ]}
                 >
@@ -531,8 +577,11 @@ export default function RuntimeFields({
                     readOnly={runtime !== 'java'}
                     placeholder={
                       runtime === 'java'
-                        ? `例如 target/app.${tomcat ? 'war' : 'jar'}`
-                        : '从项目目录选择文件'
+                        ? translate(
+                            'ui.for_example_target_app',
+                            tomcat ? 'war' : 'jar',
+                          )
+                        : translate('ui.select_file_from_project_directory')
                     }
                   />
                 </Form.Item>
@@ -541,11 +590,13 @@ export default function RuntimeFields({
                     icon={<FolderOpenOutlined />}
                     onClick={() => setSelectingEntry(true)}
                   >
-                    选择文件
+                    {translate('ui.select_file')}
                   </Button>
                 )}
                 {runtime === 'go' && goFile && (
-                  <Button onClick={() => selectGoFile('')}>清除</Button>
+                  <Button onClick={() => selectGoFile('')}>
+                    {translate('ui.clear_4')}
+                  </Button>
                 )}
               </Space.Compact>
             </Form.Item>
@@ -553,14 +604,14 @@ export default function RuntimeFields({
           {tomcat && (
             <Form.Item
               name="runtimeEntry"
-              label="访问路径"
+              label={translate('ui.access_path')}
               rules={[
                 {
                   pattern: /^(?!\/ROOT\/?$)(?:\/|(?:\/[a-zA-Z0-9_-]+)+)$/,
-                  message: '请填写 / 或 /app 这样的访问路径',
+                  message: translate('ui.please_fill_in_the_access_path_to_or'),
                 },
               ]}
-              extra="留空时部署到 /，Tomcat 容器使用 8080 端口。"
+              extra={translate('ui.tomcat_container_uses_8080_port')}
             >
               <Input placeholder="/" maxLength={128} />
             </Form.Item>
@@ -568,16 +619,22 @@ export default function RuntimeFields({
           {(runtime === 'go' || launch === 'command') && (
             <Form.Item
               name="runtimeCommand"
-              label={runtime === 'go' ? '项目执行命令' : '启动命令'}
+              label={
+                runtime === 'go'
+                  ? translate('ui.project_execution_orders')
+                  : translate('ui.start_command')
+              }
               rules={[
                 { required: !(runtime === 'go' && goFile), whitespace: true },
               ]}
               extra={
                 autoPort
-                  ? '请以前台方式启动服务并监听 0.0.0.0，面板会自动识别 HTTP 端口。'
+                  ? translate('ui.please_start_the_service_and_listen_to_0')
                   : runtime === 'go'
-                    ? '.go 文件默认编译并运行所在的 Go 包。$PROJECT_FILE 指向选中的文件。'
-                    : '命令在项目目录内执行。请监听 0.0.0.0 和下方设置的端口。'
+                    ? translate('ui.go_files_are_compiled_and_run_by_default')
+                    : translate(
+                        'ui.the_command_is_executed_in_the_project_directory',
+                      )
               }
             >
               <Input placeholder={commands[runtime]} maxLength={8192} />
@@ -586,17 +643,22 @@ export default function RuntimeFields({
           {runtime === 'python' && !autoPort && (
             <Form.Item
               name="runtimeCallable"
-              label="应用对象"
+              label={translate('ui.apply_object')}
               rules={[
                 {
                   required: true,
                   whitespace: true,
                   pattern: /^[A-Za-z_]\w*$/,
-                  message: '请填写应用对象，例如 app 或 application',
+                  message: translate(
+                    'ui.please_fill_in_the_application_object_e_g',
+                  ),
                 },
               ]}
             >
-              <Input placeholder="例如 app 或 application" maxLength={128} />
+              <Input
+                placeholder={translate('ui.example_app_or_appliance')}
+                maxLength={128}
+              />
             </Form.Item>
           )}
           {selectingEntry && canPickFile && (
@@ -627,11 +689,11 @@ export default function RuntimeFields({
           {!autoPort && !tomcat && (
             <Form.Item
               name="runtimePort"
-              label="项目端口"
+              label={translate('ui.project_port')}
               rules={[{ required: true, type: 'number', min: 1, max: 65535 }]}
               extra={
                 runtime === 'java'
-                  ? '请监听 0.0.0.0。Spring Boot 默认读取此端口。'
+                  ? translate('ui.please_listen_to_0_0_0_0_0')
                   : undefined
               }
             >
@@ -640,20 +702,24 @@ export default function RuntimeFields({
           )}
           <Form.Item
             name="runtimeEnv"
-            label="环境变量"
-            extra={tomcat ? '可通过 CATALINA_OPTS 设置 JVM 参数。' : undefined}
+            label={translate('ui.environmental_variables')}
+            extra={
+              tomcat
+                ? translate('ui.sets_jvm_parameters_through_catalina_opts')
+                : undefined
+            }
           >
             <Input.TextArea
-              placeholder="每行一个 NAME=value"
+              placeholder={translate('ui.one_per_row')}
               autoSize={{ minRows: 2, maxRows: 6 }}
               maxLength={32768}
             />
           </Form.Item>
           <Form.Item
             name="runtimeAutoStart"
-            label="开机自启动"
+            label={translate('ui.start_on_the_switch')}
             valuePropName="checked"
-            extra="服务器开机时启动已启用的项目。"
+            extra={translate('ui.starts_the_enabled_item_on_the_server')}
           >
             <Switch />
           </Form.Item>

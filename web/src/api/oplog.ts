@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { request } from './client';
 export type OpLog = {
   id: number;
@@ -6,6 +7,7 @@ export type OpLog = {
   location?: string;
   module: string;
   action: string;
+  actionLabel?: string;
   target: string;
   taskId: string | null;
   phase: string;
@@ -26,7 +28,7 @@ export type Filters = {
   endTime?: string;
 };
 export const listLogs = (page: number, size: number, filters: Filters) =>
-  request<{ list: OpLog[]; total: number }>('/api/oplogs', {
+  request<{ list: OpLog[]; total: number; warning?: string }>('/api/oplogs', {
     params: { page, page_size: size, ...filters },
   });
 export const clearLogs = (beforeDays: number, filters: Filters = {}) =>
@@ -96,7 +98,11 @@ export async function downloadLogFile(
     if (value !== undefined) params.set(key, value);
   });
   const query = params.toString();
-  await fetchDownload(query ? `${url}?${query}` : url, name, '日志导出失败');
+  await fetchDownload(
+    query ? `${url}?${query}` : url,
+    name,
+    translate('ui.failed_to_export_logs'),
+  );
 }
 export function saveLogFile(content: Blob | string, name: string) {
   saveBlob(content, name);

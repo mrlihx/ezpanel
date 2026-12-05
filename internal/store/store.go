@@ -15,6 +15,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"ezpanel/internal/localize"
 )
 
 //go:embed schema.sql
@@ -101,6 +103,7 @@ func Open(path string) (*gorm.DB, error) {
 		{"permissions", "ALTER TABLE users ADD COLUMN permissions TEXT NOT NULL DEFAULT '*'"},
 		{"disabled", "ALTER TABLE users ADD COLUMN disabled BOOLEAN NOT NULL DEFAULT 0"},
 		{"is_system", "ALTER TABLE users ADD COLUMN is_system BOOLEAN NOT NULL DEFAULT 0"},
+		{"language", "ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT ''"},
 	} {
 		if !db.Migrator().HasColumn(&User{}, col.name) {
 			if e = db.Exec(col.ddl).Error; e != nil {
@@ -132,7 +135,7 @@ func Open(path string) (*gorm.DB, error) {
 func aead(key string) (cipher.AEAD, error) {
 	b, e := base64.StdEncoding.DecodeString(key)
 	if e != nil || len(b) != 32 {
-		return nil, errors.New("AES密钥无效")
+		return nil, localize.Error("error.aes_key_invalid")
 	}
 	c, e := aes.NewCipher(b)
 	if e != nil {
@@ -160,11 +163,11 @@ func Decrypt(key, value string) (string, error) {
 	}
 	b, e := base64.StdEncoding.DecodeString(value)
 	if e != nil || len(b) < a.NonceSize() {
-		return "", errors.New("密文无效")
+		return "", localize.Error("error.secret_is_invalid")
 	}
 	out, e := a.Open(nil, b[:a.NonceSize()], b[a.NonceSize():], nil)
 	if e != nil {
-		return "", errors.New("无法解密，请检查配置密钥")
+		return "", localize.Error("error.unable_to_decrypt_check_configuration_key")
 	}
 	return string(out), nil
 }
@@ -182,7 +185,7 @@ func DisableTargetJobs(tx *gorm.DB, kind, id, targetName, reason string) error {
 			TargetName string `json:"targetName"`
 		}
 		if e := json.Unmarshal([]byte(job.Config), &cfg); e != nil {
-			return errors.New("计划任务配置损坏，未删除目标")
+			return localize.Error("error.planned_task_configuration_is_corrupted_target_not")
 		}
 		if cfg.TargetID == id && !cfg.AllSites && (targetName == "" || cfg.TargetName == targetName) {
 			if e := tx.Model(&job).Updates(map[string]any{"enabled": false, "disabled_reason": reason}).Error; e != nil {

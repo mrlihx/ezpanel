@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -57,13 +58,13 @@ func (m *Module) columns(c *gin.Context) {
 			}
 		}
 		if !valid || seen[key] {
-			response.Fail(c, response.Invalid, "显示列无效或重复")
+			response.FailEvent(c, response.Invalid, "api.show_column_invalid_or_duplicate")
 			return
 		}
 		seen[key] = true
 	}
 	if len(in.Columns) == 0 || !seen["actions"] {
-		response.Fail(c, response.Invalid, "操作列必须显示")
+		response.FailEvent(c, response.Invalid, "api.operation_columns_must_be_displayed")
 		return
 	}
 	data, _ := json.Marshal(in.Columns)
@@ -197,7 +198,7 @@ func (m *Module) dailyTraffic(id, name string) (*int64, string) {
 				result.offset += int64(len(line))
 				match := accessBytes.FindStringSubmatch(line)
 				if match == nil {
-					err = errors.New("访问日志格式不是Nginx combined格式")
+					err = localize.Error("error.access_log_format_is_not_a_nginx")
 					break
 				}
 				stamp, parseErr := time.Parse("02/Jan/2006:15:04:05 -0700", match[1])

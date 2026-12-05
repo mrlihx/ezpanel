@@ -8,10 +8,11 @@ FRONTEND_INDEX = $(FRONTEND_DIR)/dist/index.html
 .PHONY: dev init-dev build test lint frontend check-node
 
 check-node:
-	@node -e "if (process.versions.node.split('.')[0] !== '24') { console.error('请先使用 Node 24 LTS（nvm use）'); process.exit(1) }"
+	@node $(FRONTEND_DIR)/scripts/check-node.mjs
 
 frontend: check-node
 	cd $(FRONTEND_DIR) && if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then npm ci; fi && npm run build
+	node $(FRONTEND_DIR)/scripts/pack-workers.mjs
 	test -s $(FRONTEND_INDEX)
 	test -d $(FRONTEND_DIR)/dist/assets
 
@@ -31,7 +32,7 @@ dev: check-node
 	@if [ ! -s $(FRONTEND_INDEX) ]; then $(MAKE) frontend; fi
 	mkdir -p dist
 	go build -o dist/ezpanel ./cmd/ezpanel
-	@set -e; target=$$(./dist/ezpanel info --dev --install-dir "$(CURDIR)/.dev-panel" | sed -n 's/^监听: /http:\/\//p'); test -n "$$target"; ./dist/ezpanel server --dev --install-dir "$(CURDIR)/.dev-panel" & backend=$$!; trap 'kill $$backend 2>/dev/null || true' EXIT INT TERM; cd $(FRONTEND_DIR) && PANEL_DEV_TARGET="$$target" npm run dev
+	@set -e; address=$$(./dist/ezpanel info --listen-address --dev --install-dir "$(CURDIR)/.dev-panel"); test -n "$$address"; target=http://$$address; ./dist/ezpanel server --dev --install-dir "$(CURDIR)/.dev-panel" & backend=$$!; trap 'kill $$backend 2>/dev/null || true' EXIT INT TERM; cd $(FRONTEND_DIR) && PANEL_DEV_TARGET="$$target" npm run dev
 
 test:
 	@if [ ! -s $(FRONTEND_INDEX) ]; then $(MAKE) frontend; fi

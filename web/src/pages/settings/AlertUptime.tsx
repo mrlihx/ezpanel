@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,7 +41,7 @@ import { formatTime } from '../../utils/format';
 const TYPE_LABELS: Record<UptimeTargetType, { label: string; color: string }> =
   {
     http: { label: 'HTTP/HTTPS', color: 'blue' },
-    tcp: { label: 'TCP 端口', color: 'purple' },
+    tcp: { label: translate('ui.tcp_port'), color: 'purple' },
     ping: { label: 'ICMP Ping', color: 'cyan' },
   };
 
@@ -128,7 +129,11 @@ export default function AlertUptime({ active }: { active: boolean }) {
         certWarnDays: values.type === 'http' ? (values.certWarnDays ?? 14) : 0,
         channelIds: values.channelIds ?? [],
       });
-      message.success(id ? '拨测目标已更新' : '拨测目标已添加');
+      message.success(
+        id
+          ? translate('ui.check_target_updated')
+          : translate('ui.dial_target_added'),
+      );
       setEditing(undefined);
       void client.invalidateQueries({ queryKey: ['alert-uptime-targets'] });
     } finally {
@@ -141,9 +146,21 @@ export default function AlertUptime({ active }: { active: boolean }) {
     try {
       const res = await checkUptimeTarget(row.id);
       if (res.status === 'up') {
-        message.success(`${row.name} 检测在线（${res.latencyMs}ms）`);
+        message.success(
+          translate(
+            'ui.testing_online_performance_ms',
+            row.name,
+            res.latencyMs,
+          ),
+        );
       } else {
-        message.warning(`${row.name} 检测离线：${res.error || '连接失败'}`);
+        message.warning(
+          translate(
+            'ui.detect_offline',
+            row.name,
+            res.error || translate('ui.connection_failed'),
+          ),
+        );
       }
       void client.invalidateQueries({ queryKey: ['alert-uptime-targets'] });
       if (historyTarget?.id === row.id) {
@@ -163,12 +180,12 @@ export default function AlertUptime({ active }: { active: boolean }) {
       ['alert-uptime-targets'],
       (row) => row.id === id,
     );
-    message.success('拨测目标已删除');
+    message.success(translate('ui.check_target_deleted'));
   }
 
   const channelOptions = (channelsQuery.data?.list ?? []).map((ch) => ({
     value: ch.id,
-    label: ch.enabled ? ch.name : `${ch.name}（已停用）`,
+    label: ch.enabled ? ch.name : translate('ui.disable_2', ch.name),
   }));
 
   return (
@@ -187,18 +204,18 @@ export default function AlertUptime({ active }: { active: boolean }) {
               icon={<Plus size={15} />}
               onClick={openCreate}
             >
-              新增拨测目标
+              {translate('ui.new_additional_targets')}
             </Button>
           )}
           <Typography.Text type="secondary">
-            每 15 秒自动调度到期拨测，支持状态切换告警与 TLS 证书到期提醒
+            {translate('ui.dialup_for_automatic_schedule_due_every_15_seconds')}
           </Typography.Text>
         </Space>
         <Button
           icon={<RotateCw size={15} />}
           loading={listQuery.isFetching}
           onClick={() => void listQuery.refetch()}
-          aria-label="刷新拨测列表"
+          aria-label={translate('ui.refresh_dial_list')}
         />
       </Flex>
 
@@ -227,22 +244,26 @@ export default function AlertUptime({ active }: { active: boolean }) {
             setSize(nextSize);
           },
         }}
-        locale={{ emptyText: <Empty description="暂无可用性拨测目标" /> }}
+        locale={{
+          emptyText: (
+            <Empty description={translate('ui.target_not_available_for_now')} />
+          ),
+        }}
         columns={[
           {
-            title: '名称',
+            title: translate('ui.name'),
             dataIndex: 'name',
             width: 180,
             ellipsis: true,
             render: (name: string, row) => (
               <Space size={6}>
                 <Typography.Text strong>{name}</Typography.Text>
-                {!row.enabled && <Tag>已暂停</Tag>}
+                {!row.enabled && <Tag>{translate('ui.paused')}</Tag>}
               </Space>
             ),
           },
           {
-            title: '类型',
+            title: translate('ui.type'),
             dataIndex: 'type',
             width: 110,
             render: (type: UptimeTargetType) => {
@@ -254,7 +275,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
             },
           },
           {
-            title: '目标',
+            title: translate('ui.objective'),
             dataIndex: 'target',
             ellipsis: true,
             render: (val: string) => (
@@ -264,17 +285,17 @@ export default function AlertUptime({ active }: { active: boolean }) {
             ),
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             dataIndex: 'lastStatus',
             width: 96,
             render: (status: UptimeTarget['lastStatus'], row) => {
               const tag =
                 status === 'up' ? (
-                  <Tag color="success">在线</Tag>
+                  <Tag color="success">{translate('ui.online')}</Tag>
                 ) : status === 'down' ? (
-                  <Tag color="error">离线</Tag>
+                  <Tag color="error">{translate('ui.offline')}</Tag>
                 ) : (
-                  <Tag>待检测</Tag>
+                  <Tag>{translate('ui.pending_check')}</Tag>
                 );
               return row.lastError ? (
                 <Tooltip title={row.lastError}>{tag}</Tooltip>
@@ -284,13 +305,13 @@ export default function AlertUptime({ active }: { active: boolean }) {
             },
           },
           {
-            title: '延迟',
+            title: translate('ui.delay'),
             dataIndex: 'lastLatencyMs',
             width: 92,
             render: (ms: number, row) => (row.lastCheckedAt ? `${ms} ms` : '—'),
           },
           {
-            title: '证书剩余天数',
+            title: translate('ui.days_until_certificate_expiration'),
             dataIndex: 'lastCertDays',
             width: 120,
             render: (days: number | null, row) => {
@@ -301,17 +322,22 @@ export default function AlertUptime({ active }: { active: boolean }) {
                   : row.certWarnDays > 0 && days <= row.certWarnDays
                     ? 'warning'
                     : 'success';
-              return <Tag color={color}>{days} 天</Tag>;
+              return (
+                <Tag color={color}>
+                  {days}
+                  {translate('ui.days')}
+                </Tag>
+              );
             },
           },
           {
-            title: '最近检测时间',
+            title: translate('ui.recent_test_time'),
             dataIndex: 'lastCheckedAt',
             width: 170,
             render: (val: string | null) => (val ? formatTime(val) : '—'),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             width: 220,
             render: (_, row) => (
@@ -324,7 +350,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
                     loading={checkingId === row.id}
                     onClick={() => void handleCheck(row)}
                   >
-                    立即检测
+                    {translate('ui.check_now')}
                   </Button>
                 )}
                 <Button
@@ -336,7 +362,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
                     setHistoryTarget(row);
                   }}
                 >
-                  历史
+                  {translate('ui.history')}
                 </Button>
                 {isAdmin && (
                   <Button
@@ -345,15 +371,17 @@ export default function AlertUptime({ active }: { active: boolean }) {
                     style={{ padding: 0 }}
                     onClick={() => openEdit(row)}
                   >
-                    编辑
+                    {translate('ui.edit_3')}
                   </Button>
                 )}
                 <Popconfirm
-                  title={`删除拨测目标「${row.name}」？`}
-                  description="同时清除该目标的历史检测记录。"
-                  okText="删除"
+                  title={translate('ui.delete_uptime_check', row.name)}
+                  description={translate(
+                    'ui.meanwhile_the_historical_test_records_of_the_target',
+                  )}
+                  okText={translate('ui.delete_3')}
                   okButtonProps={{ danger: true }}
-                  cancelText="取消"
+                  cancelText={translate('ui.cancel_2')}
                   onConfirm={() => void handleDelete(row.id)}
                 >
                   <Button
@@ -362,7 +390,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
                     danger
                     style={{ padding: 0 }}
                   >
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Popconfirm>
               </Space>
@@ -373,10 +401,14 @@ export default function AlertUptime({ active }: { active: boolean }) {
 
       <Modal
         open={isAdmin && !!editing}
-        title={editing === 'new' ? '新增拨测目标' : '编辑拨测目标'}
+        title={
+          editing === 'new'
+            ? translate('ui.new_additional_targets')
+            : translate('ui.edit_dial_targets')
+        }
         width={560}
-        okText="保存"
-        cancelText="取消"
+        okText={translate('ui.save_2')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={saving}
         destroyOnHidden
         onCancel={() => {
@@ -393,73 +425,107 @@ export default function AlertUptime({ active }: { active: boolean }) {
           style={{ marginTop: 16 }}
         >
           <Form.Item
-            label="名称"
+            label={translate('ui.name')}
             name="name"
-            rules={[{ required: true, message: '请输入拨测名称' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_a_dial_name'),
+              },
+            ]}
           >
-            <Input placeholder="例如：官网首页 / 数据库端口" maxLength={128} />
+            <Input
+              placeholder={translate('ui.for_example_database_port')}
+              maxLength={128}
+            />
           </Form.Item>
-          <Form.Item label="拨测类型" name="type" rules={[{ required: true }]}>
+          <Form.Item
+            label={translate('ui.type_of_dialup')}
+            name="type"
+            rules={[{ required: true }]}
+          >
             <Select
               options={[
-                { value: 'http', label: 'HTTP / HTTPS 站点' },
-                { value: 'tcp', label: 'TCP 端口连通性' },
-                { value: 'ping', label: 'ICMP Ping 主机' },
+                { value: 'http', label: translate('ui.http_https_site') },
+                { value: 'tcp', label: translate('ui.tcp_port_connectivity') },
+                { value: 'ping', label: translate('ui.icmp_ping_host') },
               ]}
             />
           </Form.Item>
           <Form.Item
-            label="拨测目标"
+            label={translate('ui.uptime_check_target')}
             name="target"
-            rules={[{ required: true, message: '请输入拨测目标' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_dial_target'),
+              },
+            ]}
           >
             <Input placeholder={TARGET_PLACEHOLDERS[probeType]} />
           </Form.Item>
           <Form.Item
-            label="检测间隔（秒）"
+            label={translate('ui.detection_interval_sec')}
             name="intervalSeconds"
-            rules={[{ required: true, message: '请输入检测间隔' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_detection_interval'),
+              },
+            ]}
           >
             <InputNumber min={15} max={86400} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
-            label="超时时间（秒）"
+            label={translate('ui.timeout_seconds')}
             name="timeoutSeconds"
-            rules={[{ required: true, message: '请输入超时时间' }]}
+            rules={[
+              { required: true, message: translate('ui.please_enter_timeout') },
+            ]}
           >
             <InputNumber min={1} max={60} style={{ width: '100%' }} />
           </Form.Item>
           {probeType === 'http' && (
             <>
               <Form.Item
-                label="期望状态码"
+                label={translate('ui.expectation_status_code')}
                 name="expectedStatus"
-                extra="填 0 表示接受任意 2xx / 3xx 状态码"
+                extra={translate('ui.filling_0_to_accept_any_2xx_3xx_status')}
               >
                 <InputNumber min={0} max={599} style={{ width: '100%' }} />
               </Form.Item>
               <Form.Item
-                label="证书预警天数"
+                label={translate('ui.days_of_early_warning_for_certificates')}
                 name="certWarnDays"
-                extra="HTTPS 证书剩余天数低于该阈值时触发预警，填 0 关闭"
+                extra={translate(
+                  'ui.start_early_warning_when_the_remaining_days_of',
+                )}
               >
                 <InputNumber min={0} max={365} style={{ width: '100%' }} />
               </Form.Item>
             </>
           )}
           <Form.Item
-            label="告警通道"
+            label={translate('ui.the_alarm_tunnel')}
             name="channelIds"
-            extra="留空则通知所有已启用的告警通道"
+            extra={translate(
+              'ui.leave_space_and_notify_all_activated_alarm_channels',
+            )}
           >
             <Select
               mode="multiple"
               allowClear
-              placeholder="选择接收通知的告警通道"
+              placeholder={translate(
+                'ui.select_the_alarm_channel_for_receiving_notifications',
+              )}
               options={channelOptions}
             />
           </Form.Item>
-          <Form.Item label="启用拨测" name="enabled" valuePropName="checked">
+          <Form.Item
+            label={translate('ui.enable_dialup')}
+            name="enabled"
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </Form>
@@ -470,7 +536,10 @@ export default function AlertUptime({ active }: { active: boolean }) {
         title={
           <Space>
             <Activity size={16} />
-            <span>拨测历史 · {historyTarget?.name}</span>
+            <span>
+              {translate('ui.check_history')}
+              {historyTarget?.name}
+            </span>
           </Space>
         }
         width={760}
@@ -492,46 +561,52 @@ export default function AlertUptime({ active }: { active: boolean }) {
             onChange: setHistoryPage,
           }}
           scroll={{ y: 400 }}
-          locale={{ emptyText: <Empty description="暂无检测记录" /> }}
+          locale={{
+            emptyText: (
+              <Empty description={translate('ui.there_s_no_record')} />
+            ),
+          }}
           columns={[
             {
-              title: '检测时间',
+              title: translate('ui.test_time'),
               dataIndex: 'checkedAt',
               width: 170,
               render: (val: string) => formatTime(val),
             },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               dataIndex: 'status',
               width: 80,
               render: (status: 'up' | 'down') =>
                 status === 'up' ? (
-                  <Tag color="success">在线</Tag>
+                  <Tag color="success">{translate('ui.online')}</Tag>
                 ) : (
-                  <Tag color="error">离线</Tag>
+                  <Tag color="error">{translate('ui.offline')}</Tag>
                 ),
             },
             {
-              title: '状态码',
+              title: translate('ui.status_code'),
               dataIndex: 'statusCode',
               width: 80,
               render: (code: number) => (code > 0 ? code : '—'),
             },
             {
-              title: '延迟',
+              title: translate('ui.delay'),
               dataIndex: 'latencyMs',
               width: 90,
               render: (ms: number) => `${ms} ms`,
             },
             {
-              title: '证书剩余',
+              title: translate('ui.certificate_validity_remaining'),
               dataIndex: 'certDays',
               width: 96,
               render: (days: number | null) =>
-                days === null || days === undefined ? '—' : `${days} 天`,
+                days === null || days === undefined
+                  ? '—'
+                  : translate('ui.days_2', days),
             },
             {
-              title: '错误信息',
+              title: translate('ui.error_message'),
               dataIndex: 'error',
               ellipsis: true,
               render: (err?: string) => err || '—',

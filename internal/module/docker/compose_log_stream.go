@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ezpanel/internal/eventstream"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -31,7 +32,7 @@ func (m *Module) streamComposeProjectLogs(c *gin.Context) {
 	}
 	filters, err := parseComposeLogFilters(c)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	ctx, cancel := context.WithCancel(c.Request.Context())
@@ -50,15 +51,15 @@ func (m *Module) streamComposeProjectLogs(c *gin.Context) {
 		}
 	}
 
-	first, interrupted := true, 0
-	eventstream.Serve(c, m.auth, m.tasks.Done(), changes, func(s eventstream.Stream) bool {
+	first := true
+	eventstream.ServeModule(c, m.auth, m.Name(), m.tasks.Done(), changes, func(s eventstream.Stream) bool {
 		if first {
 			first = false
 			snapshotCtx, stop := context.WithTimeout(ctx, 40*time.Second)
 			defer stop()
 			containers, err := m.composeLogContainers(snapshotCtx, name, filters.service)
 			if err != nil {
-				s.Send("stream-error", "", response.Summary(err.Error()))
+				s.Send("stream-error", "", response.Summary(localize.FromRequest(c.Request).RenderError(err)))
 				return false
 			}
 			// 快照与实时读取用同一个时间边界，补回建立跟随连接前写入的日志。
@@ -69,7 +70,7 @@ func (m *Module) streamComposeProjectLogs(c *gin.Context) {
 			filters.params.Set("until", stamp(now))
 			text, cut, unavailable, err := m.readComposeProjectLogs(snapshotCtx, containers, filters.params.Encode(), filters.keyword, filters.timestamps, 1<<20)
 			if err != nil {
-				s.Send("stream-error", "", response.Summary(err.Error()))
+				s.Send("stream-error", "", response.Summary(localize.FromRequest(c.Request).RenderError(err)))
 				return false
 			}
 			if !s.Send("snapshot", "", composeLogSnapshot{text, cut, unavailable}) {
@@ -97,6 +98,7 @@ func (m *Module) streamComposeProjectLogs(c *gin.Context) {
 			return true
 		}
 		batch := make([]composeLiveLog, 0, len(lines))
+		interrupted := 0
 		truncated := false
 		for count := len(lines); count > 0; count-- {
 			line := <-lines
@@ -182,7 +184,7 @@ func (f *composeLogFrames) Read(dst []byte) (int, error) {
 			return 0, err
 		}
 		if header[0] != 1 && header[0] != 2 {
-			return 0, errors.New("Docker 日志流已中断")
+			return 0, localize.Error("error.docker_log_stream_interrupted")
 		}
 		f.remaining = int64(binary.BigEndian.Uint32(header[4:]))
 	}

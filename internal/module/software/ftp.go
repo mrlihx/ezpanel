@@ -27,7 +27,7 @@ func (m *Module) ftpVisual(c *gin.Context) {
 		}
 		defer release()
 		if err = m.packages.SaveFTPSettings(c.Request.Context(), in); err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}

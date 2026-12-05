@@ -2,7 +2,7 @@ package task
 
 import (
 	"bufio"
-	"errors"
+	"bytes"
 	"io"
 	"os"
 	"strconv"
@@ -10,6 +10,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/eventstream"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -62,6 +63,7 @@ func (m *Manager) Done() <-chan struct{} { return m.ctx.Done() }
 
 func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 	id := c.Param("taskId")
+	locale := localize.FromRequest(c.Request)
 	withLogs := c.Query("logs") != "false"
 	key := "task:" + id
 	if !withLogs {
@@ -80,7 +82,7 @@ func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 		var err error
 		offset, err = strconv.ParseInt(cursor, 10, 64)
 		if err != nil || offset < 0 {
-			response.Fail(c, response.Invalid, "日志位置无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_log_position")
 			return
 		}
 	}
@@ -90,11 +92,11 @@ func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 		first = false
 		if !initial {
 			if err := m.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
-				s.Send("stream-error", "", "任务状态读取失败")
+				s.Send("stream-error", "", localize.New("api.failed_to_read_task_status"))
 				return false
 			}
 		}
-		data := view(row)
+		data := view(row, locale)
 		for {
 			lines := []string{}
 			more := false
@@ -102,10 +104,11 @@ func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 				var err error
 				lines, offset, more, err = readLogChunk(row, offset)
 				if err != nil {
-					s.Send("stream-error", "", "任务日志无法读取")
+					s.Send("stream-error", "", localize.New("api.could_not_read_task_logs"))
 					return false
 				}
 			}
+			locale.LogRecords(lines)
 			data["logs"], data["nextOffset"] = lines, offset
 			if !more && row.Status != "running" {
 				s.Send("done", strconv.FormatInt(offset, 10), data)
@@ -140,7 +143,7 @@ func logSection(row store.Task) (*os.File, *io.SectionReader, error) {
 		base, err := logBase(f)
 		if err != nil || row.LogStart < base {
 			f.Close()
-			return nil, nil, errors.New("共享日志的位置已失效")
+			return nil, nil, localize.Error("error.shared_log_position_is_invalid")
 		}
 		start = row.LogStart - base + int64(logHeaderSize)
 		size = max(0, size-start)
@@ -157,6 +160,22 @@ func readLogChunk(row store.Task, offset int64) ([]string, int64, bool, error) {
 		return nil, offset, false, err
 	}
 	defer file.Close()
+	// 已发出的游标在行边界，旧游标或损坏的游标从该行开头续读。
+	if offset <= section.Size() {
+		var block [4096]byte
+		for offset > 0 {
+			start := max(0, offset-int64(len(block)))
+			buf := block[:offset-start]
+			if _, err := section.ReadAt(buf, start); err != nil {
+				return nil, offset, false, err
+			}
+			if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+				offset = start + int64(i) + 1
+				break
+			}
+			offset = start
+		}
+	}
 	if _, err := section.Seek(offset, io.SeekStart); err != nil {
 		return nil, offset, false, err
 	}

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useRef, useState } from 'react';
 import {
@@ -33,11 +34,11 @@ import { LAYOUT, MONO_FONT, SPACING } from '../../styles/tokens';
 
 const templateKey = ['docker-compose-templates'];
 const categories: Record<ComposeTemplateCategory, string> = {
-  database: '数据库',
-  website: '建站',
+  database: translate('ui.databases_2'),
+  website: translate('ui.stations'),
   ai: 'AI',
-  tool: '工具',
-  custom: '自定义',
+  tool: translate('ui.tools'),
+  custom: translate('ui.custom'),
 };
 const categoryOptions = Object.entries(categories).map(([value, label]) => ({
   value,
@@ -91,7 +92,7 @@ export default function ComposeTemplates({
       void queryClient.invalidateQueries({
         queryKey: ['compose-template', id],
       });
-      void message.success('模板已保存');
+      void message.success(translate('ui.template_saved'));
     },
   });
   const importTemplate = useMutation({
@@ -109,7 +110,7 @@ export default function ComposeTemplates({
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: templateKey });
-      void message.success('模板已导入');
+      void message.success(translate('ui.template_imported'));
     },
   });
   const exportTemplate = useMutation({
@@ -164,14 +165,14 @@ export default function ComposeTemplates({
               setEditor({});
             }}
           >
-            添加模板
+            {translate('ui.add_template')}
           </Button>
           <Button
             icon={<Upload size={16} />}
             loading={importTemplate.isPending}
             onClick={() => importInput.current?.click()}
           >
-            导入模板
+            {translate('ui.import_templates')}
           </Button>
           <input
             ref={importInput}
@@ -188,7 +189,9 @@ export default function ComposeTemplates({
               } else if (extension === 'yaml' || extension === 'yml') {
                 importTemplate.mutate({ file, format: 'yaml' });
               } else {
-                void message.error('请选择 JSON 或 YAML 模板文件');
+                void message.error(
+                  translate('ui.select_a_json_or_yaml_template'),
+                );
               }
             }}
           />
@@ -196,16 +199,18 @@ export default function ComposeTemplates({
         <Flex wrap="wrap" gap={SPACING.sm}>
           <Input
             allowClear
-            aria-label="搜索模板"
-            placeholder="搜索名称、分类或备注"
+            aria-label={translate('ui.search_templates')}
+            placeholder={translate(
+              'ui.search_for_name_classification_or_comment',
+            )}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             style={{ width: 210 }}
           />
           <Select<ComposeTemplateCategory>
             allowClear
-            aria-label="模板分类"
-            placeholder="全部分类"
+            aria-label={translate('ui.template_classification')}
+            placeholder={translate('ui.all_categories')}
             options={categoryOptions}
             value={category}
             onChange={setCategory}
@@ -220,24 +225,26 @@ export default function ComposeTemplates({
         dataSource={rows}
         locale={{
           emptyText:
-            search || category ? '没有匹配的模板' : '暂无 Compose 编排模板',
+            search || category
+              ? translate('ui.no_matching_template')
+              : translate('ui.no_compose_templates_yet'),
         }}
         columns={[
-          { title: '模板名称', dataIndex: 'name' },
+          { title: translate('ui.template_name'), dataIndex: 'name' },
           {
-            title: '分类',
+            title: translate('ui.classification'),
             dataIndex: 'category',
             render: (value: ComposeTemplateCategory) => (
               <Tag>{categories[value]}</Tag>
             ),
           },
           {
-            title: '备注',
+            title: translate('ui.notes'),
             dataIndex: 'remark',
             render: (value: string) => value || '—',
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             render: (_, row) => (
               <Space size={SPACING.sm}>
@@ -246,7 +253,7 @@ export default function ComposeTemplates({
                   disabled={!online}
                   onClick={() => onCreateFromTemplate(row.id)}
                 >
-                  部署
+                  {translate('ui.deployment')}
                 </Button>
                 <Button
                   type="link"
@@ -254,13 +261,13 @@ export default function ComposeTemplates({
                   disabled={edit.isPending}
                   onClick={() => edit.mutate(row.id)}
                 >
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Dropdown
                   menu={{
                     items: [
-                      { key: 'json', label: '导出 JSON' },
-                      { key: 'yaml', label: '导出 YAML' },
+                      { key: 'json', label: translate('ui.export_json') },
+                      { key: 'yaml', label: translate('ui.export_yaml') },
                     ],
                     onClick: ({ key }) =>
                       exportTemplate.mutate({
@@ -272,7 +279,7 @@ export default function ComposeTemplates({
                 >
                   <Button
                     type="link"
-                    aria-label={`导出模板 ${row.name}`}
+                    aria-label={translate('ui.export_template', row.name)}
                     icon={<Download size={16} />}
                     loading={
                       exportTemplate.isPending &&
@@ -285,8 +292,10 @@ export default function ComposeTemplates({
                   danger
                   onClick={() =>
                     modal.confirm({
-                      title: `删除模板「${row.name}」？`,
-                      content: '已部署的 Compose 项目会继续运行。',
+                      title: translate('ui.delete_template', row.name),
+                      content: translate(
+                        'ui.the_deployed_compose_project_will_continue_to_operate',
+                      ),
                       okButtonProps: { danger: true },
                       onOk: async () => {
                         await deleteComposeTemplate(row.id);
@@ -299,7 +308,7 @@ export default function ComposeTemplates({
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -310,13 +319,17 @@ export default function ComposeTemplates({
         open={!!editor}
         forceRender
         centered
-        title={editor?.id ? '编辑 Compose 模板' : '添加 Compose 模板'}
+        title={
+          editor?.id
+            ? translate('ui.edit_compose_templates')
+            : translate('ui.add_compose_template')
+        }
         width={LAYOUT.databaseModalWidth}
         onCancel={() => setEditor(undefined)}
         onOk={() => editForm.submit()}
         confirmLoading={save.isPending}
         maskClosable={false}
-        okText="保存"
+        okText={translate('ui.save_2')}
       >
         <Form
           form={editForm}
@@ -327,16 +340,16 @@ export default function ComposeTemplates({
           onFinish={(values) => save.mutate(values)}
         >
           <Form.Item
-            label="模板名称"
+            label={translate('ui.template_name')}
             name="name"
             rules={[{ required: true, whitespace: true }]}
           >
             <Input maxLength={64} />
           </Form.Item>
-          <Form.Item label="分类" name="category">
+          <Form.Item label={translate('ui.classification')} name="category">
             <Select options={categoryOptions} />
           </Form.Item>
-          <Form.Item label="备注" name="remark">
+          <Form.Item label={translate('ui.notes')} name="remark">
             <Input maxLength={512} />
           </Form.Item>
           <Form.Item
@@ -351,7 +364,7 @@ export default function ComposeTemplates({
             />
           </Form.Item>
           {!!editor?.variables?.length && (
-            <Form.Item label="已保存的变量">
+            <Form.Item label={translate('ui.saved_variables')}>
               <Space wrap size={[0, SPACING.xs]}>
                 {editor.variables.map((name) => (
                   <Tag key={name}>{name}</Tag>
@@ -386,7 +399,7 @@ export function ComposeSaveTemplateModal({
     }) => saveComposeProjectTemplate(name, data),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: templateKey });
-      void message.success('项目已另存为模板');
+      void message.success(translate('ui.saved_as_template'));
       onClose();
     },
   });
@@ -396,13 +409,13 @@ export function ComposeSaveTemplateModal({
       open={!!project}
       destroyOnHidden
       centered
-      title="另存为编排模板"
+      title={translate('ui.can_not_open_message_2')}
       width={LAYOUT.databaseModalWidth}
       onCancel={onClose}
       onOk={() => form.submit()}
       confirmLoading={save.isPending}
       maskClosable={false}
-      okText="保存模板"
+      okText={translate('ui.save_template')}
     >
       <Form
         form={form}
@@ -421,19 +434,23 @@ export function ComposeSaveTemplateModal({
         }}
       >
         <Form.Item
-          label="模板名称"
+          label={translate('ui.template_name')}
           name="name"
           rules={[{ required: true, whitespace: true }]}
         >
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item label="分类" name="category">
+        <Form.Item label={translate('ui.classification')} name="category">
           <Select options={categoryOptions} />
         </Form.Item>
-        <Form.Item label="备注" name="remark">
+        <Form.Item label={translate('ui.notes')} name="remark">
           <Input maxLength={512} />
         </Form.Item>
-        <Alert type="info" showIcon message="模板只保留 .env 中的变量名。" />
+        <Alert
+          type="info"
+          showIcon
+          message={translate('ui.templates_keep_only_the_variable_name_in_env')}
+        />
       </Form>
     </Modal>
   );

@@ -3,10 +3,11 @@
 package hardening
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"syscall"
+
+	"ezpanel/internal/localize"
 )
 
 func identity(fi os.FileInfo) (uint32, uint32, string) {
@@ -17,5 +18,5 @@ func identity(fi os.FileInfo) (uint32, uint32, string) {
 	return s.Uid, s.Gid, fmt.Sprintf("%d:%d", s.Dev, s.Ino)
 }
 func fileFlags(string, *uint32) (uint32, string, error) {
-	return 0, "", errors.New("文件属性保护仅支持 Linux")
+	return 0, "", localize.Error("error.file_properties_protection_only_supports_linux")
 }

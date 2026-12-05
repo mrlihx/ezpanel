@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const ftpConfDir = "/etc/pure-ftpd/conf"
@@ -78,12 +80,12 @@ func (m *Manager) FTPSettings(ctx context.Context) (FTPVisual, error) {
 func (m *Manager) SaveFTPSettings(ctx context.Context, in FTPVisual) error {
 	if in.Address != "" {
 		if ip, err := netip.ParseAddr(in.Address); err != nil || ip.Zone() != "" {
-			return errors.New("请输入有效的监听 IP，留空表示全部地址")
+			return localize.Error("error.please_enter_a_valid_listening_ip_leave")
 		}
 	}
 	if in.Port < 1 || in.Port > 65535 || in.PassiveStart < 0 || in.PassiveEnd > 65535 ||
 		(in.PassiveStart == 0) != (in.PassiveEnd == 0) || in.PassiveEnd < in.PassiveStart {
-		return errors.New("FTP 端口或被动端口范围无效")
+		return localize.Error("error.invalid_ftp_port_or_passive_port_range")
 	}
 	return m.ApplicationChange("ftp", func() error {
 		state, err := m.Status(ctx, "ftp")
@@ -174,7 +176,7 @@ func (m *Manager) writeFTPValues(ctx context.Context, state State, values map[st
 	}
 	if state.Running != nil && *state.Running {
 		if result, err := m.Run(ctx, 45*time.Second, nil, systemctlPath, "restart", state.Unit); err != nil {
-			err = errors.Join(fmt.Errorf("Pure-FTPd 重启失败: %s", strings.TrimSpace(result.Stderr)), rollback())
+			err = errors.Join(localize.Error("error.failed_to_restart_pure_ftpd", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr))), rollback())
 			_, restore := m.Run(context.WithoutCancel(ctx), 45*time.Second, nil, systemctlPath, "restart", state.Unit)
 			return errors.Join(err, restore)
 		}
@@ -192,7 +194,7 @@ func (m *Manager) ftpAuthPath(state State) (string, error) {
 		db = ftpDefaultDB
 	}
 	if !filepath.IsAbs(db) {
-		return "", errors.New("PureDB 路径必须是绝对路径")
+		return "", localize.Error("error.the_truedb_path_must_be_absolute")
 	}
 	return db, nil
 }

@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import {
   Alert,
@@ -88,8 +89,12 @@ export default function DockerSettings({
         setDraft(undefined);
         message.success(
           'content' in next
-            ? '配置已保存。部分选项需要重启 Docker 才能生效。'
-            : '配置已保存，重载 Docker 配置后生效',
+            ? translate(
+                'ui.configure_saved_some_options_need_to_restart_docker',
+              )
+            : translate(
+                'ui.configuration_saved_effective_after_reloading_docker_configuration',
+              ),
         );
       }),
   });
@@ -101,7 +106,11 @@ export default function DockerSettings({
       <Alert
         type="error"
         message={config.error?.message}
-        action={<Button onClick={() => void config.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void config.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     );
 
@@ -116,9 +125,9 @@ export default function DockerSettings({
     if (disabled) return;
     if (draft) {
       modal.confirm({
-        title: '放弃当前未保存的修改？',
-        okText: '放弃修改',
-        cancelText: '继续编辑',
+        title: translate('ui.abandon_current_unsaved_changes'),
+        okText: translate('ui.discard_changes'),
+        cancelText: translate('ui.continue_editing'),
         onOk: () => {
           setDraft(undefined);
           setTab(next);
@@ -137,7 +146,7 @@ export default function DockerSettings({
         items={[
           {
             key: 'basic',
-            label: '基础配置',
+            label: translate('ui.basic_configuration'),
             children: basic ? (
               <Form
                 layout="vertical"
@@ -145,9 +154,11 @@ export default function DockerSettings({
                 disabled={disabled || !canEdit}
               >
                 <Form.Item
-                  label="镜像加速地址"
+                  label={translate('ui.mirror_acceleration_address')}
                   htmlFor="docker-mirrors"
-                  extra="每行一个 HTTP 或 HTTPS 地址，留空取消镜像加速。"
+                  extra={translate(
+                    'ui.one_http_or_https_address_per_line_leave',
+                  )}
                 >
                   <Input.TextArea
                     id="docker-mirrors"
@@ -178,14 +189,18 @@ export default function DockerSettings({
                           }),
                       }}
                     >
-                      <Button>添加推荐镜像源</Button>
+                      <Button>
+                        {translate('ui.add_recommended_mirror_source')}
+                      </Button>
                     </Dropdown>
                   </Form.Item>
                 )}
                 <Form.Item
-                  label="私有仓库地址"
+                  label={translate('ui.address_of_private_warehouse')}
                   htmlFor="docker-insecure-registries"
-                  extra="每行一个主机名、主机名:端口或网段，用于允许 HTTP 或自签证书仓库。仓库账号可在「仓库」中设置。"
+                  extra={translate(
+                    'ui.the_warehouse_account_number_can_be_set_in',
+                  )}
                 >
                   <Input.TextArea
                     id="docker-insecure-registries"
@@ -205,13 +220,15 @@ export default function DockerSettings({
             ) : (
               <Alert
                 type="warning"
-                message="配置无法读取，请在「全部配置」中修正 daemon.json。"
+                message={translate(
+                  'ui.configure_cannot_be_read_fix_daemon_json_in',
+                )}
               />
             ),
           },
           {
             key: 'full',
-            label: '全部配置',
+            label: translate('ui.configure_all'),
             children: (
               <div
                 style={{ height: 400, background: '#1e1e1e', marginBottom: 16 }}
@@ -244,7 +261,7 @@ export default function DockerSettings({
           loading={save.isPending}
           onClick={() => draft && save.mutate(draft)}
         >
-          保存配置
+          {translate('ui.save_configuration')}
         </Button>
         <Button
           disabled={disabled}
@@ -254,7 +271,7 @@ export default function DockerSettings({
             void config.refetch();
           }}
         >
-          重新加载
+          {translate('ui.reload')}
         </Button>
       </Space>
       {config.isError && (

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const qqwryReleaseAPI = "https://api.github.com/repos/metowolf/qqwry.dat/releases/latest"
@@ -25,10 +26,19 @@ var qqwryWake = make(chan struct{}, 1)
 var qqwryUpdateMu sync.Mutex
 
 func RefreshQQWry() {
+	databases.Lock()
+	enabled := databases.qqwryEnabled != nil && databases.qqwryEnabled()
+	if !enabled && databases.qqwry != nil {
+		_ = databases.qqwry.Close()
+		databases.qqwry = nil
+	}
+	databases.Unlock()
 	notifyRegionChange()
-	select {
-	case qqwryWake <- struct{}{}:
-	default:
+	if enabled {
+		select {
+		case qqwryWake <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -38,7 +48,7 @@ func updateQQWry(ctx context.Context, dir string, enabled func() bool) {
 	for ctx.Err() == nil {
 		if enabled() {
 			if err := syncQQWry(ctx, dir, false); err != nil && ctx.Err() == nil {
-				slog.Warn("纯真 QQWry 更新失败", "error", err)
+				slog.Warn("runtime.pure_qqwry_update_failed", "error", err)
 			}
 		}
 		select {
@@ -67,7 +77,13 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 			notifyRegionChange()
 		}
 	}
-	if !force && current != nil && statErr == nil && time.Since(info.ModTime()) < xdbRefresh {
+	sameFile := false
+	if current != nil && statErr == nil {
+		if opened, err := current.file.Stat(); err == nil {
+			sameFile = os.SameFile(opened, info)
+		}
+	}
+	if !force && sameFile && time.Since(info.ModTime()) < xdbRefresh {
 		return nil
 	}
 	client := &http.Client{
@@ -98,7 +114,7 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 		return err
 	}
 	if _, err := time.Parse("20060102", release.Tag); err != nil {
-		return errors.New("QQWry 发布版本无效")
+		return localize.Error("error.invalid_qqwry_release")
 	}
 	for _, asset := range release.Assets {
 		if asset.Name != "qqwry.dat" {
@@ -106,9 +122,9 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 		}
 		digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
 		if !ok || len(digest) != 64 || asset.Size <= 0 || asset.Size > qqwryMaxSize {
-			return errors.New("QQWry 发布文件的校验信息无效")
+			return localize.Error("error.validation_information_for_qqwry_published_files_is")
 		}
-		if current != nil && statErr == nil && hex.EncodeToString(current.digest[:]) == digest {
+		if sameFile && hex.EncodeToString(current.digest[:]) == digest {
 			now := time.Now()
 			return os.Chtimes(path, now, now)
 		}
@@ -128,7 +144,7 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 		}
 		if downloadedSize != asset.Size || hex.EncodeToString(actualDigest[:]) != digest {
 			_ = tmp.Close()
-			return errors.New("QQWry 下载文件校验失败")
+			return localize.Error("error.qqwry_downloading_file_verification_failed")
 		}
 		db, err := openQQWryFile(tmp, downloadedSize, &actualDigest)
 		if err != nil {
@@ -147,10 +163,10 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 		if previous != nil {
 			_ = previous.Close()
 		}
-		slog.Info("纯真 QQWry 已更新", "version", release.Tag)
+		slog.Info("runtime.pure_qqwry_updated", "version", release.Tag)
 		return nil
 	}
-	return errors.New("GitHub 发布中缺少 qqwry.dat")
+	return localize.Error("error.qqwry_dat")
 }
 
 func fetchQQWry(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, error) {
@@ -164,11 +180,11 @@ func fetchQQWry(ctx context.Context, client *http.Client, url string, limit int6
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub 返回 HTTP %d", resp.StatusCode)
+		return nil, localize.Error("error.github_returns_http", fmt.Sprintf("%d", resp.StatusCode))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if int64(len(data)) > limit {
-		return nil, errors.New("GitHub 响应超过大小限制")
+		return nil, localize.Error("error.github_responded_beyond_the_size_limit")
 	}
 	return data, err
 }
@@ -185,7 +201,7 @@ func downloadQQWryToFile(ctx context.Context, client *http.Client, url string, l
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, digest, fmt.Errorf("GitHub 返回 HTTP %d", resp.StatusCode)
+		return 0, digest, localize.Error("error.github_returns_http", fmt.Sprintf("%d", resp.StatusCode))
 	}
 	hasher := sha256.New()
 	buf := make([]byte, 32<<10)
@@ -194,7 +210,7 @@ func downloadQQWryToFile(ctx context.Context, client *http.Client, url string, l
 		return 0, digest, err
 	}
 	if written > limit {
-		return 0, digest, errors.New("GitHub 响应超过大小限制")
+		return 0, digest, localize.Error("error.github_responded_beyond_the_size_limit")
 	}
 	copy(digest[:], hasher.Sum(nil))
 	return written, digest, nil

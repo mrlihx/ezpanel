@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Card, Col, Row, Skeleton, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -32,7 +33,7 @@ function PluginWidget({ plugin }: { plugin: Plugin }) {
         description?: unknown;
       }>(`/plugin/${id}/api/dashboard`, { signal, silentError: true });
       if (!item || typeof item.value !== 'string')
-        throw new Error('卡片数据无效');
+        throw new Error(translate('ui.invalid_card_data'));
       return {
         value: item.value.slice(0, 80),
         description:
@@ -48,13 +49,13 @@ function PluginWidget({ plugin }: { plugin: Plugin }) {
     <Card
       size="small"
       title={plugin.dashboard?.title}
-      extra={<Link to={`/p/${id}`}>查看</Link>}
+      extra={<Link to={`/p/${id}`}>{translate('ui.view')}</Link>}
     >
       {summary.isPending ? (
         <Skeleton active paragraph={false} />
       ) : summary.isLoadingError ? (
         <Button type="link" onClick={() => void summary.refetch()}>
-          重新加载
+          {translate('ui.reload')}
         </Button>
       ) : (
         <>

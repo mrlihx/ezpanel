@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -276,8 +277,8 @@ func TestInvalidPathAndResidualErrors(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatalf("invalid format status %d: %s", w.Code, w.Body.String())
 	}
-	code, msg := errorResult(errors.New("元数据写入失败，数据保留在回收站暂存区，需人工处理"))
-	if code != 2001 || !strings.Contains(msg, "保留") {
+	code, msg := errorResult(localize.Error("error.could_not_write_metadata_the_data_is"))
+	if code != 2001 || !strings.Contains(localize.Chinese.Render(msg), "保留") {
 		t.Fatal("residual explanation hidden")
 	}
 }
@@ -655,8 +656,8 @@ func TestArchiveFormatsCompressionPasswordAndErrors(t *testing.T) {
 			{errArchiveSpecial, "特殊文件"},
 		} {
 			code, msg := errorResult(tc.err)
-			if code != 1001 || !strings.Contains(msg, tc.want) {
-				t.Fatalf("errorResult(%v) = (%d, %q), want substring %q", tc.err, code, msg, tc.want)
+			if code != 1001 || !strings.Contains(localize.Chinese.Render(msg), tc.want) {
+				t.Fatalf("errorResult(%v) = (%d, %q), want substring %q", tc.err, code, localize.Chinese.Render(msg), tc.want)
 			}
 		}
 	})

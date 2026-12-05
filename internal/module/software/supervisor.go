@@ -40,7 +40,7 @@ func (m *Module) supervisorPrograms(c *gin.Context) {
 	}
 	out, err := m.packages.Supervisor(c.Request.Context(), action, input)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, out)
@@ -49,12 +49,12 @@ func (m *Module) supervisorPrograms(c *gin.Context) {
 func (m *Module) supervisorLog(c *gin.Context) {
 	snapshot, err := m.packages.SupervisorSnapshot(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	kind := c.DefaultQuery("kind", "stdout")
 	if kind != "stdout" && kind != "stderr" {
-		response.Fail(c, response.Invalid, "日志类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_log_type")
 		return
 	}
 	path := ""
@@ -75,12 +75,12 @@ func (m *Module) supervisorLog(c *gin.Context) {
 		}
 	}
 	if !filepath.IsAbs(path) {
-		response.Fail(c, response.NotFound, "该进程未配置独立日志文件")
+		response.FailEvent(c, response.NotFound, "api.the_process_does_not_configure_independent_log")
 		return
 	}
 	if c.Request.Method == http.MethodDelete {
 		if err := logview.Clear(path); err != nil {
-			response.Fail(c, response.System, response.Summary(err.Error()))
+			response.FailError(c, response.System, err)
 			return
 		}
 		response.OK(c, nil)
@@ -89,7 +89,7 @@ func (m *Module) supervisorLog(c *gin.Context) {
 	if c.Query("stream") != "true" {
 		text, err := logview.Read(path)
 		if err != nil {
-			response.Fail(c, response.System, response.Summary(err.Error()))
+			response.FailError(c, response.System, err)
 			return
 		}
 		response.OK(c, text)

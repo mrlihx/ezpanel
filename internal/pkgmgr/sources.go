@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const softwareUserAgent = "ezpanel-software/1.0"
@@ -56,23 +57,23 @@ type SourceOption struct {
 }
 
 func SourceOptions(id string) []SourceOption {
-	rows := []SourceOption{{"official", "官方源"}}
+	rows := []SourceOption{{"official", "software.source.official"}}
 	if isHostTool(id) {
-		return []SourceOption{{"official", "系统软件源"}}
+		return []SourceOption{{"official", "software.source.system"}}
 	}
 	if UsesDocker(id) {
-		return []SourceOption{{"official", "Docker Hub（引擎默认源）"}, {"custom", "镜像加速地址"}, {"registry", "指定镜像仓库"}}
+		return []SourceOption{{"official", "software.source.docker_hub"}, {"custom", "software.source.custom"}, {"registry", "software.source.registry"}}
 	}
 	if id == "phpmyadmin" || id == "frp" {
 		return rows
 	}
 	switch id {
 	case "nginx", "redis":
-		rows = append(rows, SourceOption{"huawei", "华为云镜像"})
+		rows = append(rows, SourceOption{"huawei", "software.source.huawei"})
 	case "mariadb", "docker":
-		rows = append(rows, SourceOption{"aliyun", "阿里云镜像"})
+		rows = append(rows, SourceOption{"aliyun", "software.source.aliyun"})
 	}
-	return append(rows, SourceOption{"custom", "自定义下载目录"})
+	return append(rows, SourceOption{"custom", "software.source.custom_directory"})
 }
 func (m *Manager) InstalledSource(id string) SourceSelection {
 	if record, e := m.sourceRecord(id); e == nil && record.DownloadSource.Source != "" {
@@ -91,7 +92,7 @@ func (m *Manager) SelectSource(id string, in SourceSelection) (SourceSelection, 
 		found = found || row.Value == in.Source
 	}
 	if !found {
-		return in, errors.New("此软件不支持所选下载源")
+		return in, localize.Error("error.this_software_does_not_support_the_selected")
 	}
 	if in.Source == "registry" {
 		in.Mirror = strings.TrimPrefix(strings.TrimSpace(in.Mirror), "http://")
@@ -110,7 +111,7 @@ func (m *Manager) SelectSource(id string, in SourceSelection) (SourceSelection, 
 	in.Mirror = strings.TrimRight(strings.TrimSpace(in.Mirror), "/")
 	u, e := url.Parse(in.Mirror)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return in, errors.New("自定义下载源须为无账号和查询参数的HTTPS目录")
+		return in, localize.Error("error.custom_download_source_to_be_a_https")
 	}
 	return in, nil
 }
@@ -222,7 +223,7 @@ func (m *Manager) sourceRequest(ctx context.Context, address string, limit int64
 	}
 	client := &http.Client{Timeout: timeout, Transport: sharedSourceTransport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 5 || r.URL.Scheme != "https" {
-			return errors.New("软件下载仅允许HTTPS重定向")
+			return localize.Error("error.only_https_is_allowed_to_re_direct")
 		}
 		return nil
 	}}
@@ -232,11 +233,11 @@ func (m *Manager) sourceRequest(ctx context.Context, address string, limit int64
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("下载源返回HTTP %d", res.StatusCode)
+		return nil, localize.Error("error.download_source_returns_http_2", fmt.Sprintf("%d", res.StatusCode))
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if e == nil && int64(len(b)) > limit {
-		e = errors.New("下载源目录超过大小限制")
+		e = localize.Error("error.download_source_directory_exceeding_size_limit")
 	}
 	return b, e
 }
@@ -304,7 +305,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 			}
 			release()
 			if err != nil {
-				return nil, fmt.Errorf("刷新系统软件源失败：%w", err)
+				return nil, localize.Wrap("error.failed_to_refresh_system_software_source", 0, err)
 			}
 		}
 		a, _ := app(id)
@@ -312,7 +313,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 		if err != nil {
 			return nil, err
 		}
-		rows := []Release{{Version: version, Source: "系统软件源", Method: "package"}}
+		rows := []Release{{Version: version, Source: localize.Encode(localize.New("release.source.system_package_repositories")), Method: "package"}}
 		m.sourcesMu.Lock()
 		m.sourceCache[id+":system"] = versionCache{List: rows, SyncedAt: time.Now()}
 		m.sourcesMu.Unlock()
@@ -328,7 +329,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 			if !strings.HasPrefix(string(status), "enabled\n") {
 				for i := range rows {
 					if rows[i].Platform == "linux/amd64" {
-						rows[i].UnavailableReason = "需要宿主机启用 x86-64 仿真"
+						rows[i].UnavailableReason = localize.Encode(localize.New("release.reason.require_host_host_to_enable_x86_64"))
 					}
 				}
 			}
@@ -346,7 +347,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 	}
 	r := m.repository(id, selected...)
 	if id == "phpmyadmin" && r.key != "official" {
-		return nil, errors.New("phpMyAdmin仅支持官方源")
+		return nil, localize.Error("error.phpmyadmin_only_supports_official_sources")
 	}
 	if r.index == "" {
 		return nil, ErrUnsupported
@@ -406,7 +407,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 		e = json.Unmarshal(b, &data)
 		if e == nil {
 			if series(data.Version) != phpSeries || !semverThreePartPattern.MatchString(data.Version) {
-				e = errors.New("PHP上游未返回所选分支的正式版本")
+				e = localize.Error("error.no_official_version_of_selected_branch_returned")
 			} else {
 				text = "php-" + data.Version + ".tar.gz"
 				for _, source := range data.Source {
@@ -473,14 +474,14 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 		}
 		sort.Slice(rows, func(i, j int) bool { return newer(rows[i].Version, rows[j].Version) })
 		if len(rows) == 0 {
-			e = errors.New("当前下载源没有本安装配方支持的正式版本")
+			e = localize.Error("error.this_download_source_has_no_stable_release")
 		}
 	}
 	if e != nil {
 		if len(cached.List) == 0 {
 			return nil, e
 		}
-		cached.Notice = "更新版本目录失败，显示上次同步结果：" + e.Error()
+		cached.Notice = localize.Encode(localize.New("release.sync_failed", e))
 		m.sourcesMu.Lock()
 		m.sourceCache[key] = cached
 		m.sourcesMu.Unlock()
@@ -509,7 +510,7 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 			}
 		}
 		if e != nil {
-			return nil, fmt.Errorf("版本目录缓存保存失败: %w", e)
+			return nil, localize.Wrap("error.version_directory_cache_saved", 0, e)
 		}
 	}
 	m.sourcesMu.Lock()
@@ -556,12 +557,12 @@ func (m *Manager) mysqlFileVersion(ctx context.Context) (string, error) {
 		if ok && strings.TrimSpace(key) == "MYSQL_VERSION_PATCH" {
 			patch, e = strconv.Atoi(strings.TrimSpace(value))
 			if e != nil {
-				return "", errors.New("官方MySQL补丁版本格式无效")
+				return "", localize.Error("error.invalid_format_for_official_mysql_patch")
 			}
 		}
 	}
 	if patch < 0 {
-		return "", errors.New("无法从官方版本文件解析MySQL版本")
+		return "", localize.Error("error.could_not_read_the_mysql_version_from")
 	}
 	for tries := 0; tries < 5 && patch >= 0; tries++ {
 		v := "8.4." + strconv.Itoa(patch)
@@ -573,7 +574,7 @@ func (m *Manager) mysqlFileVersion(ctx context.Context) (string, error) {
 		req.Header.Set("User-Agent", softwareUserAgent)
 		client := &http.Client{Timeout: 10 * time.Second, Transport: sharedSourceTransport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) > 5 || r.URL.Scheme != "https" {
-				return errors.New("GitHub下载重定向无效")
+				return localize.Error("error.the_re_direction_of_github_download_is")
 			}
 			return nil
 		}}
@@ -587,5 +588,5 @@ func (m *Manager) mysqlFileVersion(ctx context.Context) (string, error) {
 		}
 		patch--
 	}
-	return "", errors.New("官方MySQL API与可加速的发布文件均不可用，请配置可访问的下载源或GitHub文件加速地址")
+	return "", localize.Error("error.neither_official_mysql_api_nor_an_accelerable")
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,12 +23,12 @@ func (m *Manager) ResetMySQLRoot(ctx context.Context, password string, verify fu
 		return err
 	}
 	if !state.Installed || !state.Manageable || m.upgradeBusy(ctx, "mysql") {
-		return errors.New("当前MySQL无法执行受控恢复，或正在升级")
+		return localize.Error("error.mysql_cannot_currently_perform_controlled_recovery_or")
 	}
 	if UsesDocker("mysql") && state.PkgManager == "Docker" {
 		return m.resetDockerMySQLRoot(ctx, state, password, verify, log)
 	}
-	return errors.New("当前MySQL无法执行受控恢复，或正在升级")
+	return localize.Error("error.mysql_cannot_currently_perform_controlled_recovery_or")
 }
 
 func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, password string, verify func(context.Context) error, log func(string)) (err error) {
@@ -43,7 +44,7 @@ func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, passwor
 		return err
 	}
 	if !exists || info.ImageID == "" {
-		return errors.New("未找到受管的 MySQL 容器，无法重置密码")
+		return localize.Error("error.mysql_container_not_found_password_could_not")
 	}
 	dataDir := state.DataDir
 	if dataDir == "" {
@@ -51,7 +52,7 @@ func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, passwor
 	}
 	dataInfo, err := os.Stat(dataDir)
 	if err != nil || !dataInfo.IsDir() {
-		return errors.New("无法确认MySQL数据目录，未修改服务")
+		return localize.Error("error.could_not_confirm_mysql_data_directory_no")
 	}
 	file, err := os.CreateTemp(dataDir, ".panel-root-reset-*.sql")
 	if err != nil {
@@ -85,14 +86,14 @@ func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, passwor
 	}
 
 	recovery := context.WithoutCancel(ctx)
-	log("正在停止 MySQL 容器并准备隔离重置环境")
+	localize.Emit(ctx, log, localize.New("task.stopping_mysql_packagings_and_preparing_to_reset"))
 	if _, err = m.docker(ctx, 2*time.Minute, "stop", "--time", "60", containerName); err != nil {
-		return errors.New("停止 MySQL 容器失败，未修改密码")
+		return localize.Error("error.stop_mysql_container_failed_no_password_changed")
 	}
 	_, _ = m.docker(recovery, 20*time.Second, "rm", "-f", resetContainer)
 
 	containerInitFile := "/var/lib/mysql/" + filepath.Base(initPath)
-	log("正在使用断网隔离容器执行一次性 ROOT 密码重置脚本")
+	localize.Emit(ctx, log, localize.New("task.one_time_root_password_reset_script_is"))
 	_, resetErr := m.docker(ctx, 2*time.Minute,
 		"run", "-d", "--name", resetContainer, "--network", "none",
 		"--mount", "type=bind,src="+dataDir+",dst=/var/lib/mysql",
@@ -106,7 +107,7 @@ func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, passwor
 	)
 	if resetErr == nil {
 		deadline := time.Now().Add(45 * time.Second)
-		readyErr := errors.New("隔离重置容器未在超时时间内就绪")
+		readyErr := localize.Error("error.isolated_re_container_is_not_ready_in")
 		dockerBin, lookErr := m.LookPath("docker")
 		if lookErr != nil {
 			dockerBin = "docker"
@@ -137,13 +138,13 @@ func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, passwor
 	}
 	_ = os.Remove(initPath)
 
-	log("正在恢复启动 MySQL 正式容器并校验新密码")
+	localize.Emit(ctx, log, localize.New("task.restarting_mysql_official_packaging_and_verifying_new"))
 	_, startErr := m.docker(recovery, 2*time.Minute, "start", containerName)
 	if resetErr != nil {
-		return errors.Join(errors.New("ROOT 密码重置失败，已恢复启动原 MySQL 容器；请检查密码策略与容器日志"), resetErr, startErr)
+		return errors.Join(localize.Error("error.the_root_password_reset_failed_and_the"), resetErr, startErr)
 	}
 	if startErr != nil {
-		return errors.Join(errors.New("ROOT 密码已重置，但启动 MySQL 容器失败，请检查容器状态"), startErr)
+		return errors.Join(localize.Error("error.the_root_password_has_been_reset_but"), startErr)
 	}
 	var verifyErr error
 	deadline := time.Now().Add(45 * time.Second)
@@ -162,11 +163,11 @@ func (m *Manager) resetDockerMySQLRoot(ctx context.Context, state State, passwor
 		}
 	}
 	if verifyErr != nil {
-		return errors.Join(errors.New("MySQL 容器已启动，但新密码连接校验失败"), verifyErr)
+		return errors.Join(localize.Error("error.mysql_packagings_are_active_but_new_password"), verifyErr)
 	}
 	if state.InitialPasswordPath != "" {
 		_ = os.WriteFile(state.InitialPasswordPath, []byte(password), 0600)
 	}
-	log("MySQL 容器 ROOT 密码恢复完成，已清理临时文件并恢复正常服务")
+	localize.Emit(ctx, log, localize.New("task.mysql_container_root_password_restored_temporary_files"))
 	return nil
 }

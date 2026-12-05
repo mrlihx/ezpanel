@@ -1,9 +1,14 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Button, Divider, Popover, Space, Tag } from 'antd';
 import { Pause, Play } from 'lucide-react';
 import { changeWebsiteService, type Website } from '../../api/website';
 
-const labels = { start: '启动', stop: '停止', restart: '重启' };
+const labels = {
+  start: translate('ui.start'),
+  stop: translate('ui.stop'),
+  restart: translate('ui.restart'),
+};
 type Action = keyof typeof labels;
 
 export default function WebsiteStatus({
@@ -27,21 +32,27 @@ export default function WebsiteStatus({
   const needsSetup = managed && !site.runtimeConfigured;
   const disabled = busy || !manageable;
   const status = needsSetup
-    ? '待配置'
+    ? translate('ui.to_be_configured')
     : running
-      ? '运行中'
+      ? translate('ui.running_2')
       : site.enabled
-        ? '未运行'
-        : '已停止';
+        ? translate('ui.not_run')
+        : translate('ui.stopped');
 
   async function execute(action: Action) {
     setOpen(false);
     setBusy(true);
     try {
       await changeWebsiteService(site, action);
-      void message.success(`已${labels[action]}${site.name}`);
+      void message.success(
+        translate('ui.already_2', labels[action], site.name),
+      );
     } catch (error) {
-      void message.error(error instanceof Error ? error.message : '操作失败');
+      void message.error(
+        error instanceof Error
+          ? error.message
+          : translate('ui.operation_failed'),
+      );
     } finally {
       setBusy(false);
       onChanged();
@@ -63,7 +74,11 @@ export default function WebsiteStatus({
             ? () => {
                 const action = site.enabled ? 'stop' : 'start';
                 modal.confirm({
-                  title: `${labels[action]}「${site.name}」？`,
+                  title: translate(
+                    'ui.confirm_action_on_target',
+                    labels[action],
+                    site.name,
+                  ),
                   okText: labels[action],
                   okButtonProps: { danger: action === 'stop' },
                   onOk: () => execute(action),

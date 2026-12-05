@@ -8,8 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"io/fs"
@@ -52,7 +52,7 @@ func (m *Manager) sourceStatus(ctx context.Context, id string) (State, bool, err
 		return State{}, true, e
 	}
 	a, _ := app(id)
-	state := State{ID: id, Name: a.name, Category: a.category, Description: a.description, Installed: true, Version: &record.Version, PkgManager: m.repository(id).label, Manageable: true, Uninstallable: true, Unit: record.Unit}
+	state := State{ID: id, Name: a.name, Category: a.category, Description: a.description, Installed: true, Version: &record.Version, PkgManager: m.repository(id).label, PkgManagerCode: "software.repository." + id, Manageable: true, Uninstallable: true, Unit: record.Unit}
 	state.InstallDir = m.installRoot(id)
 	if id == "mysql" || id == "mariadb" || id == "redis" || id == "mongodb" {
 		state.DataDir = m.serviceDataDir(id)
@@ -62,7 +62,7 @@ func (m *Manager) sourceStatus(ctx context.Context, id string) (State, bool, err
 	}
 	for _, target := range record.Links {
 		if _, e = os.Stat(target); e != nil {
-			state.Reason = "安装文件缺失，请查看日志后卸载重装"
+			state.Reason = localize.Encode(localize.New("software.reason.the_installation_file_is_missing_please_check"))
 			state.Manageable = false
 		}
 	}
@@ -70,7 +70,7 @@ func (m *Manager) sourceStatus(ctx context.Context, id string) (State, bool, err
 		for _, name := range []string{"index.php", "config.inc.php"} {
 			info, err := os.Stat(filepath.Join(m.PHPMyAdminRoot(), name))
 			if err != nil || !info.Mode().IsRegular() {
-				state.Reason = "phpMyAdmin安装文件缺失，请卸载重装"
+				state.Reason = localize.Encode(localize.New("software.reason.the_phpmyadmin_installation_file_is_missing_please"))
 				state.Manageable = false
 			}
 		}
@@ -92,7 +92,7 @@ func (m *Manager) sourceStatus(ctx context.Context, id string) (State, bool, err
 		state.UpdateNotice = "新版本已接管，等待旧连接退出后清理旧程序"
 	}
 	if record.UpdateFailed {
-		state.Reason = "上次更新切换未完成，请检查日志后启动或重启新版本；备份及旧程序保留"
+		state.Reason = localize.Encode(localize.New("software.reason.last_update_not_completed_check_the_log"))
 	}
 	return state, true, nil
 }
@@ -135,20 +135,20 @@ func extractSource(archive, destination string, pecl ...bool) error {
 		}
 		parts := strings.SplitN(clean, "/", 2)
 		if filepath.IsAbs(clean) || parts[0] == ".." {
-			return errors.New("软件归档路径无效")
+			return localize.Error("error.invalid_software_archive_path")
 		}
 		if top == "" {
 			top = parts[0]
 		}
 		if parts[0] != top {
-			return errors.New("软件归档包含多个根目录")
+			return localize.Error("error.software_archive_contains_multiple_root_directories")
 		}
 		if len(parts) == 1 {
 			continue
 		}
 		relative := parts[1]
 		if relative == ".." || strings.HasPrefix(relative, "../") {
-			return errors.New("软件归档越界")
+			return localize.Error("error.software_archive_crossed_the_border")
 		}
 		path := filepath.Join(destination, relative)
 		switch h.Typeflag {
@@ -157,7 +157,7 @@ func extractSource(archive, destination string, pecl ...bool) error {
 		case tar.TypeReg:
 			total += h.Size
 			if h.Size < 0 || total > 16<<30 {
-				return errors.New("解压软件超过16GiB限制")
+				return localize.Error("error.the_decompression_software_exceeds_the_16gib_limit")
 			}
 			if e = os.MkdirAll(filepath.Dir(path), 0755); e != nil {
 				return e
@@ -180,7 +180,7 @@ func extractSource(archive, destination string, pecl ...bool) error {
 			if h.Typeflag == tar.TypeLink {
 				p := strings.SplitN(filepath.Clean(target), "/", 2)
 				if len(p) != 2 || p[0] != top {
-					return errors.New("软件归档硬链接无效")
+					return localize.Error("error.the_software_archive_hard_link_is_invalid")
 				}
 				target = filepath.Join(destination, p[1])
 			} else {
@@ -188,11 +188,11 @@ func extractSource(archive, destination string, pecl ...bool) error {
 			}
 			rel, err := filepath.Rel(destination, target)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(h.Linkname) {
-				return errors.New("软件归档链接越界")
+				return localize.Error("error.software_archive_links_crossed")
 			}
 			links = append(links, link{path, target, h.Typeflag == tar.TypeLink})
 		default:
-			return errors.New("软件归档含不支持的文件类型")
+			return localize.Error("error.unsupported_file_type_for_software_archive")
 		}
 		if e != nil {
 			return e
@@ -285,7 +285,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 		}
 	}
 	if release.Version == "" {
-		return State{}, errors.New("所选版本不在当前下载源目录，请刷新版本列表")
+		return State{}, localize.Error("error.the_selected_version_is_not_currently_in")
 	}
 	if e = m.lock(id); e != nil {
 		return State{}, e
@@ -299,19 +299,19 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 	if updating {
 		previous, e = m.sourceRecord(id)
 		if e != nil || !state.Installed {
-			return state, errors.New("仅支持更新本商店官方源安装的软件")
+			return state, localize.Error("error.only_support_the_updating_of_software_installed")
 		}
 		if series(previous.Version) != series(version) || !newer(version, previous.Version) {
-			return state, errors.New("更新目标须为当前版本系列中较新的补丁版本")
+			return state, localize.Error("error.the_update_target_must_be_a_newer")
 		}
 		if m.upgradeBusy(ctx, id) {
-			return state, errors.New("前次隔离升级进程仍在运行，请先处理该任务")
+			return state, localize.Error("error.the_previous_segregation_upgrade_process_is_still")
 		}
 		if previous.PreviousPrefix != "" {
-			return state, errors.New("上次更新的旧进程尚未退出，请待清理完成后再次更新")
+			return state, localize.Error("error.the_previous_update_has_not_yet_been")
 		}
 	} else if state.Installed {
-		return state, errors.New("已有安装，请使用更新入口；不会覆盖现有软件")
+		return state, localize.Error("error.existing_installation_please_use_the_update_portal")
 	}
 	if id == "phpmyadmin" {
 		if _, e = m.PHPMyAdminRuntime(ctx); e != nil {
@@ -329,7 +329,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			return state, e
 		}
 		if s.Installed {
-			return state, errors.New("MySQL 与 MariaDB 不能同时安装")
+			return state, localize.Error("error.mysql_and_mariadb_cannot_be_installed_simultaneously")
 		}
 	}
 	sys, e := m.Detect()
@@ -345,7 +345,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			return state, err
 		}
 		if len(b) > 0 && strings.TrimSpace(string(b)) != version {
-			return state, errors.New("检测到其他版本保留的数据库数据；请先迁移数据，不能原地跨版本重装")
+			return state, localize.Error("error.other_versions_of_database_data_retained_were")
 		}
 	}
 	if !updating && (id == "mysql" || id == "mariadb") {
@@ -355,7 +355,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 				return state, readErr
 			}
 			if len(entries) > 0 {
-				return state, fmt.Errorf("检测到未完成初始化的数据目录 %s，请先备份并处理后重试；本次未重新编译", dataDir)
+				return state, localize.Error("error.unfinished_data_directories_detected_backup_and_processing", fmt.Sprintf("%s", dataDir))
 			}
 		} else if err != nil {
 			return state, err
@@ -376,7 +376,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 	if IsPHP(id) {
 		buildEnv = phpEnvironment(id, prefix, buildEnv)
 	}
-	onLine("磁盘构建目录：" + work)
+	localize.Emit(ctx, onLine, localize.New("task.disk_build_directory", work))
 	run := func(cwd, name string, args ...string) error {
 		bin := name
 		var err error
@@ -403,7 +403,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 		return err
 	}
 	if release.Method == "compile" || id == "docker" || id == "mongodb" {
-		onLine("等待系统依赖事务（其余应用的下载和构建可并行）")
+		localize.Emit(ctx, onLine, localize.New("task.waiting_for_system_dependencies_download_and_build"))
 		if e = func() error {
 			unlockPackages, err := m.acquirePackageLock(ctx)
 			if err != nil {
@@ -455,7 +455,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			if err != nil || len(deps) == 0 {
 				return err
 			}
-			onLine("安装缺失依赖（不替换应用软件包）")
+			localize.Emit(ctx, onLine, localize.New("task.installation_of_missing_dependencies_no_replacement_of"))
 			env := executor.DefaultEnv()
 			args := []string{"-y", "--setopt=obsoletes=False", "install"}
 			if sys.Manager == "apt-get" {
@@ -476,7 +476,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			return state, e
 		}
 	}
-	onLine("下载所选版本 " + release.Version + "：" + release.URL)
+	localize.Emit(ctx, onLine, localize.New("task.downloading_version", release.Version, release.URL))
 	req, e := http.NewRequestWithContext(ctx, "GET", m.fileURL(release.URL), nil)
 	if e != nil {
 		return state, e
@@ -485,7 +485,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 	req.Header.Set("User-Agent", softwareUserAgent)
 	client := &http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 5 || r.URL.Scheme != "https" {
-			return errors.New("软件下载仅允许 HTTPS")
+			return localize.Error("error.only_https_allowed_for_software_downloads")
 		}
 		return nil
 	}}
@@ -496,7 +496,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 	if (id == "mysql" || id == "mysql-client") && strings.HasPrefix(release.URL, "https://dev.mysql.com/") && (res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone) {
 		res.Body.Close()
 		release.URL = "https://downloads.mysql.com/archives/get/p/23/file/mysql-" + version + ".tar.gz"
-		onLine("从 MySQL 官方归档下载相同版本：" + release.URL)
+		localize.Emit(ctx, onLine, localize.New("task.download_the_same_version_from_mysql_official", release.URL))
 		req, e = http.NewRequestWithContext(ctx, "GET", m.fileURL(release.URL), nil)
 		if e != nil {
 			return state, e
@@ -509,17 +509,17 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return state, fmt.Errorf("下载失败 HTTP %d", res.StatusCode)
+		return state, localize.Error("error.download_failed_http", fmt.Sprintf("%d", res.StatusCode))
 	}
 	expectedHash := m.releaseChecksum(ctx, release)
 	if id == "phpmyadmin" && expectedHash == "" {
 		res.Body.Close()
-		return state, errors.New("无法读取phpMyAdmin官方SHA256校验值，未安装")
+		return state, localize.Error("error.unable_to_read_phpmyadmin_official_sha256_verification")
 	}
 	if expectedHash != "" {
-		onLine("已读取下载源SHA256校验值")
+		localize.Emit(ctx, onLine, localize.New("task.readed_download_source_sha256_check_value"))
 	} else {
-		onLine("下载源未提供可读取的SHA256清单，使用所选HTTPS来源并记录归档摘要")
+		localize.Emit(ctx, onLine, localize.New("task.download_source_does_not_provide_readable_sha256"))
 	}
 	archive := filepath.Join(work, "source.tar.gz")
 	f, e := os.Create(archive)
@@ -538,13 +538,13 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 		return state, closeErr
 	}
 	if n > 1<<30 {
-		return state, errors.New("软件安装包超过1GiB限制")
+		return state, localize.Error("error.software_installation_package_exceeding_1_gib_limit")
 	}
 	checksum := hex.EncodeToString(hash.Sum(nil))
 	if expectedHash != "" && checksum != expectedHash {
-		return state, errors.New("安装包SHA256与下载源清单不一致，已拒绝安装")
+		return state, localize.Error("error.installation_package_sha256_did_not_match_the")
 	}
-	onLine("归档 SHA256：" + checksum)
+	localize.Emit(ctx, onLine, localize.New("task.archiving_sha256", checksum))
 	src := filepath.Join(work, "source")
 	if e = os.MkdirAll(src, 0755); e != nil {
 		return state, e
@@ -593,7 +593,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			return state, e
 		}
 		if _, err := m.Run(ctx, 30*time.Second, nil, prefix+"/bin/mongod", "--version"); err != nil {
-			return state, errors.New("官方MongoDB程序无法在当前服务器运行，请检查CPU指令集与系统运行库")
+			return state, localize.Error("error.the_official_mongodb_program_cannot_run_on")
 		}
 		links["/usr/local/bin/mongod"] = prefix + "/bin/mongod"
 		configPath = "/etc/ezpanel-apps/mongodb.yaml"
@@ -655,7 +655,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 		unit = "nginx.service"
 		service = "Type=forking\nPIDFile=/run/nginx.pid\nExecStartPre=" + prefix + "/sbin/nginx -t\nExecStart=" + prefix + "/sbin/nginx\nExecReload=" + prefix + "/sbin/nginx -s reload\n"
 	case "redis":
-		onLine("构建Redis核心程序与TLS支持，不调用扩展模块构建入口")
+		localize.Emit(ctx, onLine, localize.New("task.build_redis_core_program_and_tls_support"))
 		if e = run(src, "make", "-C", "src", "-j2", "BUILD_TLS=yes"); e != nil {
 			return state, e
 		}
@@ -691,7 +691,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 		for _, binary := range []string{"mysql", "mysqldump", "mariadb", "mariadb-dump"} {
 			if _, err := os.Stat(prefix + "/bin/" + binary); err == nil {
 				if _, err := m.LookPath(binary); err == nil {
-					onLine("保留现有客户端入口：" + binary)
+					localize.Emit(ctx, onLine, localize.New("task.keep_the_existing_client_entry", binary))
 					continue
 				}
 				links["/usr/local/bin/"+binary] = prefix + "/bin/" + binary
@@ -717,7 +717,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			return state, e
 		}
 		if e = m.ensureDockerCompose(ctx, binDir+"/docker", onLine); e != nil {
-			return state, fmt.Errorf("准备 Docker Compose 失败：%w", e)
+			return state, localize.Wrap("error.failed_to_prepare_docker_compose", 0, e)
 		}
 		for _, binary := range []string{"docker", "dockerd"} {
 			if _, err := os.Stat(binDir + "/" + binary); err == nil {
@@ -873,7 +873,7 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			continue
 		}
 		if e = os.Symlink(target, link); e != nil {
-			return state, fmt.Errorf("不能创建程序入口 %s（保留现有文件）: %w", link, e)
+			return state, localize.Wrap("error.could_not_create_the_program_link_the", 1, fmt.Sprintf("%s", link), e)
 		}
 	}
 	if unit != "" {
@@ -913,13 +913,13 @@ func (m *Manager) installRelease(ctx context.Context, id, version string, updati
 			if e = os.Remove(filepath.Join(m.serviceTempDir(id), "initialize.sql")); e != nil {
 				return state, e
 			}
-			onLine("MySQL 初始 root 密码保存在 " + filepath.Join(m.serviceStateDir(id), "root-password") + "，请通过终端查看")
+			localize.Emit(ctx, onLine, localize.New("task.the_initial_mysql_root_password_is_saved", filepath.Join(m.serviceStateDir(id), "root-password")))
 		}
 	}
-	onLine("官方软件安装完成；配置、数据与安装来源已记录")
+	localize.Emit(ctx, onLine, localize.New("task.official_software_installation_completed_configuration_data_and"))
 	actual, e := m.Status(ctx, id)
 	if e == nil && actual.Running != nil && !*actual.Running {
-		e = errors.New("安装完成但服务未运行，请查看应用日志")
+		e = localize.Error("error.install_completed_but_service_not_running_see")
 	}
 	return actual, e
 }
@@ -930,7 +930,7 @@ func (m *Manager) uninstallSource(ctx context.Context, id string, log func(strin
 	}
 	dataDir := m.serviceDataDir(id)
 	if m.upgradeBusy(ctx, id) {
-		return State{}, errors.New("隔离升级进程仍在运行，不能卸载")
+		return State{}, localize.Error("error.the_quarantine_upgrade_process_is_still_in")
 	}
 	if record.Unit != "" {
 		if _, e = m.Run(ctx, 30*time.Second, nil, "/usr/bin/systemctl", "disable", "--now", record.Unit); e != nil {
@@ -987,6 +987,6 @@ func (m *Manager) uninstallSource(ctx context.Context, id string, log func(strin
 			return State{}, e
 		}
 	}
-	log("已移除本商店安装的程序与服务，保留配置、网站和数据目录：" + dataDir)
+	localize.Emit(ctx, log, localize.New("task.programs_and_services_installed_at_this_store", dataDir))
 	return m.Status(ctx, id)
 }

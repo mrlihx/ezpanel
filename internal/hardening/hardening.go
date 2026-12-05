@@ -8,18 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/hardening/dirguard"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-var errSnapshotLimit = errors.New("监测超过限制")
+var errSnapshotLimit = localize.Error("error.monitoring_beyond_limits")
 
 type RuleInput struct {
 	Path       string `json:"path"`
@@ -76,13 +79,14 @@ type Manager struct {
 	mu        sync.Mutex
 	path      string
 	state     State
+	published atomic.Pointer[State]
 	flags     func(string, *uint32) (uint32, string, error)
 	directory DirectoryBackend
 }
 
 func New(dataDir string) (*Manager, error) {
 	m := &Manager{path: filepath.Join(dataDir, "hardening.json"), flags: fileFlags, directory: newDirectoryBackend(dataDir)}
-	m.state = State{Rules: []Rule{}, Events: []Event{}, IntervalSeconds: 60, Supported: runtime.GOOS == "linux", Notice: "每 60 秒检查；目录默认仅监测直接子项。监测不拦截操作；目录实时保护由内核策略执行，排除模式适用于未来路径。"}
+	m.state = State{Rules: []Rule{}, Events: []Event{}, IntervalSeconds: 60, Supported: runtime.GOOS == "linux", Notice: localize.Encode(localize.New("hardening.checks_run_every_60_seconds_directory_monitoring"))}
 	defaults := m.state
 	fresh := false
 	b, e := os.ReadFile(m.path)
@@ -104,15 +108,48 @@ func New(dataDir string) (*Manager, error) {
 	if e == nil && fresh {
 		e = m.save()
 	}
+	m.publishState()
 	return m, e
 }
+
+// 读取上次完成的状态，扫描或更新内核策略期间继续使用这份快照。
 func (m *Manager) State() State {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b, _ := json.Marshal(m.state)
-	var s State
-	json.Unmarshal(b, &s)
+	if state := m.published.Load(); state != nil {
+		return state.clone()
+	}
+	return State{}
+}
+
+func (s State) clone() State {
+	s.Rules = slices.Clone(s.Rules)
+	s.Events = slices.Clone(s.Events)
+	s.CheckedAt = copyValue(s.CheckedAt)
+	for i := range s.Rules {
+		r := &s.Rules[i]
+		r.Baseline = copyValue(r.Baseline)
+		r.Current = copyValue(r.Current)
+		r.CheckedAt = copyValue(r.CheckedAt)
+		r.PausedUntil = copyValue(r.PausedUntil)
+	}
 	return s
+}
+
+func copyValue[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
+}
+
+func (m *Manager) publishState() {
+	s := m.state.clone()
+	m.published.Store(&s)
+}
+
+func (m *Manager) publishAndUnlock() {
+	m.publishState()
+	m.mu.Unlock()
 }
 func (m *Manager) save() error {
 	if e := os.MkdirAll(filepath.Dir(m.path), 0700); e != nil {
@@ -160,7 +197,7 @@ func (m *Manager) restore(r *Rule) error {
 		return e
 	}
 	if id != r.Identity {
-		return errors.New("文件已被替换，无法确认原保护对象，请人工检查")
+		return localize.Error("error.the_file_has_been_replaced_the_original")
 	}
 	if flags&r.AddedFlags == 0 {
 		r.AddedFlags = 0
@@ -185,27 +222,37 @@ func (m *Manager) apply(r *Rule) error {
 		return e
 	}
 	if r.AddedFlags != 0 && id != r.Identity {
-		return errors.New("保护文件已被替换，请先检查并解除原规则")
+		return localize.Error("error.protect_files_have_been_replaced_check_first")
 	}
 	if f&bit != 0 {
 		return nil
 	}
+	previousFlags, previousIdentity := r.AddedFlags, r.Identity
 	r.AddedFlags |= bit
 	r.Identity = id
 	// 先保存恢复依据，再改变内核属性，避免异常退出后无法解除。
 	if e = m.save(); e != nil {
+		r.AddedFlags, r.Identity = previousFlags, previousIdentity
 		return e
 	}
 	v := f | bit
-	_, _, e = m.flags(r.Path, &v)
+	if _, _, e = m.flags(r.Path, &v); e != nil {
+		if flags, identity, readErr := m.flags(r.Path, nil); readErr == nil && identity == id && flags&bit == 0 {
+			r.AddedFlags, r.Identity = previousFlags, previousIdentity
+			if saveErr := m.save(); saveErr != nil {
+				r.AddedFlags, r.Identity = previousFlags|bit, id
+				return errors.Join(e, saveErr)
+			}
+		}
+	}
 	return e
 }
 func (m *Manager) SetEnabled(enabled bool) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.publishAndUnlock()
 	if enabled {
 		m.state.Enabled = true
-		m.event(nil, "enable", "已开启系统加固")
+		m.event(nil, "enable", localize.Encode(localize.New("hardening.rendered_system")))
 		return m.scan()
 	}
 	m.state.Enabled = false
@@ -218,39 +265,39 @@ func (m *Manager) SetEnabled(enabled bool) error {
 		r := &m.state.Rules[i]
 		if e := m.restore(r); e != nil {
 			r.Status = "error"
-			r.Message = e.Error()
+			r.Message = localize.StoreError(e)
 			errs = append(errs, fmt.Errorf("%s: %w", r.Path, e))
 		} else if r.Directory && r.Mode == "immutable" && directoryErr != nil {
 			r.Status = "error"
-			r.Message = directoryErr.Error()
+			r.Message = localize.StoreError(directoryErr)
 		} else {
 			r.Status = "off"
-			r.Message = "总开关已关闭"
+			r.Message = localize.Encode(localize.New("hardening.the_total_switch_is_off"))
 			r.PausedUntil = nil
 		}
 	}
 	m.state.Enabled = false
-	m.event(nil, "disable", "已关闭监测并尝试解除本功能施加的保护")
+	m.event(nil, "disable", localize.Encode(localize.New("hardening.closed_monitoring_and_attempted_release_of_protections")))
 	return errors.Join(append(errs, m.save())...)
 }
 func (m *Manager) Recover() error { return m.SetEnabled(false) }
 func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.publishAndUnlock()
 	if !filepath.IsAbs(in.Path) || strings.ContainsAny(in.Path, "\x00\n\r") {
-		return Rule{}, errors.New("请填写有效的绝对路径")
+		return Rule{}, localize.Error("error.please_fill_in_a_valid_absolute_path")
 	}
 	in.Path = filepath.Clean(in.Path)
 	if !strings.Contains("|service|environment|account|critical|schedule|", "|"+in.Category+"|") || in.Category == "" {
-		return Rule{}, errors.New("规则分类无效")
+		return Rule{}, localize.Error("error.the_rule_classification_is_invalid")
 	}
 	if in.Mode != "monitor" && in.Mode != "immutable" && in.Mode != "append" {
-		return Rule{}, errors.New("保护模式无效")
+		return Rule{}, localize.Error("error.protection_mode_is_invalid")
 	}
 	if in.Permission != "" {
 		v, e := strconv.ParseUint(in.Permission, 8, 32)
 		if e != nil || v > 07777 {
-			return Rule{}, errors.New("权限必须是有效八进制权限")
+			return Rule{}, localize.Error("error.permissions_must_be_valid_octal_privileges")
 		}
 		in.Permission = fmt.Sprintf("%04o", v)
 	}
@@ -259,7 +306,7 @@ func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 		if r.ID == id {
 			index = i
 		} else if r.Path == in.Path {
-			return Rule{}, errors.New("该路径已有保护规则")
+			return Rule{}, localize.Error("error.the_path_has_protection_rules")
 		}
 	}
 	fi, e := os.Lstat(in.Path)
@@ -267,10 +314,10 @@ func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 		return Rule{}, e
 	}
 	if fi != nil && fi.Mode()&os.ModeSymlink != 0 {
-		return Rule{}, errors.New("请填写真实路径，不支持符号链接")
+		return Rule{}, localize.Error("error.please_fill_in_the_true_path_and")
 	}
 	if fi != nil && !fi.IsDir() && !fi.Mode().IsRegular() {
-		return Rule{}, errors.New("仅支持普通文件和目录")
+		return Rule{}, localize.Error("error.only_normal_files_and_directories_are_supported")
 	}
 	patterns := exclusionPatterns(in.Exclusions)
 	if err := dirguard.Validate(patterns); err != nil {
@@ -282,10 +329,10 @@ func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 		isDirectory = m.state.Rules[index].Directory
 	}
 	if !isDirectory && (in.Exclusions != "" || in.Recursive) {
-		return Rule{}, errors.New("排除模式和递归仅用于目录")
+		return Rule{}, localize.Error("error.exclude_mode_and_recursion_for_directory_only")
 	}
 	if isDirectory && in.Mode == "append" {
-		return Rule{}, errors.New("目录不支持仅追加模式")
+		return Rule{}, localize.Error("error.directory_does_not_support_only_adding_mode")
 	}
 	if isDirectory && in.Mode == "immutable" {
 		in.Recursive = true
@@ -293,7 +340,7 @@ func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 	inside, _ := filepath.Rel(filepath.Dir(m.path), in.Path)
 	ancestor, _ := filepath.Rel(in.Path, filepath.Dir(m.path))
 	if in.Mode != "monitor" && (inside != ".." && !strings.HasPrefix(inside, ".."+string(os.PathSeparator)) || ancestor != ".." && !strings.HasPrefix(ancestor, ".."+string(os.PathSeparator))) {
-		return Rule{}, errors.New("不能保护加固状态目录或其上级目录")
+		return Rule{}, localize.Error("error.cannot_protect_the_enhanced_status_directory_or")
 	}
 
 	previousRules := append([]Rule(nil), m.state.Rules...)
@@ -301,7 +348,7 @@ func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 	changesDirectoryPolicy := r.Directory && r.Mode == "immutable"
 	if id != "" {
 		if index < 0 {
-			return Rule{}, errors.New("规则不存在")
+			return Rule{}, localize.Error("error.rules_do_not_exist")
 		}
 		old := &m.state.Rules[index]
 		changesDirectoryPolicy = changesDirectoryPolicy || old.Directory && old.Mode == "immutable"
@@ -323,20 +370,20 @@ func (m *Manager) SaveRule(id string, in RuleInput) (Rule, error) {
 		directoryErr := m.syncDirectories()
 		if directoryErr != nil && changesDirectoryPolicy {
 			m.state.Rules = previousRules
-			m.event(nil, "error", "规则保存失败，已恢复原规则配置")
+			m.event(nil, "error", localize.Encode(localize.New("hardening.rule_saved_failed_original_rule_configuration_restored")))
 			return Rule{}, errors.Join(directoryErr, m.scanRules(directoryErr))
 		}
-		m.event(&r, "save", "已保存保护规则")
+		m.event(&r, "save", localize.Encode(localize.New("hardening.saved_protection_rules")))
 		e = m.scanRules(directoryErr)
 	} else {
-		m.event(&r, "save", "已保存保护规则")
+		m.event(&r, "save", localize.Encode(localize.New("hardening.saved_protection_rules")))
 		e = m.save()
 	}
 	return m.state.Rules[index], e
 }
 func (m *Manager) DeleteRule(id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.publishAndUnlock()
 	for i := range m.state.Rules {
 		r := &m.state.Rules[i]
 		if r.ID != id {
@@ -351,17 +398,17 @@ func (m *Manager) DeleteRule(id string) error {
 		directoryErr := m.syncDirectories()
 		if directoryErr != nil && removed.Directory && removed.Mode == "immutable" {
 			m.state.Rules = previous
-			m.event(&m.state.Rules[i], "error", "移除规则失败，已保留恢复依据")
+			m.event(&m.state.Rules[i], "error", localize.Encode(localize.New("hardening.remove_rule_failed_restoration_basis_retained")))
 			return errors.Join(directoryErr, m.scanRules(directoryErr))
 		}
-		m.event(&removed, "delete", "已移除规则，未删除文件")
+		m.event(&removed, "delete", localize.Encode(localize.New("hardening.removed_rule_file_not_deleted")))
 		return m.scanRules(directoryErr)
 	}
-	return errors.New("规则不存在")
+	return localize.Error("error.rules_do_not_exist")
 }
 func (m *Manager) Action(id, action string, minutes int) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.publishAndUnlock()
 	for i := range m.state.Rules {
 		r := &m.state.Rules[i]
 		if r.ID != id {
@@ -376,7 +423,7 @@ func (m *Manager) Action(id, action string, minutes int) error {
 			r.Baseline = &s
 		case "pause":
 			if minutes < 1 || minutes > 1440 {
-				return errors.New("暂停时间应为 1 至 1440 分钟")
+				return localize.Error("error.the_pause_should_be_1_to_1440")
 			}
 			if e := m.restore(r); e != nil {
 				return e
@@ -386,20 +433,52 @@ func (m *Manager) Action(id, action string, minutes int) error {
 		case "resume":
 			r.PausedUntil = nil
 		default:
-			return errors.New("操作无效")
+			return localize.Error("error.operation_invalid")
 		}
-		m.event(r, action, "已执行规则操作")
+		m.event(r, action, localize.Encode(localize.New("hardening.implemented_rule_operation")))
 		return m.scan()
 	}
-	return errors.New("规则不存在")
+	return localize.Error("error.rules_do_not_exist")
 }
-func (m *Manager) Scan() error { m.mu.Lock(); defer m.mu.Unlock(); return m.scan() }
+type snapResult struct {
+	snap Snapshot
+	err  error
+}
+
+func (m *Manager) Scan() error {
+	m.mu.Lock()
+	enabled := m.state.Enabled
+	targets := make([]Rule, len(m.state.Rules))
+	copy(targets, m.state.Rules)
+	m.mu.Unlock()
+
+	now := time.Now().UTC()
+	results := make(map[string]snapResult, len(targets))
+	for _, r := range targets {
+		if (!enabled && r.AddedFlags != 0) ||
+			(enabled && (!r.Enabled || (r.PausedUntil != nil && now.Before(*r.PausedUntil)))) {
+			continue
+		}
+		s, e := snapshot(r.Path, r.Recursive, r.Exclusions)
+		results[r.ID] = snapResult{snap: s, err: e}
+	}
+
+	m.mu.Lock()
+	defer m.publishAndUnlock()
+	directoryErr := m.syncDirectories()
+	return errors.Join(directoryErr, m.scanRulesWithSnapshots(directoryErr, results))
+}
+
 func (m *Manager) scan() error {
 	directoryErr := m.syncDirectories()
 	return errors.Join(directoryErr, m.scanRules(directoryErr))
 }
 
 func (m *Manager) scanRules(directoryErr error) error {
+	return m.scanRulesWithSnapshots(directoryErr, nil)
+}
+
+func (m *Manager) scanRulesWithSnapshots(directoryErr error, precomputed map[string]snapResult) error {
 	now := time.Now().UTC()
 	for i := range m.state.Rules {
 		r := &m.state.Rules[i]
@@ -412,7 +491,7 @@ func (m *Manager) scanRules(directoryErr error) error {
 			if !m.state.DirectorySupported {
 				r.Status = "unsupported"
 			}
-			r.Message = directoryErr.Error()
+			r.Message = localize.StoreError(directoryErr)
 			if before != r.Status || previousMessage != r.Message {
 				m.event(r, "check", r.Message)
 			}
@@ -421,36 +500,42 @@ func (m *Manager) scanRules(directoryErr error) error {
 		if !m.state.Enabled && r.AddedFlags != 0 {
 			r.Status = "error"
 			if r.Message == "" {
-				r.Message = "仍有未解除的文件保护，请执行恢复"
+				r.Message = localize.Encode(localize.New("hardening.there_are_still_undeposited_document_protections_please"))
 			}
 			continue
 		}
 		switch {
 		case m.state.Enabled && !r.Enabled:
 			r.Status = "disabled"
-			r.Message = "规则已关闭"
+			r.Message = localize.Encode(localize.New("hardening.rule_closed"))
 			continue
 		case m.state.Enabled && r.PausedUntil != nil && now.Before(*r.PausedUntil):
 			r.Status = "paused"
-			r.Message = "保护已临时解除"
+			r.Message = localize.Encode(localize.New("hardening.protection_has_been_temporarily_released"))
 			continue
 		}
 		r.PausedUntil = nil
 		r.CheckedAt = &now
-		s, e := snapshot(r.Path, r.Recursive, r.Exclusions)
+		var s Snapshot
+		var e error
+		if cached, ok := precomputed[r.ID]; ok {
+			s, e = cached.snap, cached.err
+		} else {
+			s, e = snapshot(r.Path, r.Recursive, r.Exclusions)
+		}
 		if e != nil {
 			r.Status = "error"
 			if os.IsNotExist(e) {
 				r.Status = "missing"
 			}
-			r.Message = e.Error()
+			r.Message = localize.StoreError(e)
 		} else {
 			r.Current = &s
 			if r.Baseline == nil {
 				r.Baseline = &s
 			}
 			r.Status = "monitoring"
-			r.Message = "与基线一致"
+			r.Message = localize.Encode(localize.New("hardening.matches_baseline"))
 			changed := *r.Baseline != s
 			if r.Mode == "append" && r.Baseline.ContentDigest != "" && s.Size >= r.Baseline.Size && r.Baseline.Permission == s.Permission && r.Baseline.UID == s.UID && r.Baseline.GID == s.GID {
 				f, err := os.Open(r.Path)
@@ -463,11 +548,11 @@ func (m *Manager) scanRules(directoryErr error) error {
 			}
 			if changed || r.Permission != "" && r.Permission != s.Permission {
 				r.Status = "changed"
-				r.Message = "内容、权限、属主或目录项与基线不一致"
+				r.Message = localize.Encode(localize.New("hardening.content_permissions_ownership_or_directory_entries_differ"))
 			}
 			if !m.state.Enabled && r.Status != "changed" {
 				r.Status = "off"
-				r.Message = "总开关已关闭，检查未发现变化"
+				r.Message = localize.Encode(localize.New("hardening.the_total_switch_has_been_closed_and"))
 			}
 		}
 		if m.state.Enabled && r.Mode != "monitor" && (e == nil || errors.Is(e, errSnapshotLimit)) {
@@ -481,15 +566,15 @@ func (m *Manager) scanRules(directoryErr error) error {
 				if !m.state.Supported {
 					r.Status = "unsupported"
 				}
-				r.Message = applyErr.Error()
+				r.Message = localize.StoreError(applyErr)
 			case e != nil:
 				r.Status = "protected"
-				r.Message = "保护已生效，监测未完成：" + e.Error()
+				r.Message = localize.Encode(localize.New("hardening.0", e))
 			case r.Status != "changed":
 				r.Status = "protected"
-				r.Message = "文件属性保护已生效"
+				r.Message = localize.Encode(localize.New("hardening.file_properties_protection_effective"))
 				if r.Directory {
-					r.Message = "内核目录保护已生效，排除规则包含未来匹配路径"
+					r.Message = localize.Encode(localize.New("hardening.the_kernel_directory_protection_is_in_effect"))
 				}
 			}
 		}
@@ -561,7 +646,7 @@ func snapshot(path string, recursive bool, exclusions ...string) (Snapshot, erro
 			return e
 		}
 		if p == path && fi.Mode()&os.ModeSymlink != 0 {
-			return errors.New("路径已变为符号链接")
+			return localize.Error("error.path_has_become_a_symbol_link")
 		}
 		uid, gid, _ := identity(fi)
 		if p == path {
@@ -571,7 +656,7 @@ func snapshot(path string, recursive bool, exclusions ...string) (Snapshot, erro
 		}
 		s.Entries++
 		if s.Entries > 10000 {
-			return fmt.Errorf("%w（10000 项），请缩小目录范围", errSnapshotLimit)
+			return localize.Wrap("error.10_000_entries_please_narrow_the_directory", 0, errSnapshotLimit)
 		}
 		fmt.Fprintf(h, "%s|%v|%d|%d|", p, fi.Mode(), uid, gid)
 		if fi.Mode()&os.ModeSymlink != 0 {
@@ -583,7 +668,7 @@ func snapshot(path string, recursive bool, exclusions ...string) (Snapshot, erro
 		}
 		if fi.Mode().IsRegular() {
 			if fi.Size() > 32<<20 || total+fi.Size() > 64<<20 {
-				return fmt.Errorf("%w（单文件 32 MiB，总计 64 MiB）", errSnapshotLimit)
+				return localize.Wrap("error.single_file_32_mib_total_64_mib", 0, errSnapshotLimit)
 			}
 			f, e := os.Open(p)
 			if e != nil {

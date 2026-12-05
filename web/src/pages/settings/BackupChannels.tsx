@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
@@ -45,14 +46,14 @@ const examples = {
 };
 
 const importCategoryLabels: [string, string][] = [
-  ['settings', '系统设置'],
-  ['websites', '网站配置'],
-  ['certificates', 'SSL 证书'],
-  ['cronJobs', '计划任务'],
-  ['backupChannels', '备份渠道'],
-  ['alertChannels', '告警渠道'],
-  ['alertRules', '告警规则'],
-  ['wafPolicies', 'WAF 策略'],
+  ['settings', translate('ui.system_settings')],
+  ['websites', translate('ui.website_configuration')],
+  ['certificates', translate('ui.ssl_certificate')],
+  ['cronJobs', translate('ui.scheduled_tasks')],
+  ['backupChannels', translate('ui.backup_channels')],
+  ['alertChannels', translate('ui.the_police_channel')],
+  ['alertRules', translate('ui.the_rules_of_the_alarm')],
+  ['wafPolicies', translate('ui.waf_policy')],
 ];
 
 export default function BackupChannels() {
@@ -98,7 +99,11 @@ export default function BackupChannels() {
     onSuccess: async (_, { id }) => {
       setEditing(undefined);
       await refresh();
-      void message.success(id ? '备份渠道已修改' : '备份渠道已新增');
+      void message.success(
+        id
+          ? translate('ui.backup_channel_modified')
+          : translate('ui.backup_channel_added'),
+      );
     },
   });
   const toggle = useMutation({
@@ -118,12 +123,15 @@ export default function BackupChannels() {
         queryKey: ['backup-storages'],
         refetchType: 'none',
       });
-      void message.success('备份渠道已删除');
+      void message.success(translate('ui.backup_channel_deleted'));
     },
   });
   const test = useMutation({
     mutationFn: testBackupChannel,
-    onSuccess: () => void message.success('连接成功，备份目录可访问'),
+    onSuccess: () =>
+      void message.success(
+        translate('ui.connection_successfully_backup_directory_accessible'),
+      ),
   });
   const importConfig = useMutation({
     mutationFn: ({
@@ -139,7 +147,9 @@ export default function BackupChannels() {
       setImportSummary(summary);
       if (summary.preview) return;
       await refresh();
-      void message.success(`配置导入完成，共导入 ${summary.total} 项`);
+      void message.success(
+        translate('ui.configure_import_complete_co_import_item', summary.total),
+      );
     },
   });
   function openImportModal() {
@@ -161,23 +171,27 @@ export default function BackupChannels() {
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       {isAdmin && (
-        <Card title="面板配置整机备份与迁移" size="small">
+        <Card
+          title={translate('ui.panel_configure_completer_backup_and_migration')}
+          size="small"
+        >
           <Space direction="vertical" size="small" style={{ width: '100%' }}>
             <Typography.Text type="secondary">
-              导出网站、计划任务、渠道和 WAF
-              策略等配置。证书私钥、令牌和渠道密码需在目标机重新配置。
+              {translate('ui.export_the_configuration_of_a_website_a_planned')}
             </Typography.Text>
             <Space wrap>
               <Button type="primary" href={PANEL_CONFIG_EXPORT_URL}>
-                导出面板配置包
+                {translate('ui.export_panel_profile')}
               </Button>
-              <Button onClick={openImportModal}>导入配置包恢复</Button>
+              <Button onClick={openImportModal}>
+                {translate('ui.import_profile_restore')}
+              </Button>
             </Space>
           </Space>
         </Card>
       )}
       <Button type="primary" onClick={() => openEditor()}>
-        新增备份渠道
+        {translate('ui.add_backup_channel')}
       </Button>
       {list.error && <Alert type="error" message={list.error.message} />}
       {providers.error && (
@@ -189,7 +203,7 @@ export default function BackupChannels() {
         size="middle"
         loading={list.isLoading}
         dataSource={list.data?.list}
-        locale={{ emptyText: '暂无备份渠道' }}
+        locale={{ emptyText: translate('ui.there_is_no_backup_channel') }}
         pagination={{
           current: page,
           pageSize: size,
@@ -201,48 +215,48 @@ export default function BackupChannels() {
           },
         }}
         columns={[
-          { title: '渠道名称', dataIndex: 'name' },
+          { title: translate('ui.channel_name'), dataIndex: 'name' },
           {
-            title: '类型',
+            title: translate('ui.type'),
             dataIndex: 'protocol',
             render: (value: keyof typeof protocols, row) =>
               row.provider ?? protocols[value],
           },
-          { title: '服务器地址', dataIndex: 'endpoint' },
+          { title: translate('ui.server_address'), dataIndex: 'endpoint' },
           {
-            title: '端口',
+            title: translate('ui.port'),
             dataIndex: 'port',
             render: (value: number | undefined) => value ?? '—',
           },
           {
-            title: '备份目录',
+            title: translate('ui.backup_directory'),
             dataIndex: 'directory',
             render: (value: string | undefined) => value ?? '—',
           },
           {
-            title: '账号',
+            title: translate('ui.account_number'),
             dataIndex: 'username',
             render: (value: string) => value || '—',
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             dataIndex: 'enabled',
             render: (value: boolean, row) =>
               row.unavailable ? (
-                '插件不可用'
+                translate('ui.plugin_unavailable')
               ) : (
                 <Switch
-                  aria-label={`${row.name} 状态`}
+                  aria-label={translate('ui.status', row.name)}
                   checked={value}
-                  checkedChildren="启用"
-                  unCheckedChildren="停用"
+                  checkedChildren={translate('ui.enable')}
+                  unCheckedChildren={translate('ui.disable_3')}
                   loading={toggle.isPending && toggle.variables?.id === row.id}
                   onChange={(enabled) => toggle.mutate({ id: row.id, enabled })}
                 />
               ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             render: (_, row) => (
               <Space size={12}>
@@ -252,7 +266,7 @@ export default function BackupChannels() {
                   disabled={row.unavailable}
                   onClick={() => openEditor(row)}
                 >
-                  修改
+                  {translate('ui.edit_2')}
                 </Button>
                 <Button
                   type="link"
@@ -265,7 +279,7 @@ export default function BackupChannels() {
                   disabled={test.isPending || row.unavailable}
                   onClick={() => test.mutate({ id: row.id })}
                 >
-                  测试连接
+                  {translate('ui.test_connection')}
                 </Button>
                 <Button
                   type="link"
@@ -274,14 +288,14 @@ export default function BackupChannels() {
                   disabled={remove.isPending}
                   onClick={() =>
                     modal.confirm({
-                      title: `删除备份渠道「${row.name}」？`,
-                      okText: '删除',
+                      title: translate('ui.delete_backup_channels', row.name),
+                      okText: translate('ui.delete_3'),
                       okButtonProps: { danger: true },
                       onOk: () => remove.mutateAsync(row.id),
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -289,13 +303,17 @@ export default function BackupChannels() {
         ]}
       />
       <Modal
-        title={editing ? '修改备份渠道' : '新增备份渠道'}
+        title={
+          editing
+            ? translate('ui.modify_backup_channel')
+            : translate('ui.add_backup_channel')
+        }
         open={editing !== undefined}
         onCancel={() => setEditing(undefined)}
         onOk={() => form.submit()}
         confirmLoading={save.isPending}
         forceRender
-        okText="保存"
+        okText={translate('ui.save_2')}
         footer={(_, { CancelBtn, OkBtn }) => (
           <Space wrap>
             <Button
@@ -308,7 +326,7 @@ export default function BackupChannels() {
                   .catch(() => {})
               }
             >
-              测试连接
+              {translate('ui.test_connection')}
             </Button>
             <CancelBtn />
             <OkBtn />
@@ -322,14 +340,14 @@ export default function BackupChannels() {
         >
           <Form.Item
             name="name"
-            label="渠道名称"
+            label={translate('ui.channel_name')}
             rules={[{ required: true, whitespace: true }]}
           >
             <Input maxLength={64} />
           </Form.Item>
           <Form.Item
             name="protocol"
-            label="渠道类型"
+            label={translate('ui.type_of_channel')}
             rules={[{ required: true }]}
           >
             <Select
@@ -372,13 +390,19 @@ export default function BackupChannels() {
               {field.type === 'password' ? (
                 <Input.Password
                   autoComplete="new-password"
-                  placeholder={editing ? '留空沿用已保存的凭据' : undefined}
+                  placeholder={
+                    editing
+                      ? translate(
+                          'ui.leave_empty_to_follow_the_saved_documents',
+                        )
+                      : undefined
+                  }
                 />
               ) : field.type === 'select' ? (
                 <Select
                   options={field.options?.map((value) => ({
                     value,
-                    label: value,
+                    label: field.optionLabels?.[value] ?? value,
                   }))}
                   allowClear={!field.required}
                 />
@@ -394,7 +418,11 @@ export default function BackupChannels() {
             <>
               <Form.Item
                 name="endpoint"
-                label={protocol === 'webdav' ? '服务器目录地址' : '服务器地址'}
+                label={
+                  protocol === 'webdav'
+                    ? translate('ui.server_directory_address')
+                    : translate('ui.server_address')
+                }
                 rules={[{ required: true }]}
                 preserve={false}
               >
@@ -403,7 +431,7 @@ export default function BackupChannels() {
               {protocol !== 'webdav' && (
                 <Form.Item
                   name="port"
-                  label="端口"
+                  label={translate('ui.port')}
                   rules={[{ required: true }]}
                   initialValue={protocol === 'sftp' ? 22 : 21}
                   preserve={false}
@@ -418,48 +446,66 @@ export default function BackupChannels() {
               )}
               <Form.Item
                 name="username"
-                label="账号"
+                label={translate('ui.account_number')}
                 rules={[{ required: protocol !== 'webdav' }]}
                 preserve={false}
               >
                 <Input autoComplete="off" />
               </Form.Item>
-              <Form.Item name="password" label="密码" preserve={false}>
+              <Form.Item
+                name="password"
+                label={translate('ui.password')}
+                preserve={false}
+              >
                 <Input.Password
                   autoComplete="new-password"
-                  placeholder={editing ? '留空沿用已有密码' : undefined}
+                  placeholder={
+                    editing
+                      ? translate(
+                          'ui.leave_empty_to_use_the_password_already_available',
+                        )
+                      : undefined
+                  }
                 />
               </Form.Item>
               {protocol !== 'webdav' && (
                 <Form.Item
                   name="directory"
-                  label="备份目录"
+                  label={translate('ui.backup_directory')}
                   rules={[{ required: true, whitespace: true }]}
                   preserve={false}
-                  extra="填写远程服务器上的目录，例如 /backup。"
+                  extra={translate(
+                    'ui.fill_in_the_directory_on_a_remote_server',
+                  )}
                 >
                   <Input placeholder="/backup" maxLength={4096} />
                 </Form.Item>
               )}
             </>
           )}
-          <Form.Item name="enabled" label="启用" valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={translate('ui.enable')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         </ApplicationSettingsForm>
       </Modal>
       <Modal
-        title="导入面板配置包恢复"
+        title={translate('ui.import_panel_profile_restoration')}
         open={importOpen}
         onCancel={() => setImportOpen(false)}
         okText={
           importSummary?.preview
-            ? '确认导入'
+            ? translate('ui.confirm_import')
             : importSummary
-              ? '完成'
-              : '预检配置'
+              ? translate('ui.completed')
+              : translate('ui.precheck_configuration')
         }
-        cancelText={importSummary ? '关闭' : '取消'}
+        cancelText={
+          importSummary ? translate('ui.close_2') : translate('ui.cancel_2')
+        }
         okButtonProps={{
           disabled: !importFile || importConfig.isPending,
         }}
@@ -470,7 +516,9 @@ export default function BackupChannels() {
             return;
           }
           if (!importFile) {
-            void message.warning('请先选择 JSON 配置包文件');
+            void message.warning(
+              translate('ui.select_a_json_configuration_bundle'),
+            );
             return;
           }
           importConfig.mutate({
@@ -482,7 +530,7 @@ export default function BackupChannels() {
       >
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <ApplicationSettingsForm>
-            <Form.Item label="配置包文件" required>
+            <Form.Item label={translate('ui.package_file')} required>
               <Upload
                 accept=".json,application/json"
                 maxCount={1}
@@ -497,12 +545,12 @@ export default function BackupChannels() {
                   setImportSummary(null);
                 }}
               >
-                <Button>选择 JSON 配置包</Button>
+                <Button>{translate('ui.select_json_profile')}</Button>
               </Upload>
             </Form.Item>
             <Form.Item
-              label="覆盖已有配置"
-              extra="开启后更新允许覆盖的同 ID 或同名配置；运行中的网站和已启用的计划任务仍会跳过。"
+              label={translate('ui.overwrite_existing_configuration')}
+              extra={translate('ui.updates_the_same_id_or_profile_that_is')}
             >
               <Switch
                 checked={importOverwrite}
@@ -510,8 +558,8 @@ export default function BackupChannels() {
                   setImportOverwrite(overwrite);
                   setImportSummary(null);
                 }}
-                checkedChildren="覆盖"
-                unCheckedChildren="跳过"
+                checkedChildren={translate('ui.overwrite')}
+                unCheckedChildren={translate('ui.skip_2')}
               />
             </Form.Item>
           </ApplicationSettingsForm>
@@ -522,8 +570,14 @@ export default function BackupChannels() {
                 showIcon
                 message={
                   importSummary.preview
-                    ? `预检通过，预计导入 ${importSummary.total} 项`
-                    : `导入完成（共导入 ${importSummary.total} 项）`
+                    ? translate(
+                        'ui.pre_check_passed_expected_import_item',
+                        importSummary.total,
+                      )
+                    : translate(
+                        'ui.import_completed_with_import_item',
+                        importSummary.total,
+                      )
                 }
                 description={importSummary.warnings.map((warning) => (
                   <div key={warning}>{warning}</div>
@@ -532,8 +586,9 @@ export default function BackupChannels() {
               <Descriptions size="small" bordered column={2}>
                 {importCategoryLabels.map(([key, label]) => (
                   <Descriptions.Item key={key} label={label}>
-                    导入 {importSummary.imported[key] ?? 0} / 跳过{' '}
-                    {importSummary.skipped[key] ?? 0}
+                    {translate('ui.import_3')}
+                    {importSummary.imported[key] ?? 0}
+                    {translate('ui.skip')} {importSummary.skipped[key] ?? 0}
                   </Descriptions.Item>
                 ))}
               </Descriptions>

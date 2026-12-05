@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { lazy, useEffect, useState } from 'react';
 import { Button, Result, Skeleton, Space } from 'antd';
 import {
@@ -47,7 +48,10 @@ function RequireAuth() {
       .catch((e) => {
         if (!live) return;
         if (e instanceof APIError && e.code === 1002) setUser(null);
-        else setError(e instanceof Error ? e.message : '连接失败');
+        else
+          setError(
+            e instanceof Error ? e.message : translate('ui.connection_failed'),
+          );
       });
     return () => {
       live = false;
@@ -57,7 +61,7 @@ function RequireAuth() {
     return (
       <Result
         status="error"
-        title="无法连接面板"
+        title={translate('ui.could_not_connect_panel')}
         subTitle={error}
         extra={
           <Button
@@ -66,7 +70,7 @@ function RequireAuth() {
               setAttempt(attempt + 1);
             }}
           >
-            重试连接
+            {translate('ui.retry_connection')}
           </Button>
         }
       />
@@ -100,18 +104,22 @@ function RequireAuth() {
 function RouteError() {
   const err = useRouteError();
   const detail =
-    err instanceof Error ? err.message : '页面渲染遇到意外错误，请刷新重试。';
+    err instanceof Error
+      ? err.message
+      : translate('ui.an_unexpected_error_occurred_while_rendering_this_page');
   return (
     <Result
       status="error"
-      title="页面渲染异常"
+      title={translate('ui.page_rendering_abnormal')}
       subTitle={detail}
       extra={
         <Space>
           <Button type="primary" onClick={() => window.location.reload()}>
-            刷新页面
+            {translate('ui.refresh_page')}
           </Button>
-          <Button onClick={() => window.location.assign('/')}>返回首页</Button>
+          <Button onClick={() => window.location.assign('/')}>
+            {translate('ui.back_to_home')}
+          </Button>
         </Space>
       }
     />

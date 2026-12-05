@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Alert, Button, Input, Select, Form, Switch } from 'antd';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import { saveRedirect } from '../../api/website';
@@ -31,35 +32,45 @@ export default function SiteRedirectPanel({
       <Alert
         type="info"
         showIcon
-        message="对本站所有域名生效；保留请求路径时会把原路径和查询参数追加到目标地址。"
+        message={translate('ui.is_valid_for_all_domain_names_in_this')}
         style={{ marginBottom: SPACING.lg }}
       />
-      <Form.Item name="enabled" label="启用重定向" valuePropName="checked">
+      <Form.Item
+        name="enabled"
+        label={translate('ui.enable_redirection')}
+        valuePropName="checked"
+      >
         <Switch />
       </Form.Item>
-      <Form.Item name="code" label="重定向类型">
+      <Form.Item name="code" label={translate('ui.redirect_type')}>
         <Select
           options={[
-            { value: 301, label: '301 永久重定向' },
-            { value: 302, label: '302 临时重定向' },
+            { value: 301, label: translate('ui.301_redirect_permanently') },
+            { value: 302, label: translate('ui.302_temporary_reorientation') },
           ]}
         />
       </Form.Item>
       <Form.Item
         name="target"
-        label="目标地址"
+        label={translate('ui.destination_address')}
         rules={[
           ({ getFieldValue }) => ({
             validator: (_, value) =>
               !getFieldValue('enabled') || value?.trim()
                 ? Promise.resolve()
-                : Promise.reject(new Error('请输入目标地址')),
+                : Promise.reject(
+                    new Error(translate('ui.enter_the_destination_address')),
+                  ),
           }),
         ]}
       >
         <Input placeholder="https://example.com" />
       </Form.Item>
-      <Form.Item name="keepUri" label="保留请求路径" valuePropName="checked">
+      <Form.Item
+        name="keepUri"
+        label={translate('ui.retain_request_path')}
+        valuePropName="checked"
+      >
         <Switch />
       </Form.Item>
       <Form.Item label=" ">
@@ -69,7 +80,7 @@ export default function SiteRedirectPanel({
           loading={pending}
           disabled={!manageable}
         >
-          保存
+          {translate('ui.save_2')}
         </Button>
       </Form.Item>
     </Form>

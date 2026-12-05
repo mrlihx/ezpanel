@@ -1,21 +1,18 @@
 package security
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
+	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
 )
 
 var ssUsersRe = regexp.MustCompile(`\("([^"]+)",pid=(\d+)`)
 
 // 防火墙列表仅展示面板管理的可编辑规则，不再混入 Docker 自动链或只读内置行。
-func (m *Module) firewallRows(ctx context.Context, state firewallState, _ []int, _ bool) ([]firewallRow, string) {
-	procMap := ssPortProcesses(ctx)
+func (m *Module) firewallRows(state firewallState, listeners []firewallListener) []firewallRow {
+	procMap := listenerPortProcesses(listeners)
 	rows := make([]firewallRow, 0, len(state.Rules))
 	for _, row := range state.Rules {
 		fr := firewallRow{Rule: row}
@@ -24,20 +21,46 @@ func (m *Module) firewallRows(ctx context.Context, state firewallState, _ []int,
 		}
 		rows = append(rows, fr)
 	}
-	return rows, ""
+	return rows
 }
 
-func ssPortProcesses(ctx context.Context) map[string]string {
-	if runtime.GOOS != "linux" {
+func listenerPortProcesses(listeners []firewallListener) map[string]string {
+	if len(listeners) == 0 {
 		return nil
 	}
-	tctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(tctx, "ss", "-tulpn").Output()
-	if err != nil || len(out) == 0 {
-		return nil
+	result := make(map[string]string)
+	seen := make(map[string]map[string]struct{})
+	for _, l := range listeners {
+		if l.Port == 0 || l.PID <= 0 {
+			continue
+		}
+		proto := strings.ToLower(l.Protocol)
+		if proto != "tcp" && proto != "udp" {
+			continue
+		}
+		procName := ""
+		if fields := strings.Fields(l.Command); len(fields) > 0 {
+			procName = filepath.Base(fields[0])
+		}
+		if procName == "" {
+			procName = fmt.Sprintf("pid-%d", l.PID)
+		}
+		label := fmt.Sprintf("%s (%d)", procName, l.PID)
+		key := fmt.Sprintf("%s/%d", proto, l.Port)
+		if seen[key] == nil {
+			seen[key] = make(map[string]struct{})
+		}
+		if _, exists := seen[key][label]; exists {
+			continue
+		}
+		seen[key][label] = struct{}{}
+		if result[key] == "" {
+			result[key] = label
+		} else {
+			result[key] += ", " + label
+		}
 	}
-	return parseSSTulpn(string(out))
+	return result
 }
 
 // parseSSTulpn parses `ss -tulpn` output into a map of "proto/port" -> "processName (pid)".

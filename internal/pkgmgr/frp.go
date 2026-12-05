@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 type FRPService struct {
@@ -49,13 +51,13 @@ func frpReleases(data []byte) ([]Release, error) {
 		}
 		for _, asset := range item.Assets {
 			if asset.Name == "frp_"+version+"_linux_"+runtime.GOARCH+".tar.gz" && strings.HasPrefix(asset.URL, "https://github.com/fatedier/frp/releases/download/") {
-				rows = append(rows, Release{Version: version, Source: "Frp 官方源", Method: "binary", URL: asset.URL, SHA256: strings.TrimPrefix(asset.Digest, "sha256:"), Platform: "linux/" + runtime.GOARCH})
+				rows = append(rows, Release{Version: version, Source: localize.Encode(localize.New("release.source.frp_official_repository")), Method: "binary", URL: asset.URL, SHA256: strings.TrimPrefix(asset.Digest, "sha256:"), Platform: "linux/" + runtime.GOARCH})
 			}
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return newer(rows[i].Version, rows[j].Version) })
 	if len(rows) == 0 {
-		return nil, errors.New("Frp 官方源没有当前架构的正式版本")
+		return nil, localize.Error("error.frp_official_source_does_not_have_an")
 	}
 	return rows, nil
 }
@@ -90,7 +92,7 @@ func (m *Manager) FRPServices(ctx context.Context) ([]FRPService, error) {
 }
 func (m *Manager) frpStatus(ctx context.Context) (State, error) {
 	a, _ := app("frp")
-	state := State{ID: a.id, Name: a.name, Category: a.category, Description: a.description, PkgManager: "Frp 官方源", InstallDir: m.layout().AppDir("frp")}
+	state := State{ID: a.id, Name: a.name, Category: a.category, Description: a.description, PkgManager: "Frp 官方源", PkgManagerCode: "software.repository.frp", InstallDir: m.layout().AppDir("frp")}
 	rows, err := m.FRPServices(ctx)
 	if err != nil {
 		return state, err
@@ -119,7 +121,7 @@ func (m *Manager) frpStatus(ctx context.Context) (State, error) {
 		state.Running = &running
 	}
 	if _, err = m.Detect(); err != nil {
-		state.Reason = err.Error()
+		state.Reason = localize.StoreError(err)
 		state.Manageable = false
 		return state, err
 	}
@@ -160,7 +162,7 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 			for _, row := range services {
 				if row.Installed {
 					if newer(row.Version, version) {
-						return errors.New("不能将已安装的 Frp 服务降级")
+						return localize.Error("error.cannot_downgrade_installed_frp_service")
 					}
 					if newer(version, row.Version) {
 						roles = append(roles, row.Role)
@@ -168,7 +170,7 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 				}
 			}
 			if len(roles) == 0 {
-				return errors.New("没有需要升级的 Frp 服务")
+				return localize.Error("error.no_frp_service_requiring_upgrade")
 			}
 		}
 		releases, releaseErr := m.Releases(ctx, "frp", false)
@@ -197,9 +199,9 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 			if releaseErr != nil {
 				return releaseErr
 			}
-			return errors.New("所选版本不在官方版本目录，请刷新版本列表")
+			return localize.Error("error.the_selected_version_is_not_in_the")
 		}
-		log("下载 Frp " + version + "，安装前保留原配置与服务状态")
+		localize.Emit(ctx, log, localize.New("task.downloading_frp_existing_settings_and_service_state", version))
 		data, err := m.sourceRequest(ctx, release.URL, 128<<20, 10*time.Minute)
 		if err != nil {
 			return err
@@ -219,7 +221,7 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 		}
 		checksum := sha256.Sum256(data)
 		if !strings.EqualFold(hex.EncodeToString(checksum[:]), release.SHA256) {
-			return errors.New("Frp 官方归档 SHA256 校验失败")
+			return localize.Error("error.frp_official_archive_sha256_failed")
 		}
 		root := m.layout().AppDir("frp")
 		if err = os.MkdirAll(filepath.Join(root, "bin"), 0755); err != nil {
@@ -304,7 +306,7 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 					err = errors.Join(err, e)
 				}
 			}
-			log("切换失败，已执行原服务恢复")
+			localize.Emit(ctx, log, localize.New("task.toggle_failed_implemented_original_service_restoration"))
 		}()
 		for _, role := range roles {
 			binary := m.frpBinary(role)
@@ -366,7 +368,7 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 				}
 			}
 		}
-		log("Frp 安装完成，已保留配置、日志及原运行状态；新装服务请配置后手动启动")
+		localize.Emit(ctx, log, localize.New("task.frp_installation_complete_configuration_log_and_original"))
 		return nil
 	})
 	if err != nil {
@@ -413,7 +415,7 @@ func (m *Manager) FRPAction(ctx context.Context, role, action, version string, l
 			}
 			if action == "reload" {
 				if role != "frpc" {
-					return errors.New("frps 不支持重载，请使用重启")
+					return localize.Error("error.frps_does_not_support_reloading_use_restart")
 				}
 				_, err := m.Run(ctx, 30*time.Second, nil, m.frpBinary(role), "reload", "-c", configuration)
 				return err

@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -105,11 +106,11 @@ func (m *Module) rsyncWorkspace(c *gin.Context) {
 			return
 		}
 		if in.Revision != current.Revision {
-			response.Fail(c, response.Conflict, "Rsync 配置已修改，请刷新后保存")
+			response.FailEvent(c, response.Conflict, "api.rsync_configuration_modified_save_after_refreshing")
 			return
 		}
 		if err := m.prepareRsyncWorkspace(&in, current); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		in.Revision = store.ID()
@@ -130,7 +131,7 @@ func (m *Module) rsyncWorkspace(c *gin.Context) {
 
 func (m *Module) prepareRsyncWorkspace(in *rsyncWorkspace, old rsyncWorkspace) error {
 	if len(in.Senders) > 100 || len(in.Rules) > 100 {
-		return errors.New("发送任务和排除规则各最多可保存 100 项")
+		return localize.Error("error.send_tasks_and_exclusion_rules_to_save")
 	}
 	rules := map[string]bool{}
 	for i := range in.Rules {
@@ -140,19 +141,19 @@ func (m *Module) prepareRsyncWorkspace(in *rsyncWorkspace, old rsyncWorkspace) e
 			rule.ID = store.ID()
 		}
 		if !rsyncID.MatchString(rule.ID) || rules[rule.ID] || rule.Name == "" || len(rule.Name) > 256 {
-			return errors.New("排除规则名称或标识无效")
+			return localize.Error("error.invalid_name_or_mark_of_exclusion_rule")
 		}
 		var patterns []string
 		for line := range strings.SplitSeq(rule.Patterns, "\n") {
 			if line = strings.TrimSpace(line); line != "" {
 				if strings.IndexFunc(line, unicode.IsControl) >= 0 || strings.ContainsRune(line, '\\') {
-					return errors.New("排除规则包含无效字符")
+					return localize.Error("error.the_exclusion_rule_contains_invalid_characters")
 				}
 				patterns = append(patterns, line)
 			}
 		}
 		if len(patterns) == 0 || len(patterns) > 100 || len(rule.Patterns) > 8192 {
-			return errors.New("请按每行一条填写排除规则，最多 100 条")
+			return localize.Error("error.please_complete_a_rule_of_exclusion_per")
 		}
 		rule.Patterns = strings.Join(patterns, "\n")
 		rules[rule.ID] = true
@@ -165,17 +166,17 @@ func (m *Module) prepareRsyncWorkspace(in *rsyncWorkspace, old rsyncWorkspace) e
 		normalizeRsyncSender(row)
 		if (row.Mode != "incremental" && row.Mode != "full") || row.BandwidthKB < 0 ||
 			(row.Schedule != "realtime" && row.Schedule != "interval") || row.CheckMinutes < 0 || row.CheckMinutes > int((time.Duration(1<<63-1))/time.Minute) {
-			return errors.New("同步方式、限速或同步周期无效")
+			return localize.Error("error.invalid_synchronization_speed_limit_or_synchronization_period")
 		}
 		row.Name = strings.TrimSpace(row.Name)
 		if row.ID == "" {
 			row.ID = store.ID()
 		}
 		if !rsyncID.MatchString(row.ID) || ids[row.ID] || row.Name == "" || len(row.Name) > 256 {
-			return errors.New("发送任务名称或标识无效")
+			return localize.Error("error.invalid_send_task_name_or_id")
 		}
 		if row.RuleID != "" && !rules[row.RuleID] {
-			return fmt.Errorf("排除规则仍被发送任务「%s」使用", row.Name)
+			return localize.Error("error.the_exclusion_rule_is_still_sent_to", fmt.Sprintf("%s", row.Name))
 		}
 		row.Destination = strings.TrimSpace(row.Destination)
 		row.Username = strings.TrimSpace(row.Username)
@@ -189,19 +190,19 @@ func (m *Module) prepareRsyncWorkspace(in *rsyncWorkspace, old rsyncWorkspace) e
 			row.Source = strings.TrimSuffix(source, "/")
 		}
 		if len(row.Password) > 256 || strings.IndexFunc(row.Password, unicode.IsControl) >= 0 {
-			return errors.New("发送任务密码格式无效")
+			return localize.Error("error.invalid_sending_task_password_format")
 		}
 		if row.Username != "" {
 			if row.Password != "" {
 				secret, err := store.Encrypt(key, row.Password)
 				if err != nil {
-					return errors.New("无法保存发送任务密码")
+					return localize.Error("error.could_not_save_the_send_task_password")
 				}
 				in.Secrets[row.ID] = secret
 			} else if sameRemote && old.Secrets[row.ID] != "" {
 				in.Secrets[row.ID] = old.Secrets[row.ID]
 			} else {
-				return errors.New("请填写接收端密码，地址或用户名变化后需重新填写")
+				return localize.Error("error.please_fill_in_the_receiver_password_and")
 			}
 		}
 		row.Password = ""
@@ -224,10 +225,10 @@ func (m *Module) rsyncSendPaths(row rsyncSender) (string, string, error) {
 	checkDir := func(raw string) (string, error) {
 		real, err := policy.Check(raw, true)
 		if err != nil || policy.CheckTree(real) != nil {
-			return "", errors.New("请选择允许同步的目录")
+			return "", localize.Error("error.please_select_a_directory_that_allows_synchronization")
 		}
 		if info, err := os.Stat(real); err != nil || !info.IsDir() {
-			return "", errors.New("同步目录必须已存在")
+			return "", localize.Error("error.sync_directory_must_already_exist")
 		}
 		return real, nil
 	}
@@ -242,7 +243,7 @@ func (m *Module) rsyncSendPaths(row rsyncSender) (string, string, error) {
 			return "", "", err
 		}
 		if pathsafe.Contains(source, destination) || pathsafe.Contains(destination, source) {
-			return "", "", errors.New("源目录和目标目录不能重叠")
+			return "", "", localize.Error("error.source_directory_and_target_directory_cannot_overlap")
 		}
 		return source + "/", destination + "/", nil
 	}
@@ -254,20 +255,20 @@ func rsyncDaemonTarget(address, username string) (string, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "rsync" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		!rsyncModulePath.MatchString(u.Path) || u.EscapedPath() != u.Path {
-		return "", errors.New("目标须为本机目录或 rsync://服务器:端口/模块")
+		return "", localize.Error("error.targets_shall_be_either_in_house_directory")
 	}
 	host := u.Hostname()
 	if ip, err := netip.ParseAddr(host); (err != nil || ip.Zone() != "") && !rsyncHost.MatchString(host) {
-		return "", errors.New("Rsync 服务器地址无效")
+		return "", localize.Error("error.invalid_address_of_the_rsync_server")
 	}
 	if port := u.Port(); port != "" {
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return "", errors.New("Rsync 服务器端口无效")
+			return "", localize.Error("error.invalid_port_for_rsync_server")
 		}
 	}
 	if username != "" {
 		if !rsyncUser.MatchString(username) {
-			return "", errors.New("Rsync 用户名格式无效")
+			return "", localize.Error("error.invalid_rsync_username_format")
 		}
 		u.User = url.User(username)
 	}
@@ -284,14 +285,14 @@ func (m *Module) runRsyncSender(c *gin.Context) {
 	}
 	index := slices.IndexFunc(workspace.Senders, func(row rsyncSender) bool { return row.ID == c.Param("id") })
 	if index < 0 {
-		response.Fail(c, response.NotFound, "发送任务不存在")
+		response.FailEvent(c, response.NotFound, "api.send_task_not_found")
 		return
 	}
 	row := workspace.Senders[index]
 	session := auth.Current(c)
 	id, err := m.submitRsyncSender(ctx, workspace, row, session.User.Username, m.auth.ClientIP(c), "手动同步", nil)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	c.Set("panel.taskSubmitted", true)
@@ -354,7 +355,7 @@ func (m *Module) submitRsyncSender(ctx context.Context, workspace rsyncWorkspace
 		if secret := workspace.Secrets[row.ID]; secret != "" && strings.HasPrefix(destination, "rsync://") {
 			password, err := store.Decrypt(m.cfg.Current().AESKey, secret)
 			if err != nil {
-				return nil, errors.New("无法读取发送任务密码")
+				return nil, localize.Error("error.could_not_read_the_send_task_password")
 			}
 			log.Secrets(password)
 			file, err := os.CreateTemp(m.cfg.DataDir(), ".rsync-password-")
@@ -369,10 +370,10 @@ func (m *Module) submitRsyncSender(ctx context.Context, workspace rsyncWorkspace
 			args = append(args, "--password-file="+file.Name())
 		}
 		log.Line(trigger)
-		log.Line("数据源目录 " + source)
-		log.Line("目标 " + destination)
+		log.Event(localize.New("task.directory_of_data_sources", source))
+		log.Event(localize.New("task.objective", destination))
 		if row.Mode == "full" {
-			log.Line("完全同步，清理目标端多余文件")
+			log.Event(localize.New("task.full_sync_clear_the_target_end_redundant"))
 		}
 		_, err := m.packages.Stream(ctx, 7*24*time.Hour, nil, log.Line, bin, append(args, "--", source, destination)...)
 		return nil, err

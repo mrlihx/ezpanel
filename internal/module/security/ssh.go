@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -78,7 +79,7 @@ func sshUnit(ctx context.Context) (string, error) {
 			return unit, nil
 		}
 	}
-	return "", errors.New("系统未安装OpenSSH服务")
+	return "", localize.Error("error.openssh_service_not_installed_in_the_system")
 }
 func sshSocketDropIn(port int) string {
 	var b strings.Builder
@@ -102,7 +103,8 @@ func syncSSHFirewallRules(state *firewallState, oldPort, newPort int) {
 		if row.Protocol != "tcp" && row.Protocol != "both" {
 			continue
 		}
-		if row.Ports == oldStr && (row.Origin == "system" || row.Remark == "SSH管理端口") {
+		if row.Ports == oldStr && row.Origin != panelPortOrigin && row.Remark != panelPortRemark &&
+			(row.Origin == "system" || row.Remark == "SSH管理端口") {
 			row.Ports = newStr
 			row.Enabled = true
 			if row.Remark == "" {
@@ -168,13 +170,13 @@ func (m *Module) saveSSH(c *gin.Context) {
 		return
 	}
 	if in.Port < 1 || in.Port > 65535 || len(in.Revision) != 64 || (!in.Password && !in.Pubkey) || (in.RootLogin != "yes" && in.RootLogin != "no" && in.RootLogin != "prohibit-password" && in.RootLogin != "forced-commands-only") {
-		response.Fail(c, response.Invalid, "SSH配置无效，至少保留一种登录方式")
+		response.FailEvent(c, response.Invalid, "api.ssh_configuration_is_invalid_at_least_one")
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if in.Revision != sshRevision() {
-		response.Fail(c, response.Conflict, "SSH配置已变化，请刷新后再保存")
+		response.FailEvent(c, response.Conflict, "api.ssh_configuration_changed_please_refresh_and_save")
 		return
 	}
 	ctx := c.Request.Context()
@@ -195,7 +197,7 @@ func (m *Module) saveSSH(c *gin.Context) {
 	if !in.Password {
 		keys, err := readUserKeys("root")
 		if err != nil || strings.TrimSpace(keys) == "" {
-			response.Fail(c, response.Invalid, "请先为root配置并验证SSH公钥，再关闭密码登录")
+			response.FailEvent(c, response.Invalid, "api.please_configure_and_verify_the_ssh_public")
 			return
 		}
 	}
@@ -250,7 +252,7 @@ func (m *Module) saveSSH(c *gin.Context) {
 		values, e := sshValues(ctx)
 		err = e
 		if err == nil && (values["port"] != strconv.Itoa(in.Port) || values["passwordauthentication"] != yesNo(in.Password) || values["pubkeyauthentication"] != yesNo(in.Pubkey) || values["permitrootlogin"] != in.RootLogin) {
-			err = errors.New("其他SSH Include覆盖或追加了配置，请先整理冲突配置")
+			err = localize.Error("error.other_ssh_include_overwrites_or_adds_configurations")
 		}
 	}
 	if err != nil {
@@ -409,5 +411,5 @@ func userHome(name string) (string, error) {
 			return fields[5], nil
 		}
 	}
-	return "", errors.New("系统账号不存在")
+	return "", localize.Error("error.system_account_does_not_exist")
 }

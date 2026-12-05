@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { request } from './client';
 
 export type Application = {
@@ -6,6 +7,8 @@ export type Application = {
   initialPasswordPath?: string;
   id: string;
   name: string;
+  displayName?: string;
+  confirmationName?: string;
   category: string;
   description: string;
   installed: boolean;
@@ -16,6 +19,7 @@ export type Application = {
   instanceCount: number;
   runningInstances?: number;
   pkgManager: string;
+  pkgManagerLabel?: string;
   manageable: boolean;
   installable: boolean;
   uninstallable: boolean;
@@ -43,8 +47,20 @@ export type Catalog = {
     status: string;
   } | null;
 };
-export const catalog = (signal?: AbortSignal) =>
-  request<Catalog>('/api/software/catalog', { signal, silentError: true });
+export async function catalog(signal?: AbortSignal): Promise<Catalog> {
+  const result = await request<Catalog>('/api/software/catalog', {
+    signal,
+    silentError: true,
+  });
+  return {
+    ...result,
+    list: result.list.map((app) =>
+      app.displayName
+        ? { ...app, confirmationName: app.name, name: app.displayName }
+        : app,
+    ),
+  };
+}
 export type SourceSelection = { source: string; mirror?: string };
 export const applicationSources = (id: string) =>
   request<{
@@ -98,7 +114,7 @@ export function runtimeVersionLabel(runtime: string, version: string) {
   if (runtime === 'tomcat') {
     const major = Number(version.split('.')[0]);
     const java = major < 9 ? 8 : major === 9 ? 17 : 21;
-    return `Tomcat ${version} · Java ${java}${major < 9 ? ' · 已停止维护' : ''}`;
+    return `Tomcat ${version} · Java ${java}${major < 9 ? translate('ui.maintenance_discontinued') : ''}`;
   }
   if (runtime !== 'java') return version;
   const legacy = /^([78])u(\d+)/.exec(version);
@@ -114,7 +130,7 @@ export function runtimeEnvironmentLabel(
 ) {
   const version = runtimeVersionLabel(runtime, environment.version);
   return environment.id === environment.version
-    ? `${version}（原环境）`
+    ? translate('ui.original_environment', version)
     : `${version} · ${environment.id.slice(0, 6)}`;
 }
 export type DatabaseInstance = {

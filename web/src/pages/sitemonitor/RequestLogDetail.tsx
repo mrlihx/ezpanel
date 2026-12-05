@@ -1,13 +1,15 @@
+import { t as translate } from '../../i18n';
+import { monitorLabel } from '../../i18n/monitor';
 import { Descriptions, Modal, Typography } from 'antd';
 import dayjs from 'dayjs';
 import type { MonitorAccessLogItem } from '../../api/siteMonitor';
 import { MONO_FONT } from '../../styles/tokens';
 import { requestAddress } from '../../utils/requestAddress';
-import { formatBytes } from './shared';
+import { formatBytes, regionLabel } from './shared';
 
 export default function RequestLogDetail({
   row,
-  title = '请求详情',
+  title = translate('ui.details_of_the_request'),
   onClose,
 }: {
   row: MonitorAccessLogItem | null;
@@ -36,49 +38,65 @@ export default function RequestLogDetail({
     >
       {row && (
         <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
-          <Descriptions.Item label="URI 地址" span="filled">
+          <Descriptions.Item label={translate('ui.uri_address')} span="filled">
             {recordedText(requestAddress(row.host, row.uri, row.scheme))}
           </Descriptions.Item>
-          <Descriptions.Item label="请求时间">
+          <Descriptions.Item label={translate('ui.request_time')}>
             {dayjs.unix(row.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
           </Descriptions.Item>
-          <Descriptions.Item label="日志 ID">{row.id}</Descriptions.Item>
-          <Descriptions.Item label="域名">{row.host || '—'}</Descriptions.Item>
-          <Descriptions.Item label="站点 ID">
+          <Descriptions.Item label={translate('ui.log_id')}>
+            {row.id}
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.domain_name')}>
+            {row.host || '—'}
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.site_id')}>
             {row.siteId || '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="请求方法">{row.method}</Descriptions.Item>
-          <Descriptions.Item label="协议">
-            {row.scheme || '未记录'}
+          <Descriptions.Item label={translate('ui.method_of_request_2')}>
+            {row.method}
           </Descriptions.Item>
-          <Descriptions.Item label="响应状态">{row.status}</Descriptions.Item>
-          <Descriptions.Item label="请求耗时">{row.reqMs} ms</Descriptions.Item>
-          <Descriptions.Item label="请求大小">
+          <Descriptions.Item label={translate('ui.agreements')}>
+            {row.scheme || translate('ui.not_recorded')}
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.response_status')}>
+            {row.status}
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.request_duration')}>
+            {row.reqMs} ms
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.request_size')}>
             {formatBytes(row.bytesIn)}
           </Descriptions.Item>
-          <Descriptions.Item label="响应大小">
+          <Descriptions.Item label={translate('ui.response_size')}>
             {formatBytes(row.bytesOut)}
           </Descriptions.Item>
-          <Descriptions.Item label="访客 IP">{row.ip || '—'}</Descriptions.Item>
-          <Descriptions.Item label="连接 IP">
+          <Descriptions.Item label={translate('ui.visitors_ip')}>
+            {row.ip || '—'}
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.connect_ip')}>
             {row.peerIP || '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="归属地">
-            {[row.country, row.province, row.city].filter(Boolean).join(' ') ||
-              '—'}
+          <Descriptions.Item label={translate('ui.place_of_origin')}>
+            {[row.country, row.province, row.city]
+              .filter(Boolean)
+              .map(regionLabel)
+              .join(' ') || '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="运营商">{row.isp || '—'}</Descriptions.Item>
-          <Descriptions.Item label="客户端类型">
-            {row.clientType || '—'}
+          <Descriptions.Item label={translate('ui.operator')}>
+            {regionLabel(row.isp) || '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="蜘蛛类型">
-            {row.spiderType || '—'}
+          <Descriptions.Item label={translate('ui.client_type')}>
+            {monitorLabel(row.clientType) || '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="计入浏览量">
-            {row.isPv ? '是' : '否'}
+          <Descriptions.Item label={translate('ui.spider_type')}>
+            {monitorLabel(row.spiderType) || '—'}
           </Descriptions.Item>
-          <Descriptions.Item label="慢请求">
-            {row.isSlow ? '是' : '否'}
+          <Descriptions.Item label={translate('ui.count_on_browse')}>
+            {row.isPv ? translate('ui.yes') : translate('ui.no')}
+          </Descriptions.Item>
+          <Descriptions.Item label={translate('ui.slow_request')}>
+            {row.isSlow ? translate('ui.yes') : translate('ui.no')}
           </Descriptions.Item>
           <Descriptions.Item label="User-Agent" span="filled">
             {recordedText(row.ua)}

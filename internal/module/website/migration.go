@@ -2,8 +2,8 @@ package website
 
 import (
 	"encoding/json"
-	"errors"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
@@ -11,7 +11,7 @@ import (
 func (m *Module) ValidateMigratedSite(row store.Website) (store.Website, error) {
 	var domains []string
 	if json.Unmarshal([]byte(row.Domains), &domains) != nil {
-		return row, errors.New("域名列表无效")
+		return row, localize.Error("error.invalid_list_of_domain_names")
 	}
 	if err := validateRewrite(row.RewriteRule); err != nil {
 		return row, err

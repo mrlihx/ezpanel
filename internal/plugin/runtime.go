@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -152,13 +153,13 @@ func (m *Module) setStatus(id, s string) { m.bootStatus(id, s, nil) }
 func (m *Module) start(p store.Plugin) error {
 	select {
 	case <-m.closed:
-		return errors.New("插件管理器已关闭")
+		return localize.Error("error.plugin_manager_closed")
 	default:
 	}
 	var mf Manifest
 	var values map[string]string
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil || json.Unmarshal([]byte(p.Config), &values) != nil {
-		return errors.New("插件存储配置损坏")
+		return localize.Error("error.plugin_storage_configuration_damage")
 	}
 	if err := m.checkDependencies(mf, true); err != nil {
 		return err
@@ -169,17 +170,17 @@ func (m *Module) start(p store.Plugin) error {
 	}
 	for _, v := range mf.Env {
 		if v.Required && values[v.Key] == "" {
-			return errors.New("缺少必填配置")
+			return localize.Error("error.missing_required_configuration")
 		}
 	}
 	uid, gid := os.Getuid(), os.Getgid()
 	if mf.Sandbox != nil && runtime.GOOS != "linux" {
-		return errors.New("插件沙箱仅支持 Linux systemd")
+		return localize.Error("error.boxes_only_support_linux_systemmd")
 	}
 	if runtime.GOOS == "linux" {
 		u, e := user.Lookup("panel-plugin")
 		if e != nil {
-			return errors.New("缺少 panel-plugin 无登录用户，请修复安装环境")
+			return localize.Error("error.no_login_user_please_fix_the_installation")
 		}
 		uid, e = strconv.Atoi(u.Uid)
 		if e != nil {
@@ -199,7 +200,7 @@ func (m *Module) start(p store.Plugin) error {
 			gid = uid
 		}
 	} else if !m.cfg.Dev {
-		return errors.New("非 Linux 只支持 dev")
+		return localize.Error("error.not_linux_only_supports_dev")
 	}
 	data := filepath.Join(m.private(), p.ID)
 	if runtime.GOOS == "linux" {
@@ -233,7 +234,7 @@ func (m *Module) start(p store.Plugin) error {
 		}
 	}
 	if port == 0 {
-		return errors.New("没有可用插件端口")
+		return localize.Error("error.no_plugin_port_available")
 	}
 	env := append(executor.DefaultEnv(), "HOME="+data, "PANEL_PLUGIN_ID="+p.ID, "PANEL_PLUGIN_PORT="+strconv.Itoa(port), "PANEL_PLUGIN_DATA="+data, "PANEL_HOST_URL="+m.hostURL, "PANEL_PLUGIN_TOKEN="+hostToken, "PANEL_PROXY_TOKEN="+proxy)
 	secrets := []string{m.cfg.JWTSecret, m.cfg.AESKey, m.cfg.Entry, hostToken, proxy}
@@ -272,13 +273,13 @@ func (m *Module) start(p store.Plugin) error {
 	case <-m.closed:
 		m.mu.Unlock()
 		cancel()
-		return errors.New("插件管理器已关闭")
+		return localize.Error("error.plugin_manager_closed")
 	default:
 	}
 	if m.runs[p.ID] != nil {
 		m.mu.Unlock()
 		cancel()
-		return errors.New("插件已有进程")
+		return localize.Error("error.plugin_already_has_a_process")
 	}
 	m.generations[p.ID]++
 	m.runs[p.ID] = r
@@ -288,16 +289,20 @@ func (m *Module) start(p store.Plugin) error {
 	if e != nil {
 		cancel()
 		m.mu.Lock()
-		delete(m.runs, p.ID)
-		m.statuses[p.ID] = "failed"
+		if m.runs[p.ID] == r {
+			delete(m.runs, p.ID)
+			m.statuses[p.ID] = "failed"
+		}
 		m.mu.Unlock()
-		return errors.New("插件进程启动失败")
+		logger.finish()
+		return localize.Error("error.plugin_process_start_failed")
 	}
 	m.mu.Lock()
 	if m.runs[p.ID] != r {
 		m.mu.Unlock()
 		proc.Stop()
-		return errors.New("插件启动已取消")
+		logger.finish()
+		return localize.Error("error.plugin_start_canceled")
 	}
 	r.process = proc
 	m.mu.Unlock()
@@ -310,16 +315,16 @@ func (m *Module) start(p store.Plugin) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return errors.New("插件启动已取消")
+			return localize.Error("error.plugin_start_canceled")
 		case <-proc.Done():
 			m.stop(p.ID)
 			if err := proc.Wait(); err != nil {
-				return fmt.Errorf("插件就绪前退出：%w", err)
+				return localize.Wrap("error.exit_before_plugin_is_ready", 0, err)
 			}
-			return errors.New("插件就绪前退出")
+			return localize.Error("error.exit_before_plugin_is_ready_2")
 		case <-deadline.C:
 			m.stop(p.ID)
-			return errors.New("插件健康检查超时")
+			return localize.Error("error.plugin_health_checkout_timed_out")
 		case <-tick.C:
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/health", port), nil)
 			req.Header.Set("X-Panel-Proxy-Token", proxy)
@@ -333,12 +338,12 @@ func (m *Module) start(p store.Plugin) error {
 					if stillCurrent {
 						m.statuses[p.ID] = "running"
 						delete(m.startupErrors, p.ID)
+						m.background.Go(func() { m.watch(p.ID, r) })
 					}
 					m.mu.Unlock()
 					if !stillCurrent {
-						return errors.New("插件启动过程中已被停止")
+						return localize.Error("error.plugin_startup_has_been_stopped")
 					}
-					go m.watch(p.ID, r)
 					return nil
 				}
 			}
@@ -448,7 +453,7 @@ func (m *Module) waitRestartLock(id string, delay time.Duration) (func(), error)
 		select {
 		case <-m.closed:
 			timer.Stop()
-			return nil, errors.New("插件管理器已关闭")
+			return nil, localize.Error("error.plugin_manager_closed")
 		case <-timer.C:
 		}
 		release, err := m.tasks.Acquire("plugin:" + id)
@@ -485,7 +490,7 @@ func (m *Module) Close() {
 func (m *Module) lifecycle(c *gin.Context, action string) {
 	release, e := m.tasks.Acquire("plugin:" + c.Param("id"))
 	if e != nil {
-		response.Fail(c, response.Conflict, "插件忙")
+		response.FailEvent(c, response.Conflict, "api.plugin_busy")
 		return
 	}
 	defer release()
@@ -494,7 +499,7 @@ func (m *Module) lifecycle(c *gin.Context, action string) {
 		return
 	}
 	if p.Operation != nil {
-		response.Fail(c, response.Conflict, "插件存在未恢复的操作记录")
+		response.FailEvent(c, response.Conflict, "api.plugin_has_unrecovered_operation_records")
 		return
 	}
 	if action == "enable" && p.Enabled && m.status(p) == "running" {
@@ -502,16 +507,16 @@ func (m *Module) lifecycle(c *gin.Context, action string) {
 		return
 	}
 	if action == "restart" && (p.Type != "process" || !p.Enabled) {
-		response.Fail(c, response.Invalid, "只有已启用 process 可以重启")
+		response.FailEvent(c, response.Invalid, "api.only_program_enabled_to_restart")
 		return
 	}
 	if action == "disable" {
 		if err := m.checkDependents(p.ID, ""); err != nil {
-			response.Fail(c, response.Conflict, err.Error())
+			response.FailError(c, response.Conflict, err)
 			return
 		}
 		if m.db.Model(&p).Updates(map[string]any{"enabled": false, "updated_at": time.Now().UTC()}).Error != nil {
-			response.Fail(c, 5000, "")
+			response.Fail(c, response.Internal, "")
 			return
 		}
 		m.stop(p.ID)
@@ -522,12 +527,12 @@ func (m *Module) lifecycle(c *gin.Context, action string) {
 	var mf Manifest
 	var values map[string]string
 	if json.Unmarshal([]byte(p.Manifest), &mf) != nil || json.Unmarshal([]byte(p.Config), &values) != nil {
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	for _, v := range mf.Env {
 		if v.Required && values[v.Key] == "" {
-			response.Fail(c, response.Invalid, "缺少必填配置："+v.Key)
+			response.FailEvent(c, response.Invalid, "api.required_settings_are_missing", v.Key)
 			return
 		}
 	}
@@ -537,12 +542,12 @@ func (m *Module) lifecycle(c *gin.Context, action string) {
 			m.db.Model(&p).Update("enabled", false)
 		}
 		m.setStatus(p.ID, "failed")
-		response.Fail(c, 3003, e.Error())
+		response.FailError(c, response.PluginOperationFailed, e)
 		return
 	}
 	if e = m.db.Model(&p).Updates(map[string]any{"enabled": true, "updated_at": time.Now().UTC()}).Error; e != nil {
 		m.stop(p.ID)
-		response.Fail(c, 5000, "")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	m.mu.Lock()

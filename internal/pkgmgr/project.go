@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const projectStartupTimeout = 2 * time.Minute
@@ -115,7 +117,7 @@ func (m *Manager) ResumeProject(ctx context.Context, id, action string, port int
 		return "", err
 	}
 	if !exists {
-		return "", errors.New("项目容器不存在")
+		return "", localize.Error("error.the_project_container_does_not_exist")
 	}
 	if err := m.connectManagedNetwork(ctx, info); err != nil {
 		return "", err
@@ -146,9 +148,9 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 	defer ticker.Stop()
 	timedOut := func() error {
 		if port > 0 {
-			return fmt.Errorf("项目在 120 秒内未响应 HTTP 请求，请检查是否监听 0.0.0.0:%d，并查看运行日志", port)
+			return localize.Error("error.the_project_did_not_respond_to_http", fmt.Sprintf("%d", port))
 		}
-		return errors.New("120 秒内未检测到 HTTP 服务，请检查启动命令与监听地址，并查看运行日志")
+		return localize.Error("error.no_http_service_detected_in_120_seconds")
 	}
 	for {
 		info, exists, err := m.inspectContainer(ctx, name)
@@ -162,7 +164,7 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 			return "", err
 		}
 		if !exists || !info.State.Running || info.State.Status == "restarting" {
-			return "", fmt.Errorf("项目进程已退出（退出码 %d），请查看运行日志", info.State.ExitCode)
+			return "", localize.Error("error.project_process_exited_exit_code_see_the", fmt.Sprintf("%d", info.State.ExitCode))
 		}
 		host := "127.0.0.1"
 		var ports []string
@@ -189,7 +191,7 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 			}
 			res.Body.Close()
 			if target != "" && target != address {
-				return "", errors.New("检测到多个 HTTP 服务，请让命令行启动命令只启动一个 HTTP 服务")
+				return "", localize.Error("error.multiple_http_services_have_been_detected_please")
 			}
 			target = address
 		}

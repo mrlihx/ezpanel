@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 type RuntimeEnvironment struct {
@@ -66,7 +68,7 @@ func (m *Manager) RuntimeEnvironment(id, environmentID string) (RuntimeEnvironme
 			return item, nil
 		}
 	}
-	return RuntimeEnvironment{}, fmt.Errorf("%s 运行环境不存在，请重新选择", Name(id))
+	return RuntimeEnvironment{}, localize.Error("error.runtime_was_not_found_select_another_runtime", fmt.Sprintf("%s", Name(id)))
 }
 
 func (m *Manager) InstallRuntimeEnvironment(ctx context.Context, id, version string, log func(string), selected ...SourceSelection) (RuntimeEnvironment, error) {
@@ -129,7 +131,7 @@ func (m *Manager) RemoveRuntimeEnvironment(id, environmentID string) error {
 		}
 		index := slices.IndexFunc(items, func(item RuntimeEnvironment) bool { return item.ID == environmentID })
 		if index < 0 {
-			return errors.New("运行环境不存在")
+			return localize.Error("error.runtime_not_found")
 		}
 		return writeRuntimeEnvironments(m.serviceStateDir(id), slices.Delete(items, index, index+1))
 	})

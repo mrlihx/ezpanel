@@ -1,8 +1,9 @@
 package hardening
 
 import (
-	"fmt"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 type DirectoryPolicy struct {
@@ -15,9 +16,19 @@ type DirectoryBackend interface {
 	Sync([]DirectoryPolicy) error
 }
 
-func (m *Manager) SetDirectoryBackend(backend DirectoryBackend) error {
+// Close 释放本进程持有的保护句柄，保留内核已固定的策略。
+func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if backend, ok := m.directory.(interface{ Close() error }); ok {
+		return backend.Close()
+	}
+	return nil
+}
+
+func (m *Manager) SetDirectoryBackend(backend DirectoryBackend) error {
+	m.mu.Lock()
+	defer m.publishAndUnlock()
 	m.directory = backend
 	m.state.DirectorySupported, m.state.DirectoryNotice = backend.Supported()
 	return m.syncDirectories()
@@ -33,7 +44,7 @@ func (m *Manager) syncDirectories() error {
 		}
 	}
 	if err := m.directory.Sync(policies); err != nil {
-		return fmt.Errorf("目录策略同步失败：%w", err)
+		return localize.Wrap("error.synchronising_folder_failed", 0, err)
 	}
 	return nil
 }

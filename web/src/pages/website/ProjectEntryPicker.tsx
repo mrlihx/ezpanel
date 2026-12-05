@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Button, Modal, Space, Typography } from 'antd';
 import {
@@ -71,12 +72,12 @@ export default function ProjectEntryPicker({
     <Modal
       title={
         runtime === 'go'
-          ? '选择项目执行文件'
+          ? translate('ui.select_project_execution_document')
           : runtime === 'java'
             ? war
-              ? '选择 WAR 文件'
-              : '选择 JAR 文件'
-            : '选择入口文件'
+              ? translate('ui.select_war_file')
+              : translate('ui.select_jar_file')
+            : translate('ui.select_entry_file')
       }
       open
       footer={null}
@@ -91,7 +92,7 @@ export default function ProjectEntryPicker({
             go(parent > 0 ? path.slice(0, parent) : java ? '.' : '/');
           }}
         >
-          上一级
+          {translate('ui.upper')}
         </Button>
         <Typography.Text code>
           /{path === browseRoot ? '' : path.slice(prefix.length)}
@@ -114,7 +115,7 @@ export default function ProjectEntryPicker({
         }}
         columns={[
           {
-            title: '名称',
+            title: translate('ui.name'),
             dataIndex: 'name',
             render: (_, file) => {
               const relative = file.path.slice(prefix.length);

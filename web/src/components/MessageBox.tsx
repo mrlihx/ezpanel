@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   useQuery,
@@ -14,18 +15,18 @@ import { LAYOUT, SPACING } from '../styles/tokens';
 import { formatTime } from '../utils/format';
 import './MessageBox.css';
 const actions: Record<string, string> = {
-  install: '安装',
-  update: '更新',
-  uninstall: '卸载',
-  switch: '切换版本',
-  reinstall: '重新安装',
-  start: '启动',
-  stop: '停止',
-  restart: '重启',
-  reload: '重载配置',
-  'rsync-send': 'Rsync 发送',
-  'tomcat-start': '启动 Tomcat 项目',
-  'tomcat-restart': '重启 Tomcat 项目',
+  install: translate('ui.install'),
+  update: translate('ui.update'),
+  uninstall: translate('ui.uninstall'),
+  switch: translate('ui.switch_version'),
+  reinstall: translate('ui.reinstall'),
+  start: translate('ui.start'),
+  stop: translate('ui.stop'),
+  restart: translate('ui.restart'),
+  reload: translate('ui.reload_configuration'),
+  'rsync-send': translate('ui.rsync_send'),
+  'tomcat-start': translate('ui.start_tomcat_project'),
+  'tomcat-restart': translate('ui.restart_tomcat_project'),
 };
 const applications: Record<string, string> = {
   nginx: 'Nginx',
@@ -33,14 +34,14 @@ const applications: Record<string, string> = {
   mariadb: 'MariaDB',
   redis: 'Redis',
   docker: 'Docker',
-  frp: 'Frp服务',
-  'mysql-client': 'MySQL客户端',
+  frp: translate('ui.frp_service'),
+  'mysql-client': translate('ui.mysql_client'),
 };
 const statuses = {
-  running: { label: '执行中', color: 'processing' },
-  success: { label: '成功', color: 'success' },
-  failed: { label: '失败', color: 'error' },
-  interrupted: { label: '已中断', color: 'warning' },
+  running: { label: translate('ui.in_progress'), color: 'processing' },
+  success: { label: translate('ui.success'), color: 'success' },
+  failed: { label: translate('ui.failed'), color: 'error' },
+  interrupted: { label: translate('ui.interrupted'), color: 'warning' },
 };
 const messagePageSize = 10;
 const runningPageSize = 20;
@@ -146,46 +147,52 @@ export default function MessageBox({
   }, [running.data, refreshApplications]);
   const columns = (showLog: (taskId: string) => void) => [
     {
-      title: '应用 / 项目',
+      title: translate('ui.apply_item'),
       dataIndex: 'target',
       render: (value: string, row: TaskSummary) =>
         row.module === 'software' ? (applications[value] ?? value) : value,
     },
     {
-      title: '任务类型',
+      title: translate('ui.task_type'),
       dataIndex: 'action',
       render: (value: string) => actions[value] ?? value,
     },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       dataIndex: 'status',
       render: (value: TaskSummary['status']) => (
         <Tag color={statuses[value].color}>{statuses[value].label}</Tag>
       ),
     },
     {
-      title: '开始时间',
+      title: translate('ui.start_time_2'),
       dataIndex: 'startedAt',
       render: (value: string) => formatTime(value),
     },
     {
-      title: '耗时',
+      title: translate('ui.duration'),
       dataIndex: 'durationMs',
       render: (value: number | null) => {
         if (value == null) return '—';
-        if (value < 1000) return value + ' 毫秒';
-        if (value < 60000) return (value / 1000).toFixed(1) + ' 秒';
+        if (value < 1000) return value + translate('ui.milliseconds');
+        if (value < 60000)
+          return (value / 1000).toFixed(1) + translate('ui.sec');
         const seconds = Math.floor(value / 1000);
-        return Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
+        return (
+          Math.floor(seconds / 60) +
+          translate('ui.min') +
+          (seconds % 60) +
+          translate('ui.sec')
+        );
       },
     },
     {
-      title: '操作',
+      title: translate('ui.actions_2'),
       key: 'view',
       render: (_: unknown, row: TaskSummary) => (
         <Flex align="center">
           <Button type="link" onClick={() => showLog(row.taskId)}>
-            执行日志
+            {translate('ui.execution_logs')}
           </Button>
           {row.cancellable && <TaskCancelButton taskId={row.taskId} link />}
         </Flex>
@@ -197,7 +204,7 @@ export default function MessageBox({
   return (
     <>
       <Modal
-        title="消息盒子"
+        title={translate('ui.message_center')}
         open={box.open}
         centered
         className="panel-message-box"
@@ -222,7 +229,7 @@ export default function MessageBox({
           items={[
             {
               key: 'tasks',
-              label: `任务列表(${running.data?.total ?? '—'})`,
+              label: translate('ui.tasks_3', running.data?.total ?? '—'),
               children: (
                 <div className="message-box-list-pane">
                   {runningTasks.error && (
@@ -231,7 +238,7 @@ export default function MessageBox({
                       message={runningTasks.error.message}
                       action={
                         <Button onClick={() => void runningTasks.refetch()}>
-                          重试
+                          {translate('ui.retry')}
                         </Button>
                       }
                     />
@@ -263,7 +270,11 @@ export default function MessageBox({
                         {runningTasks.isPending ? (
                           <Spin />
                         ) : (
-                          <Empty description="当前没有任务执行" />
+                          <Empty
+                            description={translate(
+                              'ui.no_tasks_currently_performed',
+                            )}
+                          />
                         )}
                       </Flex>
                     )
@@ -273,7 +284,7 @@ export default function MessageBox({
             },
             {
               key: 'messages',
-              label: `消息列表(${messages.data?.total ?? '—'})`,
+              label: translate('ui.messages', messages.data?.total ?? '—'),
               children: (
                 <div className="message-box-list-pane">
                   {messages.error && (
@@ -282,7 +293,7 @@ export default function MessageBox({
                       message={messages.error.message}
                       action={
                         <Button onClick={() => void messages.refetch()}>
-                          重试
+                          {translate('ui.retry')}
                         </Button>
                       }
                     />
@@ -302,7 +313,11 @@ export default function MessageBox({
                       onChange: setPage,
                     }}
                     locale={{
-                      emptyText: <Empty description="暂无任务消息" />,
+                      emptyText: (
+                        <Empty
+                          description={translate('ui.can_not_open_message_3')}
+                        />
+                      ),
                     }}
                   />
                 </div>
@@ -310,7 +325,7 @@ export default function MessageBox({
             },
             {
               key: 'logs',
-              label: '执行日志',
+              label: translate('ui.execution_logs'),
               children: (
                 <Flex
                   vertical
@@ -330,7 +345,7 @@ export default function MessageBox({
                       }
                     }}
                   >
-                    刷新日志
+                    {translate('ui.refresh_logs')}
                   </Button>
                   {!taskId && history.error && (
                     <Alert type="error" message={history.error.message} />
@@ -344,7 +359,11 @@ export default function MessageBox({
                       fit
                     />
                   ) : (
-                    !history.isPending && <Empty description="暂无执行日志" />
+                    !history.isPending && (
+                      <Empty
+                        description={translate('ui.no_execution_log_yet')}
+                      />
+                    )
                   )}
                 </Flex>
               ),
@@ -352,7 +371,7 @@ export default function MessageBox({
           ]}
         />
         <Modal
-          title="执行日志"
+          title={translate('ui.execution_logs')}
           open={!!logTaskId}
           onCancel={() => setLogTaskId(undefined)}
           footer={null}

@@ -61,7 +61,7 @@ func (m *Module) PluginResources(ctx context.Context) ([]PluginResource, error) 
 	instances, err := m.packages.DatabaseInstanceSummaries(ctx, "postgresql")
 	if err != nil {
 		// Docker 不可用时仍提供远程连接和 SQLite 文件。
-		slog.Warn("插件数据库清单暂时无法读取 PostgreSQL 实例", "error", err)
+		slog.Warn("runtime.plugin_database_list_cannot_read_postgresql_instance", "error", err)
 		return rows, nil
 	}
 	for _, instance := range instances {

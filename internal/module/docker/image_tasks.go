@@ -2,7 +2,6 @@ package docker
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
@@ -31,21 +31,21 @@ func (m *Module) loadImage(c *gin.Context) {
 	}
 	path, err := policy.Check(in.Path, false)
 	if err != nil {
-		response.Fail(c, response.Invalid, "请输入可读取的服务器镜像归档绝对路径")
+		response.FailEvent(c, response.Invalid, "api.please_enter_an_absolute_path_to_the")
 		return
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		response.Fail(c, response.Invalid, "镜像归档不存在或不是普通文件")
+		response.FailEvent(c, response.Invalid, "api.image_archive_does_not_exist_or_is")
 		return
 	}
 	binary, err := executor.LookPath("docker")
 	if err != nil {
-		response.Fail(c, response.Invalid, "缺少Docker命令行，请在应用商店安装完整Docker环境")
+		response.FailEvent(c, response.Invalid, "api.the_docker_command_line_is_missing_please")
 		return
 	}
 	id, err := m.tasks.Submit(task.Meta{Module: "docker", Action: "load", Target: filepath.Base(path), ResourceID: path, LockKey: "docker:image-load", Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
-		log.Line("开始从服务器归档导入镜像，关闭窗口后任务继续")
+		log.Event(localize.New("task.start_importing_images_from_server_archive_and"))
 		result, err := executor.Stream(ctx, 2*time.Hour, append(executor.DefaultEnv(), "DOCKER_HOST=unix:///var/run/docker.sock"), log.Line, binary, "load", "--input", path)
 		log.ExitCode(result.ExitCode)
 		return nil, err
@@ -68,7 +68,7 @@ func (m *Module) buildImage(c *gin.Context) {
 		return
 	}
 	if !validImage(in.Tag) || strings.HasPrefix(in.Tag, "-") || strings.Contains(in.Tag, "@") || (in.Dockerfile == "") == (in.FilePath == "") {
-		response.Fail(c, response.Invalid, "请输入有效镜像名称，并选择一种Dockerfile来源")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_image_name_and")
 		return
 	}
 	policy, err := pathsafe.New(m.cfg.InstallDir)
@@ -79,12 +79,12 @@ func (m *Module) buildImage(c *gin.Context) {
 	if in.FilePath != "" {
 		path, err := policy.Check(in.FilePath, false)
 		if err != nil {
-			response.Fail(c, response.Invalid, "Dockerfile路径不可读取")
+			response.FailEvent(c, response.Invalid, "api.dockerfile_path_not_readable")
 			return
 		}
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
-			response.Fail(c, response.Invalid, "Dockerfile必须是1MiB内的普通文件")
+			response.FailEvent(c, response.Invalid, "api.dockerfile_must_be_a_normal_file_in")
 			return
 		}
 		data, err := os.ReadFile(path)
@@ -98,29 +98,29 @@ func (m *Module) buildImage(c *gin.Context) {
 		}
 	}
 	if len(in.Dockerfile) > 1<<20 || !utf8.ValidString(in.Dockerfile) || strings.ContainsRune(in.Dockerfile, 0) {
-		response.Fail(c, response.Invalid, "Dockerfile须为1MiB内的UTF-8文本")
+		response.FailEvent(c, response.Invalid, "api.dockerfile_shall_be_utf_8_text_in")
 		return
 	}
 	if in.ContextPath != "" {
 		path, err := policy.Check(in.ContextPath, false)
 		if err != nil {
-			response.Fail(c, response.Invalid, "构建目录不可读取")
+			response.FailEvent(c, response.Invalid, "api.build_directory_not_readable")
 			return
 		}
 		info, err := os.Stat(path)
 		if err != nil || !info.IsDir() {
-			response.Fail(c, response.Invalid, "构建目录不存在")
+			response.FailEvent(c, response.Invalid, "api.build_directory_does_not_exist")
 			return
 		}
 		if err = policy.CheckTree(path); err != nil {
-			response.Fail(c, response.Invalid, "构建目录包含系统或面板受保护路径")
+			response.FailEvent(c, response.Invalid, "api.build_directory_contains_a_system_or_panel")
 			return
 		}
 		in.ContextPath = path
 	}
 	binary, err := executor.LookPath("docker")
 	if err != nil {
-		response.Fail(c, response.Invalid, "缺少Docker命令行，请在应用商店安装完整Docker环境")
+		response.FailEvent(c, response.Invalid, "api.the_docker_command_line_is_missing_please")
 		return
 	}
 	id, err := m.tasks.Submit(task.Meta{Module: "docker", Action: "build", Target: in.Tag, ResourceID: in.Tag, LockKey: "docker:image:" + in.Tag, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
@@ -142,11 +142,11 @@ func (m *Module) buildImage(c *gin.Context) {
 			contextPath = work
 		}
 		// 交由Docker处理构建上下文及.dockerignore，不自行打包或执行Dockerfile指令。
-		log.Line("开始构建 " + in.Tag + "；关闭窗口后任务继续")
+		log.Event(localize.New("task.building_the_task_continues_if_this_window", in.Tag))
 		result, err := executor.Stream(ctx, 2*time.Hour, append(executor.DefaultEnv(), "DOCKER_HOST=unix:///var/run/docker.sock"), log.Line, binary, "build", "--tag", in.Tag, "--file", file, contextPath)
 		log.ExitCode(result.ExitCode)
 		if err != nil {
-			return nil, errors.New("镜像构建失败，请查看任务日志；若提示缺少buildx，请安装Docker Buildx组件")
+			return nil, localize.Error("error.the_image_construction_failed_see_the_task")
 		}
 		return gin.H{"image": in.Tag}, nil
 	})

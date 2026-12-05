@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	"gorm.io/gorm"
+
+	"ezpanel/internal/localize"
 )
 
 func (m *Module) historyDir(id string) string {
@@ -28,14 +30,14 @@ func (m *Module) historyPath(id string) (string, error) {
 func (m *Module) pruneHistory(id string) {
 	keep, err := m.historyPath(id)
 	if err != nil {
-		slog.Warn("无法识别插件历史快照", "plugin", id, "error", err)
+		slog.Warn("runtime.unable_to_recognize_plugin_history_snapshots", "plugin", id, "error", err)
 		return
 	}
 	legacy := filepath.Join(m.packages(), ".backup", id)
 	paths := []string{legacy, filepath.Join(m.packages(), ".backup", ".rollback", id)}
 	entries, err := os.ReadDir(m.historyDir(id))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("无法列出插件历史快照", "plugin", id, "error", err)
+		slog.Warn("runtime.unable_to_list_plugin_history_snapshots", "plugin", id, "error", err)
 		return
 	}
 	for _, entry := range entries {
@@ -44,7 +46,7 @@ func (m *Module) pruneHistory(id string) {
 	for _, name := range paths {
 		if name != keep {
 			if err := os.RemoveAll(name); err != nil {
-				slog.Warn("清理插件历史快照失败", "plugin", id, "error", err)
+				slog.Warn("runtime.failed_to_clean_history_snapshot_of_plugin", "plugin", id, "error", err)
 			}
 		}
 	}
@@ -83,7 +85,7 @@ func (m *Module) checkSnapshotSpace(id string) error {
 		return err
 	}
 	if needed > uint64(disk.Bavail)*uint64(disk.Bsize) {
-		return errors.New("磁盘空间不足，无法保留历史快照并创建本次快照")
+		return localize.Error("error.disk_space_is_insufficient_to_keep_history")
 	}
 	return nil
 }

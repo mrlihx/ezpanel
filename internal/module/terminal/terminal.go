@@ -19,6 +19,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -132,7 +133,7 @@ func loginShell() string {
 func (m *Module) socket(c *gin.Context) {
 	q, err := url.ParseQuery(c.Request.URL.RawQuery)
 	if err != nil {
-		response.Fail(c, response.Invalid, "终端参数无效")
+		response.FailEvent(c, response.Invalid, "api.terminal_arguments_invalid")
 		return
 	}
 	cols, rows := 80, 24
@@ -140,20 +141,20 @@ func (m *Module) socket(c *gin.Context) {
 		cols, err = strconv.Atoi(q.Get("cols"))
 	}
 	if err != nil {
-		response.Fail(c, response.Invalid, "终端参数无效")
+		response.FailEvent(c, response.Invalid, "api.terminal_arguments_invalid")
 		return
 	}
 	if q.Has("rows") {
 		rows, err = strconv.Atoi(q.Get("rows"))
 	}
 	if err != nil || cols < 1 || cols > 500 || rows < 1 || rows > 300 {
-		response.Fail(c, response.Invalid, "终端尺寸无效")
+		response.FailEvent(c, response.Invalid, "api.terminal_size_invalid")
 		return
 	}
 	cwd, hostID := q.Get("cwd"), q.Get("hostId")
 	if hostID != "" {
 		if _, err := hex.DecodeString(hostID); len(hostID) != 32 || err != nil || cwd != "" {
-			response.Fail(c, response.Invalid, "SSH 主机参数无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_ssh_host_parameter")
 			return
 		}
 	} else {
@@ -165,12 +166,12 @@ func (m *Module) socket(c *gin.Context) {
 		}
 		info, statErr := os.Stat(cwd)
 		if !filepath.IsAbs(cwd) || statErr != nil || !info.IsDir() {
-			response.Fail(c, response.Invalid, "终端工作目录无效（默认目录 /root 必须存在）")
+			response.FailEvent(c, response.Invalid, "api.terminal_work_directory_is_invalid_default_directory")
 			return
 		}
 		cwd, err = filepath.EvalSymlinks(cwd)
 		if err != nil {
-			response.Fail(c, response.Invalid, "工作目录不可用")
+			response.FailEvent(c, response.Invalid, "api.work_directory_not_available")
 			return
 		}
 	}
@@ -179,7 +180,7 @@ func (m *Module) socket(c *gin.Context) {
 	m.mu.Lock()
 	if m.closed || m.active[username] >= 5 {
 		m.mu.Unlock()
-		response.Fail(c, response.Conflict, "最多同时连接5个终端")
+		response.FailEvent(c, response.Conflict, "api.up_to_5_terminals_connected_at_once")
 		return
 	}
 	m.active[username]++
@@ -200,6 +201,7 @@ func (m *Module) socket(c *gin.Context) {
 		return
 	}
 	defer conn.Close()
+	locale := localize.FromRequest(c.Request)
 	conn.SetReadLimit(64 * 1024)
 	ctx, cancel := context.WithCancel(m.ctx)
 	defer cancel()
@@ -207,21 +209,18 @@ func (m *Module) socket(c *gin.Context) {
 		current, err := m.auth.RecheckSession(session)
 		return err == nil && current.CanAccessModule("terminal") && (hostID != "" || current.IsAdminSession())
 	}
-	reason := "连接断开"
+	reason := localize.Encode(localize.New("terminal.connection_disconnected"))
 	ip := m.auth.ClientIP(c)
-	targetDesc := "连接本机终端"
+	targetDesc := localize.Encode(localize.New("audit.connect_to_local_terminal"))
 	if hostID != "" {
-		targetDesc = "连接 SSH 终端[" + hostID + "]"
-	}
-	audit := func(phase string, success bool) {
-		m.db.Create(&store.OpLog{Username: &username, IP: ip, Module: "terminal", Action: phase, Target: targetDesc, Phase: phase, Success: success, CreatedAt: time.Now().UTC()})
+		targetDesc = localize.EncodeAudit("audit.connect_to_ssh_terminal", hostID)
 	}
 	var terminal terminalIO
 	if hostID != "" {
 		terminal, err = m.startSSH(ctx, session.User.ID, hostID, cols, rows, func(prompt hostKeyPrompt) error {
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := conn.WriteJSON(prompt); err != nil {
-				return errors.New("无法发送 SSH 指纹确认")
+				return localize.Error("error.could_not_send_ssh_fingerprint_confirmation")
 			}
 			conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 			var decision struct {
@@ -230,14 +229,14 @@ func (m *Module) socket(c *gin.Context) {
 				Approve   bool   `json:"approve"`
 			}
 			if err := conn.ReadJSON(&decision); err != nil {
-				return errors.New("SSH 指纹确认超时或连接已断开")
+				return localize.Error("error.ssh_fingerprint_confirmation_timeout_or_connection_disconnected")
 			}
 			conn.SetReadDeadline(time.Time{})
 			if decision.Type != "host-key-decision" || decision.Challenge != prompt.Challenge || !decision.Approve {
-				return errors.New("已取消 SSH 指纹确认")
+				return localize.Error("error.canceled_ssh_fingerprint_confirmation")
 			}
 			if !authorized() {
-				return errors.New("会话或终端权限已失效")
+				return localize.Error("error.the_session_or_terminal_permission_is_invalid")
 			}
 			return nil
 		})
@@ -251,14 +250,18 @@ func (m *Module) socket(c *gin.Context) {
 				exitCode: func() int { code, _ := pty.ExitCode(); return code },
 			}
 		} else {
-			err = errors.New("无法启动登录 Shell")
+			err = localize.Error("error.could_not_start_login_shell")
 		}
 	}
 	if err != nil {
-		conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1011, err.Error()), time.Now().Add(time.Second))
+		message := locale.RenderError(err)
+		if len(message) > 123 {
+			message = locale.Render(localize.New("panel.terminal_connection_failed"))
+		}
+		conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1011, message), time.Now().Add(time.Second))
 		return
 	}
-	audit("start", true)
+	m.db.Create(&store.OpLog{Username: &username, IP: ip, Module: "terminal", Action: "start", Target: targetDesc, Phase: "start", Success: true, CreatedAt: time.Now().UTC()})
 	defer func() {
 		terminal.close()
 	}()
@@ -278,7 +281,7 @@ func (m *Module) socket(c *gin.Context) {
 		return conn.WriteMessage(kind, data)
 	}
 	closeSocket := func(code int, msg string) {
-		conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, msg), time.Now().Add(time.Second))
+		conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, locale.Record(msg)), time.Now().Add(time.Second))
 		conn.Close()
 	}
 	readDone := make(chan string, 1)
@@ -287,7 +290,7 @@ func (m *Module) socket(c *gin.Context) {
 		for {
 			kind, data, e := conn.ReadMessage()
 			if e != nil {
-				readDone <- "连接断开"
+				readDone <- localize.Encode(localize.New("terminal.frame.disconnected"))
 				return
 			}
 			var frame struct {
@@ -299,17 +302,17 @@ func (m *Module) socket(c *gin.Context) {
 			decoder := json.NewDecoder(bytes.NewReader(data))
 			decoder.DisallowUnknownFields()
 			if kind != websocket.TextMessage || decoder.Decode(&frame) != nil || decoder.Decode(new(any)) != io.EOF {
-				readDone <- "终端协议无效"
+				readDone <- localize.Encode(localize.New("terminal.frame.invalid_protocol"))
 				return
 			}
 			switch frame.Type {
 			case "input":
 				if frame.Data == nil || frame.Cols != nil || frame.Rows != nil {
-					readDone <- "输入帧无效"
+					readDone <- localize.Encode(localize.New("terminal.frame.invalid_input"))
 					return
 				}
 				if !authorized() {
-					readDone <- "会话或终端权限已失效"
+					readDone <- localize.Encode(localize.New("terminal.frame.permission_revoked"))
 					return
 				}
 				now := time.Now()
@@ -318,26 +321,26 @@ func (m *Module) socket(c *gin.Context) {
 					lastSessionTouch = now
 				}
 				if _, e = io.WriteString(terminal.input, *frame.Data); e != nil {
-					readDone <- "终端输入失败"
+					readDone <- localize.Encode(localize.New("terminal.frame.input_failed"))
 					return
 				}
 			case "resize":
 				if frame.Data != nil || frame.Cols == nil || frame.Rows == nil || *frame.Cols < 1 || *frame.Cols > 500 || *frame.Rows < 1 || *frame.Rows > 300 {
-					readDone <- "终端尺寸无效"
+					readDone <- localize.Encode(localize.New("terminal.frame.invalid_dimensions"))
 					return
 				}
 				last.Store(time.Now().UnixNano())
 				if terminal.resize(uint16(*frame.Cols), uint16(*frame.Rows)) != nil {
-					readDone <- "调整终端失败"
+					readDone <- localize.Encode(localize.New("terminal.frame.resize_failed"))
 					return
 				}
 			case "ping":
 				if frame.Data != nil || frame.Cols != nil || frame.Rows != nil {
-					readDone <- "心跳帧无效"
+					readDone <- localize.Encode(localize.New("terminal.frame.invalid_ping"))
 					return
 				}
 			default:
-				readDone <- "未知终端帧"
+				readDone <- localize.Encode(localize.New("terminal.frame.unknown_frame"))
 				return
 			}
 		}
@@ -366,7 +369,7 @@ func (m *Module) socket(c *gin.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			reason = "服务器关闭"
+			reason = localize.Encode(localize.New("terminal.server_closes"))
 			closeSocket(1001, reason)
 			return
 		case reason = <-readDone:
@@ -374,7 +377,7 @@ func (m *Module) socket(c *gin.Context) {
 			return
 		case e := <-outputDone:
 			if e != nil {
-				reason = "终端输出连接中断"
+				reason = localize.Encode(localize.New("terminal.the_terminal_output_stream_was_interrupted"))
 				closeSocket(1001, reason)
 				return
 			}
@@ -394,18 +397,18 @@ func (m *Module) socket(c *gin.Context) {
 			}
 			data, _ := json.Marshal(gin.H{"type": "exit", "code": terminal.exitCode()})
 			_ = write(websocket.TextMessage, data)
-			reason = "Shell 已退出"
+			reason = localize.Encode(localize.New("terminal.shell_quit"))
 			closeSocket(1000, reason)
 			return
 		case <-recheck.C:
 			if !authorized() {
-				reason = "会话或终端权限已失效"
+				reason = localize.Encode(localize.New("terminal.the_session_or_terminal_permission_is_invalid"))
 				closeSocket(4001, reason)
 				return
 			}
 		case <-idle.C:
 			if time.Since(time.Unix(0, last.Load())) >= 30*time.Minute {
-				reason = "终端空闲超过30分钟"
+				reason = localize.Encode(localize.New("terminal.the_terminal_is_free_for_more_than"))
 				closeSocket(1000, reason)
 				return
 			}

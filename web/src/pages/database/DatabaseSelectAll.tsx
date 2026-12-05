@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Checkbox } from 'antd';
 import type { Key } from 'react';
 
@@ -27,7 +28,7 @@ export default function DatabaseSelectAll({
         )
       }
     >
-      全选
+      {translate('ui.select_all')}
     </Checkbox>
   );
 }

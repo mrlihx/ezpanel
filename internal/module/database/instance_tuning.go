@@ -2,10 +2,11 @@ package database
 
 import (
 	"context"
-	"errors"
 	"strconv"
 
 	"github.com/shirou/gopsutil/v3/mem"
+
+	"ezpanel/internal/localize"
 )
 
 type databaseTuningProfile struct {
@@ -23,7 +24,7 @@ type databaseTuning struct {
 func recommendedDatabaseTuning(ctx context.Context, engine string, instanceLimit uint64) (databaseTuning, error) {
 	host, err := mem.VirtualMemoryWithContext(ctx)
 	if err != nil || host.Total == 0 {
-		return databaseTuning{}, errors.New("无法读取服务器内存，请稍后重试")
+		return databaseTuning{}, localize.Error("error.could_not_read_server_memory_please_try")
 	}
 	return databaseTuning{
 		HostMemory: host.Total, Available: host.Available, InstanceLimit: instanceLimit,

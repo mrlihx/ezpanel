@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -47,7 +48,7 @@ func setPassword(c *gin.Context, name, password string) error {
 	}
 	result, err := executor.Pipe(c.Request.Context(), 15*time.Second, nil, strings.NewReader(name+":"+password+"\n"), nil, bin)
 	if err != nil {
-		return fmt.Errorf("密码修改失败：%s", strings.TrimSpace(result.Stderr))
+		return localize.Error("error.password_change_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr)))
 	}
 	return nil
 }
@@ -60,7 +61,7 @@ func (m *Module) sshPassword(c *gin.Context) {
 	}
 	name := c.Param("name")
 	if !usernamePattern.MatchString(name) || !passwordValid(in.Password) {
-		response.Fail(c, response.Invalid, "账号无效，密码需8至1024字节且不能含冒号、换行")
+		response.FailEvent(c, response.Invalid, "api.the_account_number_is_invalid_the_password")
 		return
 	}
 	if _, err := userHome(name); err != nil {
@@ -85,7 +86,7 @@ func (m *Module) createSSHUser(c *gin.Context) {
 		return
 	}
 	if !usernamePattern.MatchString(in.Name) || !passwordValid(in.Password) || in.Shell != "/bin/bash" && in.Shell != "/bin/sh" {
-		response.Fail(c, response.Invalid, "账号、密码或Shell无效，密码至少8字节")
+		response.FailEvent(c, response.Invalid, "api.account_number_password_or_shell_invalid_password")
 		return
 	}
 	m.mu.Lock()
@@ -115,7 +116,7 @@ func (m *Module) deleteSSHUser(c *gin.Context) {
 	}
 	name := c.Param("name")
 	if !usernamePattern.MatchString(name) || name != in.ConfirmName {
-		response.Fail(c, response.Invalid, "请输入完整账号名确认删除")
+		response.FailEvent(c, response.Invalid, "api.please_enter_the_full_account_number_to")
 		return
 	}
 	data, err := os.ReadFile("/etc/passwd")
@@ -130,13 +131,13 @@ func (m *Module) deleteSSHUser(c *gin.Context) {
 			found = true
 			uid, _ := strconv.Atoi(fields[2])
 			if uid < 1000 {
-				response.Fail(c, response.Forbidden, "不能删除root或系统账号")
+				response.FailEvent(c, response.Forbidden, "api.can_not_delete_root_or_system_account")
 				return
 			}
 		}
 	}
 	if !found {
-		response.Fail(c, response.NotFound, "账号不存在")
+		response.FailEvent(c, response.NotFound, "api.account_does_not_exist")
 		return
 	}
 	m.mu.Lock()

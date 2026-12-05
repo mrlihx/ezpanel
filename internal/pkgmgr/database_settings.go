@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"ezpanel/internal/localize"
 )
 
 type databaseConfiguration struct {
@@ -68,7 +70,7 @@ func (m *Manager) databaseBindIP(id, instance string) string {
 
 func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, instance string, enabled bool) (DatabaseInstance, error) {
 	if id == "memcached" && enabled {
-		return DatabaseInstance{}, errors.New("Memcached 仅支持本机和容器内网访问")
+		return DatabaseInstance{}, localize.Error("error.memcached_only_supports_access_to_this_machine")
 	}
 	var updated DatabaseInstance
 	err := m.ApplicationChange(id, func() error {
@@ -77,7 +79,7 @@ func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, inst
 			return err
 		}
 		if row.ContainerID == "" {
-			return errors.New("数据库实例不存在")
+			return localize.Error("error.database_instance_does_not_exist")
 		}
 		remoteFile := m.databaseRemoteFile(id, instance)
 		previous, err := os.ReadFile(remoteFile)
@@ -105,7 +107,7 @@ func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, inst
 		}
 		info, exists, err := m.inspectContainer(ctx, row.ContainerID)
 		if err == nil && !exists {
-			err = errors.New("数据库实例不存在")
+			err = localize.Error("error.database_instance_does_not_exist")
 		}
 		if err == nil {
 			_, err = m.applyLegacyDatabaseConfig(ctx, id, instance, row.ContainerHost, info)
@@ -130,7 +132,7 @@ func (m *Manager) databaseHostPort(id, instance, fallback string) string {
 
 func (m *Manager) SaveDatabaseInstancePort(ctx context.Context, id, instance string, port int) error {
 	if port < 1 || port > 65535 {
-		return errors.New("端口须在 1–65535 之间")
+		return localize.Error("error.port_must_be_between_1_65535")
 	}
 	return m.ApplicationChange(id, func() error {
 		row, err := m.DatabaseInstance(ctx, id, instance)
@@ -138,13 +140,13 @@ func (m *Manager) SaveDatabaseInstancePort(ctx context.Context, id, instance str
 			return err
 		}
 		if row.ContainerID == "" || row.Port == 0 {
-			return errors.New("无法确认该实例的本机端口")
+			return localize.Error("error.could_not_confirm_the_instance_s_local")
 		}
 		next := strconv.Itoa(port)
 		if port != row.Port {
 			listener, err := net.Listen("tcp4", "127.0.0.1:"+next)
 			if err != nil {
-				return errors.New("该本机端口不可用")
+				return localize.Error("error.this_machine_port_is_not_available")
 			}
 			listener.Close()
 		}
@@ -242,7 +244,7 @@ func (m *Manager) DatabaseInstanceSettings(ctx context.Context, id, instance str
 		return Settings{}, err
 	}
 	if row.ContainerID == "" {
-		return Settings{}, errors.New("数据库实例不存在")
+		return Settings{}, localize.Error("error.database_instance_does_not_exist")
 	}
 	path := m.databaseConfigPath(id, instance)
 	data, err := os.ReadFile(path)
@@ -260,7 +262,7 @@ func (m *Manager) DatabaseInstanceSettings(ctx context.Context, id, instance str
 		return Settings{}, err
 	}
 	if len(data) > 1<<20 {
-		return Settings{}, errors.New("配置文件超过 1 MiB")
+		return Settings{}, localize.Error("error.profiles_exceeding_1_mib")
 	}
 	return Settings{Path: path, Content: string(data), Revision: configRevision(data), Missing: missing}, nil
 }
@@ -275,7 +277,7 @@ func (m *Manager) mysqlMainConfig(ctx context.Context, container string) ([]byte
 		reader := tar.NewReader(strings.NewReader(result.Stdout))
 		header, err := reader.Next()
 		if err != nil || header.Typeflag != tar.TypeReg || result.Truncated {
-			return nil, errors.New("无法读取 MySQL 主配置文件")
+			return nil, localize.Error("error.unable_to_read_mysql_master_profile")
 		}
 		data, err := io.ReadAll(reader)
 		if err != nil {
@@ -283,7 +285,7 @@ func (m *Manager) mysqlMainConfig(ctx context.Context, container string) ([]byte
 		}
 		return data, nil
 	}
-	return nil, errors.New("该 MySQL 实例未找到 /etc/my.cnf 或 /etc/mysql/my.cnf")
+	return nil, localize.Error("error.the_mysql_instance_was_not_found_etc")
 }
 
 func (m *Manager) SaveDatabaseInstanceSettings(ctx context.Context, id, instance, content, revision string) error {
@@ -299,19 +301,19 @@ func (m *Manager) changeDatabaseInstanceSettings(ctx context.Context, id, instan
 			return err
 		}
 		if current.Revision != revision {
-			return errors.New("配置已变更，请刷新后重试")
+			return localize.Error("error.configuration_changed_please_refresh_and_try_again")
 		}
 		content, err := edit(current.Content)
 		if err != nil {
 			return err
 		}
 		if len(content) > 1<<20 || strings.ContainsRune(content, 0) {
-			return errors.New("配置内容无效或超过 1 MiB")
+			return localize.Error("error.configure_content_invalid_or_more_than_1")
 		}
 		if id == "mongodb" {
 			var document map[string]any
 			if err := yaml.Unmarshal([]byte(content), &document); err != nil || len(document) == 0 {
-				return errors.New("MongoDB 配置须为有效的 YAML 对象")
+				return localize.Error("error.mongodb_configuration_must_be_valid_yaml_objects")
 			}
 		}
 		if id == "memcached" && content != "" && !strings.HasSuffix(content, "\n") {
@@ -363,7 +365,7 @@ func (m *Manager) applyLegacyDatabaseConfig(ctx context.Context, id, instance, n
 		}
 	} else {
 		if nextPort == "" {
-			return false, errors.New("无法确认该实例的本机端口")
+			return false, localize.Error("error.could_not_confirm_the_instance_s_local")
 		}
 		var err error
 		args, err = m.databaseExtraBindings(id, instance, info.Config.Labels["ezpanel.instance-name"], nextPort)
@@ -405,7 +407,7 @@ func (m *Manager) applyLegacyDatabaseConfig(ctx context.Context, id, instance, n
 	if err == nil && (remote || remoteChanged) && m.syncDBPort != nil {
 		actualPort, _ := strconv.Atoi(nextPort)
 		if syncErr := m.syncDBPort(ctx, id, instance, actualPort, remote); syncErr != nil {
-			err = fmt.Errorf("同步数据库防火墙规则失败：%w", syncErr)
+			err = localize.Wrap("error.synchronising_database_firewall_rules_failed", 0, syncErr)
 		}
 	}
 	if err != nil {
@@ -422,7 +424,7 @@ func (m *Manager) applyLegacyDatabaseConfig(ctx context.Context, id, instance, n
 		return true, errors.Join(err, rollback)
 	}
 	if _, err := m.docker(recovery, 30*time.Second, "rm", info.ID); err != nil {
-		slog.Warn("新数据库实例已生效，清理旧容器失败", "instance", name, "error", err)
+		slog.Warn("runtime.instances_of_new_databases_are_in_effect", "instance", name, "error", err)
 	}
 	return true, nil
 }
@@ -452,14 +454,14 @@ func (m *Manager) waitDatabaseAfterConfig(parent context.Context, id, instance, 
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			return errors.New("应用配置后数据库未就绪，请检查配置")
+			return localize.Error("error.the_database_is_not_ready_after_the")
 		}
 		info, exists, err := m.inspectContainer(ctx, name)
 		if err != nil {
 			return err
 		}
 		if !exists || info.State.Status == "restarting" || info.State.Status == "exited" {
-			return errors.New("应用配置后容器启动失败，请检查配置")
+			return localize.Error("error.application_of_configuration_container_startup_failed_check")
 		}
 		if !info.State.Running {
 			continue

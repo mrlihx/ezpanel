@@ -98,7 +98,9 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           flags=()
-          if [[ $TAG == v0.* ]]; then flags+=(--prerelease --latest=false); fi
+          if [[ $TAG == *-alpha* || $TAG == *-beta* || $TAG == *-rc* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
           title="EzPanel ${TAG#v}"
           if [[ $TAG == *-r* ]]; then
             version=${TAG%%-r*}
@@ -107,7 +109,12 @@ jobs:
           if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
             if [[ $draft == false ]]; then exit 0; fi
           else
-            gh release create "$TAG" --verify-tag --draft --generate-notes --title "$title" "${flags[@]}"
+            notes=$(git -C source tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN PGP SIGNATURE-----$/,$d')
+            if [[ -n ${notes//[$' \t\r\n']/} ]]; then
+              gh release create "$TAG" --verify-tag --draft --notes "$notes" --title "$title" "${flags[@]}"
+            else
+              gh release create "$TAG" --verify-tag --draft --generate-notes --title "$title" "${flags[@]}"
+            fi
           fi
           gh release upload "$TAG" --clobber dist/*
           gh release edit "$TAG" --draft=false "${flags[@]}"

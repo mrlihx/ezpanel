@@ -8,6 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 	"os"
 	"strings"
+
+	"ezpanel/internal/localize"
 )
 
 func terminal() bool {
@@ -18,7 +20,7 @@ func readPassword(prompt string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	old, e := unix.IoctlGetTermios(fd, unix.TIOCGETA)
 	if e != nil {
-		return "", fmt.Errorf("密码读取需要交互终端")
+		return "", localize.Error("error.password_reading_requires_interactive_terminals")
 	}
 	next := *old
 	next.Lflag &^= unix.ECHO

@@ -2,12 +2,12 @@ package plugin
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -34,7 +34,7 @@ func (credentialBinding) TableName() string { return "plugin_credential_bindings
 func (m *Module) listCredentials(c *gin.Context) {
 	rows := []vaultCredential{}
 	if err := m.db.WithContext(c.Request.Context()).Select("id, name, updated_at").Order("name, id").Find(&rows).Error; err != nil {
-		response.Fail(c, response.System, "无法读取凭据列表")
+		response.FailEvent(c, response.System, "api.cannot_read_credential_list")
 		return
 	}
 	response.OK(c, rows)
@@ -48,14 +48,14 @@ func (m *Module) saveCredential(c *gin.Context) {
 	name := strings.TrimSpace(in.Name)
 	id := c.Param("credential")
 	if name == "" || len([]rune(name)) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(in.Value) > 8192 || strings.ContainsRune(in.Value, 0) || (id == "" && in.Value == "") {
-		response.Fail(c, response.Invalid, "凭据名称或内容无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_credential_name_or_content")
 		return
 	}
 	row := vaultCredential{ID: id, Name: name}
 	if in.Value != "" {
 		secret, err := store.Encrypt(m.cfg.AESKey, in.Value)
 		if err != nil {
-			response.Fail(c, response.System, "无法加密凭据")
+			response.FailEvent(c, response.System, "api.can_not_encrypt_this_document")
 			return
 		}
 		row.Secret = secret
@@ -69,12 +69,12 @@ func (m *Module) saveCredential(c *gin.Context) {
 		result := db.Model(&row).Updates(row)
 		err = result.Error
 		if err == nil && result.RowsAffected == 0 {
-			response.Fail(c, response.NotFound, "凭据不存在")
+			response.FailEvent(c, response.NotFound, "api.there_s_no_evidence")
 			return
 		}
 	}
 	if err != nil {
-		response.Fail(c, response.System, "无法保存凭据")
+		response.FailEvent(c, response.System, "api.could_not_save_the_credentials")
 		return
 	}
 	c.Set("panel.auditName", name)
@@ -85,14 +85,14 @@ func (m *Module) deleteCredential(c *gin.Context) {
 	result := m.db.WithContext(c.Request.Context()).Delete(&vaultCredential{}, "id = ?", c.Param("credential"))
 	if result.Error != nil {
 		if strings.Contains(result.Error.Error(), "FOREIGN KEY constraint") {
-			response.Fail(c, response.Conflict, "凭据仍被插件绑定，请先解除绑定")
+			response.FailEvent(c, response.Conflict, "api.please_untie_the_credential_if_it_s")
 		} else {
-			response.Fail(c, response.System, "删除凭据失败")
+			response.FailEvent(c, response.System, "api.failed_to_delete_the_credential")
 		}
 		return
 	}
 	if result.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "凭据不存在")
+		response.FailEvent(c, response.NotFound, "api.there_s_no_evidence")
 		return
 	}
 	response.OK(c, nil)
@@ -105,7 +105,7 @@ func (m *Module) saveGrants(id string, manifest Manifest, grant capabilityGrant)
 			continue
 		}
 		if !slices.ContainsFunc(manifest.CredentialSlots, func(item CredentialSlot) bool { return item.ID == slot }) {
-			return errors.New("凭据绑定包含未知位置")
+			return localize.Error("error.the_credential_bind_contains_unknown_location")
 		}
 		bindings = append(bindings, credentialBinding{PluginID: id, Slot: slot, CredentialID: credentialID})
 	}
@@ -113,13 +113,13 @@ func (m *Module) saveGrants(id string, manifest Manifest, grant capabilityGrant)
 	data, _ := json.Marshal(grant)
 	return m.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(&store.Setting{Key: grantPrefix + id, Value: string(data)}).Error; err != nil {
-			return errors.New("保存插件授权失败")
+			return localize.Error("error.failed_to_save_plugin_authorization")
 		}
 		if err := tx.Delete(&credentialBinding{}, "plugin_id = ?", id).Error; err != nil {
-			return errors.New("无法更新插件凭据绑定")
+			return localize.Error("error.could_not_update_plugin_bind_by_credential")
 		}
 		if len(bindings) > 0 && tx.Create(&bindings).Error != nil {
-			return errors.New("无法绑定凭据，请刷新并重新选择")
+			return localize.Error("error.could_not_bind_the_document_please_refresh")
 		}
 		return nil
 	})
@@ -146,12 +146,12 @@ func (m *Module) hostCredential(c *gin.Context) {
 		m.db.WithContext(c.Request.Context()).Model(&row).
 			Joins("JOIN plugin_credential_bindings AS b ON b.credential_id = plugin_credentials.id").
 			Where("b.plugin_id = ? AND b.slot = ?", i.id, slot).Take(&row).Error != nil {
-		response.Fail(c, response.Forbidden, "此插件凭据尚未授权")
+		response.FailEvent(c, response.Forbidden, "api.this_plugin_has_not_been_authorized")
 		return
 	}
 	value, err := store.Decrypt(m.cfg.AESKey, row.Secret)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取此插件凭据")
+		response.FailEvent(c, response.System, "api.could_not_read_this_plugin_document")
 		return
 	}
 	i.run.log.addSecret(value)

@@ -1,12 +1,63 @@
 package hardening
 
 import (
+	"ezpanel/internal/localize"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+type blockingDirectorySync struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b blockingDirectorySync) Supported() (bool, string) { return true, "" }
+func (b blockingDirectorySync) Sync([]DirectoryPolicy) error {
+	close(b.started)
+	<-b.release
+	return nil
+}
+
+func TestStateCanBeReadWhileScanIsRunning(t *testing.T) {
+	m, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := blockingDirectorySync{started: make(chan struct{}), release: make(chan struct{})}
+	m.directory = b
+	done := make(chan error, 1)
+	go func() { done <- m.Scan() }()
+	select {
+	case <-b.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scan did not start")
+	}
+	state := make(chan State, 1)
+	go func() { state <- m.State() }()
+	select {
+	case before := <-state:
+		if before.CheckedAt != nil {
+			t.Error("an unfinished scan changed the published state")
+		}
+	case <-time.After(time.Second):
+		t.Error("reading the current state waited for the running scan")
+	}
+	close(b.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	after := m.State()
+	if after.CheckedAt == nil {
+		t.Fatal("finished scan did not publish its state")
+	}
+	*after.CheckedAt = time.Time{}
+	if m.State().CheckedAt.IsZero() {
+		t.Fatal("a caller modified the published state")
+	}
+}
 
 func TestLargeFileProtectionDoesNotRequireSnapshot(t *testing.T) {
 	m, err := New(t.TempDir())
@@ -35,7 +86,7 @@ func TestLargeFileProtectionDoesNotRequireSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := m.State().Rules[0]
-	if flags&0x10 == 0 || rule.Status != "protected" || rule.Baseline != nil || !strings.Contains(rule.Message, "32 MiB") {
+	if flags&0x10 == 0 || rule.Status != "protected" || rule.Baseline != nil || !strings.Contains(localize.Chinese.Record(rule.Message), "32 MiB") {
 		t.Fatalf("expected protection with a snapshot limit warning, got flags=%x, rule=%+v", flags, rule)
 	}
 }

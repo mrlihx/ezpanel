@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ import (
 )
 
 type Module struct {
+	auth     *auth.Service
 	db       *gorm.DB
 	monDB    *gorm.DB
 	cfg      config.Config
@@ -39,6 +41,8 @@ func New(db *gorm.DB, cfg config.Config, syncWAF func(ctx context.Context, force
 		realtime: newRealtimeStore(),
 	}, nil
 }
+
+func (m *Module) SetAuth(service *auth.Service) { m.auth = service }
 
 func (m *Module) Close() {
 	if m.monDB != nil {
@@ -85,6 +89,15 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.DELETE("/logs/:kind", m.clearLogs)
 	r.GET("/settings", m.getSettings)
 	r.PUT("/settings", m.saveSettings)
+
+	v2 := g.Group("/api/v2/site-monitor")
+	v2.GET("/sites", m.listSites)
+	v2.GET("/visitors", m.listVisitors)
+	v2.GET("/spiders/logs", m.spiderLogs)
+	v2.GET("/spiders/urls", m.spiderURLs)
+	v2.GET("/logs/error", m.errorLogs)
+	v2.GET("/logs/access", m.accessLogs)
+	v2.GET("/logs/slow", m.slowLogs)
 }
 
 func (m *Module) loadSettings(ctx context.Context) (GlobalSettings, error) {

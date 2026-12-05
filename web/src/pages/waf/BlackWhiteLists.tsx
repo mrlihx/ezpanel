@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -35,39 +36,43 @@ const LIST_TABS: {
 }[] = [
   {
     key: 'allow_ip',
-    label: 'IP 白名单',
+    label: translate('ui.ip_white_list'),
     placeholder: '192.168.1.10\n10.0.0.0/8\n192.168.2.1-192.168.2.100',
-    hint: '支持单个 IPv4/IPv6、CIDR 网段（如 10.0.0.0/8）或 IP 段（如 192.168.1.10-192.168.1.50）。白名单优先级最高，命中后直接放行。',
+    hint: translate('ui.supports_individual_ipv4_ipv6_cidr_web_segments_e'),
   },
   {
     key: 'deny_ip',
-    label: 'IP 黑名单',
+    label: translate('ui.ip_blacklist'),
     placeholder: '1.2.3.4\n45.10.0.0/16\n198.51.100.1-198.51.100.50',
-    hint: '支持单个 IPv4/IPv6、CIDR 网段或 IP 段，命中后 444 直接断开连接，并自动联动系统防火墙永久拦截。',
+    hint: translate('ui.supports_single_ipv4_ipv6_cidr_or_ip_segments'),
   },
   {
     key: 'allow_ua',
-    label: 'UA 白名单',
+    label: translate('ui.ua_white_list'),
     placeholder: 'MyTrustedMonitor/1.0\nInternalHealthCheck',
-    hint: '按 User-Agent 子串匹配（不区分大小写），命中后豁免非浏览器拦截与 CC 限频检测（仍受黑名单与漏洞规则检查）。',
+    hint: translate(
+      'ui.matching_the_user_agent_substring_without_case_sensitive',
+    ),
   },
   {
     key: 'deny_ua',
-    label: 'UA 黑名单',
+    label: translate('ui.ua_blacklist'),
     placeholder: 'BadCrawler\nScrapy',
-    hint: '按 User-Agent 子串匹配（不区分大小写），命中后 444 直接断开连接。',
+    hint: translate(
+      'ui.matches_the_user_agent_substring_without_case_sensitive',
+    ),
   },
   {
     key: 'allow_url',
-    label: 'URL 白名单',
+    label: translate('ui.url_white_list'),
     placeholder: '/api/public/\n/healthz',
-    hint: '以 / 开头的 URL 路径前缀，命中后跳过 WAF 拦截检测。',
+    hint: translate('ui.url_path_prefix_with_starter_skip_waf_intercept'),
   },
   {
     key: 'deny_url',
-    label: 'URL 黑名单',
+    label: translate('ui.url_blacklist'),
     placeholder: '/phpMyAdmin\n/admin/debug',
-    hint: '以 / 开头的 URL 路径前缀（不可为根路径 /），命中后 444 直接断开连接。',
+    hint: translate('ui.url_path_prefix_not_a_root_path_starting'),
   },
 ];
 
@@ -107,7 +112,7 @@ export default function BlackWhiteLists() {
       remarks?: Record<string, string>;
     }) => importWAFList(activeKind, payload.list, 'append', payload.remarks),
     onSuccess: () => {
-      message.success('名单已更新并热生效');
+      message.success(translate('ui.the_list_has_been_updated_and_is_in'));
       void queryClient.invalidateQueries({
         queryKey: ['waf-list', activeKind],
       });
@@ -119,7 +124,7 @@ export default function BlackWhiteLists() {
     mutationFn: (payload: { list: string[]; mode: 'append' | 'replace' }) =>
       importWAFList(activeKind, payload.list, payload.mode),
     onSuccess: () => {
-      message.success('名单导入成功');
+      message.success(translate('ui.list_import_succeeded'));
       setImportOpen(false);
       setImportText('');
       void queryClient.invalidateQueries({
@@ -142,7 +147,7 @@ export default function BlackWhiteLists() {
         queryKey: ['waf-config'],
         refetchType: 'none',
       });
-      message.success('已清空当前名单');
+      message.success(translate('ui.current_list_cleared'));
     },
   });
 
@@ -152,7 +157,7 @@ export default function BlackWhiteLists() {
   function handleAdd() {
     const entries = splitLines(addText);
     if (entries.length === 0) {
-      message.warning('请输入至少一条记录');
+      message.warning(translate('ui.please_enter_at_least_one_record'));
       return;
     }
     const remark = addRemark.trim();
@@ -198,7 +203,7 @@ export default function BlackWhiteLists() {
       queryKey: ['waf-config'],
       refetchType: 'none',
     });
-    message.success('名单条目已删除');
+    message.success(translate('ui.list_entries_deleted'));
   }
 
   async function handleExport() {
@@ -211,7 +216,7 @@ export default function BlackWhiteLists() {
     a.download = `waf-${activeKind}.txt`;
     a.click();
     URL.revokeObjectURL(url);
-    message.success('已导出当前名单');
+    message.success(translate('ui.exported_current_list'));
   }
 
   function handleImportSubmit() {
@@ -224,14 +229,14 @@ export default function BlackWhiteLists() {
           entries = arr.map((v) => String(v).trim()).filter(Boolean);
         }
       } catch {
-        message.error('JSON 数组格式无效');
+        message.error(translate('ui.invalid_json_array_format'));
         return;
       }
     } else {
       entries = splitLines(trimmed);
     }
     if (entries.length === 0) {
-      message.warning('导入内容为空');
+      message.warning(translate('ui.import_content_as_empty'));
       return;
     }
     importMutation.mutate({ list: entries, mode: importMode });
@@ -261,7 +266,7 @@ export default function BlackWhiteLists() {
           <Space wrap>
             <Input.Search
               allowClear
-              placeholder={`搜索${meta.label}`}
+              placeholder={translate('ui.search_3', meta.label)}
               value={keyword}
               onChange={(e) => {
                 setKeyword(e.target.value);
@@ -269,7 +274,11 @@ export default function BlackWhiteLists() {
               }}
               style={{ width: 240 }}
             />
-            <Tag>共 {listQuery.data?.count ?? 0} 条</Tag>
+            <Tag>
+              {translate('ui.total')}
+              {listQuery.data?.count ?? 0}
+              {translate('ui.article')}
+            </Tag>
           </Space>
 
           <Space wrap>
@@ -278,23 +287,23 @@ export default function BlackWhiteLists() {
               icon={<Plus size={14} />}
               onClick={() => setAddOpen(true)}
             >
-              添加
+              {translate('ui.add_2')}
             </Button>
             <Button
               icon={<Upload size={14} />}
               onClick={() => setImportOpen(true)}
             >
-              导入
+              {translate('ui.import_2')}
             </Button>
             <Button
               icon={<Download size={14} />}
               disabled={!listQuery.data?.count}
               onClick={handleExport}
             >
-              导出
+              {translate('ui.export')}
             </Button>
             <Popconfirm
-              title={`确认清空「${meta.label}」？`}
+              title={translate('ui.confirm_emptiness', meta.label)}
               onConfirm={() => clearMutation.mutate(activeKind)}
             >
               <Button
@@ -303,7 +312,7 @@ export default function BlackWhiteLists() {
                 loading={clearMutation.isPending}
                 disabled={!listQuery.data?.count}
               >
-                清空
+                {translate('ui.clear_3')}
               </Button>
             </Popconfirm>
           </Space>
@@ -334,22 +343,22 @@ export default function BlackWhiteLists() {
               ),
             },
             {
-              title: '备注',
+              title: translate('ui.notes'),
               width: 240,
               ellipsis: true,
               render: (_, record: string) => remarks[record] || '-',
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 100,
               align: 'right',
               render: (_, record: string) => (
                 <Popconfirm
-                  title="确认移除该条目？"
+                  title={translate('ui.confirm_removal_of_this_entry')}
                   onConfirm={() => handleRemove(record)}
                 >
                   <Button size="small" type="link" danger>
-                    删除
+                    {translate('ui.delete_3')}
                   </Button>
                 </Popconfirm>
               ),
@@ -360,8 +369,8 @@ export default function BlackWhiteLists() {
 
       <Modal
         open={addOpen}
-        title={`添加${meta.label}`}
-        okText="保存"
+        title={translate('ui.add_3', meta.label)}
+        okText={translate('ui.save_2')}
         confirmLoading={saveMutation.isPending}
         onOk={handleAdd}
         onCancel={() => setAddOpen(false)}
@@ -371,17 +380,19 @@ export default function BlackWhiteLists() {
             rows={6}
             value={addText}
             onChange={(e) => setAddText(e.target.value)}
-            placeholder={`每行一条：\n${meta.placeholder}`}
+            placeholder={translate('ui.each_line', meta.placeholder)}
             style={{ fontFamily: MONO_FONT }}
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ width: 42, flexShrink: 0, color: '#666' }}>
-              备注
+              {translate('ui.notes')}
             </span>
             <Input
               value={addRemark}
               onChange={(e) => setAddRemark(e.target.value)}
-              placeholder="可选，例如：恶意扫描 / 自动封禁原因"
+              placeholder={translate(
+                'ui.optional_e_g_malicious_scan_automatic_interdiction_cause',
+              )}
               maxLength={120}
             />
           </div>
@@ -390,8 +401,8 @@ export default function BlackWhiteLists() {
 
       <Modal
         open={importOpen}
-        title={`导入${meta.label}`}
-        okText="确认导入"
+        title={translate('ui.import_4', meta.label)}
+        okText={translate('ui.confirm_import')}
         confirmLoading={importMutation.isPending}
         onOk={handleImportSubmit}
         onCancel={() => setImportOpen(false)}
@@ -401,8 +412,11 @@ export default function BlackWhiteLists() {
             value={importMode}
             onChange={(e) => setImportMode(e.target.value)}
             options={[
-              { value: 'append', label: '追加到现有列表' },
-              { value: 'replace', label: '覆盖现有列表' },
+              { value: 'append', label: translate('ui.add_to_existing_list') },
+              {
+                value: 'replace',
+                label: translate('ui.overwrite_existing_list'),
+              },
             ]}
           />
           <input
@@ -418,7 +432,9 @@ export default function BlackWhiteLists() {
             rows={8}
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
-            placeholder="支持每行一条的纯文本或 JSON 字符串数组"
+            placeholder={translate(
+              'ui.supports_pure_text_or_json_string_arrays_for',
+            )}
             style={{ fontFamily: MONO_FONT }}
           />
         </Space>

@@ -2,10 +2,11 @@ package dirguard
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"ezpanel/internal/localize"
 )
 
 const MaxPolicies = 32
@@ -107,13 +108,13 @@ func (b *builder) pattern(pattern string) error {
 		case '\\':
 			i++
 			if i == len(pattern) {
-				return errors.New("通配符结尾不能是转义符")
+				return localize.Error("error.the_end_of_the_wildcard_cannot_be")
 			}
 			pos = b.step(pos, charSet(pattern[i]))
 		case '*':
 			if i+1 < len(pattern) && pattern[i+1] == '*' {
 				if (i > 0 && pattern[i-1] != '/') || (i+2 < len(pattern) && pattern[i+2] != '/') {
-					return errors.New("** 必须独立占一个路径段")
+					return localize.Error("error.must_be_independent_of_a_path_segment")
 				}
 				i++
 				if i+1 < len(pattern) && pattern[i+1] == '/' {
@@ -150,14 +151,14 @@ func (b *builder) pattern(pattern string) error {
 			start := j
 			for j < len(pattern) && pattern[j] != ']' {
 				if pattern[j] >= 128 {
-					return errors.New("字符组 [] 仅支持 ASCII 字符，可直接填写中文名称")
+					return localize.Error("error.character_group_s_only_supports_ascii_characters")
 				}
 				lo, hi := pattern[j], pattern[j]
 				if j+2 < len(pattern) && pattern[j+1] == '-' && pattern[j+2] != ']' {
 					hi = pattern[j+2]
 					j += 2
 					if hi < lo || hi >= 128 {
-						return errors.New("字符组范围无效")
+						return localize.Error("error.invalid_character_group_range")
 					}
 				}
 				for n := int(lo); n <= int(hi); n++ {
@@ -166,7 +167,7 @@ func (b *builder) pattern(pattern string) error {
 				j++
 			}
 			if j == len(pattern) || j == start {
-				return errors.New("字符组 [] 无效")
+				return localize.Error("error.character_group_invalid")
 			}
 			if negative {
 				for n := 1; n < 128; n++ {
@@ -196,17 +197,17 @@ func (b *builder) pattern(pattern string) error {
 
 func Compile(patterns []string) (*Matcher, error) {
 	if len(patterns) > MaxPatterns {
-		return nil, fmt.Errorf("每条规则最多 %d 个排除模式", MaxPatterns)
+		return nil, localize.Error("error.most_rules_per_rule_discretion_mode", fmt.Sprintf("%d", MaxPatterns))
 	}
 	b := builder{}
 	b.state()
 	for _, p := range patterns {
 		if p == "" || len(p) > 255 || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\n\r") || !utf8.ValidString(p) {
-			return nil, errors.New("排除模式须为 1 至 255 字节的相对路径")
+			return nil, localize.Error("error.exclude_mode_must_be_1_to_255")
 		}
 		for _, segment := range strings.Split(p, "/") {
 			if segment == ".." || segment == "." || segment == "" {
-				return nil, errors.New("排除模式不能含空路径段、. 或 ..")
+				return nil, localize.Error("error.discretion_mode_cannot_contain_an_empty_path")
 			}
 		}
 		if err := b.pattern(p); err != nil {
@@ -253,7 +254,7 @@ func Compile(patterns []string) (*Matcher, error) {
 	}
 	for index := 0; index < len(sets); index++ {
 		if len(sets) > MaxStates {
-			return nil, fmt.Errorf("排除模式过于复杂，最多 %d 个匹配状态", MaxStates)
+			return nil, localize.Error("error.the_exclusion_pattern_is_too_complex_most", fmt.Sprintf("%d", MaxStates))
 		}
 		bits := sets[index]
 		var row [256]uint16

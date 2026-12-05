@@ -3,9 +3,9 @@ package file
 import (
 	"context"
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
-	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -46,7 +46,7 @@ func (m *Module) setTrashConfig(c *gin.Context) {
 		return
 	}
 	if r.Enabled == nil {
-		response.Fail(c, response.Invalid, "缺少开关参数")
+		response.FailEvent(c, response.Invalid, "api.missing_switch_parameters")
 		return
 	}
 	value := "false"
@@ -59,9 +59,9 @@ func (m *Module) setTrashConfig(c *gin.Context) {
 		return
 	}
 	if *r.Enabled {
-		setAudit(c, "trash-config", "开启文件回收站")
+		setAudit(c, "trash-config", "audit.file.enabled_trash")
 	} else {
-		setAudit(c, "trash-config", "关闭文件回收站")
+		setAudit(c, "trash-config", "audit.file.disabled_trash")
 	}
 	response.OK(c, nil)
 }
@@ -95,7 +95,7 @@ func (m *Module) trashList(c *gin.Context) {
 	case "dir", "image", "doc":
 		q = q.Where("file_type = ?", c.Query("type"))
 	default:
-		response.Fail(c, response.Invalid, "类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_type")
 		return
 	}
 	if keyword := c.Query("keyword"); keyword != "" {
@@ -145,9 +145,9 @@ func (m *Module) delete(c *gin.Context) {
 		return
 	}
 	if r.Permanent || !enabled {
-		setAudit(c, "delete", fmt.Sprintf("彻底删除文件 %s", summarizePaths(paths)))
+		setAudit(c, "delete", "audit.file.permanently_deleted", summarizePaths(paths))
 	} else {
-		setAudit(c, "delete", fmt.Sprintf("删除文件 %s", summarizePaths(paths)))
+		setAudit(c, "delete", "audit.file.deleted", summarizePaths(paths))
 	}
 	m.submit(c, "delete", paths, func(ctx context.Context, p string) error {
 		if _, e := m.policy.CheckLink(p, true); e != nil {
@@ -191,7 +191,7 @@ func (m *Module) trashPut(ctx context.Context, p string) error {
 		if e = m.remove(ctx, p); e != nil {
 			row := store.TrashItem{ID: id, Name: filepath.Base(p), OriginalPath: p, StoragePath: dst, IsDir: info.IsDir(), FileType: fileType(p, info.IsDir()), Size: size, DeletedAt: time.Now().UTC()}
 			m.db.Create(&row)
-			return errors.New("源删除失败，源与回收站副本可能同时存在，需人工检查")
+			return localize.Error("error.could_not_delete_the_original_check_both")
 		}
 	}
 	if e != nil {
@@ -199,7 +199,7 @@ func (m *Module) trashPut(ctx context.Context, p string) error {
 	}
 	row := store.TrashItem{ID: id, Name: filepath.Base(p), OriginalPath: p, StoragePath: dst, IsDir: info.IsDir(), FileType: fileType(p, info.IsDir()), Size: size, DeletedAt: time.Now().UTC()}
 	if e = m.db.Create(&row).Error; e != nil {
-		return errors.New("元数据写入失败，数据保留在回收站暂存区，需人工处理")
+		return localize.Error("error.could_not_write_metadata_the_data_is")
 	}
 	return nil
 }
@@ -212,13 +212,13 @@ func (m *Module) trashRows(c *gin.Context) ([]store.TrashItem, bool) {
 		return nil, false
 	}
 	if len(r.IDs) == 0 || len(r.IDs) > 100 {
-		response.Fail(c, response.Invalid, "每批需要1至100项")
+		response.FailEvent(c, response.Invalid, "api.1_to_100_items_per_batch")
 		return nil, false
 	}
 	seen := map[string]bool{}
 	for _, id := range r.IDs {
 		if id == "" || seen[id] {
-			response.Fail(c, response.Invalid, "条目ID无效或重复")
+			response.FailEvent(c, response.Invalid, "api.invalid_or_duplicate_entry_id")
 			return nil, false
 		}
 		seen[id] = true
@@ -236,7 +236,7 @@ func (m *Module) trashRows(c *gin.Context) ([]store.TrashItem, bool) {
 	for _, id := range r.IDs {
 		row, ok := byID[id]
 		if !ok {
-			response.Fail(c, response.NotFound, "回收站条目不存在")
+			response.FailEvent(c, response.NotFound, "api.trash_entry_not_found")
 			return nil, false
 		}
 		rows = append(rows, row)
@@ -279,7 +279,7 @@ func (m *Module) restore(c *gin.Context) {
 		origPaths[i] = row.OriginalPath
 		byID[row.ID] = row
 	}
-	setAudit(c, "restore", fmt.Sprintf("恢复回收站文件 %s", summarizePaths(origPaths)))
+	setAudit(c, "restore", "audit.file.restored", summarizePaths(origPaths))
 	m.submit(c, "restore", ids, func(ctx context.Context, id string) error {
 		row := byID[id]
 		dst, e := m.policy.CheckLink(row.OriginalPath, true)
@@ -344,8 +344,8 @@ func (m *Module) purgeRows(c *gin.Context, rows []store.TrashItem) {
 		origPaths[i] = row.OriginalPath
 		byID[row.ID] = row
 	}
-	if c.GetString("panel.auditDetail") == "" {
-		setAudit(c, "trash-delete", fmt.Sprintf("彻底删除回收站文件 %s", summarizePaths(origPaths)))
+	if _, exists := c.Get("panel.auditEvent"); !exists {
+		setAudit(c, "trash-delete", "audit.file.purged", summarizePaths(origPaths))
 	}
 	m.submit(c, "trash-delete", ids, func(ctx context.Context, id string) error {
 		row := byID[id]
@@ -368,8 +368,8 @@ func (m *Module) empty(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
-	if in.Confirmation != "确认清空文件回收站" {
-		response.Fail(c, response.Invalid, "请输入确认清空文件回收站")
+	if !localize.ValidConfirmation(in.Confirmation, "confirm.trash") {
+		response.FailEvent(c, response.Invalid, "api.please_enter_to_confirm_empty_filebin")
 		return
 	}
 	var rows []store.TrashItem
@@ -377,6 +377,6 @@ func (m *Module) empty(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	setAudit(c, "trash-empty", fmt.Sprintf("清空文件回收站 (%d 项)", len(rows)))
+	setAudit(c, "trash-empty", "audit.file.emptied_trash", len(rows))
 	m.purgeRows(c, rows)
 }

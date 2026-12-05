@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import {
@@ -51,7 +52,9 @@ type Values = Record<string, string>;
 import { DatabaseRemoteAccess } from './DatabaseConnectionDetails';
 
 const fill = { width: '100%' };
-const appliesOnRestart = '保存后，下次启动或重启实例时生效';
+const appliesOnRestart = translate(
+  'ui.effective_next_time_to_start_or_restart_instance',
+);
 
 export function DatabasePort({
   engine,
@@ -80,16 +83,20 @@ export function DatabasePort({
   return (
     <ApplicationSettingsForm style={fill}>
       <Form.Item
-        label="本机端口"
+        label={translate('ui.port_of_this_machine')}
         extra={
           instance.pendingPort
-            ? `待应用端口 ${instance.pendingPort}，当前端口 ${instance.port}`
+            ? translate(
+                'ui.port_to_be_applied_current_port',
+                instance.pendingPort,
+                instance.port,
+              )
             : undefined
         }
       >
         <Space wrap>
           <InputNumber
-            aria-label="本机端口"
+            aria-label={translate('ui.port_of_this_machine')}
             min={1}
             max={65535}
             precision={0}
@@ -101,12 +108,15 @@ export function DatabasePort({
             loading={save.isPending}
             onClick={() => value && save.mutate(value)}
           >
-            保存端口
+            {translate('ui.save_port')}
           </Button>
         </Space>
       </Form.Item>
       {(engine !== 'memcached' || instance.remoteAccess) && (
-        <Form.Item label="允许远程访问" style={{ marginBottom: 0 }}>
+        <Form.Item
+          label={translate('ui.allow_remote_access')}
+          style={{ marginBottom: 0 }}
+        >
           <DatabaseRemoteAccess engine={engine} instance={instance} />
         </Form.Item>
       )}
@@ -117,51 +127,105 @@ export function DatabasePort({
 type Option = { key: string; label: string; hint?: string; min?: number };
 const tuning: Record<string, Option[]> = {
   mysql: [
-    { key: 'table_open_cache', label: '打开表缓存' },
-    { key: 'thread_cache_size', label: '线程缓存', min: 0 },
-    { key: 'key_buffer_size', label: 'MyISAM 索引缓冲区', hint: '字节' },
-    { key: 'tmp_table_size', label: '内存临时表大小', hint: '字节' },
+    { key: 'table_open_cache', label: translate('ui.open_the_watch_cache') },
+    { key: 'thread_cache_size', label: translate('ui.thread_cache'), min: 0 },
+    {
+      key: 'key_buffer_size',
+      label: translate('ui.myisam_index_buffer'),
+      hint: translate('ui.bytes_2'),
+    },
+    {
+      key: 'tmp_table_size',
+      label: translate('ui.memory_temporary_table_size'),
+      hint: translate('ui.bytes_2'),
+    },
     {
       key: 'innodb_buffer_pool_size',
-      label: 'InnoDB 缓冲池大小',
-      hint: '字节',
+      label: translate('ui.innodb_buffer_size'),
+      hint: translate('ui.bytes_2'),
     },
-    { key: 'innodb_log_buffer_size', label: 'InnoDB 日志缓冲区', hint: '字节' },
-    { key: 'max_connections', label: '最大连接数' },
-    { key: 'sort_buffer_size', label: '排序缓冲区', hint: '每连接，字节' },
-    { key: 'read_buffer_size', label: '顺序读缓冲区', hint: '每连接，字节' },
+    {
+      key: 'innodb_log_buffer_size',
+      label: translate('ui.innodb_log_buffer'),
+      hint: translate('ui.bytes_2'),
+    },
+    {
+      key: 'max_connections',
+      label: translate('ui.maximum_number_of_connections'),
+    },
+    {
+      key: 'sort_buffer_size',
+      label: translate('ui.sort_buffers'),
+      hint: translate('ui.every_connection_bytes'),
+    },
+    {
+      key: 'read_buffer_size',
+      label: translate('ui.read_buffers_sequentially'),
+      hint: translate('ui.every_connection_bytes'),
+    },
     {
       key: 'read_rnd_buffer_size',
-      label: '随机读缓冲区',
-      hint: '每连接，字节',
+      label: translate('ui.randomly_read_buffers'),
+      hint: translate('ui.every_connection_bytes'),
     },
-    { key: 'join_buffer_size', label: '联表缓冲区', hint: '每连接，字节' },
-    { key: 'thread_stack', label: '线程栈大小', hint: '字节' },
+    {
+      key: 'join_buffer_size',
+      label: translate('ui.united_buffer_zone'),
+      hint: translate('ui.every_connection_bytes'),
+    },
+    {
+      key: 'thread_stack',
+      label: translate('ui.thread_stack_size'),
+      hint: translate('ui.bytes_2'),
+    },
     {
       key: 'binlog_cache_size',
-      label: '二进制日志缓存',
-      hint: '字节，4096 的倍数',
+      label: translate('ui.binary_log_cache'),
+      hint: translate('ui.bytes_multiple_of_4096'),
     },
   ],
   redis: [
-    { key: 'timeout', label: '空闲连接超时', hint: '秒，0 表示不限', min: 0 },
-    { key: 'maxclients', label: '最大客户端数' },
-    { key: 'databases', label: '逻辑数据库数量' },
-    { key: 'maxmemory', label: '最大内存', hint: '字节，0 表示不限', min: 0 },
-    { key: 'tcp-keepalive', label: 'TCP 保活时间', hint: '秒', min: 0 },
+    {
+      key: 'timeout',
+      label: translate('ui.free_connection_timed_out'),
+      hint: translate('ui.sec_0_means_unlimited'),
+      min: 0,
+    },
+    { key: 'maxclients', label: translate('ui.maximum_number_of_clients') },
+    { key: 'databases', label: translate('ui.number_of_logical_databases') },
+    {
+      key: 'maxmemory',
+      label: translate('ui.maximum_memory'),
+      hint: translate('ui.bytes_0_means_unlimited'),
+      min: 0,
+    },
+    {
+      key: 'tcp-keepalive',
+      label: translate('ui.tcp_lifetime'),
+      hint: translate('ui.sec_3'),
+      min: 0,
+    },
   ],
   memcached: [
-    { key: 'm', label: '最大缓存容量', hint: 'MiB' },
-    { key: 'c', label: '最大连接数' },
-    { key: 't', label: '工作线程数' },
+    { key: 'm', label: translate('ui.maximum_cache_capacity'), hint: 'MiB' },
+    { key: 'c', label: translate('ui.maximum_number_of_connections') },
+    { key: 't', label: translate('ui.number_of_worklines') },
   ],
   mongodb: [
-    { key: 'maxIncomingConnections', label: '最大连接数' },
-    { key: 'verbosity', label: '日志详细级别', hint: '0–5', min: 0 },
+    {
+      key: 'maxIncomingConnections',
+      label: translate('ui.maximum_number_of_connections'),
+    },
+    {
+      key: 'verbosity',
+      label: translate('ui.log_level_2'),
+      hint: '0–5',
+      min: 0,
+    },
     {
       key: 'slowOpThresholdMs',
-      label: '慢查询阈值',
-      hint: '毫秒，默认 100',
+      label: translate('ui.quickquery_threshold'),
+      hint: translate('ui.milliseconds_default_100'),
       min: 0,
     },
   ],
@@ -184,7 +248,7 @@ const pgTuningOptions: PGOption[] = [
     unit: 'MB',
     defaultVal: 128,
     min: 1,
-    hint: 'MB，postgresql通过shared_buffers和内核和磁盘打交道，通常设置为实际内存的10%。',
+    hint: translate('ui.mb_postgresql_uses_shared_buffers_to_communicate_with'),
   },
   {
     key: 'work_mem',
@@ -192,7 +256,7 @@ const pgTuningOptions: PGOption[] = [
     unit: 'MB',
     defaultVal: 4,
     min: 1,
-    hint: 'MB，增加work_mem有助于提高排序的速度。通常设置为实际RAM的2%-4%。',
+    hint: translate('ui.mb_add_work_mem_to_help_improve_the'),
   },
   {
     key: 'effective_cache_size',
@@ -200,7 +264,7 @@ const pgTuningOptions: PGOption[] = [
     unit: 'GB',
     defaultVal: 4,
     min: 1,
-    hint: 'GB，pgsql能够使用的最大缓存，比如4G的内存，可以设置为3GB。',
+    hint: translate('ui.gb_pgsql_can_use_the_maximum_cache_such'),
   },
   {
     key: 'temp_buffers',
@@ -208,21 +272,21 @@ const pgTuningOptions: PGOption[] = [
     unit: 'MB',
     defaultVal: 8,
     min: 1,
-    hint: 'MB，设置每个数据库会话使用的临时缓冲区的最大数目，默认是 8 兆字节（8MB）。',
+    hint: translate('ui.mb_sets_the_maximum_number_of_temporary_buffer'),
   },
   {
     key: 'max_connections',
     label: 'max_connections',
     defaultVal: 100,
     min: 1,
-    hint: '最大连接数',
+    hint: translate('ui.maximum_number_of_connections'),
   },
   {
     key: 'max_prepared_transactions',
     label: 'max_prepared_transactions',
     defaultVal: 0,
     min: 0,
-    hint: '设置可以同时处于 prepared 状态的事务的最大数目',
+    hint: translate('ui.sets_the_maximum_number_of_matters_that_can'),
   },
   {
     key: 'max_stack_depth',
@@ -230,21 +294,21 @@ const pgTuningOptions: PGOption[] = [
     unit: 'MB',
     defaultVal: 2,
     min: 1,
-    hint: 'MB，指定服务器的执行堆栈的最大安全深度，默认是 2 兆字节（2MB）。',
+    hint: translate('ui.mb_the_maximum_security_depth_of_the_specified'),
   },
   {
     key: 'bgwriter_lru_maxpages',
     label: 'bgwriter_lru_maxpages',
     defaultVal: 100,
     min: 0,
-    hint: '一个周期最多写多少脏页',
+    hint: translate('ui.how_many_dirty_pages_do_you_write_in'),
   },
   {
     key: 'max_worker_processes',
     label: 'max_worker_processes',
     defaultVal: 8,
     min: 1,
-    hint: '如果要使用worker process，最多可以允许fork 多少个worker进程。',
+    hint: translate('ui.if_you_want_to_use_a_worker_process'),
   },
 ];
 
@@ -357,8 +421,8 @@ export function DatabaseOptions({
       save.mutateAsync(changes, { onSuccess: () => setDraft({}) });
     if (changes.authorization === 'disabled') {
       modal.confirm({
-        title: '关闭 MongoDB 安全认证？',
-        content: '重启后，能连接此实例的客户端可以直接访问数据库。',
+        title: translate('ui.close_mongodb_security_clearance'),
+        content: translate('ui.when_restarted_the_client_who_can_connect_to'),
         onOk: commit,
       });
     } else {
@@ -392,16 +456,16 @@ export function DatabaseOptions({
       <ApplicationSettingsForm onFinish={finish}>
         {engine === 'mongodb' && (
           <>
-            <Form.Item label="容器监听地址">
+            <Form.Item label={translate('ui.container_listening_address')}>
               <Typography.Text>{original.bindIp}</Typography.Text>
             </Form.Item>
-            <Form.Item label="容器数据目录">
+            <Form.Item label={translate('ui.packaging_data_catalogue')}>
               <Typography.Text>{original.dbPath}</Typography.Text>
             </Form.Item>
           </>
         )}
         {engine === 'memcached' && (
-          <Form.Item label="本机监听地址">
+          <Form.Item label={translate('ui.the_address_of_this_machine')}>
             <Typography.Text>127.0.0.1</Typography.Text>
           </Form.Item>
         )}
@@ -459,8 +523,8 @@ export function DatabaseOptions({
                 }
                 onChange={(next) => change('listen_addresses', next)}
                 options={[
-                  { label: '本机 (localhost)', value: 'localhost' },
-                  { label: '所有地址 (*)', value: '*' },
+                  { label: translate('ui.localhost'), value: 'localhost' },
+                  { label: translate('ui.all_addresses_2'), value: '*' },
                 ]}
                 style={{ width: 230, maxWidth: '100%' }}
               />
@@ -468,9 +532,9 @@ export function DatabaseOptions({
           </>
         )}
         {engine === 'redis' && (
-          <Form.Item label="内存淘汰策略">
+          <Form.Item label={translate('ui.memory_phase_out_strategy')}>
             <Select
-              aria-label="内存淘汰策略"
+              aria-label={translate('ui.memory_phase_out_strategy')}
               value={value('maxmemory-policy')}
               onChange={(next) => change('maxmemory-policy', next)}
               options={evictionPolicies.map((policy) => ({
@@ -484,15 +548,15 @@ export function DatabaseOptions({
         {engine === 'mongodb' && (
           <>
             <Form.Item
-              label="WiredTiger 缓存上限"
-              extra="单位 GB（支持小数，如 0.5、1、2），留空使用系统默认上限。"
+              label={translate('ui.wiredtiger_cache_cap')}
+              extra={translate('ui.unit_gb_support_decimals_e_g_0_5')}
             >
               <InputNumber
-                aria-label="WiredTiger 缓存上限"
+                aria-label={translate('ui.wiredtiger_cache_cap')}
                 min={0.25}
                 max={1024}
                 step={0.25}
-                placeholder="默认"
+                placeholder={translate('ui.default')}
                 value={parseConfiguredNumber(value('cacheSizeGB')) ?? null}
                 onChange={(next) =>
                   change('cacheSizeGB', next == null ? '' : String(next))
@@ -500,22 +564,28 @@ export function DatabaseOptions({
                 style={{ width: 230, maxWidth: '100%' }}
               />
             </Form.Item>
-            <Form.Item label="慢查询分析">
+            <Form.Item label={translate('ui.slow_query_analysis')}>
               <Select
-                aria-label="慢查询分析"
+                aria-label={translate('ui.slow_query_analysis')}
                 value={value('profilingMode') || 'off'}
                 onChange={(next) => change('profilingMode', next)}
                 options={[
-                  { label: '关闭 (off)', value: 'off' },
-                  { label: '仅记录慢查询 (slowOp)', value: 'slowOp' },
-                  { label: '记录全部操作 (all)', value: 'all' },
+                  { label: translate('ui.close_off'), value: 'off' },
+                  {
+                    label: translate('ui.record_slow_query_only_slowop'),
+                    value: 'slowOp',
+                  },
+                  {
+                    label: translate('ui.record_all_operations_all'),
+                    value: 'all',
+                  },
                 ]}
                 style={{ width: 230, maxWidth: '100%' }}
               />
             </Form.Item>
-            <Form.Item label="安全认证">
+            <Form.Item label={translate('ui.security_certification')}>
               <Switch
-                aria-label="安全认证"
+                aria-label={translate('ui.security_certification')}
                 checked={value('authorization') !== 'disabled'}
                 onChange={(enabled) =>
                   change('authorization', enabled ? 'enabled' : 'disabled')
@@ -536,9 +606,13 @@ export function DatabaseOptions({
                 )
               }
             >
-              保存配置
+              {translate('ui.save_configuration')}
             </Button>
-            {running && <Button onClick={onRestart}>重启实例</Button>}
+            {running && (
+              <Button onClick={onRestart}>
+                {translate('ui.resume_instance')}
+              </Button>
+            )}
             <Typography.Text type="secondary">
               {appliesOnRestart}
             </Typography.Text>
@@ -553,36 +627,36 @@ function ratio(value: number, total: number) {
   return total > 0 ? `${((value / total) * 100).toFixed(2)}%` : '—';
 }
 const redisMetrics = [
-  ['uptime_in_days', '已运行天数'],
-  ['tcp_port', '容器监听端口'],
-  ['connected_clients', '当前客户端数'],
-  ['used_memory_rss_human', '实际占用的系统内存'],
-  ['used_memory_human', '当前分配的内存'],
-  ['used_memory_peak_human', '历史分配峰值'],
-  ['mem_fragmentation_ratio', '内存碎片率'],
-  ['total_connections_received', '累计客户端连接'],
-  ['total_commands_processed', '累计执行命令'],
-  ['instantaneous_ops_per_sec', '每秒命令数'],
-  ['keyspace_hits', '键命中次数'],
-  ['keyspace_misses', '键未命中次数'],
-  ['hit', '键命中率'],
-  ['latest_fork_usec', '最近一次 fork 耗时（微秒）'],
+  ['uptime_in_days', translate('ui.number_of_days_running')],
+  ['tcp_port', translate('ui.container_listening_port')],
+  ['connected_clients', translate('ui.current_clients')],
+  ['used_memory_rss_human', translate('ui.deposits_in_the_actual_system')],
+  ['used_memory_human', translate('ui.current_allocated_memory')],
+  ['used_memory_peak_human', translate('ui.historical_distribution_peak')],
+  ['mem_fragmentation_ratio', translate('ui.memory_debris_ratio')],
+  ['total_connections_received', translate('ui.cumulative_client_connection')],
+  ['total_commands_processed', translate('ui.cumulative_enforcement_orders')],
+  ['instantaneous_ops_per_sec', translate('ui.commands_per_second')],
+  ['keyspace_hits', translate('ui.number_of_hits_2')],
+  ['keyspace_misses', translate('ui.number_of_failed_keys')],
+  ['hit', translate('ui.key_hit_rate')],
+  ['latest_fork_usec', translate('ui.last_fork_time_microseconds')],
 ];
 const memcachedMetrics = [
-  ['bind', '本机监听地址'],
-  ['host_port', '本机端口'],
-  ['limit_maxbytes', '最大缓存容量'],
-  ['maxconns', '最大连接数'],
-  ['curr_connections', '当前连接数'],
-  ['cmd_get', 'GET 请求数'],
-  ['get_hits', 'GET 命中次数'],
-  ['get_misses', 'GET 未命中次数'],
-  ['hit', 'GET 命中率'],
-  ['curr_items', '当前缓存条目数'],
-  ['evictions', '累计淘汰条目数'],
-  ['bytes', '已使用缓存容量'],
-  ['bytes_read', '累计接收'],
-  ['bytes_written', '累计发送'],
+  ['bind', translate('ui.the_address_of_this_machine')],
+  ['host_port', translate('ui.port_of_this_machine')],
+  ['limit_maxbytes', translate('ui.maximum_cache_capacity')],
+  ['maxconns', translate('ui.maximum_number_of_connections')],
+  ['curr_connections', translate('ui.current_number_of_connections')],
+  ['cmd_get', translate('ui.get_request')],
+  ['get_hits', translate('ui.get_hits')],
+  ['get_misses', translate('ui.get_uncut')],
+  ['hit', translate('ui.get_hit_rate')],
+  ['curr_items', translate('ui.current_cache_entry_number')],
+  ['evictions', translate('ui.number_of_cumulative_phase_out_entries')],
+  ['bytes', translate('ui.cache_capacity_used')],
+  ['bytes_read', translate('ui.cumulative_receipt')],
+  ['bytes_written', translate('ui.cumulative_send')],
 ];
 function bytes(value: string | undefined) {
   return value == null ? '—' : formatSize(Number(value));
@@ -632,17 +706,17 @@ export function DatabaseStatus({
   const rows = mysql
     ? [
         [
-          '活动 / 峰值连接数',
+          translate('ui.active_peak_connections'),
           paired('threads_connected', 'max_used_connections'),
           'threads_connected / max_used_connections',
         ],
         [
-          '线程缓存命中率',
+          translate('ui.thread_cache_fate_rate'),
           ratio(n('connections') - n('threads_created'), n('connections')),
           'thread_cache_size',
         ],
         [
-          'MyISAM 索引命中率',
+          translate('ui.myisam_index_hit_rate'),
           ratio(
             n('key_read_requests') - n('key_reads'),
             n('key_read_requests'),
@@ -650,7 +724,7 @@ export function DatabaseStatus({
           'key_buffer_size',
         ],
         [
-          'InnoDB 缓冲池命中率',
+          translate('ui.innodb_buffer_pool_hit_rate'),
           ratio(
             n('innodb_buffer_pool_read_requests') -
               n('innodb_buffer_pool_reads'),
@@ -659,36 +733,90 @@ export function DatabaseStatus({
           'innodb_buffer_pool_size',
         ],
         [
-          '磁盘临时表占比',
+          translate('ui.ratio_of_disk_to_temporary_table'),
           ratio(n('created_tmp_disk_tables'), n('created_tmp_tables')),
           'created_tmp_disk_tables / created_tmp_tables',
         ],
-        ['已打开的表', values.open_tables, 'open_tables'],
-        ['未使用索引扫描次数', values.select_scan, 'select_scan'],
-        ['未使用索引的联表次数', values.select_full_join, 'select_full_join'],
-        ['排序合并次数', values.sort_merge_passes, 'sort_merge_passes'],
+        [translate('ui.opened_table'), values.open_tables, 'open_tables'],
+        [
+          translate('ui.number_of_index_scans_not_used'),
+          values.select_scan,
+          'select_scan',
+        ],
+        [
+          translate('ui.number_of_unindexed_joint_tables'),
+          values.select_full_join,
+          'select_full_join',
+        ],
+        [
+          translate('ui.sort_number_of_mergers'),
+          values.sort_merge_passes,
+          'sort_merge_passes',
+        ],
       ]
     : engine === 'postgresql'
       ? [
-          ['当前postgresql相关进程数', values.processCount, 'postgres 进程数'],
-          ['总连接数', values.connections, 'pg_stat_activity'],
-          ['数据库占用空间', values.sizeKB, '所有数据库总计'],
           [
-            '启动时间',
+            translate(
+              'ui.number_of_processes_currently_associated_with_postgresql',
+            ),
+            values.processCount,
+            translate('ui.postgres_processes'),
+          ],
+          [
+            translate('ui.total_number_of_connections'),
+            values.connections,
+            'pg_stat_activity',
+          ],
+          [
+            translate('ui.database_occupancy_space'),
+            values.sizeKB,
+            translate('ui.total_of_all_databases'),
+          ],
+          [
+            translate('ui.start_time'),
             values.startTime ? formatTime(values.startTime) : '—',
             'pg_postmaster_start_time',
           ],
-          ['数据库进程号pid', values.pid, '主进程 PID'],
-          ['数据库占用内存', values.VmRSS, 'VmRSS'],
-          ['表进程已经锁住的物理内存的大小', values.VmLck, 'VmLck'],
-          ['数据库分配到物理内存的峰值', values.VmHWM, 'VmHWM'],
-          ['进程数据段的大小', values.VmData, 'VmData'],
-          ['进程堆栈段的大小', values.VmStk, 'VmStk'],
-          ['进程代码的大小', values.VmExe, 'VmExe'],
-          ['进程所使用LIB库的大小', values.VmLib, 'VmLib'],
-          ['进程占用Swap的大小', values.VmSwap, 'VmSwap'],
-          ['占用的页表的大小', values.VmPTE, 'VmPTE'],
-          ['当前待处理信号的个数', values.SigQ, 'SigQ'],
+          [
+            translate('ui.database_process_numberpid'),
+            values.pid,
+            translate('ui.main_process_pid'),
+          ],
+          [translate('ui.database_occupancy_memory'), values.VmRSS, 'VmRSS'],
+          [
+            translate('ui.the_size_of_the_locked_physical_memory_of'),
+            values.VmLck,
+            'VmLck',
+          ],
+          [
+            translate('ui.the_peak_of_the_database_assigned_to_physical'),
+            values.VmHWM,
+            'VmHWM',
+          ],
+          [
+            translate('ui.size_of_the_process_data_section'),
+            values.VmData,
+            'VmData',
+          ],
+          [translate('ui.size_of_process_stack'), values.VmStk, 'VmStk'],
+          [translate('ui.process_code_size'), values.VmExe, 'VmExe'],
+          [
+            translate('ui.size_of_the_lib_library_used_by_the'),
+            values.VmLib,
+            'VmLib',
+          ],
+          [
+            translate('ui.process_takes_the_size_of_swap'),
+            values.VmSwap,
+            'VmSwap',
+          ],
+          [translate('ui.size_of_occupied_table'), values.VmPTE, 'VmPTE'],
+          [
+            translate('ui.number_of_current_signals_to_process'),
+            values.SigQ,
+            'SigQ',
+          ],
         ]
       : (engine === 'redis' ? redisMetrics : memcachedMetrics).map(
           ([key, label]) => [
@@ -705,32 +833,37 @@ export function DatabaseStatus({
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          刷新状态
+          {translate('ui.refresh_status')}
         </Button>
         {realtime && running && (
           <label>
             <Space>
               <Switch
                 size="small"
-                aria-label="实时刷新"
+                aria-label={translate('ui.refresh_in_real_time')}
                 checked={live}
                 onChange={(active) => {
                   setLive(active);
                   if (active) void query.refetch();
                 }}
               />
-              实时刷新
+              {translate('ui.refresh_in_real_time')}
             </Space>
           </label>
         )}
         {running && query.data?.sampledAt && (
           <Typography.Text type="secondary">
-            最近采样 {new Date(query.data.sampledAt).toLocaleTimeString()}
+            {translate('ui.recent_samples')}
+            {new Date(query.data.sampledAt).toLocaleTimeString()}
           </Typography.Text>
         )}
       </Space>
       {!running && (
-        <Alert type="info" showIcon message="启动实例后可查看负载指标。" />
+        <Alert
+          type="info"
+          showIcon
+          message={translate('ui.starts_the_instance_and_you_can_view_the')}
+        />
       )}
       {query.error && (
         <Alert type="error" showIcon message={query.error.message} />
@@ -752,7 +885,7 @@ export function DatabaseStatus({
               column={{ xs: 1, sm: 2 }}
               items={[
                 {
-                  label: '启动时间',
+                  label: translate('ui.start_time'),
                   children: uptime
                     ? formatTime(
                         new Date(
@@ -761,24 +894,38 @@ export function DatabaseStatus({
                       )
                     : '—',
                 },
-                { label: '总连接次数', children: values.connections ?? '—' },
-                { label: '发送', children: bytes(values.bytes_sent) },
-                { label: '接收', children: bytes(values.bytes_received) },
                 {
-                  label: '平均每秒查询',
+                  label: translate('ui.total_number_of_connections_2'),
+                  children: values.connections ?? '—',
+                },
+                {
+                  label: translate('ui.send'),
+                  children: bytes(values.bytes_sent),
+                },
+                {
+                  label: translate('ui.received'),
+                  children: bytes(values.bytes_received),
+                },
+                {
+                  label: translate('ui.search_on_average_seconds'),
                   children: uptime ? (n('questions') / uptime).toFixed(2) : '—',
                 },
                 {
-                  label: '平均每秒显式提交与回滚',
+                  label: translate(
+                    'ui.an_average_of_two_second_visible_submissions_and',
+                  ),
                   children: uptime
                     ? ((n('com_commit') + n('com_rollback')) / uptime).toFixed(
                         2,
                       )
                     : '—',
                 },
-                { label: '二进制日志', children: query.data.binlogFile || '—' },
                 {
-                  label: '写入位置',
+                  label: translate('ui.binary_log'),
+                  children: query.data.binlogFile || '—',
+                },
+                {
+                  label: translate('ui.writing_location'),
                   children: query.data.binlogPosition || '—',
                 },
               ]}
@@ -795,13 +942,16 @@ export function DatabaseStatus({
               description,
             }))}
             columns={[
-              { title: '字段', dataIndex: 'key' },
+              { title: translate('ui.fields'), dataIndex: 'key' },
               {
-                title: '当前值',
+                title: translate('ui.current_value_p'),
                 dataIndex: 'value',
                 render: (val: string | undefined) => val ?? '—',
               },
-              { title: '说明', dataIndex: 'description' },
+              {
+                title: translate('ui.description_2'),
+                dataIndex: 'description',
+              },
             ]}
           />
         </>
@@ -849,23 +999,23 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
     mutationFn: () => clearMySQLInstanceErrorLog(id),
     onSuccess: () => {
       void query.refetch();
-      void message.success('错误日志已清空');
+      void message.success(translate('ui.error_log_cleared'));
     },
   });
   const purge = useMutation({
     mutationFn: (name: string) => purgeMySQLBinaryLog(id, name),
     onSuccess: () => {
       void query.refetch();
-      void message.success('已清理选中的历史日志');
+      void message.success(translate('ui.selected_history_log_cleared'));
     },
   });
   const { log, slow, binlog } = query.data ?? {};
   const slowTabs = kind === 'slow' && engine === 'mysql' && (
     <Segmented
-      aria-label="慢日志视图"
+      aria-label={translate('ui.slow_log_view')}
       options={[
-        { value: 'log', label: '原始日志' },
-        { value: 'analysis', label: '聚合分析' },
+        { value: 'log', label: translate('ui.original_log') },
+        { value: 'analysis', label: translate('ui.aggregation_analysis') },
       ]}
       value={slowView}
       onChange={setSlowView}
@@ -884,7 +1034,7 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
       {slowTabs}
       <Space wrap>
         <Button loading={query.isFetching} onClick={() => void query.refetch()}>
-          刷新日志
+          {translate('ui.refresh_logs')}
         </Button>
         {kind === 'error' && log?.clearable && (
           <Button
@@ -892,12 +1042,12 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
             loading={clear.isPending}
             onClick={() =>
               modal.confirm({
-                title: '清空该实例的错误日志？',
+                title: translate('ui.empty_the_wrong_log_for_this_instance'),
                 onOk: () => clear.mutateAsync(),
               })
             }
           >
-            清空日志
+            {translate('ui.clear_logs')}
           </Button>
         )}
         {log?.path && (
@@ -933,7 +1083,7 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
             enabled={binlog.enabled}
           />
           <Typography.Text type="secondary">
-            日志总大小{' '}
+            {translate('ui.total_log_size')}{' '}
             {formatSize(
               binlog.files.reduce((total, file) => total + file.size, 0),
             )}
@@ -944,25 +1094,27 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
             scroll={{ x: 'max-content' }}
             pagination={false}
             dataSource={binlog.files}
-            locale={{ emptyText: '暂无二进制日志' }}
+            locale={{ emptyText: translate('ui.there_is_no_binary_log') }}
             columns={[
-              { title: '文件名', dataIndex: 'name' },
+              { title: translate('ui.file_name'), dataIndex: 'name' },
               {
-                title: '大小',
+                title: translate('ui.size'),
                 dataIndex: 'size',
                 render: (size: number) => formatSize(size),
               },
               {
-                title: '最后修改时间',
+                title: translate('ui.last_modified_time'),
                 dataIndex: 'updatedAt',
                 render: (time?: string) => (time ? formatTime(time) : '—'),
               },
               {
-                title: '操作',
+                title: translate('ui.actions_2'),
                 align: 'right',
                 render: (_, file, index) =>
                   index >= binlog.files.length - 1 ? (
-                    <Typography.Text type="secondary">写入中</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {translate('ui.writing')}
+                    </Typography.Text>
                   ) : (
                     <Button
                       type="link"
@@ -971,15 +1123,16 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
                       disabled={purge.isPending}
                       onClick={() =>
                         modal.confirm({
-                          title: `清理至 ${file.name}？`,
-                          content:
-                            '会清理该文件以及更早的二进制日志。请先确认复制节点和恢复备份已不再使用这些文件。',
+                          title: translate('ui.clear_to', file.name),
+                          content: translate(
+                            'ui.this_document_and_earlier_binary_log_will_be',
+                          ),
                           okButtonProps: { danger: true },
                           onOk: () => purge.mutateAsync(file.name),
                         })
                       }
                     >
-                      清理至此
+                      {translate('ui.clear_to_this_point')}
                     </Button>
                   ),
               },
@@ -991,7 +1144,7 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
         <>
           {log.truncated && (
             <Typography.Text type="secondary">
-              仅显示最近一段日志。
+              {translate('ui.shows_only_the_latest_log')}
             </Typography.Text>
           )}
           <WebsiteLogContent
@@ -1004,7 +1157,9 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
                 : 'max(380px, calc(72dvh - 130px))'
             }
           >
-            {slow && !slow.enabled ? '慢日志尚未启用' : '暂无日志'}
+            {slow && !slow.enabled
+              ? translate('ui.slow_log_not_enabled')
+              : translate('ui.no_logs')}
           </WebsiteLogContent>
         </>
       )}
@@ -1049,12 +1204,19 @@ function MySQLLogSettings({
       },
     });
   };
-  const label = kind === 'slow' ? '慢查询日志' : '二进制日志';
+  const label =
+    kind === 'slow'
+      ? translate('ui.slow_query_log')
+      : translate('ui.binary_log');
   return (
     <ApplicationSettingsForm style={fill}>
       <Form.Item
         label={label}
-        extra={`当前${enabled ? '已启用' : '已停用'}，${appliesOnRestart}`}
+        extra={translate(
+          'ui.current_5',
+          enabled ? translate('ui.enabled_2') : translate('ui.disabled_2'),
+          appliesOnRestart,
+        )}
       >
         <Switch
           aria-label={label}
@@ -1063,12 +1225,12 @@ function MySQLLogSettings({
         />
       </Form.Item>
       {kind === 'slow' && (
-        <Form.Item label="慢查询阈值">
+        <Form.Item label={translate('ui.quickquery_threshold')}>
           <InputNumber
-            aria-label="慢查询阈值"
+            aria-label={translate('ui.quickquery_threshold')}
             min={0}
             max={31536000}
-            suffix="秒"
+            suffix={translate('ui.sec_3')}
             value={time === undefined ? currentTime : time}
             onChange={setTime}
           />
@@ -1083,7 +1245,7 @@ function MySQLLogSettings({
             (time == null || time === currentTime)
           }
         >
-          保存
+          {translate('ui.save_2')}
         </Button>
       </Form.Item>
     </ApplicationSettingsForm>
@@ -1133,19 +1295,25 @@ function PostgresSlowLogSettings({
   return (
     <ApplicationSettingsForm style={fill}>
       <Form.Item
-        label="慢查询日志"
-        extra={`当前${enabled ? `已启用（${duration || '0ms'}）` : '已停用'}，${appliesOnRestart}`}
+        label={translate('ui.slow_query_log')}
+        extra={translate(
+          'ui.current_5',
+          enabled
+            ? translate('ui.enabled_1', duration || '0ms')
+            : translate('ui.disabled_2'),
+          appliesOnRestart,
+        )}
       >
         <Switch
-          aria-label="慢查询日志"
+          aria-label={translate('ui.slow_query_log')}
           checked={activeEnabled}
           onChange={setDraftEnabled}
         />
       </Form.Item>
       {activeEnabled && (
-        <Form.Item label="慢查询阈值">
+        <Form.Item label={translate('ui.quickquery_threshold')}>
           <InputNumber
-            aria-label="慢查询阈值"
+            aria-label={translate('ui.quickquery_threshold')}
             min={0}
             max={3600000}
             precision={0}
@@ -1157,7 +1325,7 @@ function PostgresSlowLogSettings({
       )}
       <Form.Item className="application-settings-actions">
         <Button loading={save.isPending} onClick={commit} disabled={!dirty}>
-          保存
+          {translate('ui.save_2')}
         </Button>
       </Form.Item>
     </ApplicationSettingsForm>
@@ -1185,7 +1353,7 @@ export function PostgresExtensions({
     mutationFn: (name: string) => pgInstallExtension(id, dbName, name),
     onSuccess: (_data, name) => {
       void query.refetch();
-      void message.success(`扩展 ${name} 已安装`);
+      void message.success(translate('ui.extension_installed', name));
     },
   });
 
@@ -1193,7 +1361,7 @@ export function PostgresExtensions({
     mutationFn: (name: string) => pgUninstallExtension(id, dbName, name),
     onSuccess: (_data, name) => {
       void query.refetch();
-      void message.success(`扩展 ${name} 已卸载`);
+      void message.success(translate('ui.extension_uninstalled', name));
     },
   });
 
@@ -1212,7 +1380,9 @@ export function PostgresExtensions({
         <Alert
           type="info"
           showIcon
-          message="启动实例后可管理 PostgreSQL 扩展。"
+          message={translate(
+            'ui.manages_postgresql_extensions_after_the_instance_is_started',
+          )}
         />
       )}
       {query.error && (
@@ -1220,7 +1390,7 @@ export function PostgresExtensions({
       )}
       <Space wrap>
         <Select
-          aria-label="目标数据库"
+          aria-label={translate('ui.target_database')}
           style={{ width: 200 }}
           value={dbName}
           disabled={!running}
@@ -1232,7 +1402,7 @@ export function PostgresExtensions({
         />
         <Input.Search
           allowClear
-          placeholder="搜索扩展名称或说明"
+          placeholder={translate('ui.search_for_extension_name_or_description')}
           onSearch={setKeyword}
           onChange={(e) => setKeyword(e.target.value)}
           style={{ width: 240, maxWidth: '100%' }}
@@ -1242,7 +1412,7 @@ export function PostgresExtensions({
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
       </Space>
       {running && (
@@ -1252,10 +1422,13 @@ export function PostgresExtensions({
           loading={query.isLoading}
           dataSource={list}
           scroll={{ x: 640, y: 'calc(72dvh - 210px)' }}
-          pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 个扩展` }}
+          pagination={{
+            pageSize: 20,
+            showTotal: (t) => translate('ui.extensions', t),
+          }}
           columns={[
             {
-              title: '扩展名称',
+              title: translate('ui.extension_name'),
               dataIndex: 'name',
               width: 170,
               ellipsis: true,
@@ -1264,29 +1437,29 @@ export function PostgresExtensions({
               ),
             },
             {
-              title: '版本',
+              title: translate('ui.version'),
               width: 90,
               render: (_, row) =>
                 row.installedVersion || row.defaultVersion || '—',
             },
             {
-              title: '状态',
+              title: translate('ui.status_3'),
               width: 85,
               render: (_, row) =>
                 row.installedVersion ? (
-                  <Tag color="success">已安装</Tag>
+                  <Tag color="success">{translate('ui.installed')}</Tag>
                 ) : (
-                  <Tag>未安装</Tag>
+                  <Tag>{translate('ui.not_installed')}</Tag>
                 ),
             },
             {
-              title: '说明',
+              title: translate('ui.description_2'),
               dataIndex: 'comment',
               width: 240,
               ellipsis: true,
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 80,
               fixed: 'right',
               render: (_, row) =>
@@ -1299,14 +1472,17 @@ export function PostgresExtensions({
                     loading={uninstall.isPending}
                     onClick={() =>
                       modal.confirm({
-                        title: `卸载扩展 ${row.name}？`,
-                        content: `将从数据库 ${dbName} 中移除该扩展。`,
+                        title: translate('ui.uninstall_extension', row.name),
+                        content: translate(
+                          'ui.from_database_remove_this_extension',
+                          dbName,
+                        ),
                         okButtonProps: { danger: true },
                         onOk: () => uninstall.mutateAsync(row.name),
                       })
                     }
                   >
-                    卸载
+                    {translate('ui.uninstall')}
                   </Button>
                 ) : (
                   <Button
@@ -1316,7 +1492,7 @@ export function PostgresExtensions({
                     loading={install.isPending}
                     onClick={() => install.mutate(row.name)}
                   >
-                    安装
+                    {translate('ui.install')}
                   </Button>
                 ),
             },

@@ -43,16 +43,6 @@ type SpiderRule struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// CustomURIRule 自定义 URI 监控规则。
-type CustomURIRule struct {
-	ID        string `json:"id"`
-	SiteID    string `json:"siteId"`
-	Name      string `json:"name"`
-	URI       string `json:"uri"`
-	MatchType string `json:"matchType"` // exact | prefix | contains
-	CreatedAt int64  `json:"createdAt"`
-}
-
 // DefaultGlobalSettings 返回网站监控默认全局配置。
 func DefaultGlobalSettings() GlobalSettings {
 	return GlobalSettings{

@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -52,8 +53,10 @@ export default function BackupsModal({
   const remove = (ids: string[]) =>
     modal.confirm({
       title:
-        ids.length === 1 ? '删除这份备份？' : `删除选中的${ids.length}份备份？`,
-      content: '仅删除备份文件和记录，不修改网站或数据库。删除后无法恢复。',
+        ids.length === 1
+          ? translate('ui.remove_this_backup')
+          : translate('ui.delete_the_selected_a_backup', ids.length),
+      content: translate('ui.only_backup_files_and_records_are_deleted_and'),
       okButtonProps: { danger: true },
       onOk: async () => {
         setWorking(true);
@@ -90,7 +93,11 @@ export default function BackupsModal({
           ]);
           if (result.failed.length) {
             modal.error({
-              title: `已删除${result.deletedIds.length}份，${result.failed.length}份未删除`,
+              title: translate(
+                'ui.deleted_photo_by_flickr_user_dr_org_entries',
+                result.deletedIds.length,
+                result.failed.length,
+              ),
               content: (
                 <Space direction="vertical">
                   {result.failed.map((row) => (
@@ -103,7 +110,7 @@ export default function BackupsModal({
                 </Space>
               ),
             });
-          } else message.success('备份已删除');
+          } else message.success(translate('ui.backup_deleted'));
         } finally {
           setWorking(false);
         }
@@ -127,7 +134,11 @@ export default function BackupsModal({
       )}
       <Space wrap style={{ marginBottom: 16, width: '100%' }}>
         <Tooltip
-          title={!allowCreate ? createDisabledReason : '手动备份固定保存到本地'}
+          title={
+            !allowCreate
+              ? createDisabledReason
+              : translate('ui.manual_backup_fixed_to_local')
+          }
         >
           <Button
             type="primary"
@@ -143,7 +154,7 @@ export default function BackupsModal({
               }
             }}
           >
-            手动备份
+            {translate('ui.manual_backup')}
           </Button>
         </Tooltip>
         <Button
@@ -151,11 +162,12 @@ export default function BackupsModal({
           disabled={!selected.length || working}
           onClick={() => remove(selected.map(String))}
         >
-          批量删除{selected.length ? `（${selected.length}）` : ''}
+          {translate('ui.batch_delete')}
+          {selected.length ? `（${selected.length}）` : ''}
         </Button>
         <Button
           icon={<RotateCw size={15} strokeWidth={1.9} />}
-          aria-label="刷新备份列表"
+          aria-label={translate('ui.refresh_backup_list')}
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         />
@@ -177,7 +189,7 @@ export default function BackupsModal({
           total: query.data?.total ?? 0,
           showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => translate('ui.entries', total),
           onChange: (next, nextSize) => {
             setPage(nextSize === size ? next : 1);
             setSize(nextSize);
@@ -185,39 +197,46 @@ export default function BackupsModal({
         }}
         columns={[
           {
-            title: '文件名称',
+            title: translate('ui.file_name_2'),
             dataIndex: 'fileName',
             width: 320,
             ellipsis: true,
             render: (name: string) => <Tooltip title={name}>{name}</Tooltip>,
           },
           {
-            title: '存储位置',
+            title: translate('ui.storage_location'),
             dataIndex: 'storageType',
             width: 100,
             render: (storage: string, row: BackupFile) =>
               row.localCopy
-                ? '本地 + 远程'
+                ? translate('ui.local_and_remote')
                 : storage === 'remote'
-                  ? '远程'
-                  : '本地',
+                  ? translate('ui.remote')
+                  : translate('ui.local'),
           },
-          { title: '大小', dataIndex: 'size', width: 110, render: formatSize },
           {
-            title: '备份时间',
+            title: translate('ui.size'),
+            dataIndex: 'size',
+            width: 110,
+            render: formatSize,
+          },
+          {
+            title: translate('ui.backup_time'),
             dataIndex: 'createdAt',
             width: 170,
             render: formatTime,
           },
           {
-            title: '备份方式',
+            title: translate('ui.backup_method'),
             dataIndex: 'method',
             width: 110,
             render: (method: string) =>
-              method === 'automatic' ? '自动备份' : '手动备份',
+              method === 'automatic'
+                ? translate('ui.automatic_backup')
+                : translate('ui.manual_backup'),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 130,
             fixed: fixedActions,
             render: (_, row) => (
@@ -229,7 +248,7 @@ export default function BackupsModal({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  下载
+                  {translate('ui.download_3')}
                 </Button>
                 <Button
                   type="link"
@@ -238,7 +257,7 @@ export default function BackupsModal({
                   disabled={working}
                   onClick={() => remove([row.id])}
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

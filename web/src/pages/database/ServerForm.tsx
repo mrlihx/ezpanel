@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Button, Form, Input, InputNumber, Modal, Space } from 'antd';
 import {
@@ -43,7 +44,9 @@ export default function ServerForm({
       };
       if (test) {
         const result = await testServer(data);
-        void message.success(`连接成功：${result.version}`);
+        void message.success(
+          translate('ui.connection_success', result.version),
+        );
       } else {
         const result = await saveServer(server?.id, data);
         onSaved(result.id);
@@ -55,21 +58,25 @@ export default function ServerForm({
   return (
     <Modal
       open
-      title={server ? '编辑远程数据库' : '添加远程数据库'}
+      title={
+        server
+          ? translate('ui.edit_remote_database')
+          : translate('ui.add_remote_database')
+      }
       width={LAYOUT.databaseModalWidth}
       onCancel={onClose}
       footer={
         <Space>
           <Button loading={busy} onClick={() => void submit(true)}>
-            测试连接
+            {translate('ui.test_connection')}
           </Button>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{translate('ui.cancel_2')}</Button>
           <Button
             type="primary"
             loading={busy}
             onClick={() => void submit(false)}
           >
-            保存
+            {translate('ui.save_2')}
           </Button>
         </Space>
       }
@@ -82,26 +89,45 @@ export default function ServerForm({
         colon={false}
         initialValues={server ?? { host: '', port: 3306, username: 'root' }}
       >
-        <Form.Item name="host" label="服务器地址" rules={[{ required: true }]}>
+        <Form.Item
+          name="host"
+          label={translate('ui.server_address')}
+          rules={[{ required: true }]}
+        >
           <Input />
         </Form.Item>
-        <Form.Item name="port" label="数据库端口" rules={[{ required: true }]}>
+        <Form.Item
+          name="port"
+          label={translate('ui.database_port')}
+          rules={[{ required: true }]}
+        >
           <InputNumber min={1} max={65535} />
         </Form.Item>
         <Form.Item
           name="username"
-          label="管理员名称"
+          label={translate('ui.administrator_s_name')}
           rules={[{ required: true }]}
         >
           <Input autoComplete="off" />
         </Form.Item>
-        <Form.Item name="password" label="管理员密码">
+        <Form.Item
+          name="password"
+          label={translate('ui.administrator_password')}
+        >
           <Input.Password
             autoComplete="new-password"
-            placeholder={server ? '留空保持不变' : '允许空密码'}
+            placeholder={
+              server
+                ? translate('ui.leave_it_alone')
+                : translate('ui.allow_empty_password')
+            }
           />
         </Form.Item>
-        <Form.Item name="name" label="备注" rules={[{ max: 64 }]}>
+        <Form.Item
+          name="name"
+          label={translate('ui.notes')}
+          rules={[{ max: 64 }]}
+        >
           <Input />
         </Form.Item>
       </Form>

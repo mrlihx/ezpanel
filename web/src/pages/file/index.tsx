@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   lazy,
   Suspense,
@@ -11,10 +12,11 @@ import { Folder, Plus } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { files } from '../../api/file';
-import { useAuth } from '../../stores/auth';
+import { useAuth, useIsAdmin } from '../../stores/auth';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import FileBrowser, { type Clipboard } from './FileBrowser';
 import TerminalModal from './TerminalModal';
+import RouteNotFound from '../../router/RouteNotFound';
 import './file.css';
 
 const FileEditor = lazy(() => import('./FileEditor'));
@@ -47,6 +49,15 @@ function loadSavedClipboard(): Clipboard {
 }
 
 export default function FilePage() {
+  const user = useAuth((state) => state.user);
+  if (user?.role === 'admin') return <ServerFilePage />;
+  if (user?.permissions?.split(',').includes('file')) {
+    return <ServerFilePage />;
+  }
+  return <RouteNotFound />;
+}
+
+function ServerFilePage() {
   const username = useAuth((state) => state.user!.username);
   const query = useQuery({
     queryKey: ['file-workspace', username],
@@ -59,9 +70,13 @@ export default function FilePage() {
     return (
       <Alert
         type="error"
-        message="无法读取面板中保存的文件工作区"
+        message={translate('ui.could_not_read_the_saved_file_workspace')}
         description={query.error.message}
-        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void query.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     );
   return <FileWorkspace initial={query.data} username={username} />;
@@ -75,6 +90,7 @@ function FileWorkspace({
   username: string;
 }) {
   const { token } = theme.useToken();
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const requested = params.get('path');
@@ -153,7 +169,9 @@ function FileWorkspace({
         })
         .catch(() => {
           if (saveSeq.current === seq)
-            setSaveError('目录记忆尚未保存到面板系统，请重试');
+            setSaveError(
+              translate('ui.directory_memory_has_not_been_saved_to_the'),
+            );
         });
     }, 250);
     return () => clearTimeout(timer);
@@ -222,7 +240,7 @@ function FileWorkspace({
                 setWorkspace({ ...workspace });
               }}
             >
-              重试保存
+              {translate('ui.retry_save')}
             </Button>
           }
         />
@@ -259,21 +277,21 @@ function FileWorkspace({
                       items: [
                         {
                           key: 'close',
-                          label: '关闭当前',
+                          label: translate('ui.close_current'),
                           disabled: workspace.tabs.length === 1,
                         },
                         {
                           key: 'others',
-                          label: '关闭其它',
+                          label: translate('ui.close_other'),
                           disabled: workspace.tabs.length === 1,
                         },
                         {
                           key: 'right',
-                          label: '关闭右侧',
+                          label: translate('ui.close_right'),
                           disabled: index === workspace.tabs.length - 1,
                         },
                         { type: 'divider' },
-                        { key: 'duplicate', label: '复制选项卡' },
+                        { key: 'duplicate', label: translate('ui.copy_tab') },
                       ],
                       onClick: ({ key }) => {
                         if (key === 'duplicate') addTab(tab.path);
@@ -313,7 +331,8 @@ function FileWorkspace({
                     className="file-folder-icon"
                   />
                   <span className="file-directory-tab-name">
-                    {tab.path.split('/').filter(Boolean).pop() || '根目录'}
+                    {tab.path.split('/').filter(Boolean).pop() ||
+                      translate('ui.root_directory')}
                   </span>
                 </Space>
               </span>
@@ -344,7 +363,7 @@ function FileWorkspace({
               setEditorRequest({ path, line });
               setEditorMinimized(false);
             }}
-            onTerminal={setTerminalPath}
+            onTerminal={isAdmin ? setTerminalPath : undefined}
           />
         </div>
       ))}

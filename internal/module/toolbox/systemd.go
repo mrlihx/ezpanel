@@ -198,7 +198,7 @@ func (m *Module) listSystemdServices(c *gin.Context) {
 		return
 	}
 	if _, err := executor.LookPath("systemctl"); err != nil {
-		response.OK(c, gin.H{"supported": false, "list": []systemdService{}})
+		response.OK(c, gin.H{"supported": false, "list": []systemdService{}, "total": 0})
 		return
 	}
 	ctx := c.Request.Context()
@@ -207,7 +207,7 @@ func (m *Module) listSystemdServices(c *gin.Context) {
 		// Non-systemd host (e.g. container without systemd PID 1) should degrade gracefully.
 		if strings.Contains(err.Error(), "System has not been booted with systemd") ||
 			strings.Contains(err.Error(), "Failed to connect to bus") {
-			response.OK(c, gin.H{"supported": false, "list": []systemdService{}})
+			response.OK(c, gin.H{"supported": false, "list": []systemdService{}, "total": 0})
 			return
 		}
 		fail(c, err)
@@ -217,7 +217,7 @@ func (m *Module) listSystemdServices(c *gin.Context) {
 	if err != nil {
 		if strings.Contains(err.Error(), "System has not been booted with systemd") ||
 			strings.Contains(err.Error(), "Failed to connect to bus") {
-			response.OK(c, gin.H{"supported": false, "list": []systemdService{}})
+			response.OK(c, gin.H{"supported": false, "list": []systemdService{}, "total": 0})
 			return
 		}
 		fail(c, err)
@@ -239,7 +239,7 @@ type systemdActionInput struct {
 func (m *Module) systemdServiceAction(c *gin.Context) {
 	unitName, ok := normalizeSystemdUnitName(c.Param("name"))
 	if !ok {
-		response.Fail(c, response.Invalid, "无效的 Systemd 服务名称")
+		response.FailEvent(c, response.Invalid, "api.invalid_systemd_service_name")
 		return
 	}
 	var in systemdActionInput
@@ -248,15 +248,15 @@ func (m *Module) systemdServiceAction(c *gin.Context) {
 	}
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	if !allowedSystemdActions[action] {
-		response.Fail(c, response.Invalid, "不支持的操作类型")
+		response.FailEvent(c, response.Invalid, "api.unsupported_operation_type")
 		return
 	}
 	if isProtectedSystemdUnit(unitName) && (action == "stop" || action == "disable") {
-		response.Fail(c, response.Forbidden, "为防止面板或 SSH 失联，禁止停止或禁用受保护的核心服务")
+		response.FailEvent(c, response.Forbidden, "api.to_prevent_panel_or_ssh_failure_it")
 		return
 	}
 	if _, err := executor.LookPath("systemctl"); err != nil {
-		response.Fail(c, response.System, "当前系统不支持 systemd（未找到 systemctl）")
+		response.FailEvent(c, response.System, "api.systemd_is_unavailable_on_this_system_systemctl")
 		return
 	}
 	m.mu.Lock()
@@ -277,14 +277,14 @@ func (m *Module) runSystemctlAction(ctx context.Context, action, unitName string
 func (m *Module) systemdServiceLogs(c *gin.Context) {
 	unitName, ok := normalizeSystemdUnitName(c.Param("name"))
 	if !ok {
-		response.Fail(c, response.Invalid, "无效的 Systemd 服务名称")
+		response.FailEvent(c, response.Invalid, "api.invalid_systemd_service_name")
 		return
 	}
 	lines := 200
 	if raw := strings.TrimSpace(c.Query("lines")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 10 || n > 2000 {
-			response.Fail(c, response.Invalid, "日志行数须在 10 至 2000 之间")
+			response.FailEvent(c, response.Invalid, "api.log_lines_must_be_between_10_and")
 			return
 		}
 		lines = n

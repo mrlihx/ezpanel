@@ -787,6 +787,8 @@ local function vuln_group_action(cfg, group, default_action)
     return default_action
 end
 
+local webdav_site_id = "__ezpanel_webdav__"
+
 local function request_site_id(cfg)
     local id = ngx.var.ezwaf_site_id
     if id and id ~= "" then return id end
@@ -805,6 +807,7 @@ end
 
 function _M.handle()
     if ngx.req.is_internal() or ngx.is_subrequest then return end
+    if ngx.var.ezwaf_site_id == webdav_site_id then return end
     local cfg = _M.cfg
     if not cfg then
         _M.load(true)
@@ -1387,6 +1390,7 @@ function _M.handle()
 end
 
 function _M.header_filter()
+    if ngx.var.ezwaf_site_id == webdav_site_id then return end
     local cfg = _M.cfg
     if not cfg then return end
     local site_mode = ngx.ctx.ezwaf_mode or protection_mode(cfg, cfg.sites[request_site_id(cfg)])
@@ -1450,6 +1454,7 @@ function _M.body_filter()
 end
 
 function _M.log_phase()
+    if ngx.var.ezwaf_site_id == webdav_site_id then return end
     local cfg = _M.cfg
     local site_id = ngx.ctx.ezwaf_site_id or (cfg and request_site_id(cfg)) or ""
     local host = ngx.ctx.ezwaf_host or string.lower(ngx.var.host or "")

@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 // 只连接本机Unix socket，不开放或代理远程Docker管理端口。
@@ -38,7 +39,7 @@ func (m *Module) call(ctx context.Context, method, path string, body any, auth s
 	}
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, errors.New("无法连接本机Docker，请检查安装和服务状态")
+		return nil, localize.Error("error.unable_to_connect_to_this_machine_docker")
 	}
 	if res.StatusCode >= 400 {
 		defer res.Body.Close()
@@ -49,7 +50,7 @@ func (m *Module) call(ctx context.Context, method, path string, body any, auth s
 		if msg.Message == "" {
 			msg.Message = res.Status
 		}
-		return nil, fmt.Errorf("Docker：%s", msg.Message)
+		return nil, localize.Error("error.docker_api_error", msg.Message)
 	}
 	return res, nil
 }

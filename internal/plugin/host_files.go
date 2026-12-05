@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -43,13 +44,13 @@ func describeFile(info fs.FileInfo) fileMetadata {
 func (m *Module) fsStat(c *gin.Context) {
 	root, name, err := m.hostPath(c, c.Query("path"), false, false)
 	if err != nil {
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 		return
 	}
 	defer root.Close()
 	info, err := root.Lstat(name)
 	if err != nil {
-		response.Fail(c, response.NotFound, "文件或目录不可访问")
+		response.FailEvent(c, response.NotFound, "api.file_or_directory_not_accessible")
 		return
 	}
 	response.OK(c, describeFile(info))
@@ -64,18 +65,18 @@ type directoryListCache struct {
 func (m *Module) fsList(c *gin.Context) {
 	root, name, err := m.hostPath(c, c.Query("path"), false, true)
 	if err != nil {
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 		return
 	}
 	defer root.Close()
 	offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	if err != nil || offset < 0 {
-		response.Fail(c, response.Invalid, "目录分页位置无效")
+		response.FailEvent(c, response.Invalid, "api.table_of_contents_page_break_position_invalid")
 		return
 	}
 	info, err := root.Stat(name)
 	if err != nil || !info.IsDir() {
-		response.Fail(c, response.Invalid, "目录不可访问")
+		response.FailEvent(c, response.Invalid, "api.directory_is_not_accessible")
 		return
 	}
 	var entries []fs.DirEntry
@@ -91,7 +92,7 @@ func (m *Module) fsList(c *gin.Context) {
 	if entries == nil {
 		entries, err = fs.ReadDir(root.FS(), filepath.ToSlash(name))
 		if err != nil {
-			response.Fail(c, response.Invalid, "目录不可访问")
+			response.FailEvent(c, response.Invalid, "api.directory_is_not_accessible")
 			return
 		}
 		m.mu.Lock()
@@ -113,13 +114,13 @@ func (m *Module) fsList(c *gin.Context) {
 func (m *Module) fsHash(c *gin.Context) {
 	root, name, err := m.hostPath(c, c.Query("path"), false, true)
 	if err != nil {
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 		return
 	}
 	defer root.Close()
 	f, info, err := openRegular(root, name)
 	if err != nil {
-		response.Fail(c, response.Invalid, "无法读取文件")
+		response.FailEvent(c, response.Invalid, "api.could_not_read_file")
 		return
 	}
 	defer f.Close()
@@ -127,7 +128,7 @@ func (m *Module) fsHash(c *gin.Context) {
 	buf := make([]byte, 64<<10)
 	for {
 		if c.Request.Context().Err() != nil {
-			response.Fail(c, response.System, "摘要计算已取消")
+			response.FailEvent(c, response.System, "api.summary_calculation_cancelled")
 			return
 		}
 		n, readErr := f.Read(buf)
@@ -136,7 +137,7 @@ func (m *Module) fsHash(c *gin.Context) {
 			break
 		}
 		if readErr != nil {
-			response.Fail(c, response.System, "读取文件失败")
+			response.FailEvent(c, response.System, "api.failed_to_read_file")
 			return
 		}
 	}
@@ -151,7 +152,7 @@ func openRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		f.Close()
-		return nil, nil, errors.New("仅支持普通文件")
+		return nil, nil, localize.Error("error.only_normal_files_are_supported")
 	}
 	return f, info, nil
 }
@@ -170,14 +171,14 @@ func (m *Module) hostPath(c *gin.Context, p string, write, follow bool) (*os.Roo
 	if write {
 		for _, systemDir := range []string{"/etc", "/root", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var/lib/systemd", "/var/lib/docker"} {
 			if within(real, systemDir) {
-				return nil, "", errors.New("插件不可写入宿主机系统目录")
+				return nil, "", localize.Error("error.plugin_not_write_to_host_system_directory")
 			}
 		}
 	}
 	for _, root := range identity(c).manifest.FSRoots {
 		if within(real, root) {
 			if write && real == root {
-				return nil, "", errors.New("禁止修改授权根目录本身")
+				return nil, "", localize.Error("error.prohibit_changes_to_the_authorized_root_directory")
 			}
 			dir, err := openAuthorizedRoot(root)
 			if err != nil {
@@ -187,34 +188,34 @@ func (m *Module) hostPath(c *gin.Context, p string, write, follow bool) (*os.Roo
 			return dir, relative, nil
 		}
 	}
-	return nil, "", errors.New("路径未获授权")
+	return nil, "", localize.Error("error.path_not_authorized")
 }
 func (m *Module) fsRead(c *gin.Context) {
 	p := c.Query("path")
 	root, name, e := m.hostPath(c, p, false, true)
 	defer func() { m.hostAudit(c, "fs.read", p, c.Writer.Status() < 400) }()
 	if e != nil {
-		response.Fail(c, response.Forbidden, "路径未获授权")
+		response.FailEvent(c, response.Forbidden, "api.path_not_authorized")
 		return
 	}
 	defer root.Close()
 	f, _, e := openRegular(root, name)
 	if e != nil {
-		response.Fail(c, response.Invalid, "只支持可读取的普通文本文件")
+		response.FailEvent(c, response.Invalid, "api.only_readable_normal_text_files_are_supported")
 		return
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, (2<<20)+1))
 	if e != nil {
-		response.Fail(c, response.System, "读取失败")
+		response.FailEvent(c, response.System, "api.reading_failed")
 		return
 	}
 	if len(b) > 2<<20 {
-		response.Fail(c, response.TooLarge, "文本超过 2MiB")
+		response.FailEvent(c, response.TooLarge, "api.text_exceeding_2mib")
 		return
 	}
 	if !utf8.Valid(b) {
-		response.Fail(c, response.Invalid, "文件不是 UTF-8 文本")
+		response.FailEvent(c, response.Invalid, "api.file_is_not_utf_8_text")
 		return
 	}
 	response.OK(c, gin.H{"content": redact(string(b), m.hostSecrets(identity(c)))})
@@ -229,7 +230,7 @@ func (m *Module) fsOpen(c *gin.Context) {
 	if raw := c.Query("offset"); raw != "" {
 		v, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || v < 0 {
-			response.Fail(c, response.Invalid, "offset 无效")
+			response.FailEvent(c, response.Invalid, "api.invalid")
 			return
 		}
 		offset = v
@@ -237,20 +238,20 @@ func (m *Module) fsOpen(c *gin.Context) {
 	if raw := c.Query("limit"); raw != "" {
 		v, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || v < 0 || v > maxStreamChunkLimit {
-			response.Fail(c, response.Invalid, "limit 无效或超过 50MiB")
+			response.FailEvent(c, response.Invalid, "api.limit_invalid_or_more_than_50mib")
 			return
 		}
 		limit = v
 	}
 	root, name, err := m.hostPath(c, path, false, true)
 	if err != nil {
-		response.Fail(c, response.Forbidden, "路径未获授权")
+		response.FailEvent(c, response.Forbidden, "api.path_not_authorized")
 		return
 	}
 	defer root.Close()
 	f, info, err := openRegular(root, name)
 	if err != nil {
-		response.Fail(c, response.NotFound, "文件不可读取")
+		response.FailEvent(c, response.NotFound, "api.file_not_readable")
 		return
 	}
 	defer f.Close()
@@ -270,12 +271,12 @@ func (m *Module) fsOpen(c *gin.Context) {
 		readLen = limit
 	}
 	if readLen > maxStreamChunkLimit {
-		response.Fail(c, response.TooLarge, "单次读取最多 50 MiB，请使用 offset 和 limit 分段读取")
+		response.FailEvent(c, response.TooLarge, "api.up_to_50_mib_read_once_use")
 		return
 	}
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			response.Fail(c, response.System, "文件定位失败")
+			response.FailEvent(c, response.System, "api.file_placement_failed")
 			return
 		}
 	}
@@ -300,14 +301,14 @@ func (m *Module) fsWrite(c *gin.Context) {
 		return
 	}
 	if len(in.Content) > 2<<20 {
-		response.Fail(c, response.TooLarge, "文本超过 2MiB")
+		response.FailEvent(c, response.TooLarge, "api.text_exceeding_2mib")
 		return
 	}
 	if in.Mode == "" {
 		in.Mode = "0600"
 	}
 	if !fileMode.MatchString(in.Mode) {
-		response.Fail(c, response.Invalid, "mode 必须为 0000-0777")
+		response.FailEvent(c, response.Invalid, "api.mode_must_be_000_0777")
 		return
 	}
 	mode, _ := strconv.ParseUint(in.Mode, 8, 32)
@@ -318,21 +319,21 @@ func (m *Module) writeHostFile(c *gin.Context, path string, mode os.FileMode, co
 	root, name, e := m.hostPath(c, path, true, false)
 	defer func() { m.hostAudit(c, "fs.write", path, c.Writer.Status() < 400) }()
 	if e != nil {
-		response.Fail(c, response.Forbidden, "路径未获授权")
+		response.FailEvent(c, response.Forbidden, "api.path_not_authorized")
 		return
 	}
 	defer root.Close()
 	if info, err := root.Lstat(name); err == nil && !info.Mode().IsRegular() {
-		response.Fail(c, response.Forbidden, "拒绝覆盖链接或特殊文件")
+		response.FailEvent(c, response.Forbidden, "api.deny_overwhelming_links_or_special_files")
 		return
 	} else if err != nil && !os.IsNotExist(err) {
-		response.Fail(c, response.System, "目标不可访问")
+		response.FailEvent(c, response.System, "api.target_is_not_accessible")
 		return
 	}
 	temporary := filepath.Join(filepath.Dir(name), ".panel-plugin-"+store.ID())
 	f, e := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
-		response.Fail(c, response.System, "写入失败")
+		response.FailEvent(c, response.System, "api.writing_failed")
 		return
 	}
 	defer root.Remove(temporary)
@@ -352,10 +353,10 @@ func (m *Module) writeHostFile(c *gin.Context, path string, mode os.FileMode, co
 	if e != nil {
 		var maxBytes *http.MaxBytesError
 		if errors.As(e, &maxBytes) {
-			response.Fail(c, response.TooLarge, "二进制文件超过 100 MiB")
+			response.FailEvent(c, response.TooLarge, "api.binary_file_exceeding_100_mib")
 			return
 		}
-		response.Fail(c, response.System, "写入提交失败")
+		response.FailEvent(c, response.System, "api.writing_to_commit_failed")
 		return
 	}
 	response.OK(c, nil)
@@ -370,12 +371,12 @@ func (m *Module) fsMkdir(c *gin.Context) {
 	root, name, e := m.hostPath(c, in.Path, true, false)
 	defer func() { m.hostAudit(c, "fs.mkdir", in.Path, c.Writer.Status() < 400) }()
 	if e != nil {
-		response.Fail(c, response.Forbidden, "路径未获授权")
+		response.FailEvent(c, response.Forbidden, "api.path_not_authorized")
 		return
 	}
 	defer root.Close()
 	if info, err := root.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		response.Fail(c, response.Forbidden, "拒绝跟随目录链接")
+		response.FailEvent(c, response.Forbidden, "api.deny_following_directory_links")
 		return
 	}
 	missing := []string{}
@@ -383,13 +384,13 @@ func (m *Module) fsMkdir(c *gin.Context) {
 		if _, err := root.Lstat(dir); err == nil {
 			break
 		} else if !os.IsNotExist(err) {
-			response.Fail(c, response.System, "父目录不可访问")
+			response.FailEvent(c, response.System, "api.father_directory_not_accessible")
 			return
 		}
 		missing = append(missing, dir)
 	}
 	if root.MkdirAll(name, 0755) != nil {
-		response.Fail(c, response.System, "创建目录失败")
+		response.FailEvent(c, response.System, "api.failed_to_create_directory")
 		return
 	}
 	for _, dir := range missing {
@@ -398,7 +399,7 @@ func (m *Module) fsMkdir(c *gin.Context) {
 			err = errors.Join(fd.Chmod(0755), fd.Close())
 		}
 		if err != nil {
-			response.Fail(c, response.System, "目录权限设置失败")
+			response.FailEvent(c, response.System, "api.directory_permission_settings_failed")
 			return
 		}
 	}
@@ -414,12 +415,12 @@ func (m *Module) fsDelete(c *gin.Context) {
 	root, name, e := m.hostPath(c, in.Path, true, false)
 	defer func() { m.hostAudit(c, "fs.delete", in.Path, c.Writer.Status() < 400) }()
 	if e != nil {
-		response.Fail(c, response.Forbidden, "路径未获授权或为授权根")
+		response.FailEvent(c, response.Forbidden, "api.path_is_not_authorized_or_is_authorized")
 		return
 	}
 	defer root.Close()
 	if e = root.RemoveAll(name); e != nil {
-		response.Fail(c, response.System, "删除失败")
+		response.FailEvent(c, response.System, "api.failed_to_delete")
 		return
 	}
 	response.OK(c, nil)
@@ -443,14 +444,14 @@ func (m *Module) hostExec(c *gin.Context) {
 	}
 	defer func() { m.hostAudit(c, "exec", in.Cmd, c.Writer.Status() < 400) }()
 	if !allowed {
-		response.Fail(c, response.Forbidden, "命令未获授权")
+		response.FailEvent(c, response.Forbidden, "api.the_order_was_not_authorized")
 		return
 	}
 	if in.TimeoutSec == 0 {
 		in.TimeoutSec = 30
 	}
 	if in.TimeoutSec < 1 || in.TimeoutSec > 300 {
-		response.Fail(c, response.Invalid, "timeoutSec 必须为 1-300")
+		response.FailEvent(c, response.Invalid, "api.timeoutsec_must_be_1_300")
 		return
 	}
 	data := filepath.Join(m.private(), i.id)
@@ -458,14 +459,14 @@ func (m *Module) hostExec(c *gin.Context) {
 	result, e := executor.RunFixed(c.Request.Context(), time.Duration(in.TimeoutSec)*time.Second, data, env, in.Cmd, in.Args...)
 	out := gin.H{"exitCode": result.ExitCode, "stdout": redact(result.Stdout, m.hostSecrets(i)), "stderr": redact(result.Stderr, m.hostSecrets(i)), "truncated": result.Truncated}
 	if e != nil {
-		message := "命令执行失败"
+		message := "plugin.command.failed"
 		if c.Request.Context().Err() != nil {
-			message = "插件已停止或请求取消"
+			message = "plugin.command.canceled"
 		} else if errors.Is(e, os.ErrDeadlineExceeded) || errors.Is(e, context.DeadlineExceeded) {
-			message = "命令执行超时"
+			message = "plugin.command.timeout"
 		}
 		c.Set("panel.errorCode", response.System)
-		c.JSON(500, gin.H{"code": response.System, "msg": message, "data": out})
+		c.JSON(500, gin.H{"code": response.System, "msg": localize.FromRequest(c.Request).Render(localize.New(message)), "data": out})
 		return
 	}
 	response.OK(c, out)

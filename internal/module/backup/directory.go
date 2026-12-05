@@ -2,8 +2,8 @@ package backup
 
 import (
 	"context"
-	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -35,9 +35,9 @@ func (m *Module) CreateDirectory(ctx context.Context, source, cronID string, log
 	backup = store.SiteBackup{BackupFile: store.BackupFile{FileName: filepath.Base(path), StorageType: "local", Method: "automatic"}, ID: store.ID(), SiteName: source, FilePath: path, Size: size, CronJobID: &cronID, CreatedAt: time.Now().UTC()}
 	if err = m.db.Create(&backup).Error; err != nil {
 		os.Remove(path)
-		return backup, errors.New("目录备份登记失败")
+		return backup, localize.Error("error.backup_directory_registration_failed")
 	}
-	log.Line(source + "：备份已登记 " + backup.ID)
+	log.Event(localize.New("task.backup_registered_at", source, backup.ID))
 	return backup, nil
 }
 
@@ -48,14 +48,14 @@ func (m *Module) archiveDirectory(ctx context.Context, source, label, kind strin
 	}
 	root, e := policy.Check(source, false)
 	if e != nil {
-		return "", 0, errors.New("备份来源不可读或指向受保护目录")
+		return "", 0, localize.Error("error.backup_source_not_readable_or_pointed_to")
 	}
 	info, e := os.Stat(root)
 	if e != nil || !info.IsDir() {
-		return "", 0, errors.New("备份来源必须是目录")
+		return "", 0, localize.Error("error.backup_source_must_be_a_directory")
 	}
 	if e := policy.CheckTree(root); e != nil {
-		return "", 0, errors.New("备份来源包含受保护目录")
+		return "", 0, localize.Error("error.backup_source_contains_a_protected_directory")
 	}
 	destination := options.Directory
 	if destination == "" {
@@ -65,23 +65,23 @@ func (m *Module) archiveDirectory(ctx context.Context, source, label, kind strin
 	dir := filepath.Join(destination, kind, name)
 	if !options.Temporary {
 		if _, err := policy.Check(dir, true); err != nil {
-			return "", 0, errors.New("备份目录不可用或指向受保护目录")
+			return "", 0, localize.Error("error.backup_directory_is_not_available_or_pointed")
 		}
 	}
 	if pathsafe.Contains(root, dir) {
-		return "", 0, errors.New("备份目录位于来源目录内，拒绝递归备份")
+		return "", 0, localize.Error("error.backup_directory_is_in_the_source_directory")
 	}
 	if e = os.MkdirAll(dir, 0700); e != nil {
-		return "", 0, errors.New("备份目录不可写")
+		return "", 0, localize.Error("error.backup_directory_is_not_written")
 	}
 	realDir, e := filepath.EvalSymlinks(dir)
 	if e != nil || pathsafe.Contains(root, realDir) {
-		return "", 0, errors.New("实际备份目录不可用或位于来源目录内")
+		return "", 0, localize.Error("error.the_actual_backup_directory_is_not_available")
 	}
 	if kind == "site" {
-		log.Line("│ 网站根目录 " + root)
+		log.Event(localize.New("task.website_root", root))
 	} else {
-		log.Line("│ 备份目录 " + root)
+		log.Event(localize.New("task.backup_directory", root))
 	}
 	var sourceSize int64
 	e = filepath.WalkDir(root, func(entryPath string, d fs.DirEntry, err error) error {
@@ -117,16 +117,16 @@ func (m *Module) archiveDirectory(ctx context.Context, source, label, kind strin
 		return nil
 	})
 	if e != nil {
-		return "", 0, fmt.Errorf("统计备份目录大小失败: %w", e)
+		return "", 0, localize.Wrap("error.failed_to_calculate_the_backup_directory_size", 0, e)
 	}
-	log.Line(fmt.Sprintf("│ 纳入备份的目录大小 %d 字节（%.2f MiB）", sourceSize, float64(sourceSize)/(1<<20)))
+	log.Event(localize.New("task.size_of_directory_to_include_backup_bytes", fmt.Sprintf("%d", sourceSize), fmt.Sprintf("%.2f", float64(sourceSize)/(1<<20))))
 	if len(options.Exclude) != 0 {
-		log.Line("│ 排除规则 " + strings.Join(options.Exclude, "，"))
+		log.Event(localize.New("task.exclusion_rules", strings.Join(options.Exclude, "，")))
 	} else {
-		log.Line("│ 排除规则 未设置")
+		log.Event(localize.New("task.no_exclusion_rules"))
 	}
 	if usage, err := disk.Usage(realDir); err == nil {
-		log.Line(fmt.Sprintf("│ 可用磁盘空间 %.2f GiB，可用 Inode %d", float64(usage.Free)/(1<<30), usage.InodesFree))
+		log.Event(localize.New("task.available_disk_space_gib_free_inodes", fmt.Sprintf("%.2f", float64(usage.Free)/(1<<30)), fmt.Sprintf("%d", usage.InodesFree)))
 	}
 	location, err := time.LoadLocation(m.cfg.Current().Timezone)
 	if err != nil {
@@ -136,7 +136,7 @@ func (m *Module) archiveDirectory(ctx context.Context, source, label, kind strin
 	part := path + ".part"
 	file, e := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
-		return "", 0, errors.New("备份文件创建失败")
+		return "", 0, localize.Error("error.backup_file_creation_failed")
 	}
 	defer func() { file.Close(); os.Remove(part) }()
 	tar, e := executor.LookPath("tar")
@@ -155,14 +155,14 @@ func (m *Module) archiveDirectory(ctx context.Context, source, label, kind strin
 		}
 	}
 	started := time.Now()
-	log.Line("│ 开始压缩文件 " + started.In(location).Format("2006-01-02 15:04:05 MST"))
+	log.Event(localize.New("task.zoom_start_compressing_files", started.In(location).Format("2006-01-02 15:04:05 MST")))
 	result, e := executor.Pipe(ctx, time.Hour, nil, nil, file, tar, append(args, "--", ".")...)
 	log.ExitCode(result.ExitCode)
 	if result.Stderr != "" {
 		log.Line(result.Stderr)
 	}
 	if e != nil {
-		return "", 0, errors.New("目录归档失败，已有成功备份保留")
+		return "", 0, localize.Error("error.the_archive_failed_and_the_backup_was")
 	}
 	if e = file.Sync(); e != nil {
 		return "", 0, e
@@ -179,11 +179,11 @@ func (m *Module) archiveDirectory(ctx context.Context, source, label, kind strin
 		return "", 0, e
 	}
 	finished := time.Now()
-	log.Line(fmt.Sprintf("│ 压缩完成 %s，耗时 %.2f 秒，归档大小 %d 字节", finished.In(location).Format("2006-01-02 15:04:05 MST"), finished.Sub(started).Seconds(), st.Size()))
+	log.Event(localize.New("task.compressed_in_seconds_archive_size_bytes", fmt.Sprintf("%s", finished.In(location).Format("2006-01-02 15:04:05 MST")), fmt.Sprintf("%.2f", finished.Sub(started).Seconds()), fmt.Sprintf("%d", st.Size())))
 	if options.Temporary {
-		log.Line("│ 远程上传归档已准备 " + filepath.Base(path))
+		log.Event(localize.New("task.archive_ready_to_upload", filepath.Base(path)))
 	} else {
-		log.Line("│ 本地备份 " + path)
+		log.Event(localize.New("task.local_backup", path))
 	}
 	return path, st.Size(), nil
 }

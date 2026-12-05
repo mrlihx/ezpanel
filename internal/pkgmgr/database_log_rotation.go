@@ -35,7 +35,7 @@ func (m *Manager) RunDatabaseLogRotation(ctx context.Context) {
 					continue
 				}
 				if err != nil {
-					slog.Warn("读取数据库日志目录失败", "app", app, "error", err)
+					slog.Warn("runtime.failed_to_read_database_log_directory", "app", app, "error", err)
 					continue
 				}
 				for _, entry := range entries {
@@ -44,7 +44,7 @@ func (m *Manager) RunDatabaseLogRotation(ctx context.Context) {
 						continue
 					}
 					if err := m.rotateDatabaseLog(ctx, app, instance, now.UTC()); err != nil && ctx.Err() == nil {
-						slog.Warn("轮转数据库日志失败", "app", app, "instance", instance, "error", err)
+						slog.Warn("runtime.failed_to_rotate_database_log", "app", app, "instance", instance, "error", err)
 					}
 				}
 			}

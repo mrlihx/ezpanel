@@ -1,3 +1,17 @@
+.certificate-row-actions .ant-btn-link:disabled {
+  padding-inline: 6px;
+}
+
+.certificate-management-table
+  .ant-table-container
+  :is(th, td).ant-table-selection-column {
+  text-align: start;
+}
+
+.certificate-management-table.ant-table-wrapper .ant-table-footer {
+  padding-inline: var(--content-sized-cell-padding) !important;
+}
+
 .security-page {
   display: flex;
   flex-direction: column;
@@ -18,8 +32,19 @@
   border: 1px solid rgba(128, 128, 136, 0.11);
   margin-bottom: 12px;
 }
+.security-rule-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.security-rule-search > .ant-select {
+  min-inline-size: 8rem;
+}
 .security-toolbar .security-search {
-  margin-left: auto;
   width: 280px;
   max-width: 100%;
 }
@@ -92,8 +117,11 @@
   .security-ssh-summary {
     grid-template-columns: 1fr;
   }
+  .security-rule-search {
+    width: 100%;
+    margin-inline-start: 0;
+  }
   .security-toolbar .security-search {
-    margin-left: 0;
     width: 100%;
   }
 }

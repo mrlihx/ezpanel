@@ -1,5 +1,15 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
-import { Button, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Input,
+  Modal,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
 import { listFileOpLogs, type FileOpLog } from '../../api/file';
@@ -39,12 +49,12 @@ export default function FileOpLogsModal({
   return (
     <Modal
       open={open}
-      title="文件操作记录"
+      title={translate('ui.file_operations_records')}
       width={860}
       onCancel={onClose}
       footer={[
         <Button key="close" type="primary" onClick={onClose}>
-          关闭
+          {translate('ui.close_2')}
         </Button>,
       ]}
       destroyOnClose
@@ -61,7 +71,7 @@ export default function FileOpLogsModal({
       >
         <Input.Search
           style={{ maxWidth: 320 }}
-          placeholder="搜索操作日志、路径或 IP"
+          placeholder={translate('ui.search_operation_log_path_or_ip')}
           value={inputKeyword}
           allowClear
           onChange={(event) => {
@@ -82,15 +92,20 @@ export default function FileOpLogsModal({
           loading={logsQuery.isFetching}
           onClick={() => void logsQuery.refetch()}
         >
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
       </div>
+      {logsQuery.data?.warning && (
+        <Alert type="warning" showIcon message={logsQuery.data.warning} />
+      )}
       <Table<FileOpLog>
         size="small"
         rowKey={(row) => `${row.id}-${row.createdAt}`}
         loading={logsQuery.isLoading}
         dataSource={logsQuery.data?.list ?? []}
-        locale={{ emptyText: '暂无文件操作记录' }}
+        locale={{
+          emptyText: translate('ui.there_is_no_record_of_the_operation'),
+        }}
         scroll={{ y: 420 }}
         pagination={{
           current: page,
@@ -98,7 +113,7 @@ export default function FileOpLogsModal({
           total: logsQuery.data?.total ?? 0,
           showSizeChanger: true,
           pageSizeOptions: [20, 50, 100],
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => translate('ui.entries', total),
           onChange: (nextPage, nextSize) => {
             setPage(nextPage);
             setSize(nextSize);
@@ -106,7 +121,7 @@ export default function FileOpLogsModal({
         }}
         columns={[
           {
-            title: '操作时间',
+            title: translate('ui.operation_time'),
             dataIndex: 'createdAt',
             width: 168,
             render: (value: string) => (
@@ -116,7 +131,7 @@ export default function FileOpLogsModal({
             ),
           },
           {
-            title: '操作 IP / 归属地',
+            title: translate('ui.operation_ip_place'),
             dataIndex: 'ip',
             width: 210,
             ellipsis: true,
@@ -132,7 +147,7 @@ export default function FileOpLogsModal({
             },
           },
           {
-            title: '操作日志',
+            title: translate('ui.audit_logs_2'),
             dataIndex: 'target',
             render: (_: string, row) => {
               const text = formatLogMessage(row);
@@ -143,7 +158,7 @@ export default function FileOpLogsModal({
                   </Typography.Text>
                   {!row.success && (
                     <Tag color="error" style={{ margin: 0 }}>
-                      {row.errorMsg || '失败'}
+                      {row.errorMsg || translate('ui.failed')}
                     </Tag>
                   )}
                 </Space>

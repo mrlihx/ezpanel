@@ -3,11 +3,11 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/alerts"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -37,7 +37,7 @@ func (m *Module) RunMonitorCheck(ctx context.Context, target string) (string, st
 	run, mf, err := m.readyPlugin(id)
 	index := slices.IndexFunc(mf.Checks, func(check MonitorCheck) bool { return check.ID == name })
 	if err != nil || index < 0 {
-		return "", "", errors.New("插件检测不可用")
+		return "", "", localize.Error("error.plugin_testing_not_available")
 	}
 	if err := m.checkPermission(id, mf, "monitoring.provide"); err != nil {
 		return "", "", err
@@ -50,7 +50,7 @@ func (m *Module) RunMonitorCheck(ctx context.Context, target string) (string, st
 		Message string
 	}
 	if err != nil || json.Unmarshal(reply.Data, &out) != nil || out.Healthy == nil {
-		return "", "", errors.New("插件检测未返回有效结果")
+		return "", "", localize.Error("error.plugin_detection_did_not_return_valid_results")
 	}
 	title := mf.Name + " · " + mf.Checks[index].Title
 	if *out.Healthy {

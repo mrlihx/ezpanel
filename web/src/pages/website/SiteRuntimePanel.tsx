@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import SiteDirectoryFields from './SiteDirectoryFields';
 import { Button, Form, Space } from 'antd';
 import { type SiteInput } from '../../api/website';
@@ -74,7 +75,7 @@ export default function SiteRuntimePanel({
           loading={pending}
           disabled={!manageable}
         >
-          保存
+          {translate('ui.save_2')}
         </Button>
       </Space>
     </Form>

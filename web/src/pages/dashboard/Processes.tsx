@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -60,8 +62,8 @@ export default function Processes({
     <Space direction="vertical" size={SPACING.lg} style={{ width: '100%' }}>
       <Flex justify="space-between" gap={SPACING.md} wrap>
         <Input.Search
-          placeholder="搜索 PID、名称或用户"
-          aria-label="搜索进程"
+          placeholder={translate('ui.search_for_pid_name_or_user')}
+          aria-label={translate('ui.search_process')}
           allowClear
           maxLength={256}
           onChange={(event) => {
@@ -76,23 +78,27 @@ export default function Processes({
         <Space size={SPACING.sm} wrap>
           <Segmented
             options={[
-              { label: 'CPU 排序', value: 'cpu' },
-              { label: '内存排序', value: 'mem' },
+              { label: translate('ui.cpu_sorting'), value: 'cpu' },
+              { label: translate('ui.memory_sorting'), value: 'mem' },
             ]}
             value={sort}
             onChange={setSort}
           />
           <Button loading={list.isFetching} onClick={() => void list.refetch()}>
-            刷新
+            {translate('ui.refresh_2')}
           </Button>
         </Space>
       </Flex>
       {list.isError && (
         <Alert
           type="error"
-          message="进程列表更新失败"
+          message={translate('ui.process_list_update_failed')}
           description={list.error.message}
-          action={<Button onClick={() => void list.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void list.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <ContentSizedTable<Process>
@@ -106,13 +112,13 @@ export default function Processes({
         columns={[
           { title: 'PID', dataIndex: 'pid', align: 'right' },
           {
-            title: '名称',
+            title: translate('ui.name'),
             dataIndex: 'name',
             ellipsis: true,
             render: (value: string) => value || '--',
           },
           {
-            title: '用户',
+            title: translate('ui.user'),
             dataIndex: 'user',
             render: (value: string) => value || '--',
           },
@@ -123,26 +129,28 @@ export default function Processes({
             render: (value: number | null) => number(value, '%'),
           },
           {
-            title: '占用内存',
+            title: translate('ui.intention_of_memory'),
             dataIndex: 'memoryBytes',
             align: 'right',
             render: (value: number | null) => bytes(value),
           },
           {
-            title: '内存占比',
+            title: translate('ui.memory_ratio'),
             dataIndex: 'mem',
             align: 'right',
             render: (value: number | null) => number(value, '%'),
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             dataIndex: 'status',
             render: (value: string[] | null, process) => (
               <Space direction="vertical" size={0}>
                 <Typography.Text>{value?.join(', ') || '--'}</Typography.Text>
                 {process.protected && (
                   <Tooltip title={process.protectedReason}>
-                    <Typography.Text type="secondary">受保护</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {translate('ui.protected')}
+                    </Typography.Text>
                   </Tooltip>
                 )}
               </Space>
@@ -151,7 +159,7 @@ export default function Processes({
           ...(isAdmin
             ? [
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   fixed: fixedActions,
                   render: (_: unknown, process: Process) => (
                     <Space size={0}>
@@ -160,7 +168,7 @@ export default function Processes({
                         size="small"
                         onClick={() => setSelected(process)}
                       >
-                        详情
+                        {translate('ui.details_2')}
                       </Button>
                       {terminateButton(process)}
                     </Space>
@@ -171,10 +179,14 @@ export default function Processes({
         ]}
       />
       <Typography.Text type="secondary">
-        按所选指标降序显示，搜索后最多返回 100 个进程。受保护进程不可终止。
+        {translate('ui.the_list_shows_a_maximum_of_100_processes')}
       </Typography.Text>
       <Drawer
-        title={selected ? `进程详情 · PID ${selected.pid}` : '进程详情'}
+        title={
+          selected
+            ? translate('ui.details_of_the_process_pid', selected.pid)
+            : translate('ui.process_details')
+        }
         open={isAdmin && selected !== null}
         onClose={() => setSelected(null)}
         width={LAYOUT.drawerWidth}
@@ -185,9 +197,13 @@ export default function Processes({
         ) : detail.isError ? (
           <Alert
             type="error"
-            message="进程详情加载失败"
+            message={translate('ui.failed_to_load_process_details')}
             description={detail.error.message}
-            action={<Button onClick={() => void detail.refetch()}>重试</Button>}
+            action={
+              <Button onClick={() => void detail.refetch()}>
+                {translate('ui.retry')}
+              </Button>
+            }
           />
         ) : data ? (
           <Descriptions
@@ -197,29 +213,33 @@ export default function Processes({
               content: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' },
             }}
             items={[
-              ['名称', data.name || '--'],
-              ['PID / 父 PID', `${data.pid} / ${data.ppid}`],
-              ['用户', data.user || '--'],
+              [t('ui.name'), data.name || '--'],
+              [t('ui.pid_parent_pid'), `${data.pid} / ${data.ppid}`],
+              [t('ui.user'), data.user || '--'],
               ['CPU', number(data.cpu, '%')],
-              ['内存', `${bytes(data.memoryBytes)} · ${number(data.mem, '%')}`],
-              ['状态', data.status?.join(', ') || '--'],
               [
-                '启动时间',
+                t('ui.memory'),
+                `${bytes(data.memoryBytes)} · ${number(data.mem, '%')}`,
+              ],
+              [t('ui.status_3'), data.status?.join(', ') || '--'],
+              [
+                t('ui.start_time'),
                 data.startedAt
                   ? new Date(data.startedAt).toLocaleString()
                   : '--',
               ],
-              ['线程数', data.threads ?? '--'],
-              ['可执行文件', data.exe || '--'],
-              ['启动命令', data.command || '--'],
-              ['工作目录', data.cwd || '--'],
+              [t('ui.threads'), data.threads ?? '--'],
+              [t('ui.executable'), data.exe || '--'],
+              [t('ui.start_command'), data.command || '--'],
+              [t('ui.working_directory'), data.cwd || '--'],
               [
-                '终止保护',
+                t('ui.termination_protection'),
                 data.protected
-                  ? data.protectedReason || '关键进程，禁止终止'
+                  ? data.protectedReason ||
+                    t('ui.critical_process_termination_is_disabled')
                   : data.started <= 0
-                    ? '启动时间不可用，禁止终止'
-                    : '可发送 SIGTERM',
+                    ? t('ui.start_time_unavailable_termination_is_disabled')
+                    : t('ui.sigterm_is_available'),
               ],
             ].map(([label, children]) => ({
               key: String(label),

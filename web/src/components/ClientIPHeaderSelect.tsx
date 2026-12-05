@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useState } from 'react';
 import { AutoComplete, Input, type AutoCompleteProps } from 'antd';
 import { ChevronDown } from 'lucide-react';
@@ -12,8 +13,11 @@ const headers = [
   { value: 'Forwarded' },
   { value: 'True-Client-IP' },
   { value: 'Client-IP' },
-  { value: 'Ali-CDN-Real-IP', label: 'Ali-CDN-Real-IP（阿里云）' },
-  { value: 'EO-Connecting-IP', label: 'EO-Connecting-IP（腾讯云 EdgeOne）' },
+  { value: 'Ali-CDN-Real-IP', label: translate('ui.ali_cdn_real_ip_ariyun') },
+  {
+    value: 'EO-Connecting-IP',
+    label: translate('ui.eo_connecting_ip_temporary_cloud_edgeone'),
+  },
   { value: 'CDN-Src-IP' },
   { value: 'CDN-Real-IP' },
   { value: 'CF-Connecting-IP', label: 'CF-Connecting-IP（Cloudflare）' },

@@ -916,6 +916,96 @@ paths:
                   - properties:
                       data: { type: object }
         default: { $ref: "#/components/responses/Error" }
+  /api/v2/site-monitor/sites:
+    get:
+      operationId: listSiteMonitorV2Sites
+      tags: [ sitemonitor ]
+      summary: 查询网站监控列表
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
+  /api/v2/site-monitor/visitors:
+    get:
+      operationId: listSiteMonitorV2Visitors
+      tags: [ sitemonitor ]
+      summary: 查询访客会话
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 13 }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
+  /api/v2/site-monitor/spiders/logs:
+    get:
+      operationId: listSiteMonitorV2SpiderLogs
+      tags: [ sitemonitor ]
+      summary: 查询蜘蛛访问日志
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
+  /api/v2/site-monitor/spiders/urls:
+    get:
+      operationId: listSiteMonitorV2SpiderURLs
+      tags: [ sitemonitor ]
+      summary: 查询蜘蛛访问 URL 排行
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 15 }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
+  /api/v2/site-monitor/logs/error:
+    get:
+      operationId: listSiteMonitorV2ErrorLogs
+      tags: [ sitemonitor ]
+      summary: 查询网站错误日志
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
+  /api/v2/site-monitor/logs/access:
+    get:
+      operationId: listSiteMonitorV2AccessLogs
+      tags: [ sitemonitor ]
+      summary: 查询网站访问日志
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
+  /api/v2/site-monitor/logs/slow:
+    get:
+      operationId: listSiteMonitorV2SlowLogs
+      tags: [ sitemonitor ]
+      summary: 查询网站慢请求日志
+      x-ezpanel-module: sitemonitor
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200": { $ref: "#/components/responses/SiteMonitorV2Page" }
+        default: { $ref: "#/components/responses/ErrorV2" }
   /api/alerts/uptime:
     get:
       operationId: listUptimeTargets
@@ -1055,6 +1145,12 @@ components:
         code: { type: integer, minimum: 1 }
         msg: { type: string }
         data: { type: "null" }
+    ErrorV2:
+      allOf:
+        - { $ref: "#/components/schemas/Error" }
+        - required: [ error ]
+          properties:
+            error: { type: string, example: api.page.size_limit }
     TaskId:
       type: object
       required: [ taskId ]
@@ -1256,6 +1352,27 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    ErrorV2:
+      description: JSON 错误额外返回稳定事件码。入口策略仍可配置非 JSON 响应或断开连接。
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorV2" }
+    SiteMonitorV2Page:
+      description: 分页结果。根据接口还可返回 summary、stats、startAt 或 endAt。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: "#/components/schemas/Success" }
+              - properties:
+                  data:
+                    type: object
+                    required: [ list, total ]
+                    properties:
+                      list:
+                        type: array
+                        items: { type: object }
+                      total: { type: integer, minimum: 0 }
   parameters:
     Page:
       name: page

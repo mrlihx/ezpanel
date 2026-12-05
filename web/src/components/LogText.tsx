@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useEffect, useState, type ComponentPropsWithoutRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Grid } from 'antd';
@@ -40,7 +41,11 @@ export default function LogText({
         <button
           type="button"
           className="panel-log-fullscreen-btn"
-          aria-label={fullscreen ? '退出日志全屏' : '全屏查看日志'}
+          aria-label={
+            fullscreen
+              ? translate('ui.exit_full_screen_of_the_log')
+              : translate('ui.full_screen_view_log')
+          }
           onClick={() => setFullscreen((v) => !v)}
         >
           {fullscreen ? (
@@ -48,11 +53,15 @@ export default function LogText({
           ) : (
             <Maximize2 size={14} strokeWidth={2} />
           )}
-          <span>{fullscreen ? '退出全屏' : '全屏'}</span>
+          <span>
+            {fullscreen
+              ? translate('ui.exit_full_screen')
+              : translate('ui.fullscreen')}
+          </span>
         </button>
       )}
       <pre
-        aria-label="日志内容"
+        aria-label={translate('ui.log_contents')}
         tabIndex={0}
         className={['panel-scroll-box', className].filter(Boolean).join(' ')}
         style={{

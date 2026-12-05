@@ -3,8 +3,8 @@ package config
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"ezpanel/internal/catalog"
+	"ezpanel/internal/localize"
 	"gopkg.in/yaml.v3"
 	"io"
 	"math/big"
@@ -155,7 +155,7 @@ func Load(installDir string) (Config, error) {
 	}
 	var extra any
 	if e = dec.Decode(&extra); e != io.EOF {
-		return c, errors.New("配置只允许一个文档")
+		return c, localize.Error("error.configure_only_one_document")
 	}
 	// 旧版以分钟保存，向上取整兼容原先有效的超时设置。
 	if c.IdleMinutes >= 1 && c.IdleMinutes <= 720 {
@@ -174,47 +174,47 @@ func Validate(c Config) error {
 		return err
 	}
 	if !filepath.IsAbs(c.InstallDir) || c.InstallDir == "/" {
-		return errors.New("安装目录无效")
+		return localize.Error("error.invalid_installation_directory")
 	}
 	ip := net.ParseIP(c.ListenAddr)
 	if ip == nil || c.Port < 1 || c.Port > 65535 {
-		return errors.New("监听地址或端口无效")
+		return localize.Error("error.invalid_listening_address_or_port")
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
-		return errors.New("TLS证书与私钥必须同时配置")
+		return localize.Error("error.tls_certificates_and_private_keys_must_be")
 	}
 	for _, root := range c.ShareRoots {
 		if !filepath.IsAbs(root) || root == "/" || filepath.Clean(root) != root {
-			return errors.New("shareRoots 必须使用具体目录的绝对路径")
+			return localize.Error("error.shareroots_must_use_absolute_paths_for_specific")
 		}
 	}
 	if c.PublicURL != "" {
 		u, e := url.Parse(c.PublicURL)
 		if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "https" && u.Scheme != "http") {
-			return errors.New("publicUrl必须为有效origin")
+			return localize.Error("error.publicurl_must_be_effective_origin")
 		}
 	}
 	for _, s := range c.TrustedProxies {
 		if net.ParseIP(s) == nil {
 			if _, _, e := net.ParseCIDR(s); e != nil {
-				return errors.New("可信代理无效")
+				return localize.Error("error.credible_agent_is_invalid")
 			}
 		}
 	}
 	if !entryPattern.MatchString(c.Entry) {
-		return errors.New("安全入口须为至少5位字母或数字")
+		return localize.Error("error.security_entrance_must_be_at_least_five")
 	}
 	for i, s := range []string{c.JWTSecret, c.AESKey} {
 		b, e := base64.StdEncoding.DecodeString(s)
 		if e != nil || len(b) < 32 || (i == 1 && len(b) != 32) {
-			return errors.New("配置密钥无效")
+			return localize.Error("error.configure_key_invalid")
 		}
 	}
 	if _, e := time.LoadLocation(c.Timezone); e != nil {
-		return errors.New("时区无效")
+		return localize.Error("error.timezone_is_invalid")
 	}
 	if c.TrashMaxBytes <= 0 || c.ExtractMaxBytes <= 0 || c.ExtractMaxEntries <= 0 || c.TaskLogMaxBytes <= 0 || c.TaskRetentionDays <= 0 || c.OpLogRetentionDays <= 0 {
-		return errors.New("容量与保留策略须为正数")
+		return localize.Error("error.the_capacity_and_retention_strategy_must_be")
 	}
 	return nil
 }

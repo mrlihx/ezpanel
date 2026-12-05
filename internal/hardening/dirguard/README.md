@@ -1,5 +1,7 @@
 # 目录实时保护
 
+简体中文 · [English](README.en.md)
+
 该包通过 BPF LSM 在文件创建、写入、删除、重命名和权限修改前判定策略。用户空间只负责编译排除模式和切换策略；不通过扫描后删除文件模拟拦截。
 
 - Linux 需要启用 BPF LSM、Security Path hooks、BTF，并具备 `bpf_path_d_path` kfunc（Linux 6.12 起提供）。实际加载与所有挂钩成功后才能认为保护生效。

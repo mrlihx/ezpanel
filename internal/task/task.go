@@ -8,9 +8,9 @@ import (
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/eventstream"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
-	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"io"
@@ -25,14 +25,17 @@ import (
 	"time"
 )
 
-var ErrBusy = errors.New("目标正忙")
+var ErrBusy = localize.Error("error.target_s_busy")
 
 const (
 	TomcatStart   = "tomcat-start"
 	TomcatRestart = "tomcat-restart"
 )
 
-type Meta struct{ Module, Action, Target, ResourceID, CronJobID, Username, IP, LockKey string }
+type Meta struct {
+	Module, Action, Target, ResourceID, CronJobID, Username, IP, LockKey string
+	TargetEvent                                                          localize.Event
+}
 type ItemResult struct {
 	Target string `json:"target"`
 	Code   int    `json:"code"`
@@ -99,7 +102,7 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Manager, error) 
 		r.Status = "interrupted"
 		r.FinishedAt = &now
 		r.ErrorCode = response.System
-		r.ErrorMsg = "面板重启，任务中断；目标可能已部分改变"
+		r.ErrorMsg = localize.Encode(localize.New("task.interrupted_by_restart"))
 		if e := db.Transaction(func(tx *gorm.DB) error {
 			if e := tx.Save(&r).Error; e != nil {
 				return e
@@ -109,11 +112,14 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Manager, error) 
 					return e
 				}
 			}
-			return tx.Create(&store.OpLog{Module: r.Module, Action: r.Action, Target: r.Target, ResourceID: r.ResourceID, TaskID: &r.ID, Phase: "completed", ErrorCode: r.ErrorCode, ErrorMsg: r.ErrorMsg, CreatedAt: now}).Error
+			return store.QueueTaskAudit(tx, store.OpLog{Module: r.Module, Action: r.Action, Target: r.Target, ResourceID: r.ResourceID, TaskID: &r.ID, Phase: "completed", ErrorCode: r.ErrorCode, ErrorMsg: r.ErrorMsg, CreatedAt: now})
 		}); e != nil {
 			cancel()
 			return nil, e
 		}
+	}
+	if err := store.FlushTaskAudits(db); err != nil {
+		slog.Error("runtime.failed_to_publish_task_audit", "error", err)
 	}
 	return m, nil
 }
@@ -148,13 +154,38 @@ func (l *Log) EnvSecrets(env []string) {
 func (l *Log) ExitCode(code int) { l.mu.Lock(); defer l.mu.Unlock(); l.exitCode = &code }
 func (l *Log) TaskID() string    { return l.rowID }
 func (l *Log) Line(s string) {
+	l.write(localize.Event{}, s)
+}
+
+func (l *Log) Error(err error) {
+	if event, ok := localize.ErrorEvent(err); ok {
+		l.Event(event.MapArgs(func(value string) string { return response.Summary(value) }))
+		return
+	}
+	l.Line(response.Summary(err.Error()))
+}
+
+func (l *Log) Event(event localize.Event) {
+	l.write(event, "")
+}
+
+func (l *Log) write(event localize.Event, raw string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.truncated || l.err != nil {
 		return
 	}
-	s = l.manager.redact(s, l.secrets...)
-	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r", ""), "\n", " ") + "\n"
+	clean := func(value string) string {
+		value = l.manager.redact(value, l.secrets...)
+		return strings.ReplaceAll(strings.ReplaceAll(value, "\r", ""), "\n", " ")
+	}
+	var s string
+	if event.Code != "" {
+		s = localize.Encode(event.MapArgs(clean))
+	} else {
+		s = localize.EncodeRaw(clean(raw))
+	}
+	s += "\n"
 	if l.size+int64(len(s)) > l.max {
 		l.truncated = true
 		l.err = l.manager.db.Model(&store.Task{}).Where("id = ?", l.rowID).Update("log_truncated", true).Error
@@ -182,7 +213,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 	m.mu.Lock()
 	if m.closed || m.ctx.Err() != nil {
 		m.mu.Unlock()
-		return "", errors.New("任务管理器已关闭")
+		return "", localize.Error("error.task_manager_closed")
 	}
 	if meta.LockKey != "" && m.locks[meta.LockKey] {
 		m.mu.Unlock()
@@ -209,14 +240,21 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		release()
 		return "", e
 	}
-	target := meta.Target
-	if u, e := url.Parse(target); e == nil && u.IsAbs() && u.Host != "" {
-		u.User = nil
-		u.RawQuery = ""
-		u.Fragment = ""
-		target = u.String()
+	var target string
+	if meta.TargetEvent.Code != "" {
+		target = localize.Encode(meta.TargetEvent.MapArgs(func(value string) string {
+			return response.Summary(m.redact(value))
+		}))
+	} else {
+		target = meta.Target
+		if u, e := url.Parse(target); e == nil && u.IsAbs() && u.Host != "" {
+			u.User = nil
+			u.RawQuery = ""
+			u.Fragment = ""
+			target = u.String()
+		}
+		target = localize.EncodeRaw(response.Summary(m.redact(target)))
 	}
-	target = response.Summary(m.redact(target))
 	row := store.Task{ID: id, Module: meta.Module, Action: meta.Action, Target: target, ResourceID: meta.ResourceID, Status: "running", LogPath: path, StartedAt: time.Now().UTC()}
 	if meta.CronJobID != "" {
 		row.CronJobID = &meta.CronJobID
@@ -238,8 +276,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 				return e
 			}
 		}
-		a := audit("submitted", true)
-		return tx.Create(&a).Error
+		return store.QueueTaskAudit(tx, audit("submitted", true))
 	})
 	if e != nil {
 		f.Close()
@@ -248,6 +285,9 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		}
 		release()
 		return "", e
+	}
+	if err := store.FlushTaskAudits(m.db); err != nil {
+		slog.Error("runtime.failed_to_publish_task_audit", "taskId", id, "error", err)
 	}
 	ctx := m.ctx
 	var cancel context.CancelFunc
@@ -267,12 +307,12 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					slog.Error("后台任务发生 panic", "taskId", id, "panic", r, "stack", string(debug.Stack()))
-					log.Line(fmt.Sprintf("任务执行发生异常：%v", r))
-					runErr = fmt.Errorf("任务执行异常终止：%v", r)
+					slog.Error("runtime.backstage_mission_in_progress_panic", "taskId", id, "panic", r, "stack", string(debug.Stack()))
+					log.Event(localize.New("task.mission_performance_is_irregular", r))
+					runErr = localize.Error("error.the_performance_of_the_mission_is_abnormally", r)
 				}
 			}()
-			result, runErr = fn(ctx, log)
+			result, runErr = fn(localize.WithSink(ctx, log.Event), log)
 		}()
 		var userCancelled bool
 		if cancel != nil {
@@ -283,7 +323,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 			cancel()
 		}
 		if userCancelled {
-			log.Line("任务已取消")
+			log.Event(localize.New("task.task_canceled"))
 		}
 		log.mu.Lock()
 		closeErr := f.Close()
@@ -304,7 +344,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		if runErr != nil {
 			row.Status = "failed"
 			row.ErrorCode = response.System
-			row.ErrorMsg = "任务执行失败，请检查任务日志"
+			row.ErrorMsg = localize.Encode(localize.New("task.job_failed_check_the_task_log"))
 		}
 
 		if result != nil {
@@ -312,7 +352,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 			if e != nil {
 				row.Status = "failed"
 				row.ErrorCode = response.Internal
-				row.ErrorMsg = "任务结果编码失败"
+				row.ErrorMsg = localize.Encode(localize.New("task.task_result_encoding_failed"))
 			} else {
 				var batch struct {
 					FailedCount int `json:"failedCount"`
@@ -321,7 +361,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 				if batch.FailedCount > 0 {
 					row.Status = "failed"
 					row.ErrorCode = response.System
-					row.ErrorMsg = "批量操作存在失败项目"
+					row.ErrorMsg = localize.Encode(localize.New("task.batch_operation_failed"))
 				}
 				var value any
 				dec := json.NewDecoder(strings.NewReader(string(b)))
@@ -329,9 +369,10 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 				if e := dec.Decode(&value); e != nil {
 					row.Status = "failed"
 					row.ErrorCode = response.Internal
-					row.ErrorMsg = "任务结果编码失败"
+					row.ErrorMsg = localize.Encode(localize.New("task.task_result_encoding_failed"))
 				} else {
 					resultSecrets := append(append([]string{}, m.secrets...), extras...)
+					resultSecrets = append(resultSecrets, m.cfg.Current().Entry)
 					// result仅承载业务元数据；完整凭据值脱敏，避免短密码破坏不透明ID。
 					var clean func(any) any
 					clean = func(v any) any {
@@ -363,9 +404,9 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		if userCancelled || m.ctx.Err() != nil {
 			row.Status = "interrupted"
 			row.ErrorCode = response.System
-			row.ErrorMsg = "任务中断，目标可能已部分改变"
+			row.ErrorMsg = localize.Encode(localize.New("task.mission_s_interrupted_target_may_have_partially"))
 			if userCancelled {
-				row.ErrorMsg = "任务已取消，目标可能已部分改变"
+				row.ErrorMsg = localize.Encode(localize.New("task.mission_cancelled_target_may_have_partially_changed"))
 			}
 		}
 		now := time.Now().UTC()
@@ -379,12 +420,14 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 					return e
 				}
 			}
-			a := audit("completed", row.Status == "success")
-			return tx.Create(&a).Error
+			return store.QueueTaskAudit(tx, audit("completed", row.Status == "success"))
 		})
 		if e != nil {
-			slog.Error("任务结束状态保存失败", "taskId", id)
+			slog.Error("runtime.end_of_task_saving_failed", "taskId", id)
 		} else {
+			if err := store.FlushTaskAudits(m.db); err != nil {
+				slog.Error("runtime.failed_to_publish_task_audit", "taskId", id, "error", err)
+			}
 			m.mu.Lock()
 			hook := m.completed
 			m.mu.Unlock()
@@ -401,6 +444,10 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 }
 func (m *Manager) Close() { m.mu.Lock(); m.closed = true; m.mu.Unlock(); m.cancel(); m.wg.Wait() }
 func (m *Manager) ReadLogs(row store.Task, offset, limit int) ([]string, int, error) {
+	return m.readLogs(row, offset, limit, localize.Chinese)
+}
+
+func (m *Manager) readLogs(row store.Task, offset, limit int, locale localize.Locale) ([]string, int, error) {
 	f, source, e := logSection(row)
 	if e != nil {
 		return nil, 0, e
@@ -413,7 +460,7 @@ func (m *Manager) ReadLogs(row store.Task, offset, limit int) ([]string, int, er
 		b, e := r.ReadString('\n')
 		if len(b) > 0 && strings.HasSuffix(b, "\n") {
 			if line >= offset && len(logs) < limit {
-				logs = append(logs, strings.TrimSuffix(b, "\n"))
+				logs = append(logs, locale.Record(strings.TrimSuffix(b, "\n")))
 			}
 			line++
 		}
@@ -469,8 +516,9 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 			return
 		}
 		items := make([]map[string]any, 0, len(rows))
+		locale := localize.FromRequest(c.Request)
 		for _, row := range rows {
-			v := Summary(row)
+			v := Summary(row, locale)
 			items = append(items, v)
 		}
 		response.OK(c, gin.H{"list": items, "total": total})
@@ -479,11 +527,11 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 	g.GET("/api/tasks/:taskId/stream", func(c *gin.Context) { m.stream(c, service) })
 	g.GET("/api/tasks/changes", func(c *gin.Context) {
 		module := c.Query("module")
-		if module != "software" && module != "cron" && module != "website" {
-			response.Fail(c, response.Invalid, "任务模块无效")
+		if module != "software" && module != "cron" && module != "website" && module != "docker" {
+			response.FailEvent(c, response.Invalid, "api.invalid_task_module")
 			return
 		}
-		if !auth.RequireModule(c, module) {
+		if !auth.RequireModule(c, module) || (module == "docker" && !auth.RequireAdminSession(c)) {
 			return
 		}
 		changes, close := m.subscribe("module:" + module)
@@ -506,7 +554,7 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 		}
 		m.mu.Unlock()
 		if cancel == nil {
-			response.Fail(c, response.Conflict, "任务已结束或不支持取消")
+			response.FailEvent(c, response.Conflict, "api.mandate_terminated_or_cancelled_without_support")
 			return
 		}
 		response.OK(c, gin.H{"cancelled": true})
@@ -527,13 +575,16 @@ func taskOrigin(row store.Task) string {
 func (m *Manager) accessibleTaskOrigins(session auth.Session) *gorm.DB {
 	allowed := m.db.Where("1 = 0")
 	var modules []string
-	for _, module := range []string{"software", "apps", "toolbox", "tools", "site-monitor", "sitemonitor", "database", "file", "cron", "docker", "certificate", "alerts", "plugins", "backup"} {
-		if session.CanAccessModule(module) && (session.IsAdminSession() || module != "file" && module != "docker" && module != "cron") {
+	for _, module := range []string{"software", "apps", "toolbox", "tools", "site-monitor", "sitemonitor", "database", "cron", "docker", "certificate", "alerts", "plugins", "backup"} {
+		if session.CanAccessModule(module) && (session.IsAdminSession() || module != "docker" && module != "cron") {
 			modules = append(modules, module)
 		}
 	}
 	if len(modules) > 0 {
 		allowed = allowed.Or("module IN ?", modules)
+	}
+	if session.CanUseFileManager() {
+		allowed = allowed.Or("module = ?", "file")
 	}
 	if !session.IsAdminSession() && session.CanAccessModule("cron") {
 		allowed = allowed.Or("(module = ? AND COALESCE(action, '') NOT IN ?)", "cron", auth.AdminCronTypes())
@@ -554,13 +605,16 @@ func (m *Manager) taskForRequest(c *gin.Context) (store.Task, bool) {
 	var row store.Task
 	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", c.Param("taskId")).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "任务不存在")
+			response.FailEvent(c, response.NotFound, "api.task_not_found")
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
 		return row, false
 	}
-	if (row.Module == "file" || row.Module == "docker" || row.Module == "cron" && auth.CronRequiresAdmin(row.Action)) && !auth.RequireAdminSession(c) {
+	if row.Module == "file" && !auth.RequireFileSession(c) {
+		return row, false
+	}
+	if (row.Module == "docker" || row.Module == "cron" && auth.CronRequiresAdmin(row.Action)) && !auth.RequireAdminSession(c) {
 		return row, false
 	}
 	if !auth.RequireModule(c, taskOrigin(row)) {
@@ -580,7 +634,7 @@ func (m *Manager) Detail(c *gin.Context, module string) {
 		if s, ok := c.GetQuery(p.key); ok {
 			v, e := strconv.Atoi(s)
 			if e != nil || v < p.min || v > p.max {
-				response.Fail(c, response.Invalid, "日志分页参数无效")
+				response.FailEvent(c, response.Invalid, "api.invalid_log_tab_parameter")
 				return
 			}
 			*p.dst = v
@@ -591,15 +645,16 @@ func (m *Manager) Detail(c *gin.Context, module string) {
 		return
 	}
 	if module != "" && row.Module != module {
-		response.Fail(c, response.NotFound, "任务不存在")
+		response.FailEvent(c, response.NotFound, "api.task_not_found")
 		return
 	}
-	logs, next, e := m.ReadLogs(row, offset, limit)
+	locale := localize.FromRequest(c.Request)
+	logs, next, e := m.readLogs(row, offset, limit, locale)
 	if e != nil {
-		response.Fail(c, response.System, "任务日志无法读取")
+		response.FailEvent(c, response.System, "api.could_not_read_task_logs")
 		return
 	}
-	v := view(row)
+	v := view(row, locale)
 	if module == "software" {
 		v["softwareId"] = row.ResourceID
 	}
@@ -608,8 +663,8 @@ func (m *Manager) Detail(c *gin.Context, module string) {
 	response.OK(c, v)
 }
 
-func view(r store.Task) map[string]any {
-	v := Summary(r)
+func view(r store.Task, locale localize.Locale) map[string]any {
+	v := Summary(r, locale)
 	var result json.RawMessage
 	if r.Result != nil {
 		raw := json.RawMessage(*r.Result)
@@ -618,6 +673,28 @@ func view(r store.Task) map[string]any {
 		}
 	}
 	v["result"] = result
+	if len(result) > 0 {
+		var fields map[string]any
+		decoder := json.NewDecoder(strings.NewReader(string(result)))
+		decoder.UseNumber()
+		if err := decoder.Decode(&fields); err == nil {
+			for _, key := range []string{"message", "msg", "notice", "warning", "reason"} {
+				if message, ok := fields[key].(string); ok {
+					fields[key] = locale.Record(message)
+				}
+			}
+			if items, ok := fields["results"].([]any); ok {
+				for _, entry := range items {
+					if item, ok := entry.(map[string]any); ok {
+						if message, ok := item["msg"].(string); ok {
+							item["msg"] = locale.Record(message)
+						}
+					}
+				}
+			}
+			v["result"] = fields
+		}
+	}
 	return v
 }
 
@@ -626,7 +703,7 @@ func (m *Manager) Acquire(key string) (func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed || m.ctx.Err() != nil {
-		return nil, errors.New("任务管理器已关闭")
+		return nil, localize.Error("error.task_manager_closed")
 	}
 	if m.locks[key] {
 		return nil, ErrBusy
@@ -646,13 +723,13 @@ func supportsCancellation(module, action string) bool {
 }
 
 // Summary 与全局任务列表使用相同字段，不包含日志和结果。
-func Summary(r store.Task) map[string]any {
+func Summary(r store.Task, locale localize.Locale) map[string]any {
 	var durationMs *int64
 	if r.FinishedAt != nil {
 		value := max(0, r.FinishedAt.Sub(r.StartedAt).Milliseconds())
 		durationMs = &value
 	}
-	return map[string]any{"durationMs": durationMs, "taskId": r.ID, "module": r.Module, "action": r.Action, "target": r.Target, "resourceId": r.ResourceID, "cronJobId": r.CronJobID, "status": r.Status, "exitCode": r.ExitCode, "startedAt": r.StartedAt, "finishedAt": r.FinishedAt, "errorCode": r.ErrorCode, "errorMsg": r.ErrorMsg, "logTruncated": r.LogTruncated,
+	return map[string]any{"durationMs": durationMs, "taskId": r.ID, "module": r.Module, "action": r.Action, "target": locale.Record(r.Target), "resourceId": r.ResourceID, "cronJobId": r.CronJobID, "status": r.Status, "exitCode": r.ExitCode, "startedAt": r.StartedAt, "finishedAt": r.FinishedAt, "errorCode": r.ErrorCode, "errorMsg": locale.Record(r.ErrorMsg), "logTruncated": r.LogTruncated,
 		"cancellable": r.Status == "running" && supportsCancellation(r.Module, r.Action)}
 }
 

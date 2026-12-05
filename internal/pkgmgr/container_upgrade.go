@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 func newerContainerRelease(id, a, b string) bool {
@@ -51,15 +53,15 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 		current = versionPattern.FindString(result.Stdout + result.Stderr)
 	}
 	if !newerContainerRelease(id, release.Version, current) {
-		return errors.New("请选择当前应用分支中更高的补丁版本")
+		return localize.Error("error.please_select_a_higher_patch_version_of")
 	}
 	if old.State.Status == "restarting" {
-		return errors.New("应用正在反复重启，请先修复当前实例再升级")
+		return localize.Error("error.applications_are_being_restarted_repeatedly_please_fix")
 	}
 	// 补丁升级沿用当前端口，待生效的端口由显式启动或重启应用。
 	port := old.databasePort(id)
 	if IsDatabaseContainer(id) && port == "" {
-		return errors.New("无法确认该数据库实例的本机端口")
+		return localize.Error("error.could_not_confirm_the_database_instance_s")
 	}
 	platform := releasePlatform(release)
 	image, err := m.pullContainer(ctx, release.URL, platform, log)
@@ -87,7 +89,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 		return err
 	}
 	if version := versionPattern.FindString(checkVersion.Stdout + checkVersion.Stderr); version != release.Version {
-		return fmt.Errorf("镜像程序版本为 %q，与所选的 %s 不一致", version, release.Version)
+		return localize.Error("error.image_program_version_as_with_the_chosen", fmt.Sprintf("%q", version), fmt.Sprintf("%s", release.Version))
 	}
 	name := "ezpanel-" + id
 	var args []string
@@ -125,21 +127,21 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 			}
 		}
 		if !same {
-			return errors.New("无法确认该实例的受管数据目录")
+			return localize.Error("error.a_directory_of_managed_data_that_could")
 		}
 	}
 	if id == "openresty" {
 		check := append([]string{"run", "--rm", "--pull=never", "--platform", platform}, args...)
 		if _, err := m.docker(ctx, time.Minute, append(check, image, "openresty", "-t", "-c", m.layout().OpenRestyConfig())...); err != nil {
-			return fmt.Errorf("新版 OpenResty 配置检查失败：%w", err)
+			return localize.Wrap("error.new_version_openresty_configuration_check_failed", 0, err)
 		}
-		log("新版 OpenResty 已通过配置检查")
+		localize.Emit(ctx, log, localize.New("task.a_new_version_of_openretty_has_been"))
 	}
 
 	if _, exists, err := m.inspectContainer(ctx, previous); err != nil {
 		return err
 	} else if exists {
-		log("清理上次升级留存的旧容器，其数据备份仍在")
+		localize.Emit(ctx, log, localize.New("task.cleans_up_old_containers_that_were_last"))
 		if _, err = m.docker(ctx, 30*time.Second, "rm", "-v", previous); err != nil {
 			return err
 		}
@@ -147,7 +149,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 	if _, exists, err := m.inspectContainer(ctx, candidate); err != nil {
 		return err
 	} else if exists {
-		return errors.New("上次升级的候选容器仍在，请先检查其状态")
+		return localize.Error("error.the_last_upgraded_container_is_still_open")
 	}
 
 	recovery := context.WithoutCancel(ctx)
@@ -158,7 +160,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 			return
 		}
 		if public && dataDir != "" {
-			failure = fmt.Errorf("新版已尝试对外启动，可能已有写入，保留当前数据、旧容器和原数据备份 %s：%w", backup, failure)
+			failure = localize.Wrap("error.the_new_version_has_been_tried_to", 1, fmt.Sprintf("%s", backup), failure)
 			return
 		}
 		if created {
@@ -204,10 +206,10 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 				}
 			}
 			if !persistent {
-				return errors.New("无法确认 Redis 已启用持久化，请先开启 AOF 或 RDB 再升级")
+				return localize.Error("error.could_not_confirm_that_redis_is_enabled")
 			}
 		}
-		log("进入切换窗口，正常停止旧服务")
+		localize.Emit(ctx, log, localize.New("task.enter_the_switch_window_and_stop_the"))
 		stop := []string{"stop", "--time", "90"}
 		if id == "openresty" {
 			stop = append(stop, "--signal", "SIGQUIT")
@@ -223,7 +225,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 			return err
 		}
 		if info.State.Running || (old.State.Running && info.State.ExitCode != 0) {
-			return errors.New("旧数据库未正常退出，取消数据切换")
+			return localize.Error("error.the_old_database_did_not_exit_properly")
 		}
 		backupDir, err := os.MkdirTemp(filepath.Dir(dataDir), "."+filepath.Base(dataDir)+"-upgrade-")
 		if err != nil {
@@ -233,7 +235,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 		stage := filepath.Join(backupDir, "staged")
 		backup = filepath.Join(backupDir, "original")
 		// 只允许隔离容器写入副本，旧版数据直到切换完成都保持原样。
-		log("正在创建隔离数据副本")
+		localize.Emit(ctx, log, localize.New("task.creating_a_copy_of_isolated_data"))
 		cp, err := m.LookPath("cp")
 		if err != nil {
 			return err
@@ -285,7 +287,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 			return err
 		}
 		if stagedInfo.State.ExitCode != 0 {
-			return errors.New("隔离数据库未正常退出，取消数据切换")
+			return localize.Error("error.dissociate_database_not_exited_properly_cancel_the")
 		}
 		if err = os.Rename(dataDir, backup); err != nil {
 			return err
@@ -298,7 +300,7 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 			return err
 		}
 		dataSwapped = true
-		log("新版数据库已在隔离环境通过验证，原数据备份：" + backup)
+		localize.Emit(ctx, log, localize.New("task.the_new_version_of_the_database_has", backup))
 	}
 	if _, err = m.docker(ctx, 20*time.Second, "rename", old.ID, previous); err != nil {
 		return err
@@ -323,6 +325,6 @@ func (m *Manager) upgradeContainerInstance(ctx context.Context, id, instance str
 			}
 		}
 	}
-	log("新版已接管，保留旧容器和已有配置")
+	localize.Emit(ctx, log, localize.New("task.the_new_version_has_been_taken_over"))
 	return nil
 }

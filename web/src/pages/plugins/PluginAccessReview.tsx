@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   Alert,
   Collapse,
@@ -30,7 +31,9 @@ function RiskTag({ risk }: Pick<PluginAccessItem, 'risk'>) {
   if (!risk) return null;
   return (
     <Tag color={risk === 'high' ? 'error' : 'warning'}>
-      {risk === 'high' ? '高风险' : '中风险'}
+      {risk === 'high'
+        ? translate('ui.high_risk')
+        : translate('ui.medium_risk')}
     </Tag>
   );
 }
@@ -69,12 +72,12 @@ export default function PluginAccessReview({
         items={[
           {
             key: 'name',
-            label: '插件',
+            label: translate('ui.plugin'),
             children: `${manifest.name} / ${manifest.id}`,
           },
           {
             key: 'version',
-            label: '版本 / 作者',
+            label: translate('ui.version_author'),
             children: (
               <>
                 {manifest.version} /{' '}
@@ -88,24 +91,35 @@ export default function PluginAccessReview({
                     {manifest.author || manifest.homepage}
                   </a>
                 ) : (
-                  manifest.author || '未提供'
+                  manifest.author || translate('ui.not_provided')
                 )}
               </>
             ),
           },
           {
             key: 'ui',
-            label: '前端',
-            children: manifest.uiMode === 'legacy' ? '原生嵌入' : '隔离页面',
+            label: translate('ui.frontend'),
+            children:
+              manifest.uiMode === 'legacy'
+                ? translate('ui.native_embedded')
+                : translate('ui.separate_pages'),
           },
           {
             key: 'sandbox',
-            label: '后端',
+            label: translate('ui.backend'),
             children: manifest.sandbox
-              ? `独立沙箱，CPU ${manifest.sandbox.cpuPercent || 100}%，内存 ${manifest.sandbox.memoryMiB || 256} MiB，任务数 ${manifest.sandbox.maxProcesses || 64}，${manifest.sandbox.network === 'outbound' ? '允许出站网络' : '仅本机回环'}`
+              ? translate(
+                  'ui.independent_sandbox_cpu_memory_mib_number_of_tasks',
+                  manifest.sandbox.cpuPercent || 100,
+                  manifest.sandbox.memoryMiB || 256,
+                  manifest.sandbox.maxProcesses || 64,
+                  manifest.sandbox.network === 'outbound'
+                    ? translate('ui.allow_outstation_network')
+                    : translate('ui.only_the_return_ring'),
+                )
               : manifest.type === 'process'
-                ? '兼容进程'
-                : '静态插件',
+                ? translate('ui.compatibility_process')
+                : translate('ui.static_plugins'),
           },
         ]}
       />
@@ -115,7 +129,7 @@ export default function PluginAccessReview({
         <Alert
           type={hasHighRisk ? 'error' : 'warning'}
           showIcon
-          message="请核对这些风险项"
+          message={translate('ui.please_check_these_risk_lines')}
           description={
             <Flex vertical gap={SPACING.sm}>
               <ul style={list}>
@@ -129,7 +143,9 @@ export default function PluginAccessReview({
               </ul>
               {!!manifest.execAllow?.length && (
                 <div>
-                  <Typography.Text strong>命令白名单</Typography.Text>{' '}
+                  <Typography.Text strong>
+                    {translate('ui.white_list_of_commands')}
+                  </Typography.Text>{' '}
                   {manifest.execAllow.map((command) => (
                     <Typography.Text key={command} code style={wrap}>
                       {command}
@@ -139,7 +155,9 @@ export default function PluginAccessReview({
               )}
               {!!manifest.fsRoots?.length && (
                 <div>
-                  <Typography.Text strong>文件访问目录</Typography.Text>{' '}
+                  <Typography.Text strong>
+                    {translate('ui.file_accessories')}
+                  </Typography.Text>{' '}
                   {manifest.fsRoots.map((root) => (
                     <Typography.Text key={root} code style={wrap}>
                       {root}
@@ -158,13 +176,19 @@ export default function PluginAccessReview({
           {
             key: 'permissions',
             label: onTogglePermission
-              ? `Host 权限（已开启 ${enabledCount} / ${permissions.length}）`
-              : `Host 权限（${permissions.length}）`,
+              ? translate(
+                  'ui.host_permissions_opened',
+                  enabledCount,
+                  permissions.length,
+                )
+              : translate('ui.host_permissions', permissions.length),
             children: (
               <Flex vertical gap={SPACING.sm}>
                 {onTogglePermission && permissions.length > 0 && (
                   <Typography.Text type="secondary">
-                    高风险权限安装后默认关闭；关闭权限后即时生效，对应「授权」项将同步禁用。
+                    {translate(
+                      'ui.default_closes_when_high_risk_privileges_are_installed',
+                    )}
                   </Typography.Text>
                 )}
                 {permissions.map((item) => {
@@ -181,7 +205,9 @@ export default function PluginAccessReview({
                           <Typography.Text strong>{item.label}</Typography.Text>
                           <Typography.Text code>{item.code}</Typography.Text>
                           <RiskTag risk={item.risk} />
-                          {onTogglePermission && !enabled && <Tag>已关闭</Tag>}
+                          {onTogglePermission && !enabled && (
+                            <Tag>{translate('ui.closed')}</Tag>
+                          )}
                         </Space>
                         {(onTogglePermission || !item.risk) && (
                           <div>
@@ -200,7 +226,11 @@ export default function PluginAccessReview({
                             !!togglingPermission &&
                             togglingPermission !== item.code
                           }
-                          aria-label={`开关 ${item.label}（${item.code}）`}
+                          aria-label={translate(
+                            'ui.switches',
+                            item.label,
+                            item.code,
+                          )}
                           onChange={(checked) =>
                             void onTogglePermission(item.code, checked)
                           }
@@ -211,11 +241,13 @@ export default function PluginAccessReview({
                 })}
                 {manifest.type === 'process' ? (
                   <Typography.Text type="secondary">
-                    进程插件还可读取自身信息、使用自己的键值存储、写日志及查看自己的任务。
+                    {translate(
+                      'ui.process_plugins_can_also_read_your_own_information',
+                    )}
                   </Typography.Text>
                 ) : permissions.length === 0 ? (
                   <Typography.Text type="secondary">
-                    未声明 Host 权限
+                    {translate('ui.not_declared_host_permissions')}
                   </Typography.Text>
                 ) : null}
               </Flex>
@@ -223,7 +255,10 @@ export default function PluginAccessReview({
           },
           {
             key: 'capabilities',
-            label: `面板扩展能力（${preview.capabilities.length}）`,
+            label: translate(
+              'ui.panel_extension_capability',
+              preview.capabilities.length,
+            ),
             children: preview.capabilities.length ? (
               <Descriptions
                 column={1}
@@ -236,14 +271,14 @@ export default function PluginAccessReview({
               />
             ) : (
               <Typography.Text type="secondary">
-                未声明面板扩展能力
+                {translate('ui.undeclared_panel_extension')}
               </Typography.Text>
             ),
           },
         ]}
       />
       <Typography.Text type="secondary">
-        清单根据插件声明和运行模式生成。请仅安装可信来源的插件。高风险权限安装后默认关闭，资源权限可在插件设置的「授权」页按类别或指定资源配置。
+        {translate('ui.the_list_is_generated_by_plugin_declaration_and')}
       </Typography.Text>
     </Flex>
   );

@@ -3,7 +3,6 @@ package pkgmgr
 import (
 	"context"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"golang.org/x/text/encoding/charmap"
 	"io"
 )
@@ -30,7 +30,7 @@ func decodePECL(data []byte, v any) error {
 		if strings.EqualFold(label, "iso-8859-1") {
 			return charmap.ISO8859_1.NewDecoder().Reader(r), nil
 		}
-		return nil, errors.New("不支持的PECL元数据编码")
+		return nil, localize.Error("error.unsupported_pecl_metadata_encoding")
 	}
 	return decoder.Decode(v)
 }
@@ -95,14 +95,14 @@ func (m *Manager) peclVersion(ctx context.Context, name, version, php string, ma
 		}
 		constraint := metadata.Dependencies.Required.PHP
 		if !strings.EqualFold(metadata.Name, name) {
-			return "", errors.New("PECL软件包名称不匹配")
+			return "", localize.Error("error.the_pecl_package_name_does_not_match")
 		}
 		if (constraint.Min != "" && phpVersionLess(php, constraint.Min)) || (constraint.Max != "" && phpVersionLess(constraint.Max, php)) || contains(constraint.Exclude, php) {
 			continue
 		}
 		return candidate, nil
 	}
-	return "", errors.New("没有兼容当前PHP版本的PECL稳定版本")
+	return "", localize.Error("error.no_pecl_stabilization_compatible_with_the_current")
 }
 
 func (m *Manager) ChangePHPExtension(ctx context.Context, id, name, version, action string, log func(string)) error {
@@ -119,7 +119,7 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 	name := PHPExtensionModule(requested)
 	source := phpExtensionSource(id, name)
 	if source == "manual" {
-		return errors.New("该扩展尚无可验证的厂商安装源，请按厂商文档手动安装")
+		return localize.Error("error.there_is_no_verifiable_vendor_installation_source")
 	}
 	if UsesDocker(id) {
 		if _, err := m.sourceRecord(id); os.IsNotExist(err) {
@@ -141,7 +141,7 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 		if normalized == name {
 			loaded = true
 			if action == "uninstall" && (r.Builtin || !r.Managed) {
-				return errors.New("该扩展为内置或由其他配置加载，请在配置文件中管理")
+				return localize.Error("error.this_extension_is_built_in_or_loaded")
 			}
 		}
 	}
@@ -156,11 +156,11 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 		if err = os.Remove(ini); err != nil {
 			return err
 		}
-		log("已移除当前PHP版本的扩展加载配置；重载PHP后生效，扩展二进制保留")
+		localize.Emit(ctx, log, localize.New("task.removed_the_current_php_version_s_extended"))
 		return nil
 	}
 	if loaded {
-		return errors.New("当前PHP已加载该扩展")
+		return localize.Error("error.current_php_has_loaded_this_extension")
 	}
 	if name == "phalcon" {
 		psr := false
@@ -168,7 +168,7 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 			psr = psr || row.Module == "psr"
 		}
 		if !psr {
-			log("先安装Phalcon依赖psr")
+			localize.Emit(ctx, log, localize.New("task.first_install_phalcon_dependent_psr"))
 			if err = m.changePHPExtension(ctx, id, "psr", "", "install", log); err != nil {
 				return err
 			}
@@ -244,7 +244,7 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 		if err != nil {
 			return err
 		}
-		log("安装官方PECL扩展：" + name + "-" + version + " → " + id)
+		localize.Emit(ctx, log, localize.New("task.installing_pecl_extension_for", name, version, id))
 		src, err = m.compatSource(ctx, work, name, "https://pecl.php.net/get/"+name+"-"+version+".tgz", "", log, true)
 	}
 	if err != nil {
@@ -279,7 +279,7 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 	}
 	check, err := m.Run(ctx, 15*time.Second, env, record.Prefix+"/bin/php", "-c", m.phpDirectory(id)+"/php.ini", "-d", directive+"="+name+".so", "-r", fmt.Sprintf(`exit(extension_loaded(%q)?0:1);`, moduleName))
 	if err != nil {
-		return fmt.Errorf("扩展加载检查失败：%s %s", check.Stdout, check.Stderr)
+		return localize.Error("error.extended_load_check_failed", fmt.Sprintf("%s", check.Stdout), fmt.Sprintf("%s", check.Stderr))
 	}
 	if old, e := os.ReadFile(ini); e == nil {
 		if err = os.WriteFile(ini+".panel-backup", old, 0600); err != nil {
@@ -297,6 +297,6 @@ func (m *Manager) changePHPExtension(ctx context.Context, id, requested, version
 	if err = os.Chmod(ini, 0644); err != nil {
 		return err
 	}
-	log("扩展已安装；请重载PHP服务使网站生效")
+	localize.Emit(ctx, log, localize.New("task.extensions_installed_please_reload_php_services_to"))
 	return nil
 }

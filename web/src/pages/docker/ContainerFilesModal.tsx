@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -163,7 +164,10 @@ export default function ContainerFilesModal({
       setEditorState((prev) => ({
         ...prev,
         loading: false,
-        error: err instanceof Error ? err.message : '读取文件内容失败',
+        error:
+          err instanceof Error
+            ? err.message
+            : translate('ui.failed_to_read_file_contents'),
       }));
     }
   }
@@ -176,7 +180,7 @@ export default function ContainerFilesModal({
         editorState.path,
         editorState.content,
       );
-      message.success('文件已保存');
+      message.success(translate('ui.file_saved'));
       setEditorState({
         open: false,
         loading: false,
@@ -196,7 +200,7 @@ export default function ContainerFilesModal({
     try {
       const target = joinContainerPath(currentPath, values.name);
       await mkdirContainerPath(containerId, target);
-      message.success('文件夹已创建');
+      message.success(translate('ui.synchronising_folder_4'));
       setMkdirOpen(false);
       mkdirForm.resetFields();
       void query.refetch();
@@ -211,7 +215,7 @@ export default function ContainerFilesModal({
     try {
       const target = joinContainerPath(currentPath, values.name);
       await createContainerFile(containerId, target, values.content ?? '');
-      message.success('文件已创建');
+      message.success(translate('ui.file_created'));
       setCreateFileOpen(false);
       createFileForm.resetFields();
       void query.refetch();
@@ -227,7 +231,7 @@ export default function ContainerFilesModal({
     try {
       const target = joinContainerPath(currentPath, values.newName);
       await renameContainerPath(containerId, renameTarget.path, target);
-      message.success('重命名成功');
+      message.success(translate('ui.rename_succeeded'));
       setRenameTarget(null);
       renameForm.resetFields();
       setSelectedPaths((prev) => prev.filter((p) => p !== renameTarget.path));
@@ -247,7 +251,7 @@ export default function ContainerFilesModal({
         chmodTarget.path,
         values.mode.trim(),
       );
-      message.success('权限已更新');
+      message.success(translate('ui.permissions_updated'));
       setChmodTarget(null);
       chmodForm.resetFields();
       void query.refetch();
@@ -268,7 +272,9 @@ export default function ContainerFilesModal({
         'entries',
       );
       message.success(
-        paths.length > 1 ? `已删除 ${paths.length} 项` : '删除成功',
+        paths.length > 1
+          ? translate('ui.deleted_item', paths.length)
+          : translate('ui.deleted_successfully'),
       );
       setSelectedPaths((prev) => prev.filter((p) => !paths.includes(p)));
     } finally {
@@ -285,8 +291,8 @@ export default function ContainerFilesModal({
       }
       message.success(
         files.length > 1
-          ? `已上传 ${files.length} 个文件`
-          : `已上传 ${files[0].name}`,
+          ? translate('ui.uploaded_file', files.length)
+          : translate('ui.uploaded', files[0].name),
       );
       void query.refetch();
     } finally {
@@ -331,7 +337,7 @@ export default function ContainerFilesModal({
   return (
     <Modal
       open
-      title={`容器文件管理 · ${containerName}`}
+      title={translate('ui.container_file_management', containerName)}
       width={1040}
       footer={null}
       onCancel={onClose}
@@ -340,14 +346,14 @@ export default function ContainerFilesModal({
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
         {/* 路径导航栏 */}
         <Flex gap={8} align="center" wrap>
-          <Tooltip title="返回上级">
+          <Tooltip title={translate('ui.back_to_your_superiors')}>
             <Button
               icon={<ArrowUp size={15} />}
               disabled={currentPath === '/'}
               onClick={goParent}
             />
           </Tooltip>
-          <Tooltip title="刷新">
+          <Tooltip title={translate('ui.refresh_2')}>
             <Button
               icon={<RotateCw size={15} />}
               loading={query.isFetching}
@@ -362,14 +368,16 @@ export default function ContainerFilesModal({
                 onChange={(e) => setPathInput(e.target.value)}
                 onPressEnter={() => navigateTo(pathInput)}
                 onBlur={() => setEditingPath(false)}
-                placeholder="输入容器内路径，例如 /etc"
+                placeholder={translate(
+                  'ui.enter_the_path_inside_the_container_e_g',
+                )}
               />
               <Button
                 type="primary"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => navigateTo(pathInput)}
               >
-                前往
+                {translate('ui.go')}
               </Button>
             </Space.Compact>
           ) : (
@@ -392,7 +400,7 @@ export default function ContainerFilesModal({
               }}
             >
               <Breadcrumb items={breadcrumbItems} />
-              <Tooltip title="编辑路径">
+              <Tooltip title={translate('ui.edit_path')}>
                 <Button
                   type="text"
                   size="small"
@@ -413,7 +421,7 @@ export default function ContainerFilesModal({
               setKeyword(e.target.value);
               setPage(1);
             }}
-            placeholder="搜索当前目录"
+            placeholder={translate('ui.search_current_directory')}
             style={{ width: 200 }}
           />
         </Flex>
@@ -428,7 +436,7 @@ export default function ContainerFilesModal({
                 setMkdirOpen(true);
               }}
             >
-              新建文件夹
+              {translate('ui.new_folder')}
             </Button>
             <Button
               icon={<FilePlus size={15} />}
@@ -437,14 +445,14 @@ export default function ContainerFilesModal({
                 setCreateFileOpen(true);
               }}
             >
-              新建文件
+              {translate('ui.new_file')}
             </Button>
             <Button
               icon={<Upload size={15} />}
               loading={uploading}
               onClick={() => uploadInputRef.current?.click()}
             >
-              上传文件
+              {translate('ui.upload_file')}
             </Button>
             <input
               ref={uploadInputRef}
@@ -455,21 +463,29 @@ export default function ContainerFilesModal({
             />
             {selectedPaths.length > 0 && (
               <Popconfirm
-                title={`确认删除选中的 ${selectedPaths.length} 项吗？`}
-                description="删除后不可恢复，请谨慎操作。"
-                okText="确认删除"
-                cancelText="取消"
+                title={translate(
+                  'ui.confirm_to_delete_the_selected_what',
+                  selectedPaths.length,
+                )}
+                description={translate(
+                  'ui.this_is_not_recoverable_after_deletion_please_proceed',
+                )}
+                okText={translate('ui.confirm_delete')}
+                cancelText={translate('ui.cancel_2')}
                 okButtonProps={{ danger: true, loading: submitting }}
                 onConfirm={() => void handleDelete(selectedPaths)}
               >
                 <Button danger icon={<Trash2 size={15} />}>
-                  批量删除 ({selectedPaths.length})
+                  {translate('ui.batch_delete_2')}
+                  {selectedPaths.length})
                 </Button>
               </Popconfirm>
             )}
           </Space>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            共 {query.data?.total ?? 0} 项
+            {translate('ui.total')}
+            {query.data?.total ?? 0}
+            {translate('ui.item')}
           </Typography.Text>
         </Flex>
 
@@ -499,14 +515,16 @@ export default function ContainerFilesModal({
             emptyText: (
               <Empty
                 description={
-                  keyword ? '未找到匹配的文件或目录' : '当前目录为空'
+                  keyword
+                    ? translate('ui.no_matching_files_or_directories_found')
+                    : translate('ui.current_directory_is_empty')
                 }
               />
             ),
           }}
           columns={[
             {
-              title: '名称',
+              title: translate('ui.name'),
               dataIndex: 'name',
               ellipsis: true,
               render: (_, entry) => (
@@ -546,12 +564,17 @@ export default function ContainerFilesModal({
               ),
             },
             {
-              title: '权限',
+              title: translate('ui.permissions_2'),
               dataIndex: 'mode',
               width: 130,
               render: (_, entry) => (
                 <Tooltip
-                  title={`${entry.permissions} (${entry.owner}:${entry.group})，点击修改权限`}
+                  title={translate(
+                    'ui.click_to_change_permissions',
+                    entry.permissions,
+                    entry.owner,
+                    entry.group,
+                  )}
                 >
                   <Button
                     type="link"
@@ -572,20 +595,24 @@ export default function ContainerFilesModal({
               ),
             },
             {
-              title: '大小',
+              title: translate('ui.size'),
               dataIndex: 'size',
               width: 96,
               render: (size: number, entry) =>
-                entry.isDir ? <Tag>目录</Tag> : formatSize(size),
+                entry.isDir ? (
+                  <Tag>{translate('ui.contents_2')}</Tag>
+                ) : (
+                  formatSize(size)
+                ),
             },
             {
-              title: '修改时间',
+              title: translate('ui.modified'),
               dataIndex: 'modTime',
               width: 160,
               ellipsis: true,
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               key: 'action',
               width: 240,
               render: (_, entry) => (
@@ -598,7 +625,7 @@ export default function ContainerFilesModal({
                       icon={<FilePenLine size={13} />}
                       onClick={() => void openEditor(entry)}
                     >
-                      编辑
+                      {translate('ui.edit_3')}
                     </Button>
                   )}
                   {!entry.isDir && (
@@ -611,7 +638,7 @@ export default function ContainerFilesModal({
                       target="_blank"
                       rel="noreferrer"
                     >
-                      下载
+                      {translate('ui.download_3')}
                     </Button>
                   )}
                   <Button
@@ -624,7 +651,7 @@ export default function ContainerFilesModal({
                       renameForm.setFieldsValue({ newName: entry.name });
                     }}
                   >
-                    重命名
+                    {translate('ui.rename')}
                   </Button>
                   <Button
                     type="link"
@@ -638,12 +665,15 @@ export default function ContainerFilesModal({
                       });
                     }}
                   >
-                    权限
+                    {translate('ui.permissions_2')}
                   </Button>
                   <Popconfirm
-                    title={`确认删除「${entry.name}」吗？`}
-                    okText="删除"
-                    cancelText="取消"
+                    title={translate(
+                      'ui.confirm_delete_is_that_it',
+                      entry.name,
+                    )}
+                    okText={translate('ui.delete_3')}
+                    cancelText={translate('ui.cancel_2')}
                     okButtonProps={{ danger: true }}
                     onConfirm={() => void handleDelete([entry.path])}
                   >
@@ -653,7 +683,7 @@ export default function ContainerFilesModal({
                       danger
                       style={{ padding: 0 }}
                     >
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -666,9 +696,9 @@ export default function ContainerFilesModal({
       {/* 新建文件夹 */}
       <Modal
         open={mkdirOpen}
-        title="新建文件夹"
-        okText="创建"
-        cancelText="取消"
+        title={translate('ui.new_folder')}
+        okText={translate('ui.create')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={submitting}
         destroyOnHidden
         onCancel={() => setMkdirOpen(false)}
@@ -682,25 +712,30 @@ export default function ContainerFilesModal({
           colon={false}
           style={{ marginTop: 16 }}
         >
-          <Form.Item label="当前目录">
+          <Form.Item label={translate('ui.current_directory')}>
             <Typography.Text code>{currentPath}</Typography.Text>
           </Form.Item>
           <Form.Item
-            label="文件夹名"
+            label={translate('ui.folder_name')}
             name="name"
             rules={[
-              { required: true, message: '请输入文件夹名称' },
+              {
+                required: true,
+                message: translate('ui.please_enter_a_folder_name'),
+              },
               {
                 validator: (_, val: string) =>
                   val && val.includes('..')
-                    ? Promise.reject(new Error('名称不能包含 ..'))
+                    ? Promise.reject(
+                        new Error(translate('ui.the_name_cannot_contain')),
+                      )
                     : Promise.resolve(),
               },
             ]}
           >
             <Input
               autoFocus
-              placeholder="例如 configs 或 sub/dir"
+              placeholder={translate('ui.e_g_configs_or_sub_dir')}
               onPressEnter={() => void handleMkdir()}
             />
           </Form.Item>
@@ -710,9 +745,9 @@ export default function ContainerFilesModal({
       {/* 新建文件 */}
       <Modal
         open={createFileOpen}
-        title="新建文件"
-        okText="创建"
-        cancelText="取消"
+        title={translate('ui.new_file')}
+        okText={translate('ui.create')}
+        cancelText={translate('ui.cancel_2')}
         width={600}
         confirmLoading={submitting}
         destroyOnHidden
@@ -727,20 +762,30 @@ export default function ContainerFilesModal({
           colon={false}
           style={{ marginTop: 16 }}
         >
-          <Form.Item label="当前目录">
+          <Form.Item label={translate('ui.current_directory')}>
             <Typography.Text code>{currentPath}</Typography.Text>
           </Form.Item>
           <Form.Item
-            label="文件名称"
+            label={translate('ui.file_name_2')}
             name="name"
-            rules={[{ required: true, message: '请输入文件名称' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_file_name'),
+              },
+            ]}
           >
-            <Input autoFocus placeholder="例如 app.conf" />
+            <Input
+              autoFocus
+              placeholder={translate('ui.for_example_app_conf')}
+            />
           </Form.Item>
-          <Form.Item label="初始内容" name="content">
+          <Form.Item label={translate('ui.initial_content')} name="content">
             <Input.TextArea
               rows={8}
-              placeholder="可选，留空则创建空文件"
+              placeholder={translate(
+                'ui.optional_leave_empty_create_empty_files',
+              )}
               style={{ fontFamily: 'monospace' }}
             />
           </Form.Item>
@@ -750,9 +795,9 @@ export default function ContainerFilesModal({
       {/* 重命名 */}
       <Modal
         open={Boolean(renameTarget)}
-        title="重命名 / 移动"
-        okText="确定"
-        cancelText="取消"
+        title={translate('ui.rename_move')}
+        okText={translate('ui.ok_2')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={submitting}
         destroyOnHidden
         onCancel={() => setRenameTarget(null)}
@@ -766,17 +811,22 @@ export default function ContainerFilesModal({
           colon={false}
           style={{ marginTop: 16 }}
         >
-          <Form.Item label="原路径">
+          <Form.Item label={translate('ui.original_path')}>
             <Typography.Text code>{renameTarget?.path}</Typography.Text>
           </Form.Item>
           <Form.Item
-            label="新名称"
+            label={translate('ui.new_name')}
             name="newName"
-            rules={[{ required: true, message: '请输入新名称或完整目标路径' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_a_new_name_or_full_target'),
+              },
+            ]}
           >
             <Input
               autoFocus
-              placeholder="输入新名称（或以 / 开头的完整路径）"
+              placeholder={translate('ui.enter_a_new_name_or_a_full_path')}
               onPressEnter={() => void handleRename()}
             />
           </Form.Item>
@@ -786,9 +836,9 @@ export default function ContainerFilesModal({
       {/* 修改权限 */}
       <Modal
         open={Boolean(chmodTarget)}
-        title="修改权限 (chmod)"
-        okText="保存"
-        cancelText="取消"
+        title={translate('ui.modify_permissions_chmod')}
+        okText={translate('ui.save_2')}
+        cancelText={translate('ui.cancel_2')}
         confirmLoading={submitting}
         destroyOnHidden
         onCancel={() => setChmodTarget(null)}
@@ -802,24 +852,29 @@ export default function ContainerFilesModal({
           colon={false}
           style={{ marginTop: 16 }}
         >
-          <Form.Item label="目标路径">
+          <Form.Item label={translate('ui.destination_path')}>
             <Typography.Text code>{chmodTarget?.path}</Typography.Text>
           </Form.Item>
           <Form.Item
-            label="权限模式"
+            label={translate('ui.permission_mode')}
             name="mode"
             rules={[
-              { required: true, message: '请输入八进制权限' },
+              {
+                required: true,
+                message: translate('ui.please_enter_octal_permissions'),
+              },
               {
                 pattern: /^[0-7]{3,4}$/,
-                message: '请输入 3-4 位八进制数字（如 644 或 0755）',
+                message: translate('ui.please_enter_3_4_bit_octal_numbers_e'),
               },
             ]}
-            extra="常用：0644（普通文件）、0755（目录/可执行）、0600（仅所有者）"
+            extra={translate(
+              'ui.common_0644_general_documents_0755_catalogue_enabled_0600',
+            )}
           >
             <Input
               autoFocus
-              placeholder="例如 0644 或 0755"
+              placeholder={translate('ui.for_example_0644_or_0755')}
               onPressEnter={() => void handleChmod()}
             />
           </Form.Item>
@@ -829,10 +884,10 @@ export default function ContainerFilesModal({
       {/* 在线代码/文本编辑器 */}
       <Modal
         open={editorState.open}
-        title={`在线编辑 · ${editorState.path}`}
+        title={translate('ui.online_editor', editorState.path)}
         width={820}
-        okText="保存"
-        cancelText="关闭"
+        okText={translate('ui.save_2')}
+        cancelText={translate('ui.close_2')}
         okButtonProps={{
           disabled: editorState.loading || Boolean(editorState.error),
         }}
@@ -853,7 +908,7 @@ export default function ContainerFilesModal({
       >
         {editorState.loading ? (
           <Flex justify="center" style={{ padding: 48 }}>
-            <Spin tip="正在读取文件内容..." />
+            <Spin tip={translate('ui.reading_file')} />
           </Flex>
         ) : editorState.error ? (
           <Alert
@@ -870,10 +925,13 @@ export default function ContainerFilesModal({
             colon={false}
             style={{ marginTop: 16 }}
           >
-            <Form.Item label="文件路径">
+            <Form.Item label={translate('ui.file_path')}>
               <Typography.Text code>{editorState.path}</Typography.Text>
             </Form.Item>
-            <Form.Item label="文件内容" style={{ marginBottom: 0 }}>
+            <Form.Item
+              label={translate('ui.document_contents')}
+              style={{ marginBottom: 0 }}
+            >
               <Input.TextArea
                 rows={18}
                 value={editorState.content}

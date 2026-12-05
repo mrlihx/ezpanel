@@ -1,13 +1,13 @@
 package file
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 )
 
@@ -46,7 +46,7 @@ func (m *Module) checkSharePath(path string) error {
 	return nil
 }
 
-var errShareOutsideRoots = errors.New("只允许分享默认建站目录或 shareRoots 配置的目录中的文件")
+var errShareOutsideRoots = localize.Error("error.only_share_files_in_the_default_builder")
 
 func (m *Module) openShareObject(path string) (*os.File, os.FileInfo, error) {
 	if err := m.checkSharePath(path); err != nil {
@@ -63,7 +63,7 @@ func (m *Module) openShareObject(path string) (*os.File, os.FileInfo, error) {
 	}
 	info, err := file.Stat()
 	if err == nil && !info.IsDir() && !info.Mode().IsRegular() {
-		err = errors.New("仅支持分享普通文件或目录")
+		err = localize.Error("error.only_share_common_files_or_directories_is")
 	}
 	if err != nil {
 		file.Close()

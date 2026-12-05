@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { confirmations } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -59,7 +61,7 @@ export default function TrashModal(props: Props) {
       <Modal
         open={props.open}
         onCancel={props.onClose}
-        title="回收站"
+        title={translate('ui.trash')}
         width={1000}
         footer={null}
         destroyOnHidden
@@ -71,7 +73,7 @@ export default function TrashModal(props: Props) {
           items={[
             {
               key: 'files',
-              label: '文件回收站',
+              label: translate('ui.documentbin'),
               children: (
                 <>
                   {config.error && (
@@ -88,7 +90,7 @@ export default function TrashModal(props: Props) {
             },
             {
               key: 'database',
-              label: '数据库回收站',
+              label: translate('ui.database_trash'),
               children: <DatabaseTrash onTask={setTask} />,
             },
           ]}
@@ -97,7 +99,7 @@ export default function TrashModal(props: Props) {
       <TaskDrawer
         open={!!task}
         taskId={task ?? null}
-        title="回收站任务"
+        title={translate('ui.trash_tasks')}
         onClose={() => setTask(undefined)}
         onSettled={(finished) => {
           if (finished.action !== 'trash-delete') {
@@ -175,15 +177,15 @@ function FileTrashBody({
   function restore(ids: React.Key[]) {
     let overwrite = false;
     modal.confirm({
-      title: `还原 ${ids.length} 项`,
+      title: translate('ui.revert_item', ids.length),
       content: (
         <Space direction="vertical">
           <Typography.Text>
-            目标已存在时默认保留原文件。覆盖仅适用于普通文件。
+            {translate('ui.saves_the_original_file_by_default_when_the')}
           </Typography.Text>
           <Switch
-            checkedChildren="覆盖普通文件"
-            unCheckedChildren="不覆盖"
+            checkedChildren={translate('ui.overwrite_regular_files')}
+            unCheckedChildren={translate('ui.keep_existing_files')}
             onChange={(value) => {
               overwrite = value;
             }}
@@ -199,8 +201,8 @@ function FileTrashBody({
   }
   function purge(ids: React.Key[]) {
     modal.confirm({
-      title: `彻底删除 ${ids.length} 项？`,
-      content: '删除后不可恢复。',
+      title: translate('ui.delete_completely_what_s_wrong', ids.length),
+      content: translate('ui.this_deletion_cannot_be_undone'),
       okButtonProps: { danger: true },
       onOk: () => submit('/trash', ids),
     });
@@ -211,11 +213,11 @@ function FileTrashBody({
         <Segmented
           value={type}
           options={[
-            { label: '全部', value: 'all' },
-            { label: '文件', value: 'file' },
-            { label: '目录', value: 'dir' },
-            { label: '图片', value: 'image' },
-            { label: '文档', value: 'doc' },
+            { label: translate('ui.all_2'), value: 'all' },
+            { label: translate('ui.files'), value: 'file' },
+            { label: translate('ui.contents_2'), value: 'dir' },
+            { label: translate('ui.pictures'), value: 'image' },
+            { label: translate('ui.document'), value: 'doc' },
           ]}
           onChange={(value) => {
             setType(value);
@@ -224,7 +226,7 @@ function FileTrashBody({
           }}
         />
         <Input.Search
-          placeholder="搜索文件名"
+          placeholder={translate('ui.search_filename')}
           allowClear
           onSearch={(value) => {
             setKeyword(value);
@@ -233,7 +235,7 @@ function FileTrashBody({
           }}
         />
         <Space>
-          文件回收站
+          {translate('ui.documentbin')}
           <Switch
             checked={config?.enabled ?? true}
             loading={switching}
@@ -259,19 +261,19 @@ function FileTrashBody({
             setEmptyOpen(true);
           }}
         >
-          清空回收站
+          {translate('ui.empty_trash')}
         </Button>
       </Space>
       <Space style={{ marginBottom: SPACING.md }}>
         <Button disabled={!selected.length} onClick={() => restore(selected)}>
-          批量还原
+          {translate('ui.bulk_restore')}
         </Button>
         <Button
           danger
           disabled={!selected.length}
           onClick={() => purge(selected)}
         >
-          批量彻底删除
+          {translate('ui.bulk_deleted')}
         </Button>
         <Typography.Text type="secondary">
           {formatSize(config?.totalSize ?? 0)} /{' '}
@@ -281,8 +283,12 @@ function FileTrashBody({
       {query.error && (
         <Alert
           type="error"
-          message="回收站读取失败"
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          message={translate('ui.could_not_load_the_trash')}
+          action={
+            <Button onClick={() => void query.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <ContentSizedTable<TrashEntry>
@@ -306,7 +312,7 @@ function FileTrashBody({
         }}
         columns={[
           {
-            title: '文件名',
+            title: translate('ui.file_name'),
             dataIndex: 'name',
             render: (name: string, row) => (
               <Space>
@@ -316,21 +322,25 @@ function FileTrashBody({
             ),
           },
           {
-            title: '原路径',
+            title: translate('ui.original_path'),
             dataIndex: 'originalPath',
             ellipsis: true,
             width: 250,
             render: (p: string) => <Tooltip title={p}>{p}</Tooltip>,
           },
           {
-            title: '大小',
+            title: translate('ui.size'),
             dataIndex: 'size',
             align: 'right',
             render: formatSize,
           },
-          { title: '删除时间', dataIndex: 'deletedAt', render: formatTime },
           {
-            title: '操作',
+            title: translate('ui.delete_time'),
+            dataIndex: 'deletedAt',
+            render: formatTime,
+          },
+          {
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -338,7 +348,7 @@ function FileTrashBody({
                   size="small"
                   onClick={() => restore([row.id])}
                 >
-                  还原
+                  {translate('ui.restore_3')}
                 </Button>
                 <Button
                   type="link"
@@ -346,7 +356,7 @@ function FileTrashBody({
                   size="small"
                   onClick={() => purge([row.id])}
                 >
-                  彻底删除
+                  {translate('ui.delete_permanently')}
                 </Button>
               </Space>
             ),
@@ -355,17 +365,23 @@ function FileTrashBody({
       />
       <Modal
         open={emptyOpen}
-        title="清空文件回收站"
+        title={translate('ui.empty_filebin')}
         onCancel={() => setEmptyOpen(false)}
         confirmLoading={emptying}
         okButtonProps={{
           danger: true,
-          disabled: confirmation !== '确认清空文件回收站',
+          disabled: confirmation !== confirmations.trash.label,
         }}
         onOk={async () => {
           setEmptying(true);
           try {
-            await submit('/trash/empty', undefined, confirmation);
+            await submit(
+              '/trash/empty',
+              undefined,
+              confirmation === confirmations.trash.label
+                ? confirmations.trash.code
+                : '',
+            );
             setEmptyOpen(false);
           } finally {
             setEmptying(false);
@@ -373,10 +389,13 @@ function FileTrashBody({
         }}
       >
         <Typography.Paragraph>
-          所有文件将永久删除。输入「确认清空文件回收站」继续。
+          {translate(
+            'ui.all_files_will_be_permanently_deleted_type_to',
+            confirmations.trash.label,
+          )}
         </Typography.Paragraph>
         <Input
-          aria-label="确认清空文件回收站"
+          aria-label={translate('ui.confirm_empty_filebin')}
           value={confirmation}
           onChange={(e) => setConfirmation(e.target.value)}
         />

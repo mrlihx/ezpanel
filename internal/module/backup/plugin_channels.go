@@ -3,13 +3,13 @@ package backup
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -19,11 +19,12 @@ import (
 const PluginProtocolPrefix = "plugin:"
 
 type ChannelField struct {
-	Key      string   `json:"key" yaml:"key"`
-	Label    string   `json:"label" yaml:"label"`
-	Type     string   `json:"type" yaml:"type"`
-	Required bool     `json:"required,omitempty" yaml:"required,omitempty"`
-	Options  []string `json:"options,omitempty" yaml:"options,omitempty"`
+	Key          string            `json:"key" yaml:"key"`
+	Label        string            `json:"label" yaml:"label"`
+	Type         string            `json:"type" yaml:"type"`
+	Required     bool              `json:"required,omitempty" yaml:"required,omitempty"`
+	Options      []string          `json:"options,omitempty" yaml:"options,omitempty"`
+	OptionLabels map[string]string `json:"optionLabels,omitempty" yaml:"-"`
 }
 
 type PluginProvider struct {
@@ -51,9 +52,9 @@ type pluginChannelFields struct {
 func (m *Module) SetPluginStorage(provider PluginStorage) { m.channels.plugins = provider }
 
 func (m *Module) listProviders(c *gin.Context) {
-	rows, err := m.channels.providers(c.Request.Context())
+	rows, err := m.channels.providers(localize.WithLocale(c.Request.Context(), localize.FromRequest(c.Request)))
 	if err != nil {
-		response.Fail(c, response.System, "无法读取插件存储服务")
+		response.FailEvent(c, response.System, "api.could_not_read_plugin_storage_service")
 		return
 	}
 	response.OK(c, rows)
@@ -73,7 +74,7 @@ func (s *channelStorage) readPluginFields(channel backupChannel) (pluginChannelF
 		err = json.Unmarshal([]byte(data), &fields)
 	}
 	if err != nil {
-		return fields, errors.New("无法读取插件渠道配置")
+		return fields, localize.Error("error.could_not_read_plugin_channel_configuration")
 	}
 	return fields, nil
 }
@@ -81,15 +82,15 @@ func (s *channelStorage) readPluginFields(channel backupChannel) (pluginChannelF
 func (s *channelStorage) draftPluginChannel(ctx context.Context, in channelInput, old backupChannel) (backupChannel, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len([]rune(in.Name)) > 64 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
-		return backupChannel{}, errors.New("请输入有效的渠道名称")
+		return backupChannel{}, localize.Error("error.please_enter_a_valid_channel_name")
 	}
 	providers, err := s.providers(ctx)
 	if err != nil {
-		return backupChannel{}, errors.New("无法读取插件存储服务")
+		return backupChannel{}, localize.Error("error.could_not_read_plugin_storage_service")
 	}
 	index := slices.IndexFunc(providers, func(p PluginProvider) bool { return p.Protocol == in.Protocol })
 	if index < 0 {
-		return backupChannel{}, errors.New("存储插件未运行，请先启用插件")
+		return backupChannel{}, localize.Error("error.storage_plugin_not_running_please_enable_plugin")
 	}
 	var previous pluginChannelFields
 	if old.ID != "" {
@@ -108,17 +109,17 @@ func (s *channelStorage) draftPluginChannel(ctx context.Context, in channelInput
 			}
 		}
 		if len(value) > 4096 || strings.ContainsRune(value, 0) || schema.Required && strings.TrimSpace(value) == "" {
-			return backupChannel{}, errors.New("请检查字段：" + schema.Label)
+			return backupChannel{}, localize.Error("error.invalid_backup_field", schema.Label)
 		}
 		if value != "" {
 			switch schema.Type {
 			case "number":
 				if _, err := strconv.ParseInt(value, 10, 64); err != nil {
-					return backupChannel{}, errors.New("请输入整数：" + schema.Label)
+					return backupChannel{}, localize.Error("error.integer_backup_field", schema.Label)
 				}
 			case "select":
 				if !slices.Contains(schema.Options, value) {
-					return backupChannel{}, errors.New("请选择有效的选项：" + schema.Label)
+					return backupChannel{}, localize.Error("error.invalid_backup_option", schema.Label)
 				}
 			}
 		}
@@ -126,7 +127,7 @@ func (s *channelStorage) draftPluginChannel(ctx context.Context, in channelInput
 	}
 	data, _ := json.Marshal(fields)
 	if len(data) > 8192 {
-		return backupChannel{}, errors.New("插件渠道配置过大")
+		return backupChannel{}, localize.Error("error.plugin_channel_is_too_large")
 	}
 	secret, err := store.Encrypt(s.key, string(data))
 	return backupChannel{ID: old.ID, Name: in.Name, Protocol: in.Protocol, Secret: secret, Enabled: in.Enabled}, err
@@ -136,7 +137,7 @@ func (m *Module) savePluginChannel(c *gin.Context, in channelInput, old backupCh
 	ctx := c.Request.Context()
 	row, err := m.channels.draftPluginChannel(ctx, in, old)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	db := m.db.WithContext(ctx)
@@ -165,7 +166,7 @@ func (m *Module) savePluginChannel(c *gin.Context, in channelInput, old backupCh
 	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: backup_channels.name") {
-			response.Fail(c, response.Conflict, "备份渠道名称已存在")
+			response.FailEvent(c, response.Conflict, "api.backup_channel_name_already_exists")
 		} else {
 			channelFailure(c, err)
 		}
@@ -176,7 +177,7 @@ func (m *Module) savePluginChannel(c *gin.Context, in channelInput, old backupCh
 
 func (s *channelStorage) callPlugin(ctx context.Context, row backupChannel, action, key string, body io.Reader) (io.ReadCloser, error) {
 	if s.plugins == nil {
-		return nil, errors.New("存储插件不可用")
+		return nil, localize.Error("error.storage_plugin_not_available")
 	}
 	fields, err := s.readPluginFields(row)
 	if err != nil {
@@ -193,7 +194,7 @@ func (m *Module) PluginStorageInUse(pluginID string) error {
 		return err
 	}
 	if count > 0 {
-		return errors.New("该插件仍有备份渠道，请先迁移备份并删除渠道")
+		return localize.Error("error.the_plugin_still_has_backup_channels_please")
 	}
 	return nil
 }

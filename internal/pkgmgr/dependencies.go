@@ -2,10 +2,11 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 // 先查询服务器实际安装状态，包管理器只接收缺失项，避免重复刷新源和安装依赖。
@@ -24,7 +25,7 @@ func (m *Manager) missingPackages(ctx context.Context, sys System, packages []st
 		return nil, ctx.Err()
 	}
 	if result.Truncated || (err != nil && result.ExitCode != 1) {
-		return nil, errors.New("无法完整读取服务器依赖状态，未继续安装")
+		return nil, localize.Error("error.unable_to_read_server_dependency_fully_not")
 	}
 	installed := map[string]bool{}
 	for _, line := range strings.Split(result.Stdout, "\n") {
@@ -43,9 +44,9 @@ func (m *Manager) missingPackages(ctx context.Context, sys System, packages []st
 			missing = append(missing, pkg)
 		}
 	}
-	log(fmt.Sprintf("依赖检查：%d项已安装，%d项缺失", len(packages)-len(missing), len(missing)))
+	localize.Emit(ctx, log, localize.New("task.dependence_on_inspection_the_project_has_been", fmt.Sprintf("%d", len(packages)-len(missing)), fmt.Sprintf("%d", len(missing))))
 	if len(missing) > 0 {
-		log("缺失依赖：" + strings.Join(missing, ", "))
+		localize.Emit(ctx, log, localize.New("task.missing_dependency", strings.Join(missing, ", ")))
 	}
 	return missing, nil
 }

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { confirmations } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Form, Input, Modal, Space, Tooltip } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -55,7 +57,9 @@ export default function RootPasswordModal({
           method: 'PUT',
           data: { password },
         });
-        void message.success('ROOT密码已修改');
+        void message.success(
+          translate('ui.the_root_password_has_been_modified'),
+        );
         onSaved();
       }
       onClose();
@@ -66,43 +70,54 @@ export default function RootPasswordModal({
   const confirm = () => {
     let value = '';
     modal.confirm({
-      title: '强制重置本机ROOT密码？',
+      title: translate('ui.force_the_root_password_to_reset_the_machine'),
       content: (
         <Space direction="vertical">
           <span>
-            不使用旧密码恢复root@localhost，MySQL会短暂重启。数据库自身密码策略仍需满足。
+            {translate('ui.mysql_will_be_restarted_briefly_without_using_the')}
           </span>
           <Input
-            aria-label="确认重置ROOT密码"
-            placeholder="输入 确认重置ROOT密码"
+            aria-label={translate(
+              'ui.confirm_that_the_root_password_is_being_reset',
+            )}
+            placeholder={translate(
+              'ui.type_2',
+              confirmations.rootPassword.label,
+            )}
             onChange={(e) => {
               value = e.target.value;
             }}
           />
         </Space>
       ),
-      okText: '确认重置',
+      okText: translate('ui.confirm_reset'),
       okButtonProps: { danger: true },
       onOk: () => {
-        if (value !== '确认重置ROOT密码') {
-          void message.error('请输入确认重置ROOT密码');
-          return Promise.reject(new Error('确认文案不符'));
+        if (value !== confirmations.rootPassword.label) {
+          void message.error(
+            translate('ui.enter_2', confirmations.rootPassword.label),
+          );
+          return Promise.reject(
+            new Error(translate('ui.the_confirmation_text_does_not_match')),
+          );
         }
-        return submit(value);
+        return submit(confirmations.rootPassword.code);
       },
     });
   };
   return (
     <Modal
       open
-      title="ROOT密码"
+      title={translate('ui.root_password')}
       width={620}
       styles={{ body: { paddingBlock: 24 } }}
       onCancel={onClose}
       closable={!saving}
       cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
-      okText={local ? '强制重置' : '修改密码'}
+      okText={
+        local ? translate('ui.force_reset') : translate('ui.change_password')
+      }
       okButtonProps={{ disabled: loading || !password || (!local && !!error) }}
       onOk={() => (local ? confirm() : void submit())}
     >
@@ -115,18 +130,21 @@ export default function RootPasswordModal({
         wrapperCol={{ flex: 1 }}
         colon={false}
       >
-        <Form.Item label="ROOT密码" style={{ marginBottom: 12 }}>
+        <Form.Item
+          label={translate('ui.root_password')}
+          style={{ marginBottom: 12 }}
+        >
           <Space.Compact style={{ width: '100%' }}>
             <Input
-              aria-label="ROOT密码"
+              aria-label={translate('ui.root_password')}
               autoComplete="off"
               value={password}
               disabled={loading || saving}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <Tooltip title="随机密码">
+            <Tooltip title={translate('ui.random_password')}>
               <Button
-                aria-label="生成随机密码"
+                aria-label={translate('ui.generate_random_password')}
                 disabled={loading || saving}
                 icon={<ReloadOutlined />}
                 onClick={() => {
@@ -147,8 +165,8 @@ export default function RootPasswordModal({
         <Form.Item label=" " style={{ marginBottom: 0 }}>
           <span style={{ color: 'var(--ant-color-text-secondary, #737373)' }}>
             {local
-              ? '显示面板保存的密码。强制重置无需旧密码，后台完成后同步面板凭据。'
-              : '显示面板保存的密码，保存后同步管理员连接凭据。'}
+              ? translate('ui.displays_the_password_that_the_panel_saves_force')
+              : translate('ui.displays_the_password_that_the_panel_saves_and')}
           </span>
         </Form.Item>
       </Form>

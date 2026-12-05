@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"ezpanel/internal/catalog"
+	"ezpanel/internal/localize"
 )
 
 func main() {
@@ -46,7 +47,7 @@ func run(dir string, revision uint64, output, indexDir string, check, official b
 	}
 	if indexDir != "" {
 		if !official {
-			return fmt.Errorf("独立文件发布需要官方目录签名")
+			return localize.Error("error.publishing_separate_catalog_files_requires_an_official")
 		}
 		return catalog.WriteOfficialIndex(b, os.DirFS(dir), indexDir, os.Getenv(key))
 	}

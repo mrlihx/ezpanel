@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -112,8 +113,8 @@ export default function NetworkDetails({
     <Space direction="vertical" size={SPACING.lg} style={{ width: '100%' }}>
       <Flex justify="space-between" align="center" gap={SPACING.md} wrap>
         <Input.Search
-          placeholder="搜索 PID、进程名称、IP 或端口"
-          aria-label="搜索网络进程"
+          placeholder={translate('ui.search_pid_process_ip_or_port')}
+          aria-label={translate('ui.search_network_process')}
           allowClear
           maxLength={256}
           onSearch={search}
@@ -126,22 +127,31 @@ export default function NetworkDetails({
           }}
         />
         <Button loading={list.isFetching} onClick={() => void list.refetch()}>
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
       </Flex>
       <Typography.Text type="secondary">
-        连接数与 IP 数来自当前可见连接；速率仅统计可连续采样的 TCP 连接，单位
-        B/s（按 KiB、MiB 换算）。UDP、首次采样或无法读取计数时显示 --。
+        {translate(
+          'ui.connection_and_ip_counts_reflect_the_connections_currently',
+        )}
       </Typography.Text>
       {list.data?.notice && <Alert type="info" message={list.data.notice} />}
       {listError && (
         <Alert
           type="error"
           message={
-            list.data ? '网络详情更新失败，显示上次数据' : '网络详情加载失败'
+            list.data
+              ? translate(
+                  'ui.network_details_update_failed_to_display_last_data',
+                )
+              : translate('ui.network_details_loaded_failed')
           }
           description={listError}
-          action={<Button onClick={() => void list.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void list.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <ContentSizedTable<NetworkProcess>
@@ -160,7 +170,7 @@ export default function NetworkDetails({
                 total: list.data?.total,
                 showSizeChanger: true,
                 pageSizeOptions: [20, 50, 100],
-                showTotal: (total) => `共 ${total} 个进程`,
+                showTotal: (total) => translate('ui.processes', total),
                 onChange: (page, pageSize) => setPagination({ page, pageSize }),
               }
             : false
@@ -171,48 +181,74 @@ export default function NetworkDetails({
             dataIndex: 'pid',
             align: 'right',
             render: (value: number) => (
-              <Tooltip title={value > 0 ? undefined : '无法读取所属进程 PID'}>
+              <Tooltip
+                title={
+                  value > 0
+                    ? undefined
+                    : translate('ui.unable_to_read_process_pid')
+                }
+              >
                 {value > 0 ? value : '--'}
               </Tooltip>
             ),
           },
           {
-            title: '名称',
+            title: translate('ui.name'),
             dataIndex: 'name',
             ellipsis: true,
             className: 'network-process-name',
             render: (value: string) => (
-              <Tooltip title={value || '进程名称不可读取'}>
+              <Tooltip
+                title={value || translate('ui.process_name_not_readable')}
+              >
                 {value || '--'}
               </Tooltip>
             ),
           },
           {
-            title: '监听 IP',
+            title: translate('ui.listening_ip'),
             dataIndex: 'listenIPs',
             ellipsis: true,
             className: 'network-process-ips',
             render: (value: string[]) => (
               <Tooltip
-                title={value.length ? value.join(', ') : '未发现监听地址'}
+                title={
+                  value.length
+                    ? value.join(', ')
+                    : translate('ui.no_listening_address_found_2')
+                }
               >
                 {value.join(', ') || '--'}
               </Tooltip>
             ),
           },
           {
-            title: '端口',
+            title: translate('ui.port'),
             dataIndex: 'ports',
             render: (value: string[]) => (
-              <Tooltip title={value.length ? undefined : '未发现可见端口'}>
+              <Tooltip
+                title={
+                  value.length
+                    ? undefined
+                    : translate('ui.no_visible_port_found_2')
+                }
+              >
                 {value.join(', ') || '--'}
               </Tooltip>
             ),
           },
-          { title: 'IP 数', dataIndex: 'ipCount', align: 'right' },
-          { title: '连接数', dataIndex: 'connectionCount', align: 'right' },
           {
-            title: '上传速率',
+            title: translate('ui.unique_ips'),
+            dataIndex: 'ipCount',
+            align: 'right',
+          },
+          {
+            title: translate('ui.connections'),
+            dataIndex: 'connectionCount',
+            align: 'right',
+          },
+          {
+            title: translate('ui.upload_rate'),
             dataIndex: 'upload',
             align: 'right',
             render: (value: number | null, process) => (
@@ -220,7 +256,7 @@ export default function NetworkDetails({
             ),
           },
           {
-            title: '下载速率',
+            title: translate('ui.download_rate'),
             dataIndex: 'download',
             align: 'right',
             render: (value: number | null, process) => (
@@ -230,14 +266,16 @@ export default function NetworkDetails({
           ...(isAdmin
             ? [
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   fixed: fixedActions,
                   render: (_: unknown, process: NetworkProcess) => (
                     <Tooltip
                       title={
                         process.pid > 0 && process.started > 0
                           ? undefined
-                          : '无法确认 PID 或启动时间，不能查看进程详情'
+                          : translate(
+                              'ui.could_not_confirm_pid_or_startup_time_could',
+                            )
                       }
                     >
                       <span>
@@ -250,7 +288,7 @@ export default function NetworkDetails({
                             setSelected(process);
                           }}
                         >
-                          详情
+                          {translate('ui.details_2')}
                         </Button>
                       </span>
                     </Tooltip>
@@ -262,11 +300,16 @@ export default function NetworkDetails({
       />
       {list.data?.sampledAt && (
         <Typography.Text type="secondary">
-          采样时间：{new Date(list.data.sampledAt).toLocaleString()}
+          {translate('ui.sample_time_2')}
+          {new Date(list.data.sampledAt).toLocaleString()}
         </Typography.Text>
       )}
       <Drawer
-        title={selected ? `网络详情 · PID ${selected.pid}` : '网络详情'}
+        title={
+          selected
+            ? translate('ui.network_details_pid', selected.pid)
+            : translate('ui.network_details')
+        }
         open={isAdmin && selected !== null}
         onClose={() => setSelected(null)}
         width={LAYOUT.logDrawerWidth}
@@ -275,7 +318,7 @@ export default function NetworkDetails({
             loading={detail.isFetching}
             onClick={() => void detail.refetch()}
           >
-            刷新
+            {translate('ui.refresh_2')}
           </Button>
         }
       >
@@ -284,11 +327,17 @@ export default function NetworkDetails({
             <Alert
               type="error"
               message={
-                data ? '连接信息更新失败，显示上次数据' : '连接信息加载失败'
+                data
+                  ? translate(
+                      'ui.connection_information_update_failed_to_display_last_data',
+                    )
+                  : translate('ui.connection_information_loaded_failed')
               }
               description={detailError}
               action={
-                <Button onClick={() => void detail.refetch()}>重试</Button>
+                <Button onClick={() => void detail.refetch()}>
+                  {translate('ui.retry')}
+                </Button>
               }
             />
           )}
@@ -303,43 +352,45 @@ export default function NetworkDetails({
                 items={[
                   {
                     key: 'name',
-                    label: '名称',
-                    children: data.process.name || '--（进程名称不可读取）',
+                    label: translate('ui.name'),
+                    children:
+                      data.process.name ||
+                      translate('ui.procedure_name_not_readable'),
                   },
                   { key: 'pid', label: 'PID', children: data.process.pid },
                   {
                     key: 'ips',
-                    label: '监听 IP',
+                    label: translate('ui.listening_ip'),
                     children:
                       data.process.listenIPs.join(', ') ||
-                      '--（未发现监听地址）',
+                      translate('ui.no_listening_address_found'),
                   },
                   {
                     key: 'ports',
-                    label: '端口',
+                    label: translate('ui.port'),
                     children:
-                      data.process.ports.join(', ') || '--（未发现可见端口）',
+                      data.process.ports.join(', ') ||
+                      translate('ui.no_visible_port_found'),
                   },
                   {
                     key: 'rate',
-                    label: '上传 / 下载',
+                    label: translate('ui.upload_download'),
                     children: `${rate(data.process.upload)} / ${rate(data.process.download)}`,
                   },
                   {
                     key: 'scope',
-                    label: '采样范围',
+                    label: translate('ui.sample_range'),
                     children: data.process.rateNote,
                   },
                   {
                     key: 'sampledAt',
-                    label: '采样时间',
+                    label: translate('ui.sample_time'),
                     children: new Date(data.sampledAt).toLocaleString(),
                   },
                 ]}
               />
               <Typography.Text type="secondary">
-                速率仅来自可连续采样的 TCP 连接，单位 B/s（按 KiB、MiB
-                换算）；UDP、首次采样及无法读取计数的连接显示 --。
+                {translate('ui.the_rate_is_derived_only_from_a_continuous')}
               </Typography.Text>
               {data.notice && <Alert type="info" message={data.notice} />}
               <ContentSizedTable<NetworkConnection>
@@ -354,31 +405,42 @@ export default function NetworkDetails({
                   total: data.total,
                   showSizeChanger: true,
                   pageSizeOptions: [20, 50, 100],
-                  showTotal: (total) => `共 ${total} 条连接及监听记录`,
+                  showTotal: (total) =>
+                    translate('ui.connections_and_listeners', total),
                   onChange: (page, pageSize) =>
                     setDetailPagination({ page, pageSize }),
                 }}
                 columns={[
-                  { title: '协议', dataIndex: 'protocol' },
+                  { title: translate('ui.agreements'), dataIndex: 'protocol' },
                   {
-                    title: '本地 IP',
+                    title: translate('ui.local_ip'),
                     dataIndex: 'localIP',
                     render: (value: string) => (
-                      <Tooltip title={value ? undefined : '本地地址不可读取'}>
+                      <Tooltip
+                        title={
+                          value
+                            ? undefined
+                            : translate('ui.local_address_not_readable')
+                        }
+                      >
                         {value || '--'}
                       </Tooltip>
                     ),
                   },
-                  { title: '本地端口', dataIndex: 'localPort', align: 'right' },
                   {
-                    title: '连接 IP',
+                    title: translate('ui.local_port'),
+                    dataIndex: 'localPort',
+                    align: 'right',
+                  },
+                  {
+                    title: translate('ui.connect_ip'),
                     dataIndex: 'remoteIP',
                     render: (value: string, connection) => (
                       <Tooltip
                         title={
                           connection.remotePort > 0
                             ? undefined
-                            : '监听或未连接远端'
+                            : translate('ui.listen_or_do_not_connect_to_remote')
                         }
                       >
                         {connection.remotePort > 0 ? value || '--' : '--'}
@@ -386,36 +448,46 @@ export default function NetworkDetails({
                     ),
                   },
                   {
-                    title: '远端端口',
+                    title: translate('ui.remote_port_2'),
                     dataIndex: 'remotePort',
                     align: 'right',
                     render: (value: number) => (
                       <Tooltip
-                        title={value > 0 ? undefined : '监听或未连接远端'}
+                        title={
+                          value > 0
+                            ? undefined
+                            : translate('ui.listen_or_do_not_connect_to_remote')
+                        }
                       >
                         {value > 0 ? value : '--'}
                       </Tooltip>
                     ),
                   },
                   {
-                    title: '状态',
+                    title: translate('ui.status_3'),
                     dataIndex: 'state',
                     render: (value: string) => (
                       <Tooltip
-                        title={value ? undefined : '无连接状态或状态不可读取'}
+                        title={
+                          value
+                            ? undefined
+                            : translate(
+                                'ui.unreadable_without_connection_status_or_status',
+                              )
+                        }
                       >
                         {value || '--'}
                       </Tooltip>
                     ),
                   },
                   {
-                    title: '上传速率',
+                    title: translate('ui.upload_rate'),
                     dataIndex: 'upload',
                     align: 'right',
                     render: rate,
                   },
                   {
-                    title: '下载速率',
+                    title: translate('ui.download_rate'),
                     dataIndex: 'download',
                     align: 'right',
                     render: rate,

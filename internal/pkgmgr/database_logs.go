@@ -2,12 +2,12 @@ package pkgmgr
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 )
 
@@ -23,7 +23,7 @@ func (m *Manager) DatabaseInstanceLog(ctx context.Context, id string, row Databa
 		return out, err
 	}
 	if !row.Running {
-		return logview.Text{Path: path}, errors.New("实例已停止，启动后可读取容器内日志文件")
+		return logview.Text{Path: path}, localize.Error("error.instance_stopped_read_container_log_file_after")
 	}
 	result, err := m.docker(ctx, 8*time.Second, "exec", row.ContainerID, "sh", "-c",
 		`if [ -f "$1" ]; then tail -c 524288 -- "$1"; fi`, "log", path)

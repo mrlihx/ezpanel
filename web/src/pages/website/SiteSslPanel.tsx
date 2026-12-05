@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -77,7 +78,7 @@ function CertificateEditor({
 
   async function upload(file: File, isKey: boolean) {
     if (file.size > 2 * 1024 * 1024) {
-      onError('单个 PEM 文件不能超过 2 MiB');
+      onError(translate('ui.single_pem_file_cannot_exceed_2_mib'));
       return false;
     }
     try {
@@ -91,7 +92,7 @@ function CertificateEditor({
       }
       onError('');
     } catch {
-      onError('读取证书文件失败');
+      onError(translate('ui.failed_to_read_certificate_file'));
     }
     return false;
   }
@@ -101,15 +102,18 @@ function CertificateEditor({
       <Card size="small" style={{ width: '100%' }}>
         <Row gutter={[24, 12]}>
           <Col xs={24} md={12}>
-            <Typography.Text strong>证书品牌</Typography.Text>
+            <Typography.Text strong>
+              {translate('ui.certificate_brand')}
+            </Typography.Text>
             <Typography.Text style={{ marginInlineStart: SPACING.sm }}>
               {binding
-                ? details.data?.issuer || (details.isPending ? '读取中…' : '—')
-                : '未配置证书'}
+                ? details.data?.issuer ||
+                  (details.isPending ? translate('ui.reading_4') : '—')
+                : translate('ui.unconfigured_certificate')}
             </Typography.Text>
           </Col>
           <Col xs={24} md={12}>
-            <Typography.Text strong>到期时间</Typography.Text>
+            <Typography.Text strong>{translate('ui.due_date')}</Typography.Text>
             <Typography.Text style={{ marginInlineStart: SPACING.sm }}>
               {details.data?.expireAt || binding?.expireAt
                 ? formatTime(details.data?.expireAt ?? binding!.expireAt)
@@ -117,16 +121,20 @@ function CertificateEditor({
             </Typography.Text>
           </Col>
           <Col span={24}>
-            <Typography.Text strong>认证域名</Typography.Text>
+            <Typography.Text strong>
+              {translate('ui.authenticate_domain_name')}
+            </Typography.Text>
             <Typography.Text style={{ marginInlineStart: SPACING.sm }}>
               {(details.data?.domains ?? binding?.sans ?? []).join('、') || '—'}
             </Typography.Text>
           </Col>
           <Col xs={24} md={12}>
             <Space size="small">
-              <Typography.Text strong>强制 HTTPS</Typography.Text>
+              <Typography.Text strong>
+                {translate('ui.force_https')}
+              </Typography.Text>
               <Switch
-                aria-label="强制 HTTPS"
+                aria-label={translate('ui.force_https')}
                 checked={forceHttps}
                 disabled={disabled || pending}
                 onChange={setForceHttps}
@@ -135,7 +143,9 @@ function CertificateEditor({
           </Col>
           <Col xs={24} md={12}>
             <Space size="small" wrap>
-              <Typography.Text strong>到期提醒</Typography.Text>
+              <Typography.Text strong>
+                {translate('ui.synchronising_folder_2')}
+              </Typography.Text>
               <SiteCertificateReminder
                 target={binding ? `${id}/${binding.id}` : undefined}
                 disabled={disabled || pending}
@@ -152,7 +162,7 @@ function CertificateEditor({
           message={details.error.message}
           action={
             <Button size="small" onClick={() => void details.refetch()}>
-              重试
+              {translate('ui.retry')}
             </Button>
           }
         />
@@ -160,9 +170,11 @@ function CertificateEditor({
       <Row gutter={[16, 16]}>
         <Col xs={24} md={12}>
           <Space direction="vertical" style={{ width: '100%' }}>
-            <Typography.Text strong>证书（PEM）</Typography.Text>
+            <Typography.Text strong>
+              {translate('ui.certificate_pem')}
+            </Typography.Text>
             <Input.TextArea
-              aria-label="证书"
+              aria-label={translate('ui.certificate')}
               rows={8}
               value={cert}
               disabled={disabled || pending}
@@ -178,7 +190,7 @@ function CertificateEditor({
               beforeUpload={(file) => upload(file, false)}
             >
               <Button icon={<UploadOutlined />} disabled={disabled || pending}>
-                上传证书链
+                {translate('ui.upload_certificate_chain')}
               </Button>
             </Upload>
             {certificateName && (
@@ -190,9 +202,11 @@ function CertificateEditor({
         </Col>
         <Col xs={24} md={12}>
           <Space direction="vertical" style={{ width: '100%' }}>
-            <Typography.Text strong>私钥（KEY）</Typography.Text>
+            <Typography.Text strong>
+              {translate('ui.private_key_key')}
+            </Typography.Text>
             <Input.TextArea
-              aria-label="私钥"
+              aria-label={translate('ui.private_key')}
               rows={8}
               value={key}
               disabled={disabled || pending}
@@ -209,7 +223,7 @@ function CertificateEditor({
               beforeUpload={(file) => upload(file, true)}
             >
               <Button icon={<UploadOutlined />} disabled={disabled || pending}>
-                上传私钥
+                {translate('ui.uploading_private_keys')}
               </Button>
             </Upload>
             {keyName && (
@@ -241,19 +255,22 @@ function CertificateEditor({
             })
           }
         >
-          保存 SSL
+          {translate('ui.save_ssl')}
         </Button>
         <Popconfirm
-          title="关闭所选证书绑定的 SSL？"
+          title={translate('ui.close_ssl_from_the_selected_certificate')}
           description={
             binding?.coveredDomains.length
-              ? `受影响的域名：${binding.coveredDomains.join('、')}`
-              : '关闭后，失去证书覆盖的域名将恢复 HTTP 访问。'
+              ? translate(
+                  'ui.affected_domain_name',
+                  binding.coveredDomains.join('、'),
+                )
+              : translate('ui.after_closing_the_domain_name_that_has_lost')
           }
           onConfirm={onClose}
         >
           <Button danger disabled={!binding || disabled || pending}>
-            关闭 SSL
+            {translate('ui.close_ssl')}
           </Button>
         </Popconfirm>
       </Space>
@@ -292,13 +309,17 @@ export default function SiteSslPanel({
       value: `binding:${binding.id}`,
       label:
         binding.coveredDomains.length > 1
-          ? `${label}（覆盖 ${binding.coveredDomains.length} 个域名）`
-          : label || '已配置证书',
+          ? translate(
+              'ui.overrided_domain_name',
+              label,
+              binding.coveredDomains.length,
+            )
+          : label || translate('ui.configured_certificates'),
     };
   });
   const options = [
-    { label: '未覆盖域名', options: domainOptions },
-    { label: '已配置证书', options: bindingOptions },
+    { label: translate('ui.unoverrided_domain_name'), options: domainOptions },
+    { label: translate('ui.configured_certificates'), options: bindingOptions },
   ].filter((group) => group.options.length > 0);
   const firstDomain = site.domains[0]
     ?.replace(/^([^:]+):\d+$/, '$1')
@@ -335,12 +356,16 @@ export default function SiteSslPanel({
   }
 
   function reportError(error: unknown) {
-    setError(error instanceof Error ? error.message : '请求失败');
+    setError(
+      error instanceof Error ? error.message : translate('ui.request_failed'),
+    );
   }
 
   async function deploy(data: BindingInput) {
     if (!manageable || pending || !targetDomains.length) {
-      throw new Error('请先选择需要配置的域名或证书绑定');
+      throw new Error(
+        translate('ui.please_select_the_domain_name_or_certificate_binding'),
+      );
     }
     await update(async () => {
       const saved = await saveSSLBinding(id, {
@@ -371,15 +396,17 @@ export default function SiteSslPanel({
       items={[
         {
           key: 'current',
-          label: '域名证书管理',
+          label: translate('ui.domain_name_certificate_management'),
           children: (
             <Space direction="vertical" size="middle" style={{ width: '100%' }}>
               <Flex align="center" wrap gap={SPACING.sm}>
-                <Typography.Text strong>域名</Typography.Text>
+                <Typography.Text strong>
+                  {translate('ui.domain_name')}
+                </Typography.Text>
                 <Select
-                  aria-label="选择域名证书"
+                  aria-label={translate('ui.select_a_certificate')}
                   value={selected}
-                  placeholder="请选择域名"
+                  placeholder={translate('ui.please_select_a_domain_name')}
                   style={{ width: 'min(100%, 440px)' }}
                   options={options}
                   disabled={pending || !options.length}
@@ -419,7 +446,10 @@ export default function SiteSslPanel({
         },
         ...(['free', 'folder'] as const).map((mode) => ({
           key: mode,
-          label: mode === 'free' ? '免费证书' : '证书夹',
+          label:
+            mode === 'free'
+              ? translate('ui.free_certificate')
+              : translate('ui.certificate_folder'),
           children: (
             <CertificateWorkspace
               mode={mode}

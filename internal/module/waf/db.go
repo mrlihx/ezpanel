@@ -2,7 +2,6 @@ package waf
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"ezpanel/internal/localize"
 )
 
 const wafDBSchema = `
@@ -102,11 +103,11 @@ func openWAFDB(path string) (*gorm.DB, error) {
 	}
 	if err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1000; PRAGMA temp_store=FILE;").Error; err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("初始化 waf.db PRAGMA 失败: %w", err)
+		return nil, localize.Wrap("error.failed_to_initialize_waf_db_pragma", 0, err)
 	}
 	if err = db.Exec(wafDBSchema).Error; err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("初始化 waf.db 表结构失败: %w", err)
+		return nil, localize.Wrap("error.initializing_waf_db_table_structure_failed", 0, err)
 	}
 	for _, stmt := range []string{
 		"ALTER TABLE waf_bans ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
@@ -120,12 +121,12 @@ func openWAFDB(path string) (*gorm.DB, error) {
 	} {
 		if err = db.Exec(stmt).Error; err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") && !errors.Is(err, gorm.ErrInvalidDB) {
 			_ = sqlDB.Close()
-			return nil, fmt.Errorf("迁移 waf_bans 表结构失败: %w", err)
+			return nil, localize.Wrap("error.moving_waf_bans_table_structure_failed", 0, err)
 		}
 	}
 	if err = db.Exec("CREATE INDEX IF NOT EXISTS idx_waf_bans_ip_site_status ON waf_bans(ip, site_id, status);").Error; err != nil {
 		_ = sqlDB.Close()
-		return nil, fmt.Errorf("初始化 waf_bans 索引失败: %w", err)
+		return nil, localize.Wrap("error.initializing_waf_bans_index_failed", 0, err)
 	}
 	return db, nil
 }

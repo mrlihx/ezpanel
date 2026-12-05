@@ -1,35 +1,35 @@
+import { t as translate } from '../../i18n';
 export const MCP_CLIENTS = {
   codex: [
     'Codex',
-    '确认配置作用域和实际 CODEX_HOME，将 TOML 合并到生效的 config.toml（用户级默认 ~/.codex/config.toml）。',
+    translate('ui.confirms_the_configuration_of_the_role_field_and'),
   ],
   workbuddy: [
     'WorkBuddy',
-    '在「连接器 → 自定义连接器 → 配置 MCP」中添加 EzPanel，选择 Streamable HTTP 并配置 Authorization 请求头。有配置编辑入口时，合并下方 JSON。',
+    translate(
+      'ui.under_connectors_custom_connectors_configure_mcp_add_ezpanel',
+    ),
   ],
-  cursor: [
-    'Cursor',
-    '在 MCP 设置中打开生效的 mcp.json，按用户级或工作区作用域合并 EzPanel 条目。',
-  ],
+  cursor: ['Cursor', translate('ui.opens_the_mcp_json_in_the_mcp_settings')],
   vscode: [
     'VS Code / GitHub Copilot',
-    '打开用户的 MCP 配置，或按需使用 .vscode/mcp.json，将 EzPanel 条目合并到 servers。',
+    translate('ui.opens_the_user_s_mcp_configuration_or_uses'),
   ],
   gemini_cli: [
     'Gemini CLI',
-    '在生效的 settings.json 中合并 mcpServers 条目。用户级默认 ~/.gemini/settings.json，项目级为 .gemini/settings.json。',
+    translate('ui.merges_mcpservers_entries_in_effective_settlings_json_user'),
   ],
   antigravity: [
     'Google Antigravity',
-    '从当前客户端的 MCP 设置打开生效的 mcp_config.json，将 EzPanel 条目合并到 mcpServers。',
+    translate('ui.opens_an_active_mcp_config_json_from_the'),
   ],
   claude: [
     'Claude（Code / Desktop）',
-    '确认当前使用的是 Claude Code 还是 Desktop，并从下方两段配置中选择对应的一段。',
+    translate('ui.confirms_whether_claude_code_is_currently_used_or'),
   ],
   generic: [
-    '通用 Streamable HTTP',
-    '识别客户端和生效的配置范围，按该客户端的语法填写连接参数。以下 JSON 是通用示例。',
+    translate('ui.generic'),
+    translate('ui.identifys_the_client_and_the_configuration_to_take'),
   ],
 } as const;
 
@@ -81,35 +81,46 @@ export function buildMcpClientGuide(
           },
         },
       };
-      config = `### Claude Code\n\n合并到当前作用域的 MCP 配置。含密钥的配置使用用户级或项目私有作用域。\n\n${config}\n\n### Claude Desktop\n\n在开发者设置中打开 claude_desktop_config.json。经用户同意后使用 Node.js 的 mcp-remote 桥接远程 HTTP，再重启客户端。\n\n\`\`\`json\n${JSON.stringify(desktop, null, 2)}\n\`\`\``;
+      config = translate(
+        'ui.claude_code_merges_into_the_mcp_configuration_of',
+        config,
+        JSON.stringify(desktop, null, 2),
+      );
     }
   }
 
   return [
-    '# EzPanel MCP 接入配置提示词',
+    translate('ui.ezpanel_mcp_setup_instructions'),
     '',
     token
-      ? '可将本文交给你信任的 AI Agent。本文包含完整密钥，请妥善保存。'
-      : '本文使用密钥占位符。请在面板选择有效凭据后再接入。',
+      ? translate('ui.share_these_instructions_only_with_an_ai_agent')
+      : translate('ui.these_instructions_use_a_key_placeholder_select_a'),
     '',
-    '## 给 AI Agent 的配置任务',
+    translate('ui.setup_task_for_the_ai_agent'),
     '',
-    `请为 ${label} 接入 EzPanel MCP，并验证连接及工具发现。${setup}`,
+    translate(
+      'ui.connect_to_ezpanel_mcp_then_verify_connectivity_and',
+      label,
+      setup,
+    ),
     '',
-    '1. 确认客户端可访问接入地址，支持 Streamable HTTP 和 Bearer 鉴权。',
-    '2. 备份现有配置，仅合并 ezpanel 条目，保留其他 MCP 服务和客户端设置。如有同名条目，确认属于同一面板再更新。',
-    '3. 保留接入地址和密钥原值，不修改面板启停状态或凭据权限。不要把密钥写入命令行历史、日志、回复或 Git。',
-    '4. HTTPS 保持证书校验，私有 CA 由用户提供。HTTP 仅用于可信网络。',
-    '5. 重新加载客户端，通过 MCP 初始化和 tools/list 验证接入，不执行 tools/call。若需重启或开启新会话，请明确告知。',
-    '6. 报告配置位置、连接结果和工具发现结果，隐藏密钥。',
+    translate('ui.1_confirm_that_the_client_can_reach_the'),
+    translate('ui.2_back_up_the_configuration_merge_only_the'),
+    translate('ui.3_keep_the_endpoint_and_key_unchanged_leave'),
+    translate('ui.4_keep_https_certificate_verification_enabled_obtain_any'),
+    translate('ui.5_reload_the_client_and_verify_mcp_initialization'),
+    translate('ui.6_report_the_configuration_path_connection_result_and'),
     '',
-    '## 连接配置',
+    translate('ui.connection_settings'),
     '',
     config,
     '',
-    '服务停止或凭据停用、删除、过期后，客户端将无法调用面板工具。',
+    translate('ui.tool_calls_stop_working_when_the_service_stops'),
     ...(endpoint.startsWith('http:')
-      ? ['', '当前地址使用 HTTP。跨不可信网络使用前，请先配置 HTTPS。']
+      ? [
+          '',
+          translate('ui.this_endpoint_uses_http_configure_https_before_using'),
+        ]
       : []),
     '',
   ].join('\n');

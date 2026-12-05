@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
@@ -19,7 +20,7 @@ func (m *Module) restoreSiteBackup(c *gin.Context) {
 		return
 	}
 	if in.ConfirmName == "" {
-		response.Fail(c, response.Invalid, "请精确确认站点名称")
+		response.FailEvent(c, response.Invalid, "api.please_confirm_exactly_the_location_name")
 		return
 	}
 	m.submitManagedAction(c, "site-backup-restore", backup, site, "website:"+site, func(ctx context.Context, log *task.Log) (any, error) {
@@ -27,16 +28,16 @@ func (m *Module) restoreSiteBackup(c *gin.Context) {
 		defer cancel()
 		src, size, err := m.services.Backups.OpenSiteArchive(ctx, site, backup)
 		if err != nil {
-			log.Line("无法读取站点归档")
+			log.Event(localize.New("task.could_not_read_site_archive"))
 			return nil, err
 		}
 		defer src.Close()
 		previous, err := m.services.Websites.RestoreSiteFiles(ctx, site, in.ConfirmName, src, size, m.services.Files.ExtractSiteBackup)
 		if previous != "" {
-			log.Line("原站点目录已保留在 " + previous)
+			log.Event(localize.New("task.original_site_directory_reserved_in", previous))
 		}
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 			return nil, err
 		}
 		return gin.H{"backupId": backup, "siteId": site}, nil
@@ -56,7 +57,7 @@ func (m *Module) bindSiteCertificate(c *gin.Context) {
 		return
 	}
 	if in.CertificateID == "" {
-		response.Fail(c, response.Invalid, "请选择已有证书")
+		response.FailEvent(c, response.Invalid, "api.please_select_an_existing_certificate")
 		return
 	}
 	if !m.authorizeResource(c, "certificates", in.CertificateID) {
@@ -65,7 +66,7 @@ func (m *Module) bindSiteCertificate(c *gin.Context) {
 	m.submitManagedAction(c, "site-certificate-bind", in.CertificateID, site, "website:"+site, func(ctx context.Context, log *task.Log) (any, error) {
 		err := m.services.Websites.BindStoredCertificate(ctx, site, in.CertificateID, in.ForceHTTPS)
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 		}
 		return nil, err
 	})
@@ -79,7 +80,7 @@ func (m *Module) renewCertificate(c *gin.Context) {
 	m.submitManagedAction(c, "certificate-renew", id, id, "certificate:"+id, func(ctx context.Context, log *task.Log) (any, error) {
 		message, err := m.services.Certificates.RenewPluginCertificate(ctx, id, log)
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 		} else {
 			log.Line(message)
 		}

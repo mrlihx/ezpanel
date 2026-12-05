@@ -10,6 +10,7 @@ import (
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/certificate"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
@@ -18,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -125,7 +127,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/navigation", m.navigation)
 	r.PUT("/navigation", m.navigation)
 }
-func failed(c *gin.Context, e error) { response.Fail(c, response.Invalid, response.Summary(e.Error())) }
+func failed(c *gin.Context, e error) { response.FailError(c, response.Invalid, e) }
 func (m *Module) read(c *gin.Context) {
 	s := m.cfg.Current()
 	if s.GeoIPSource == "" {
@@ -136,7 +138,7 @@ func (m *Module) read(c *gin.Context) {
 	if s.TLSCert != "" {
 		b, e := os.ReadFile(s.TLSCert)
 		if e != nil {
-			failed(c, errors.New("无法读取当前面板证书"))
+			failed(c, localize.Error("error.could_not_read_current_panel_certificate"))
 			return
 		}
 		cert = certificate.PublicPEM(b)
@@ -151,9 +153,10 @@ func (m *Module) read(c *gin.Context) {
 		}
 	}
 	policy := m.auth.SecurityPolicy()
-	groups := m.readMenuGroups()
+	user := auth.Current(c).User
+	groups := m.readMenuGroups(user)
 	c.Header("Cache-Control", "no-store")
-	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readHiddenMenus(), "menuOrder": m.readMenuOrder(groups), "menuGroups": groups, "username": auth.Current(c).User.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
+	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readHiddenMenus(user), "menuOrder": m.readMenuOrder(user, groups), "menuGroups": groups, "username": user.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
 }
 
 func validHideableMenuKey(key string) bool {
@@ -174,16 +177,29 @@ func normalizeMenuGroupIcon(id, icon string) string {
 	return "folder"
 }
 
-func (m *Module) readMenuList(settingKey string, allow func(string) bool) []string {
+func accountMenuKey(key string, user store.User) string {
+	return key + "." + strconv.FormatUint(uint64(user.ID), 10)
+}
+
+func (m *Module) readMenuSetting(user store.User, key string) string {
 	if m.db == nil {
-		return []string{}
+		return ""
 	}
 	var row store.Setting
-	if err := m.db.First(&row, "key = ?", settingKey).Error; err != nil || row.Value == "" {
-		return []string{}
+	err := m.db.First(&row, "key = ?", accountMenuKey(key, user)).Error
+	// 旧全局布局交给初始管理员，其他账号从自己的默认布局开始。
+	if errors.Is(err, gorm.ErrRecordNotFound) && user.IsSystem {
+		err = m.db.First(&row, "key = ?", key).Error
 	}
+	if err != nil {
+		return ""
+	}
+	return row.Value
+}
+
+func (m *Module) readMenuList(user store.User, settingKey string, allow func(string) bool) []string {
 	var raw []string
-	if err := json.Unmarshal([]byte(row.Value), &raw); err != nil {
+	if err := json.Unmarshal([]byte(m.readMenuSetting(user, settingKey)), &raw); err != nil {
 		return []string{}
 	}
 	out := make([]string, 0, len(raw))
@@ -195,16 +211,9 @@ func (m *Module) readMenuList(settingKey string, allow func(string) bool) []stri
 	return out
 }
 
-func (m *Module) readMenuGroups() []MenuGroup {
-	if m.db == nil {
-		return []MenuGroup{}
-	}
-	var row store.Setting
-	if err := m.db.First(&row, "key = ?", menuGroupsSettingKey).Error; err != nil || row.Value == "" {
-		return []MenuGroup{}
-	}
+func (m *Module) readMenuGroups(user store.User) []MenuGroup {
 	var raw []MenuGroup
-	if err := json.Unmarshal([]byte(row.Value), &raw); err != nil {
+	if err := json.Unmarshal([]byte(m.readMenuSetting(user, menuGroupsSettingKey)), &raw); err != nil {
 		return []MenuGroup{}
 	}
 	out := make([]MenuGroup, 0, len(raw))
@@ -237,22 +246,26 @@ func (m *Module) readMenuGroups() []MenuGroup {
 	return out
 }
 
-func (m *Module) readHiddenMenus() []string {
-	return m.readMenuList(hiddenMenusSettingKey, validHideableMenuKey)
+func (m *Module) readHiddenMenus(user store.User) []string {
+	return m.readMenuList(user, hiddenMenusSettingKey, validHideableMenuKey)
 }
 
-func (m *Module) readMenuOrder(groups []MenuGroup) []string {
+func (m *Module) readMenuOrder(user store.User, groups []MenuGroup) []string {
 	validGroups := make(map[string]bool, len(groups)+1)
 	validGroups[menuGroupKeyPrefix+"extensions"] = true
 	for _, g := range groups {
 		validGroups[menuGroupKeyPrefix+g.ID] = true
 	}
-	return m.readMenuList(menuOrderSettingKey, func(key string) bool {
+	return m.readMenuList(user, menuOrderSettingKey, func(key string) bool {
 		return validGroupableMenuKey(key) || validGroups[key]
 	})
 }
 
 func (m *Module) menus(c *gin.Context) {
+	if !auth.RequireInteractiveSession(c) {
+		return
+	}
+	user := auth.Current(c).User
 	var in struct {
 		HiddenMenus []string    `json:"hiddenMenus"`
 		MenuOrder   []string    `json:"menuOrder"`
@@ -267,11 +280,11 @@ func (m *Module) menus(c *gin.Context) {
 		cleanHidden = make([]string, 0, len(in.HiddenMenus))
 		for _, key := range in.HiddenMenus {
 			if lockedMenuKeys[key] {
-				response.Fail(c, response.Invalid, "该菜单不可隐藏")
+				response.FailEvent(c, response.Invalid, "api.this_menu_cannot_be_hidden")
 				return
 			}
 			if !validHideableMenuKey(key) {
-				response.Fail(c, response.Invalid, "菜单标识无效")
+				response.FailEvent(c, response.Invalid, "api.menu_id_invalid")
 				return
 			}
 			if !slices.Contains(cleanHidden, key) {
@@ -283,7 +296,7 @@ func (m *Module) menus(c *gin.Context) {
 	var cleanGroups []MenuGroup
 	if in.MenuGroups != nil {
 		if len(in.MenuGroups) > 20 {
-			response.Fail(c, response.Invalid, "菜单分组数量不能超过 20 个")
+			response.FailEvent(c, response.Invalid, "api.the_number_of_menu_groups_cannot_exceed")
 			return
 		}
 		cleanGroups = make([]MenuGroup, 0, len(in.MenuGroups))
@@ -292,26 +305,26 @@ func (m *Module) menus(c *gin.Context) {
 		for _, g := range in.MenuGroups {
 			id := strings.TrimSpace(g.ID)
 			if !menuGroupIDPattern.MatchString(id) || seenGroups[id] {
-				response.Fail(c, response.Invalid, "菜单分组标识无效或重复")
+				response.FailEvent(c, response.Invalid, "api.menu_group_identification_is_invalid_or_repeated")
 				return
 			}
 			seenGroups[id] = true
 			title := strings.TrimSpace(g.Title)
 			if titleLen := utf8.RuneCountInString(title); titleLen == 0 || titleLen > 20 {
-				response.Fail(c, response.Invalid, "菜单分组名称长度需在 1–20 个字符之间")
+				response.FailEvent(c, response.Invalid, "api.menu_group_name_length_between_1_20")
 				return
 			}
 			items := make([]string, 0, len(g.Items))
 			for _, item := range g.Items {
 				if !validGroupableMenuKey(item) {
-					response.Fail(c, response.Invalid, "分组内包含无效或不可分组的菜单")
+					response.FailEvent(c, response.Invalid, "api.group_contains_invalid_or_non_grouped_menus")
 					return
 				}
 				if slices.Contains(items, item) {
 					continue
 				}
 				if seenItems[item] {
-					response.Fail(c, response.Invalid, "同一菜单不能同时属于多个分组")
+					response.FailEvent(c, response.Invalid, "api.the_same_menu_cannot_belong_to_multiple")
 					return
 				}
 				seenItems[item] = true
@@ -330,16 +343,17 @@ func (m *Module) menus(c *gin.Context) {
 	if in.MenuOrder != nil {
 		activeGroups := cleanGroups
 		if in.MenuGroups == nil {
-			activeGroups = m.readMenuGroups()
+			activeGroups = m.readMenuGroups(user)
 		}
-		validGroupKeys := make(map[string]bool, len(activeGroups))
+		validGroupKeys := make(map[string]bool, len(activeGroups)+1)
+		validGroupKeys[menuGroupKeyPrefix+"extensions"] = true
 		for _, g := range activeGroups {
 			validGroupKeys[menuGroupKeyPrefix+g.ID] = true
 		}
 		cleanOrder = make([]string, 0, len(in.MenuOrder))
 		for _, key := range in.MenuOrder {
 			if !validGroupableMenuKey(key) && !validGroupKeys[key] {
-				response.Fail(c, response.Invalid, "菜单顺序标识无效")
+				response.FailEvent(c, response.Invalid, "api.invalid_menu_order_identifier")
 				return
 			}
 			if !slices.Contains(cleanOrder, key) {
@@ -354,7 +368,7 @@ func (m *Module) menus(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			return tx.Save(&store.Setting{Key: key, Value: string(encoded)}).Error
+			return tx.Save(&store.Setting{Key: accountMenuKey(key, user), Value: string(encoded)}).Error
 		}
 		if in.HiddenMenus != nil {
 			if err := saveJSON(hiddenMenusSettingKey, cleanHidden); err != nil {
@@ -405,22 +419,22 @@ func (m *Module) basic(c *gin.Context) {
 		for _, path := range roots {
 			real, err := m.policy.Check(*path, true)
 			if err != nil || m.policy.CheckTree(real) != nil {
-				return errors.New("默认目录受保护或包含无效链接")
+				return localize.Error("error.default_directory_protected_or_contains_invalid_links")
 			}
 			if info, err := os.Stat(real); err == nil && !info.IsDir() {
-				return errors.New("默认路径不是目录")
+				return localize.Error("error.default_path_is_not_a_directory")
 			} else if err != nil && !os.IsNotExist(err) {
 				return err
 			}
 			for _, managed := range []string{m.cfg.InstallDir} {
 				if pathsafe.Contains(managed, real) || pathsafe.Contains(real, managed) {
-					return errors.New("默认目录不能与应用程序或服务数据目录重叠")
+					return localize.Error("error.default_directory_cannot_overlap_with_application_or")
 				}
 			}
 			*path = real
 		}
 		if pathsafe.Contains(next.SiteRoot, next.BackupRoot) || pathsafe.Contains(next.BackupRoot, next.SiteRoot) {
-			return errors.New("建站目录与备份目录不能相同或互相包含")
+			return localize.Error("error.the_build_directory_and_the_backup_directory")
 		}
 		return nil
 	})
@@ -450,6 +464,10 @@ func (m *Module) account(c *gin.Context) {
 		return
 	}
 	user := auth.Current(c).User
+	if err := m.auth.ConfirmPassword(m.auth.ClientIP(c), user, in.CurrentPassword); err != nil {
+		failed(c, err)
+		return
+	}
 	values := map[string]any{"username": in.Username, "auth_version": gorm.Expr("auth_version + 1")}
 	if in.NewPassword != "" {
 		if e := auth.ValidatePassword(in.NewPassword); e != nil {
@@ -469,10 +487,14 @@ func (m *Module) account(c *gin.Context) {
 			return e
 		}
 		if count > 0 {
-			return errors.New("账号已被使用")
+			return localize.Error("error.account_is_already_in_use")
 		}
-		if e := tx.Model(&store.User{}).Where("id = ?", user.ID).Updates(values).Error; e != nil {
-			return e
+		saved := tx.Model(&store.User{}).Where("id = ? AND auth_version = ? AND disabled = ?", user.ID, user.AuthVersion, false).Updates(values)
+		if saved.Error != nil {
+			return saved.Error
+		}
+		if saved.RowsAffected != 1 {
+			return auth.ErrCredentials
 		}
 		return tx.Where("user_id = ?", user.ID).Delete(&store.AuthSession{}).Error
 	})
@@ -590,20 +612,20 @@ func (m *Module) network(c *gin.Context) {
 		}
 		pair, e := tls.X509KeyPair([]byte(in.Certificate), key)
 		if e != nil || len(pair.Certificate) == 0 {
-			failed(c, errors.New("证书与私钥不匹配或格式无效"))
+			failed(c, localize.Error("error.certificate_does_not_match_private_key_or"))
 			return
 		}
 		leaf, e := x509.ParseCertificate(pair.Certificate[0])
 		if e != nil || time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
-			failed(c, errors.New("证书尚未生效或已过期"))
+			failed(c, localize.Error("error.certificate_is_not_yet_in_force_or"))
 			return
 		}
 		if e = leaf.VerifyHostname(host); e != nil {
-			failed(c, fmt.Errorf("证书未覆盖面板访问地址 %s", host))
+			failed(c, localize.Error("error.the_certificate_does_not_cover_the_panel", fmt.Sprintf("%s", host)))
 			return
 		}
 		if len(in.Certificate) > 1<<20 || len(key) > 64<<10 {
-			failed(c, errors.New("证书或私钥过大"))
+			failed(c, localize.Error("error.certificate_or_private_key_is_too_large"))
 			return
 		}
 		if in.CertificateID == "" {
@@ -719,16 +741,35 @@ func (m *Module) network(c *gin.Context) {
 		}
 	} else if loginRequired {
 		if e = m.db.Model(&store.User{}).Where("id > 0").Update("auth_version", gorm.Expr("auth_version + 1")).Error; e != nil {
-			restoreNetwork(errors.New("无法刷新面板登录会话"))
+			restoreNetwork(localize.Error("error.could_not_refresh_panel_login_session"))
 			return
 		}
 	}
+	// 只删除之前由面板生成的证书文件，保留证书夹记录与外部配置的证书。
+	if old.TLSCert != "" && old.TLSCert != next.TLSCert {
+		dir := filepath.Dir(old.TLSCert)
+		base := filepath.Join(old.DataDir(), "panel-ssl")
+		if filepath.Dir(dir) == base && strings.HasPrefix(filepath.Base(dir), "certificate-") &&
+			old.TLSCert == filepath.Join(dir, "fullchain.pem") && old.TLSKey == filepath.Join(dir, "private.key") {
+			if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+				for _, path := range []string{old.TLSCert, old.TLSKey, dir} {
+					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+						slog.Warn("runtime.removing_replaced_panel_certificate_failed", "error", err)
+					}
+				}
+			}
+		}
+	}
+
 	response.OK(c, gin.H{"publicUrl": next.PublicURL, "loginRequired": loginRequired, "loginUrl": nextOrigin + "/" + next.Entry})
 }
 
 func (m *Module) terminal(c *gin.Context) {
 	if c.Request.Method == "GET" {
 		response.OK(c, gin.H{"fontSize": m.cfg.Current().TerminalFontSize})
+		return
+	}
+	if !auth.RequireAdminSession(c) {
 		return
 	}
 	var in struct {

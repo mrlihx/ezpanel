@@ -1,7 +1,14 @@
+import { t as translate } from '../../i18n';
+import {
+  monitorLabel,
+  spiderTypes as builtInSpiders,
+} from '../../i18n/monitor';
+import { t } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Alert,
   App,
   Button,
   Card,
@@ -60,18 +67,6 @@ echarts.use([
   CanvasRenderer,
 ]);
 
-const DEFAULT_SPIDERS = [
-  '百度',
-  '谷歌',
-  '头条',
-  '必应',
-  '360',
-  '搜狗',
-  '神马',
-  'Yandex',
-  '假蜘蛛',
-];
-
 export default function Spiders() {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
@@ -81,7 +76,7 @@ export default function Spiders() {
   const [date, setDate] = useState('');
   const [customDates, setCustomDates] = useState<[Dayjs, Dayjs] | null>(null);
   const [selectedSpiders, setSelectedSpiders] =
-    useState<string[]>(DEFAULT_SPIDERS);
+    useState<string[]>(builtInSpiders);
   const [keyword, setKeyword] = useState('');
   const [by, setBy] = useState<'hour' | 'day'>('hour');
   const [mergeSeries, setMergeSeries] = useState(false);
@@ -117,18 +112,22 @@ export default function Spiders() {
       logPage,
       logPageSize,
     ],
-    queryFn: () =>
-      getMonitorSpiderLogs({
-        siteId: siteId || undefined,
-        range: customDates ? undefined : range,
-        startDate: customDates?.[0]?.format('YYYY-MM-DD'),
-        endDate: customDates?.[1]?.format('YYYY-MM-DD'),
-        spiderTypes: spiderFilterParam,
-        keyword: keyword || undefined,
-        page: logPage,
-        pageSize: logPageSize,
-      }),
+    queryFn: ({ signal }) =>
+      getMonitorSpiderLogs(
+        {
+          siteId: siteId || undefined,
+          range: customDates ? undefined : range,
+          startDate: customDates?.[0]?.format('YYYY-MM-DD'),
+          endDate: customDates?.[1]?.format('YYYY-MM-DD'),
+          spiderTypes: spiderFilterParam,
+          keyword: keyword || undefined,
+          page: logPage,
+          page_size: logPageSize,
+        },
+        signal,
+      ),
     enabled: subTab === 'logs',
+    placeholderData: (prev) => prev,
   });
 
   const urlsQuery = useQuery({
@@ -165,7 +164,7 @@ export default function Spiders() {
 
   const allSpiderOptions = Array.from(
     new Set([
-      ...DEFAULT_SPIDERS,
+      ...builtInSpiders,
       ...(configQuery.data ?? [])
         .filter((r) => r.enabled && r.name)
         .map((r) => r.name),
@@ -186,7 +185,7 @@ export default function Spiders() {
       void queryClient.invalidateQueries({
         queryKey: ['monitor-spiders-config'],
       });
-      void message.success('已添加蜘蛛规则');
+      void message.success(translate('ui.added_spider_rules'));
     },
   });
 
@@ -207,12 +206,12 @@ export default function Spiders() {
         ['monitor-spiders-config'],
         (row) => row.id === id,
       );
-      void message.success('已删除蜘蛛规则');
+      void message.success(translate('ui.deleted_spider_rules'));
     },
   });
 
   const ov = overviewQuery.data;
-  const spiderTypes = ov?.types ?? DEFAULT_SPIDERS;
+  const spiderTypes = ov?.types ?? builtInSpiders;
 
   const pieOption = {
     tooltip: { trigger: 'item' },
@@ -222,7 +221,7 @@ export default function Spiders() {
         radius: ['52%', '74%'],
         label: { formatter: '{b}: {d}%', fontSize: 11 },
         data: selectedSpiders.map((name) => ({
-          name,
+          name: monitorLabel(name),
           value: ov?.todayCounts?.[name] ?? 0,
         })),
       },
@@ -232,7 +231,7 @@ export default function Spiders() {
   const trendSeries = mergeSeries
     ? [
         {
-          name: '蜘蛛总计',
+          name: t('ui.total_crawler_visits'),
           type: 'line',
           smooth: true,
           data: (ov?.labels ?? []).map((_, idx) =>
@@ -244,7 +243,7 @@ export default function Spiders() {
         },
       ]
     : selectedSpiders.map((sp) => ({
-        name: sp,
+        name: monitorLabel(sp),
         type: 'line',
         smooth: true,
         data: ov?.series?.[sp] ?? [],
@@ -271,7 +270,9 @@ export default function Spiders() {
           }}
         />
         <Space size={8} wrap>
-          <Typography.Text type="secondary">时间：</Typography.Text>
+          <Typography.Text type="secondary">
+            {translate('ui.time_3')}
+          </Typography.Text>
           <Segmented
             value={customDates ? '' : range}
             onChange={(v) => {
@@ -281,15 +282,18 @@ export default function Spiders() {
               setURLPage(1);
             }}
             options={[
-              { label: '今日', value: 'today' },
-              { label: '昨日', value: 'yesterday' },
-              { label: '近7天', value: '7d' },
-              { label: '近30天', value: '30d' },
+              { label: translate('ui.today'), value: 'today' },
+              { label: translate('ui.yesterday'), value: 'yesterday' },
+              { label: translate('ui.almost_seven_days'), value: '7d' },
+              { label: translate('ui.almost_30_days'), value: '30d' },
             ]}
           />
           <DatePicker.RangePicker
             value={customDates}
-            placeholder={['自定义开始', '自定义结束']}
+            placeholder={[
+              translate('ui.custom_start'),
+              translate('ui.custom_end'),
+            ]}
             onChange={(vals) => {
               if (vals && vals[0] && vals[1]) {
                 setCustomDates([vals[0], vals[1]]);
@@ -304,7 +308,9 @@ export default function Spiders() {
       </Space>
 
       <Flex align="center" gap={8} wrap="wrap">
-        <Typography.Text type="secondary">蜘蛛类型：</Typography.Text>
+        <Typography.Text type="secondary">
+          {translate('ui.spider_type_2')}
+        </Typography.Text>
         <Select
           mode="multiple"
           value={selectedSpiders}
@@ -313,16 +319,19 @@ export default function Spiders() {
             setLogPage(1);
             setURLPage(1);
           }}
-          placeholder="点击选择蜘蛛类型"
+          placeholder={translate('ui.click_to_select_the_spider_type')}
           style={{ minWidth: 340, flex: 1 }}
-          options={allSpiderOptions.map((t) => ({ value: t, label: t }))}
+          options={allSpiderOptions.map((t) => ({
+            value: t,
+            label: monitorLabel(t),
+          }))}
         />
         {withSearch && (
           <>
             <Input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="请输入URL或访问IP"
+              placeholder={translate('ui.please_enter_a_url_or_access_ip')}
               style={{ width: 220 }}
               allowClear
             />
@@ -332,7 +341,7 @@ export default function Spiders() {
                 void logsQuery.refetch();
               }}
             >
-              搜索
+              {translate('ui.search_2')}
             </Button>
           </>
         )}
@@ -368,7 +377,7 @@ export default function Spiders() {
         items={[
           {
             key: 'overview',
-            label: '统计概览',
+            label: translate('ui.statistical_overview'),
             children: (
               <Flex vertical gap={SPACING.md}>
                 <Space size={12} wrap>
@@ -389,7 +398,9 @@ export default function Spiders() {
                 </Space>
 
                 <Flex align="center" gap={8} wrap="wrap">
-                  <Typography.Text type="secondary">蜘蛛类型：</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {translate('ui.spider_type_2')}
+                  </Typography.Text>
                   <Select
                     mode="multiple"
                     value={selectedSpiders}
@@ -397,7 +408,7 @@ export default function Spiders() {
                     style={{ minWidth: 420, flex: 1 }}
                     options={allSpiderOptions.map((t) => ({
                       value: t,
-                      label: t,
+                      label: monitorLabel(t),
                     }))}
                   />
                 </Flex>
@@ -421,12 +432,12 @@ export default function Spiders() {
                           rowLabel: date
                             ? date
                             : range === 'today'
-                              ? '今日'
+                              ? translate('ui.today')
                               : range === 'yesterday'
-                                ? '昨日'
+                                ? translate('ui.yesterday')
                                 : range === '7d'
-                                  ? '近7天'
-                                  : '近30天',
+                                  ? translate('ui.almost_seven_days')
+                                  : translate('ui.almost_30_days'),
                           total: ov?.todayTotal ?? 0,
                           ...Object.fromEntries(
                             spiderTypes.map((t) => [
@@ -436,7 +447,7 @@ export default function Spiders() {
                           ),
                         },
                         {
-                          rowLabel: '上期对比',
+                          rowLabel: translate('ui.previous_period'),
                           total: ov?.prevTotal ?? 0,
                           ...Object.fromEntries(
                             spiderTypes.map((t) => [
@@ -446,7 +457,7 @@ export default function Spiders() {
                           ),
                         },
                         {
-                          rowLabel: '变化',
+                          rowLabel: translate('ui.change'),
                           total: (ov?.todayTotal ?? 0) - (ov?.prevTotal ?? 0),
                           ...Object.fromEntries(
                             spiderTypes.map((t) => [
@@ -459,9 +470,13 @@ export default function Spiders() {
                       ]}
                       columns={[
                         { title: '', dataIndex: 'rowLabel', width: 60 },
-                        { title: '总蜘蛛数', dataIndex: 'total', width: 84 },
+                        {
+                          title: translate('ui.total_spiders'),
+                          dataIndex: 'total',
+                          width: 84,
+                        },
                         ...spiderTypes.map((t) => ({
-                          title: t,
+                          title: monitorLabel(t),
                           dataIndex: t,
                           width: 68,
                         })),
@@ -472,21 +487,23 @@ export default function Spiders() {
 
                 <Space size={16} wrap>
                   <Space size={6}>
-                    <Typography.Text type="secondary">时段：</Typography.Text>
+                    <Typography.Text type="secondary">
+                      {translate('ui.time_period')}
+                    </Typography.Text>
                     <Radio.Group
                       size="small"
                       value={by}
                       onChange={(e) => setBy(e.target.value as 'hour' | 'day')}
                     >
-                      <Radio value="day">按日</Radio>
-                      <Radio value="hour">按时</Radio>
+                      <Radio value="day">{translate('ui.day_by_day')}</Radio>
+                      <Radio value="hour">{translate('ui.on_time')}</Radio>
                     </Radio.Group>
                   </Space>
                   <Checkbox
                     checked={mergeSeries}
                     onChange={(e) => setMergeSeries(e.target.checked)}
                   >
-                    合并展示
+                    {translate('ui.merge_presentation')}
                   </Checkbox>
                 </Space>
 
@@ -501,22 +518,33 @@ export default function Spiders() {
           },
           {
             key: 'logs',
-            label: '访问记录',
+            label: translate('ui.access_records'),
             children: (
               <Flex vertical gap={SPACING.md}>
                 {renderRangeAndSpiderFilter(true)}
+                {logsQuery.error && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={logsQuery.error.message}
+                  />
+                )}
                 <Table
                   size="small"
                   rowKey="id"
                   loading={logsQuery.isLoading}
-                  dataSource={logsQuery.data?.items ?? []}
-                  locale={{ emptyText: <Empty description="暂无数据" /> }}
+                  dataSource={logsQuery.data?.list ?? []}
+                  locale={{
+                    emptyText: logsQuery.error ? null : (
+                      <Empty description={translate('ui.no_data_2')} />
+                    ),
+                  }}
                   pagination={{
                     current: logPage,
                     pageSize: logPageSize,
                     total: logsQuery.data?.total ?? 0,
                     showSizeChanger: true,
-                    showTotal: (t) => `共 ${t} 条`,
+                    showTotal: (t) => translate('ui.entries', t),
                     onChange: (p, ps) => {
                       setLogPage(p);
                       setLogPageSize(ps);
@@ -524,14 +552,14 @@ export default function Spiders() {
                   }}
                   columns={[
                     {
-                      title: '日期',
+                      title: translate('ui.date'),
                       dataIndex: 'occurredAt',
                       width: 165,
                       render: (v: number) =>
                         dayjs.unix(v).format('YYYY-MM-DD HH:mm:ss'),
                     },
                     {
-                      title: '访问ip',
+                      title: translate('ui.visit_p'),
                       dataIndex: 'ip',
                       width: 140,
                       render: (v: string) => (
@@ -541,13 +569,15 @@ export default function Spiders() {
                       ),
                     },
                     {
-                      title: '蜘蛛类型',
+                      title: translate('ui.spider_type'),
                       dataIndex: 'spiderType',
                       width: 100,
-                      render: (v: string) => <Tag color="blue">{v}</Tag>,
+                      render: (v: string) => (
+                        <Tag color="blue">{monitorLabel(v)}</Tag>
+                      ),
                     },
                     {
-                      title: '状态/类型',
+                      title: translate('ui.status_type'),
                       width: 110,
                       render: (_, row) => (
                         <Tag color={row.status >= 400 ? 'red' : 'green'}>
@@ -557,7 +587,7 @@ export default function Spiders() {
                     },
                     { title: 'URL', dataIndex: 'uri', ellipsis: true },
                     {
-                      title: '操作',
+                      title: translate('ui.actions_2'),
                       width: 80,
                       render: (_, row) => (
                         <Button
@@ -566,7 +596,7 @@ export default function Spiders() {
                           style={{ padding: 0 }}
                           onClick={() => setLogDetail(row)}
                         >
-                          详情
+                          {translate('ui.details_2')}
                         </Button>
                       ),
                     },
@@ -577,7 +607,7 @@ export default function Spiders() {
           },
           {
             key: 'urls',
-            label: 'URL排行',
+            label: translate('ui.url_line'),
             children: (
               <Flex vertical gap={SPACING.md}>
                 {renderRangeAndSpiderFilter(false)}
@@ -585,9 +615,13 @@ export default function Spiders() {
                   size="small"
                   rowKey={(r) => JSON.stringify([r.host, r.uri, r.spiderType])}
                   loading={urlsQuery.isLoading}
-                  dataSource={urlsQuery.data?.items ?? []}
+                  dataSource={urlsQuery.data?.list ?? []}
                   locale={{
-                    emptyText: <Empty description="暂无蜘蛛 URL 排行" />,
+                    emptyText: (
+                      <Empty
+                        description={translate('ui.no_spider_url_line_for_now')}
+                      />
+                    ),
                   }}
                   pagination={{
                     current: urlPage,
@@ -605,12 +639,18 @@ export default function Spiders() {
                         requestAddress(row.host, row.uri, row.scheme),
                     },
                     {
-                      title: '蜘蛛类型',
+                      title: translate('ui.spider_type'),
                       dataIndex: 'spiderType',
                       width: 110,
-                      render: (v: string) => <Tag color="green">{v}</Tag>,
+                      render: (v: string) => (
+                        <Tag color="green">{monitorLabel(v)}</Tag>
+                      ),
                     },
-                    { title: '抓取次数', dataIndex: 'count', width: 100 },
+                    {
+                      title: translate('ui.number_of_grabs'),
+                      dataIndex: 'count',
+                      width: 100,
+                    },
                   ]}
                 />
               </Flex>
@@ -618,20 +658,21 @@ export default function Spiders() {
           },
           {
             key: 'config',
-            label: '蜘蛛配置',
+            label: translate('ui.spider_configuration'),
             children: (
               <Flex vertical gap={SPACING.md}>
                 <Flex justify="space-between" align="center">
                   <Typography.Text type="secondary">
-                    内置百度/谷歌/头条/必应/360/搜狗/神马/Yandex
-                    识别，可追加自定义蜘蛛规则。
+                    {translate(
+                      'ui.entire_100_degrees_google_headline_must_be_360',
+                    )}
                   </Typography.Text>
                   <Button
                     type="primary"
                     icon={<Plus size={14} />}
                     onClick={() => setAddOpen(true)}
                   >
-                    添加蜘蛛规则
+                    {translate('ui.add_spider_rules')}
                   </Button>
                 </Flex>
                 <Table
@@ -639,13 +680,23 @@ export default function Spiders() {
                   rowKey="id"
                   dataSource={configQuery.data ?? []}
                   locale={{
-                    emptyText: <Empty description="暂无自定义蜘蛛规则" />,
+                    emptyText: (
+                      <Empty
+                        description={translate(
+                          'ui.there_is_no_self_defined_spider_rule',
+                        )}
+                      />
+                    ),
                   }}
                   pagination={false}
                   columns={[
-                    { title: '蜘蛛名称', dataIndex: 'name', width: 160 },
                     {
-                      title: 'UA 匹配正则',
+                      title: translate('ui.spider_name'),
+                      dataIndex: 'name',
+                      width: 160,
+                    },
+                    {
+                      title: translate('ui.ua_match_normal'),
                       dataIndex: 'pattern',
                       render: (v: string) => (
                         <Typography.Text style={{ fontFamily: MONO_FONT }}>
@@ -654,7 +705,7 @@ export default function Spiders() {
                       ),
                     },
                     {
-                      title: '状态',
+                      title: translate('ui.status_3'),
                       dataIndex: 'enabled',
                       width: 90,
                       render: (v: boolean, row) => (
@@ -668,15 +719,17 @@ export default function Spiders() {
                       ),
                     },
                     {
-                      title: '操作',
+                      title: translate('ui.actions_2'),
                       width: 80,
                       render: (_, row) => (
                         <Popconfirm
-                          title="确认删除该蜘蛛规则？"
+                          title={translate(
+                            'ui.confirm_to_delete_the_spider_rule',
+                          )}
                           onConfirm={() => deleteMut.mutate(row.id)}
                         >
                           <Button type="link" size="small" danger>
-                            删除
+                            {translate('ui.delete_3')}
                           </Button>
                         </Popconfirm>
                       ),
@@ -691,7 +744,7 @@ export default function Spiders() {
 
       <Modal
         open={addOpen}
-        title="添加蜘蛛规则"
+        title={translate('ui.add_spider_rules')}
         onCancel={() => setAddOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createMut.isPending}
@@ -705,25 +758,35 @@ export default function Spiders() {
           onFinish={(vals) => createMut.mutate(vals)}
         >
           <Form.Item
-            label="蜘蛛名称"
+            label={translate('ui.spider_name')}
             name="name"
-            rules={[{ required: true, message: '请输入蜘蛛名称' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_a_spider_name'),
+              },
+            ]}
           >
-            <Input placeholder="例如：苹果蜘蛛" />
+            <Input placeholder={translate('ui.for_example_apple_spiders')} />
           </Form.Item>
           <Form.Item
-            label="UA 匹配正则"
+            label={translate('ui.ua_match_normal')}
             name="pattern"
-            rules={[{ required: true, message: '请输入匹配正则' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_regular_match'),
+              },
+            ]}
           >
-            <Input placeholder="例如：Applebot" />
+            <Input placeholder={translate('ui.for_example_applebot')} />
           </Form.Item>
         </Form>
       </Modal>
 
       <RequestLogDetail
         row={logDetail}
-        title="蜘蛛访问详情"
+        title={translate('ui.crawler_visit_details')}
         onClose={() => setLogDetail(null)}
       />
     </Card>

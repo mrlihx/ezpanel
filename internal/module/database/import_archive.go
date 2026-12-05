@@ -6,10 +6,11 @@ import (
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
-	"errors"
 	"github.com/klauspost/compress/zstd"
 	"io"
 	"strings"
+
+	"ezpanel/internal/localize"
 )
 
 type zstdImportReadCloser struct {
@@ -37,7 +38,7 @@ func (z *zstdImportReadCloser) Close() error {
 	return nil
 }
 
-var errImportTooLarge = errors.New("文件超过导入大小上限")
+var errImportTooLarge = localize.Error("error.file_exceeded_import_size_limit")
 
 type importReader struct {
 	ctx context.Context
@@ -57,7 +58,7 @@ func copyImportFile(ctx context.Context, dst io.Writer, src io.Reader, limit int
 		return errImportTooLarge
 	}
 	if err == nil && n == 0 {
-		return errors.New("备份文件为空")
+		return localize.Error("error.backup_file_is_empty")
 	}
 	return err
 }
@@ -75,7 +76,7 @@ func readImportSQL(ctx context.Context, dst io.Writer, src io.ReaderAt, size int
 		})
 		archive.RegisterDecompressor(93, newZstdImportReadCloser)
 		if len(archive.File) > entryLimit {
-			return errors.New("归档条目超过上限")
+			return localize.Error("error.archiving_entries_above_limit")
 		}
 		var sqlFile *zip.File
 		for _, file := range archive.File {
@@ -83,12 +84,12 @@ func readImportSQL(ctx context.Context, dst io.Writer, src io.ReaderAt, size int
 				continue
 			}
 			if sqlFile != nil {
-				return errors.New("压缩包只能包含一个 SQL 文件")
+				return localize.Error("error.the_compression_package_can_only_contain_one")
 			}
 			sqlFile = file
 		}
 		if sqlFile == nil {
-			return errors.New("压缩包中没有可导入的 SQL 文件")
+			return localize.Error("error.there_is_no_importable_sql_file_in")
 		}
 		r, err := sqlFile.Open()
 		if err != nil {
@@ -124,13 +125,13 @@ func readImportSQL(ctx context.Context, dst io.Writer, src io.ReaderAt, size int
 			return err
 		}
 		if entries >= entryLimit {
-			return errors.New("归档条目超过上限")
+			return localize.Error("error.archiving_entries_above_limit")
 		}
 		if !header.FileInfo().Mode().IsRegular() || !strings.HasSuffix(strings.ToLower(header.Name), ".sql") {
 			continue
 		}
 		if found {
-			return errors.New("压缩包只能包含一个 SQL 文件")
+			return localize.Error("error.the_compression_package_can_only_contain_one")
 		}
 		found = true
 		if err := copyImportFile(ctx, dst, archive, limit); err != nil {
@@ -144,7 +145,7 @@ func readImportSQL(ctx context.Context, dst io.Writer, src io.ReaderAt, size int
 		return errImportTooLarge
 	}
 	if !found {
-		return errors.New("压缩包中没有可导入的 SQL 文件")
+		return localize.Error("error.there_is_no_importable_sql_file_in")
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/security"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -15,7 +16,7 @@ import (
 func (m *Module) appStatus(c *gin.Context) {
 	id := c.Param("app")
 	if !pkgmgr.ValidID(id) {
-		response.Fail(c, response.NotFound, "应用不存在")
+		response.FailEvent(c, response.NotFound, "api.application_does_not_exist")
 		return
 	}
 	if !m.authorizeResource(c, "apps", id) {
@@ -25,7 +26,7 @@ func (m *Module) appStatus(c *gin.Context) {
 	defer cancel()
 	state, err := m.services.Packages.Status(ctx, id)
 	if err != nil {
-		response.Fail(c, response.System, "无法读取应用状态")
+		response.FailEvent(c, response.System, "api.could_not_read_application_status")
 		return
 	}
 	response.OK(c, gin.H{"id": state.ID, "name": state.Name, "installed": state.Installed, "running": state.Running, "version": state.Version})
@@ -43,7 +44,7 @@ func (m *Module) controlApp(c *gin.Context) {
 	switch in.Action {
 	case "start", "stop", "restart", "reload":
 	default:
-		response.Fail(c, response.Invalid, "应用操作无效")
+		response.FailEvent(c, response.Invalid, "api.application_invalid")
 		return
 	}
 	m.submitManagedAction(c, "app-"+in.Action, pkgmgr.Name(id), id, "plugin-app:"+id, func(ctx context.Context, log *task.Log) (any, error) {
@@ -51,7 +52,7 @@ func (m *Module) controlApp(c *gin.Context) {
 		defer cancel()
 		state, err := m.services.Packages.Service(ctx, id, in.Action)
 		if err != nil {
-			log.Line(response.Summary(err.Error()))
+			log.Error(err)
 		}
 		return gin.H{"running": state.Running}, err
 	})
@@ -60,12 +61,12 @@ func (m *Module) controlApp(c *gin.Context) {
 func (m *Module) securitySnapshot(c *gin.Context) {
 	status, err := m.services.Security.PluginStatus()
 	if err != nil {
-		response.Fail(c, response.System, "无法读取安全模块状态")
+		response.FailEvent(c, response.System, "api.unable_to_read_security_module_status")
 		return
 	}
 	enabled, err := m.services.WAF.PluginStatus(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "无法读取 WAF 状态")
+		response.FailEvent(c, response.System, "api.unable_to_read_waf_status")
 		return
 	}
 	response.OK(c, struct {
@@ -85,10 +86,19 @@ func (m *Module) auditHistory(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, total := store.QueryOpLogs(m.db, store.OpLogFilter{
+	rows, total, err := store.QueryOpLogs(m.db, store.OpLogFilter{
 		Module: "plugin:" + identity(c).id,
 		Page:   page,
 		Size:   size,
 	})
+	if err != nil {
+		response.FailEvent(c, response.System, "api.audit_log_unavailable")
+		return
+	}
+	locale := localize.FromRequest(c.Request)
+	for i := range rows {
+		rows[i].Target = locale.AuditTarget(rows[i].Target)
+		rows[i].ErrorMsg = locale.Record(rows[i].ErrorMsg)
+	}
 	response.OK(c, gin.H{"list": rows, "total": total})
 }

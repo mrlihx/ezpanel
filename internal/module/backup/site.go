@@ -2,11 +2,11 @@ package backup
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
 )
@@ -36,7 +36,7 @@ func (m *Module) CreateSite(ctx context.Context, id, cronID string, log *task.Lo
 	var backup store.SiteBackup
 	var site store.Website
 	if e := m.db.First(&site, "id = ? AND root <> ?", id, "").Error; e != nil {
-		return backup, errors.New("网站项目目录已失效")
+		return backup, localize.Error("error.website_project_directory_is_invalid")
 	}
 	path, size, e := m.archiveDirectory(ctx, site.Root, site.Name, "site", log, options)
 	if e != nil {
@@ -49,8 +49,8 @@ func (m *Module) CreateSite(ctx context.Context, id, cronID string, log *task.Lo
 	}
 	if e = m.db.Create(&backup).Error; e != nil {
 		os.Remove(path)
-		return backup, errors.New("网站备份登记失败")
+		return backup, localize.Error("error.cannot_register_backup_on_website")
 	}
-	log.Line(site.Name + "：备份已登记 " + backup.ID)
+	log.Event(localize.New("task.backup_registered_at", site.Name, backup.ID))
 	return backup, nil
 }

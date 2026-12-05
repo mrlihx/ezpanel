@@ -3,7 +3,6 @@ package database
 import (
 	"compress/gzip"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -11,10 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -22,7 +23,28 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var errClient = errors.New("缺少兼容数据库客户端，请安装MySQL客户端工具")
+var errClient = localize.Error("error.missing_database_compatible_client_install_mysql_client")
+
+var (
+	clientHelpMu    sync.RWMutex
+	clientHelpCache = map[string]string{}
+)
+
+func cachedClientHelp(path string) (string, bool) {
+	clientHelpMu.RLock()
+	text, ok := clientHelpCache[path]
+	clientHelpMu.RUnlock()
+	return text, ok
+}
+
+func storeClientHelp(path, text string) {
+	clientHelpMu.Lock()
+	if len(clientHelpCache) >= 32 {
+		clear(clientHelpCache)
+	}
+	clientHelpCache[path] = text
+	clientHelpMu.Unlock()
+}
 
 func clientPath(kind string, dump bool) (string, error) {
 	names := []string{"mysql", "mariadb"}
@@ -53,7 +75,7 @@ func clientExecutable(s store.DBServer, dump bool) (string, error) {
 	if usesContainerClient(s) {
 		path, err := executor.LookPath("docker")
 		if err != nil {
-			return "", errors.New("找不到 Docker，无法运行容器内的数据库工具")
+			return "", localize.Error("error.docker_not_found_unable_to_run_database")
 		}
 		return path, nil
 	}
@@ -86,7 +108,7 @@ func (m *Module) client(ctx context.Context, s store.DBServer, dump bool) (strin
 				return "", nil, nil, err
 			}
 			if instance.ContainerIP == "" {
-				return "", nil, nil, errors.New("选中实例未连接 Docker 网络")
+				return "", nil, nil, localize.Error("error.selected_instance_not_connected_to_docker_network")
 			}
 			container = instance.ContainerID
 			connection = []string{"--protocol=TCP", "--host=" + instance.ContainerIP, "--port=" + strconv.Itoa(instance.ContainerPort)}
@@ -94,11 +116,16 @@ func (m *Module) client(ctx context.Context, s store.DBServer, dump bool) (strin
 		args := []string{"exec", "-i", "-e", "MYSQL_PWD", container, command, "--no-defaults", "--user=" + s.Username, "--default-character-set=utf8mb4"}
 		return path, append(args, connection...), env, nil
 	}
-	help, e := executor.Run(ctx, 10*time.Second, path, "--no-defaults", "--help")
-	if e != nil {
-		return "", nil, nil, errors.New("无法检查数据库客户端功能")
+	text, ok := cachedClientHelp(path)
+	if !ok {
+		help, helpErr := executor.Run(ctx, 10*time.Second, path, "--no-defaults", "--help")
+		if helpErr != nil {
+			return "", nil, nil, localize.Error("error.could_not_check_database_client_function")
+		}
+		text = help.Stdout + help.Stderr
+		storeClientHelp(path, text)
 	}
-	text := help.Stdout + help.Stderr
+	var e error
 	isMaria := strings.Contains(strings.ToLower(text), "mariadb")
 	args := []string{"--no-defaults", "--user=" + s.Username, "--default-character-set=utf8mb4"}
 	// mysql 与 mysqldump 支持的参数不同，以实际客户端能力为准。
@@ -111,16 +138,16 @@ func (m *Module) client(ctx context.Context, s store.DBServer, dump bool) (strin
 		args = append(args, "--protocol=TCP", "--host="+s.Host, "--port="+strconv.Itoa(s.Port))
 		if s.TLSMode == "verify" {
 			if s.TLSServerName != "" && s.TLSServerName != s.Host {
-				return "", nil, nil, errors.New("此客户端不能覆盖TLS主机名，请使用与证书匹配的连接地址进行备份")
+				return "", nil, nil, localize.Error("error.this_client_cannot_overwrite_the_tls_hostname")
 			}
 			if isMaria {
 				if !strings.Contains(text, "ssl-verify-server-cert") {
-					return "", nil, nil, errors.New("客户端不支持TLS身份校验，禁止降级")
+					return "", nil, nil, localize.Error("error.client_does_not_support_tls_id_verification")
 				}
 				args = append(args, "--ssl", "--ssl-verify-server-cert")
 			} else {
 				if !strings.Contains(text, "ssl-mode") {
-					return "", nil, nil, errors.New("客户端不支持TLS身份校验，禁止降级")
+					return "", nil, nil, localize.Error("error.client_does_not_support_tls_id_verification")
 				}
 				args = append(args, "--ssl-mode=VERIFY_IDENTITY")
 			}
@@ -132,7 +159,7 @@ func (m *Module) client(ctx context.Context, s store.DBServer, dump bool) (strin
 				args = append(args, "--ssl=0")
 			} else {
 				if !strings.Contains(text, "ssl-mode") {
-					return "", nil, nil, errors.New("客户端无法明确禁用TLS，请安装兼容版本")
+					return "", nil, nil, localize.Error("error.the_client_cannot_explicitly_disable_tls_install")
 				}
 				args = append(args, "--ssl-mode=DISABLED")
 			}
@@ -163,7 +190,7 @@ func (m *Module) BackupDatabaseNames(ctx context.Context, serverID string) ([]st
 	defer db.Close()
 	rows, err := db.QueryContext(ctx, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME")
 	if err != nil {
-		return nil, errors.New("数据库枚举失败，请检查连接账号权限")
+		return nil, localize.Error("error.database_count_failed_check_account_access")
 	}
 	defer rows.Close()
 	var names []string
@@ -225,11 +252,11 @@ func (m *Module) backupDatabase(ctx context.Context, sid, name, cronID string, l
 			return backup, err
 		}
 		if _, err = policy.Check(dir, true); err != nil {
-			return backup, errors.New("数据库备份目录不可用或指向受保护目录")
+			return backup, localize.Error("error.database_backup_directory_is_not_available_or")
 		}
 	}
 	if e = os.MkdirAll(dir, 0700); e != nil {
-		return backup, errors.New("备份目录不可写")
+		return backup, localize.Error("error.backup_directory_is_not_written")
 	}
 	location, err := time.LoadLocation(m.cfg.Current().Timezone)
 	if err != nil {
@@ -240,12 +267,12 @@ func (m *Module) backupDatabase(ctx context.Context, sid, name, cronID string, l
 	part := final + ".part"
 	f, e := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
-		return backup, errors.New("无法创建备份文件")
+		return backup, localize.Error("error.cannot_create_backup_file")
 	}
 	defer func() { f.Close(); os.Remove(part) }()
 	gz := gzip.NewWriter(f)
 	started := time.Now()
-	log.Line("开始导出并压缩数据库 " + s.Name + "/" + name + " " + started.In(location).Format("2006-01-02 15:04:05 MST"))
+	log.Event(localize.New("task.exporting_and_compressing_database", s.Name, name, started.In(location).Format("2006-01-02 15:04:05 MST")))
 	result, e := executor.Pipe(ctx, time.Hour, env, nil, struct {
 		io.Writer
 		io.Closer
@@ -256,7 +283,7 @@ func (m *Module) backupDatabase(ctx context.Context, sid, name, cronID string, l
 	}
 	closeErr := gz.Close()
 	if e != nil {
-		return backup, errors.New("数据库备份失败；请检查客户端兼容性、TLS及日志")
+		return backup, localize.Error("error.database_backup_failed_check_client_compatibility_tls")
 	}
 	if closeErr != nil {
 		return backup, closeErr
@@ -282,14 +309,14 @@ func (m *Module) backupDatabase(ctx context.Context, sid, name, cronID string, l
 	}
 	if e = m.db.Create(&backup).Error; e != nil {
 		os.Remove(final)
-		return backup, errors.New("备份登记失败，未保留未登记文件")
+		return backup, localize.Error("error.backup_registration_failed_unregistered_file_not_kept")
 	}
 	finished := time.Now()
-	log.Line(fmt.Sprintf("数据库压缩完成 %s，耗时 %.2f 秒，归档大小 %d 字节", finished.In(location).Format("2006-01-02 15:04:05 MST"), finished.Sub(started).Seconds(), st.Size()))
+	log.Event(localize.New("task.compressed_database_backup_in_seconds_archive_size", fmt.Sprintf("%s", finished.In(location).Format("2006-01-02 15:04:05 MST")), fmt.Sprintf("%.2f", finished.Sub(started).Seconds()), fmt.Sprintf("%d", st.Size())))
 	if temporary {
-		log.Line("│ 远程上传归档已准备 " + filename)
+		log.Event(localize.New("task.archive_ready_to_upload", filename))
 	} else {
-		log.Line("│ 本地备份 " + final)
+		log.Event(localize.New("task.local_backup", final))
 	}
 	return backup, nil
 }
@@ -305,17 +332,17 @@ func (m *Module) backupHandler(c *gin.Context) {
 		return
 	}
 	if !identifier.MatchString(p.Database) {
-		response.Fail(c, response.Invalid, "数据库名称无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_is_invalid")
 		return
 	}
 	if _, e := clientExecutable(s, true); e != nil {
-		response.Fail(c, response.Forbidden, e.Error())
+		response.FailError(c, response.Forbidden, e)
 		return
 	}
 	id, e := m.tasks.Submit(task.Meta{Module: "database", Action: "backup", Target: s.Name + "/" + p.Database, ResourceID: s.ID, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(s.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
 		b, e := m.Backup(ctx, s.ID, p.Database, "", log, "", false)
 		if e != nil {
-			log.Line(e.Error())
+			log.Error(e)
 			return nil, e
 		}
 		return gin.H{"backupId": b.ID}, nil
@@ -346,7 +373,7 @@ func (m *Module) backups(c *gin.Context) {
 	var total int64
 	var rows []store.DBBackup
 	if query.Count(&total).Error != nil || query.Order("created_at DESC,id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-		failure(c, errors.New("备份列表读取失败"))
+		failure(c, localize.Error("error.backup_list_reading_failed"))
 		return
 	}
 	response.OK(c, gin.H{"list": rows, "total": total})
@@ -358,7 +385,7 @@ func (m *Module) backupRow(c *gin.Context) (store.DBBackup, bool) {
 		failure(c, e)
 	}
 	if e == nil && b.StorageType == "remote" {
-		response.Fail(c, response.Forbidden, "远程备份请通过统一备份列表操作")
+		response.FailEvent(c, response.Forbidden, "api.remote_backups_should_be_operated_through_the")
 		return b, false
 	}
 	return b, e == nil
@@ -370,13 +397,13 @@ func (m *Module) download(c *gin.Context) {
 	}
 	f, e := os.Open(b.FilePath)
 	if e != nil {
-		response.Fail(c, response.NotFound, "备份文件不存在或不可读")
+		response.FailEvent(c, response.NotFound, "api.backup_file_does_not_exist_or_is")
 		return
 	}
 	defer f.Close()
 	st, e := f.Stat()
 	if e != nil || !st.Mode().IsRegular() {
-		response.Fail(c, response.NotFound, "备份文件不可读")
+		response.FailEvent(c, response.NotFound, "api.backup_file_not_readable")
 		return
 	}
 	c.Header("Content-Disposition", `attachment; filename="`+filepath.Base(b.FilePath)+`"`)
@@ -385,11 +412,11 @@ func (m *Module) download(c *gin.Context) {
 func (m *Module) deleteBackup(c *gin.Context) {
 	var references int64
 	if m.db.Model(&store.DatabaseTrash{}).Where("backup_id = ?", c.Param("id")).Count(&references).Error != nil {
-		failure(c, errors.New("回收站引用读取失败"))
+		failure(c, localize.Error("error.could_not_read_the_trash_reference"))
 		return
 	}
 	if references > 0 {
-		response.Fail(c, response.Forbidden, "此备份用于数据库回收，请在回收站恢复或彻底删除")
+		response.FailEvent(c, response.Forbidden, "api.this_backup_belongs_to_a_deleted_database")
 		return
 	}
 	b, ok := m.backupRow(c)
@@ -407,11 +434,11 @@ func (m *Module) deleteBackup(c *gin.Context) {
 	}
 	defer release()
 	if e = os.Remove(b.FilePath); e != nil && !os.IsNotExist(e) {
-		failure(c, errors.New("备份文件删除失败，元数据保留"))
+		failure(c, localize.Error("error.backup_file_deleted_failed_metadata_maintained"))
 		return
 	}
 	if e = m.db.Delete(&b).Error; e != nil {
-		failure(c, errors.New("文件已删除，但元数据清理失败，请重试"))
+		failure(c, localize.Error("error.file_deleted_but_metadata_cleanup_failed_please"))
 		return
 	}
 	response.OK(c, nil)
@@ -427,7 +454,7 @@ func (m *Module) restoreHandler(c *gin.Context) {
 		return
 	}
 	if references > 0 {
-		response.Fail(c, response.Invalid, "请从数据库回收站执行恢复，避免覆盖同名新库")
+		response.FailEvent(c, response.Invalid, "api.please_implement_recovery_from_the_databasebin_to")
 		return
 	}
 
@@ -438,11 +465,11 @@ func (m *Module) restoreHandler(c *gin.Context) {
 		return
 	}
 	if p.ConfirmDatabase != b.Database {
-		response.Fail(c, response.Invalid, "须精确确认目标数据库名称")
+		response.FailEvent(c, response.Invalid, "api.the_target_database_name_needs_to_be")
 		return
 	}
 	if b.ServerID == nil {
-		response.Fail(c, response.Forbidden, "原服务器已删除，无法恢复")
+		response.FailEvent(c, response.Forbidden, "api.original_server_deleted_cannot_be_restored")
 		return
 	}
 	s, e := m.server(*b.ServerID)
@@ -451,13 +478,13 @@ func (m *Module) restoreHandler(c *gin.Context) {
 		return
 	}
 	if _, e = clientExecutable(s, false); e != nil {
-		response.Fail(c, response.Forbidden, e.Error())
+		response.FailError(c, response.Forbidden, e)
 		return
 	}
 	id, e := m.tasks.Submit(task.Meta{Module: "database", Action: "restore", Target: s.Name + "/" + b.Database, ResourceID: s.ID, Username: auth.Current(c).User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(s.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
 		e := m.restore(ctx, b.ID, nil, log)
 		if e != nil {
-			log.Line(e.Error())
+			log.Error(e)
 			return gin.H{"backupId": b.ID, "database": b.Database, "targetMayBePartiallyChanged": true}, e
 		}
 		return gin.H{"backupId": b.ID, "database": b.Database}, nil
@@ -473,17 +500,17 @@ func (m *Module) RestorePluginBackup(ctx context.Context, serverID, id, confirm 
 	var row store.DBBackup
 	db := m.db.WithContext(ctx)
 	if err := db.First(&row, "id = ? AND server_id = ? AND storage_type = ?", id, serverID, "local").Error; err != nil {
-		return errors.New("本地备份不存在或不属于此数据库实例")
+		return localize.Error("error.instances_where_local_backups_do_not_exist")
 	}
 	if row.Database != confirm {
-		return errors.New("须精确确认目标数据库名称")
+		return localize.Error("error.the_target_database_name_needs_to_be")
 	}
 	var references int64
 	if err := db.Model(&store.DatabaseTrash{}).Where("backup_id = ?", id).Count(&references).Error; err != nil {
 		return err
 	}
 	if references > 0 {
-		return errors.New("请从数据库回收站执行恢复，避免覆盖同名新库")
+		return localize.Error("error.please_implement_recovery_from_the_databasebin_to")
 	}
 	return m.restore(ctx, id, nil, log)
 }
@@ -494,7 +521,7 @@ func (m *Module) restore(ctx context.Context, id string, trash *store.DatabaseTr
 		return e
 	}
 	if b.ServerID == nil {
-		return errors.New("服务器已删除")
+		return localize.Error("error.server_deleted")
 	}
 	s, e := m.server(*b.ServerID)
 	if e != nil {
@@ -504,12 +531,12 @@ func (m *Module) restore(ctx context.Context, id string, trash *store.DatabaseTr
 	defer cancel()
 	f, e := os.Open(b.FilePath)
 	if e != nil {
-		return errors.New("登记备份文件不可读")
+		return localize.Error("error.register_backup_file_not_readable")
 	}
 	defer f.Close()
 	gz, e := gzip.NewReader(f)
 	if e != nil {
-		return errors.New("备份gzip无效")
+		return localize.Error("error.backup_gzip_invalid")
 	}
 	buf := make([]byte, 64<<10)
 	for {
@@ -523,7 +550,7 @@ func (m *Module) restore(ctx context.Context, id string, trash *store.DatabaseTr
 		}
 		if e != nil {
 			gz.Close()
-			return errors.New("备份完整性检查失败，未开始导入")
+			return localize.Error("error.backup_integrity_check_failed_import_not_started")
 		}
 	}
 	gz.Close()
@@ -547,7 +574,7 @@ func (m *Module) restore(ctx context.Context, id string, trash *store.DatabaseTr
 		// 先检查归档和客户端，再新建恢复目标。同名库存在时拒绝覆盖。
 		_, e = db.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET `%s` COLLATE `%s`", b.Database, trash.Charset, trash.Collation))
 		if e != nil {
-			e = errors.New("创建恢复目标失败；同名库存在时不会覆盖，请先检查并移走同名库")
+			e = localize.Error("error.failed_to_create_recovery_target_same_name")
 		}
 	} else {
 		e = databaseExists(ctx, db, b.Database)
@@ -558,11 +585,11 @@ func (m *Module) restore(ctx context.Context, id string, trash *store.DatabaseTr
 	}
 	if trash != nil {
 		if e := m.db.Model(trash).Update("state", trashImporting).Error; e != nil {
-			return fmt.Errorf("已创建目标库，但无法登记导入状态。请检查目标库后重试：%w", e)
+			return localize.Wrap("error.a_target_library_has_been_created_but", 0, e)
 		}
-		log.Line("备份完整性检查通过，开始导入新建数据库 " + b.Database)
+		log.Event(localize.New("task.backup_integrity_check_passed_and_start_importing", b.Database))
 	} else {
-		log.Line("备份完整性检查通过，开始覆盖目标数据；导入失败时目标库可能部分改变")
+		log.Event(localize.New("task.backup_integrity_check_passed_starting_to_overwrite"))
 	}
 	log.EnvSecrets(env)
 	args = append(args, "--", b.Database)
@@ -577,15 +604,15 @@ func (m *Module) restore(ctx context.Context, id string, trash *store.DatabaseTr
 	if e != nil {
 		if trash != nil {
 			if stateErr := m.db.Model(trash).Update("state", trashImportFailed).Error; stateErr != nil {
-				log.Line("未能登记 SQL 导入失败状态")
+				log.Event(localize.New("task.failed_to_register_sql_import_state"))
 			}
-			return errors.New("SQL 导入失败，已保留备份和可能部分恢复的目标库；请检查或移走该库后再重试")
+			return localize.Error("error.sql_import_failed_backups_and_target_libraries")
 		}
-		return errors.New("恢复失败，目标可能已部分改变；保留原备份，请人工检查")
+		return localize.Error("error.recovery_failed_and_the_target_may_have")
 	}
 	if trash != nil {
 		if e := m.db.Model(trash).Update("state", trashRegistrationPending).Error; e != nil {
-			return fmt.Errorf("SQL 已导入，但无法保存完成状态。请核对目标库和任务日志：%w", e)
+			return localize.Wrap("error.sql_is_imported_but_cannot_be_saved", 0, e)
 		}
 	}
 	return nil
@@ -604,14 +631,14 @@ func (m *Module) batchBackup(c *gin.Context) {
 		return
 	}
 	if len(in.Databases) == 0 || len(in.Databases) > 100 {
-		response.Fail(c, response.Invalid, "请选择1–100个业务数据库")
+		response.FailEvent(c, response.Invalid, "api.select_1_100_business_databases")
 		return
 	}
 	seen := map[string]bool{}
 	names := []string{}
 	for _, name := range in.Databases {
 		if !identifier.MatchString(name) || protectedDB(name) {
-			response.Fail(c, response.Invalid, "数据库名称无效或为系统数据库")
+			response.FailEvent(c, response.Invalid, "api.database_name_is_invalid_or_system_database")
 			return
 		}
 		if !seen[name] {
@@ -620,11 +647,11 @@ func (m *Module) batchBackup(c *gin.Context) {
 		}
 	}
 	if _, err := clientExecutable(s, true); err != nil {
-		response.Fail(c, response.Forbidden, err.Error())
+		response.FailError(c, response.Forbidden, err)
 		return
 	}
 	session := auth.Current(c)
-	id, err := m.tasks.Submit(task.Meta{Module: "database", Action: "backup", Target: s.Name + "/批量备份", ResourceID: s.ID, Username: session.User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(s.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
+	id, err := m.tasks.Submit(task.Meta{Module: "database", Action: "backup", TargetEvent: localize.New("task.target.batch_database_backup", s.Name), ResourceID: s.ID, Username: session.User.Username, IP: m.auth.ClientIP(c), LockKey: LockKey(s.ID)}, func(ctx context.Context, log *task.Log) (any, error) {
 		result := task.BatchResult{Results: []task.ItemResult{}}
 		for _, name := range names {
 			if err := ctx.Err(); err != nil {
@@ -644,7 +671,7 @@ func (m *Module) batchBackup(c *gin.Context) {
 			result.Results = append(result.Results, item)
 		}
 		if result.FailedCount > 0 {
-			return result, fmt.Errorf("部分数据库备份失败（成功 %d，失败 %d）", result.SuccessCount, result.FailedCount)
+			return result, localize.Error("error.partial_database_backup_failed_successful_failure", fmt.Sprintf("%d", result.SuccessCount), fmt.Sprintf("%d", result.FailedCount))
 		}
 		return result, nil
 	})

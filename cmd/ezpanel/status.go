@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,6 +18,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 )
 
 func openPanelDatabase(cfg config.Config, mode string) (*sql.DB, error) {
@@ -31,14 +31,14 @@ func openPanelDatabase(cfg config.Config, mode string) (*sql.DB, error) {
 func upgradeCheck(cfg config.Config) error {
 	db, e := openPanelDatabase(cfg, "ro")
 	if e != nil {
-		return errors.New("无法读取面板任务状态")
+		return localize.Error("error.could_not_read_panel_task_state")
 	}
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	rows, e := db.QueryContext(ctx, "SELECT id,module,action FROM tasks WHERE status = ? ORDER BY started_at", "running")
 	if e != nil {
-		return errors.New("无法读取任务表，拒绝在未知状态升级")
+		return localize.Error("error.could_not_read_sheet_deny_upgrade_in")
 	}
 	defer rows.Close()
 	active := false
@@ -47,16 +47,16 @@ func upgradeCheck(cfg config.Config) error {
 		if e = rows.Scan(&id, &module, &action); e != nil {
 			return e
 		}
-		fmt.Printf("活动任务: %s %s/%s\n", id, module, action)
+		fmt.Print(cliText("cli.status.active_task", id, module, action))
 		active = true
 	}
 	if e = rows.Err(); e != nil {
 		return e
 	}
 	if active {
-		return errors.New("请等待以上任务结束后再升级；面板不会重放中断任务")
+		return localize.Error("error.please_wait_until_after_the_above_tasks")
 	}
-	fmt.Println("没有活动任务；可停止面板并创建完整快照")
+	fmt.Println(cliText("cli.status.no_active_tasks"))
 	return nil
 }
 
@@ -64,14 +64,14 @@ func upgradeCheck(cfg config.Config) error {
 func readyCheck(cfg config.Config) error {
 	db, e := openPanelDatabase(cfg, "ro")
 	if e != nil {
-		return fmt.Errorf("就绪检查无法打开面板数据库：%w", e)
+		return localize.Wrap("error.ready_check_cannot_open_panel_database", 0, e)
 	}
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	policy, e := auth.ReadSecurityPolicy(ctx, db)
 	if e != nil {
-		return fmt.Errorf("就绪检查无法读取安全访问策略：%w", e)
+		return localize.Wrap("error.ready_check_cannot_read_security_access_strategy", 0, e)
 	}
 	userAgent := policy.ProbeUserAgent()
 	host := cfg.LocalListenHost()
@@ -81,14 +81,14 @@ func readyCheck(cfg config.Config) error {
 		scheme = "https"
 		b, e := os.ReadFile(cfg.TLSCert)
 		if e != nil {
-			return errors.New("就绪检查无法读取配置证书")
+			return localize.Error("error.ready_check_not_to_read_configuration_certificate")
 		}
 		roots, e := x509.SystemCertPool()
 		if e != nil {
 			roots = x509.NewCertPool()
 		}
 		if !roots.AppendCertsFromPEM(b) {
-			return errors.New("就绪检查证书无效")
+			return localize.Error("error.invalid_certificate_for_the_readiness_check")
 		}
 		serverName := host
 		if public, e := url.Parse(cfg.PublicURL); e == nil && public.Host != "" {
@@ -106,13 +106,13 @@ func readyCheck(cfg config.Config) error {
 	entry.Header.Set("User-Agent", userAgent)
 	res, e := client.Do(entry)
 	if e != nil {
-		return errors.New("面板入口尚未就绪")
+		return localize.Error("error.panel_entrance_not_ready")
 	}
 	cookies := res.Cookies()
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 	res.Body.Close()
 	if res.StatusCode != http.StatusFound {
-		return errors.New("面板入口响应不符合预期")
+		return localize.Error("error.the_panel_entrance_response_did_not_meet")
 	}
 	req, e := http.NewRequest(http.MethodGet, origin+"/api/auth/me", nil)
 	if e != nil {
@@ -124,15 +124,15 @@ func readyCheck(cfg config.Config) error {
 	}
 	res, e = client.Do(req)
 	if e != nil {
-		return errors.New("面板会话接口尚未就绪")
+		return localize.Error("error.panel_session_interface_not_ready")
 	}
 	defer res.Body.Close()
 	var envelope struct {
 		Code int `json:"code"`
 	}
 	if res.StatusCode != http.StatusUnauthorized || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&envelope) != nil || envelope.Code != 1002 {
-		return errors.New("匿名会话检查未获得真实认证拒绝")
+		return localize.Error("error.anonymity_session_check_denied_without_authentic_authentication")
 	}
-	fmt.Println("面板已就绪：入口可用，匿名会话按预期拒绝")
+	fmt.Println(cliText("cli.status.ready"))
 	return nil
 }

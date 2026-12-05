@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {
@@ -24,47 +25,67 @@ import {
 } from '../../api/toolbox';
 
 const stateOptions = [
-  { value: 'all', label: '全部状态' },
-  { value: 'active', label: '运行中' },
-  { value: 'inactive', label: '已停止' },
-  { value: 'failed', label: '失败' },
+  { value: 'all', label: translate('ui.all_status') },
+  { value: 'active', label: translate('ui.running_2') },
+  { value: 'inactive', label: translate('ui.stopped') },
+  { value: 'failed', label: translate('ui.failed') },
 ];
 
 const enabledOptions = [
-  { value: 'all', label: '全部自启状态' },
-  { value: 'enabled', label: '已启用' },
-  { value: 'disabled', label: '未启用' },
+  { value: 'all', label: translate('ui.all_startup_status') },
+  { value: 'enabled', label: translate('ui.enabled_2') },
+  { value: 'disabled', label: translate('ui.not_enabled') },
 ];
 
 const lineCountOptions = [
-  { value: 100, label: '最近 100 行' },
-  { value: 200, label: '最近 200 行' },
-  { value: 500, label: '最近 500 行' },
-  { value: 1000, label: '最近 1000 行' },
+  { value: 100, label: translate('ui.recent_100_lines') },
+  { value: 200, label: translate('ui.most_recently_200_rows') },
+  { value: 500, label: translate('ui.most_recent_500_rows') },
+  { value: 1000, label: translate('ui.recent_1000_lines') },
 ];
 
 const actionLabels: Record<SystemdAction, string> = {
-  start: '启动',
-  stop: '停止',
-  restart: '重启',
-  reload: '重载',
-  enable: '启用开机自启',
-  disable: '禁用开机自启',
+  start: translate('ui.start'),
+  stop: translate('ui.stop'),
+  restart: translate('ui.restart'),
+  reload: translate('ui.reload_2'),
+  enable: translate('ui.activate_startup'),
+  disable: translate('ui.disable_starter'),
 };
 
 function renderStateTag(row: SystemdService) {
   const active = row.activeState;
   const sub = row.subState ? ` (${row.subState})` : '';
   if (active === 'active') {
-    return <Tag color="success">运行中{sub}</Tag>;
+    return (
+      <Tag color="success">
+        {translate('ui.running_2')}
+        {sub}
+      </Tag>
+    );
   }
   if (active === 'failed') {
-    return <Tag color="error">失败{sub}</Tag>;
+    return (
+      <Tag color="error">
+        {translate('ui.failed')}
+        {sub}
+      </Tag>
+    );
   }
   if (active === 'activating' || active === 'reloading') {
-    return <Tag color="processing">启动中{sub}</Tag>;
+    return (
+      <Tag color="processing">
+        {translate('ui.starting')}
+        {sub}
+      </Tag>
+    );
   }
-  return <Tag color="default">已停止{sub}</Tag>;
+  return (
+    <Tag color="default">
+      {translate('ui.stopped')}
+      {sub}
+    </Tag>
+  );
 }
 
 export default function ToolSystemdPanel({ active }: { active: boolean }) {
@@ -95,7 +116,9 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
     mutationFn: ({ name, action }: { name: string; action: SystemdAction }) =>
       runSystemdAction(name, action),
     onSuccess: async (_, { name, action }) => {
-      void message.success(`已执行 ${actionLabels[action]}：${name}`);
+      void message.success(
+        translate('ui.implemented', actionLabels[action], name),
+      );
       await systemd.refetch();
     },
   });
@@ -111,8 +134,12 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
       <Alert
         type="info"
         showIcon
-        message="当前系统不支持 Systemd 服务管理"
-        description="未检测到可用的 systemctl 运行环境（例如非 Linux 系统或容器环境）。"
+        message={translate(
+          'ui.systemd_service_management_is_not_supported_in_the',
+        )}
+        description={translate(
+          'ui.systemctl_is_unavailable_in_this_environment_it_requires',
+        )}
       />
     );
   }
@@ -128,7 +155,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
       return;
     }
     modal.confirm({
-      title: `确认${actionLabels[action]}服务「${row.name}」？`,
+      title: translate('ui.confirmed_service', actionLabels[action], row.name),
       okText: actionLabels[action],
       okButtonProps: action === 'stop' ? { danger: true } : undefined,
       onOk: run,
@@ -141,7 +168,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
         <Space wrap>
           <Input
             allowClear
-            placeholder="搜索服务名或描述"
+            placeholder={translate('ui.search_service_name_or_description')}
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -150,7 +177,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
             style={{ width: 260 }}
           />
           <Select
-            aria-label="运行状态筛选"
+            aria-label={translate('ui.run_status_filter')}
             value={stateFilter}
             onChange={(value) => {
               setStateFilter(value);
@@ -160,7 +187,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
             style={{ width: 140 }}
           />
           <Select
-            aria-label="开机自启筛选"
+            aria-label={translate('ui.open_self_screening')}
             value={enabledFilter}
             onChange={(value) => {
               setEnabledFilter(value);
@@ -174,7 +201,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
           loading={systemd.isFetching}
           onClick={() => void systemd.refetch()}
         >
-          刷新
+          {translate('ui.refresh_2')}
         </Button>
       </Space>
 
@@ -184,7 +211,9 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
         size="middle"
         loading={systemd.isLoading}
         dataSource={systemd.data?.list}
-        locale={{ emptyText: '暂无匹配的 Systemd 服务' }}
+        locale={{
+          emptyText: translate('ui.no_matching_systemd_service_for_now'),
+        }}
         pagination={{
           current: page,
           pageSize: size,
@@ -194,34 +223,36 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
             setSize(nextSize);
           },
           showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 个服务`,
+          showTotal: (total) => translate('ui.services', total),
         }}
         columns={[
           {
-            title: '服务名',
+            title: translate('ui.service_name'),
             dataIndex: 'name',
             width: 260,
             render: (name: string, row) => (
               <Space size={6}>
                 <Typography.Text code>{name}</Typography.Text>
-                {row.protected && <Tag color="gold">核心</Tag>}
+                {row.protected && (
+                  <Tag color="gold">{translate('ui.cores_2')}</Tag>
+                )}
               </Space>
             ),
           },
           {
-            title: '描述',
+            title: translate('ui.description'),
             dataIndex: 'description',
             ellipsis: true,
             render: (value: string) => value || '—',
           },
           {
-            title: '运行状态',
+            title: translate('ui.status_4'),
             dataIndex: 'activeState',
             width: 170,
             render: (_, row) => renderStateTag(row),
           },
           {
-            title: '开机自启',
+            title: translate('ui.turn_yourself_on_2'),
             dataIndex: 'enabled',
             width: 110,
             render: (enabled: boolean, row) => {
@@ -232,9 +263,14 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
               const blocked = !!row.protected && enabled;
               const disabled = immutable || blocked;
               const tip = blocked
-                ? '受保护的核心服务禁止禁用开机自启'
+                ? translate(
+                    'ui.protected_system_services_must_remain_enabled_at_boot',
+                  )
                 : immutable
-                  ? `当前状态为 ${row.unitFileState}，不支持直接切换`
+                  ? translate(
+                      'ui.boot_settings_cannot_be_changed_while_the_service',
+                      row.unitFileState,
+                    )
                   : undefined;
               const pending =
                 actionMutation.isPending &&
@@ -243,12 +279,12 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
                   actionMutation.variables.action === 'disable');
               const sw = (
                 <Switch
-                  aria-label={`${row.name} 开机自启`}
+                  aria-label={translate('ui.turn_yourself_on', row.name)}
                   checked={enabled}
                   disabled={disabled}
                   loading={pending}
-                  checkedChildren="开"
-                  unCheckedChildren="关"
+                  checkedChildren={translate('ui.on')}
+                  unCheckedChildren={translate('ui.off')}
                   onChange={(checked) =>
                     triggerAction(row, checked ? 'enable' : 'disable')
                   }
@@ -258,7 +294,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
             },
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             key: 'actions',
             width: 220,
             render: (_, row) => {
@@ -274,11 +310,15 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
                     disabled={isActive || rowBusy}
                     onClick={() => triggerAction(row, 'start')}
                   >
-                    启动
+                    {translate('ui.start')}
                   </Button>
                   <Tooltip
                     title={
-                      row.protected ? '受保护的核心服务禁止停止' : undefined
+                      row.protected
+                        ? translate(
+                            'ui.the_protected_core_services_are_prohibited_from_stopping',
+                          )
+                        : undefined
                     }
                   >
                     <Button
@@ -288,7 +328,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
                       disabled={!isActive || !!row.protected || rowBusy}
                       onClick={() => triggerAction(row, 'stop', true)}
                     >
-                      停止
+                      {translate('ui.stop')}
                     </Button>
                   </Tooltip>
                   <Button
@@ -297,14 +337,14 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
                     disabled={rowBusy}
                     onClick={() => triggerAction(row, 'restart', true)}
                   >
-                    重启
+                    {translate('ui.restart')}
                   </Button>
                   <Button
                     type="link"
                     size="small"
                     onClick={() => setLogTarget(row.name)}
                   >
-                    日志
+                    {translate('ui.logs')}
                   </Button>
                 </Space>
               );
@@ -314,7 +354,11 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
       />
 
       <Drawer
-        title={logTarget ? `服务日志：${logTarget}` : '服务日志'}
+        title={
+          logTarget
+            ? translate('ui.service_log_2', logTarget)
+            : translate('ui.service_log')
+        }
         open={!!logTarget}
         onClose={() => setLogTarget(null)}
         width={780}
@@ -332,7 +376,7 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
               loading={logsQuery.isFetching}
               onClick={() => void logsQuery.refetch()}
             >
-              刷新
+              {translate('ui.refresh_2')}
             </Button>
           </Space>
         }
@@ -348,7 +392,9 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
           <Alert
             type="info"
             showIcon
-            message="当前系统未提供 journalctl，无法读取服务日志"
+            message={translate(
+              'ui.service_logs_are_unavailable_because_journalctl_is_missing',
+            )}
           />
         ) : (
           <pre
@@ -367,8 +413,9 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
             }}
           >
             {logsQuery.isPending
-              ? '正在加载日志...'
-              : logsQuery.data?.content?.trim() || '暂无日志输出'}
+              ? translate('ui.loading_log')
+              : logsQuery.data?.content?.trim() ||
+                translate('ui.no_log_output_for_now')}
           </pre>
         )}
       </Drawer>

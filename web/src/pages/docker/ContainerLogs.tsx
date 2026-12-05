@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import LogText from '../../components/LogText';
 import { useState } from 'react';
 import {
@@ -66,7 +67,7 @@ export default function ContainerLogs({
             disabled={period === 'custom' && !range}
             onClick={() => void logs.refetch()}
           >
-            刷新日志
+            {translate('ui.refresh_logs')}
           </Button>
           <Button
             disabled={!logs.data?.content}
@@ -77,7 +78,7 @@ export default function ContainerLogs({
               )
             }
           >
-            下载日志
+            {translate('ui.download_log')}
           </Button>
           <Button
             disabled={!logs.data?.content}
@@ -86,7 +87,7 @@ export default function ContainerLogs({
               setClearedAt(Math.ceil(Date.now() / 1000));
             }}
           >
-            清空显示
+            {translate('ui.empty_display')}
           </Button>
         </Space>
         <Radio.Group
@@ -94,10 +95,10 @@ export default function ContainerLogs({
           onChange={(event) => choose(event.target.value)}
           optionType="button"
           options={[
-            { label: '最近 3 天', value: '3' },
-            { label: '最近 7 天', value: '7' },
-            { label: '全部', value: 'all' },
-            { label: '自定义', value: 'custom' },
+            { label: translate('ui.last_3_days'), value: '3' },
+            { label: translate('ui.last_7_days_2'), value: '7' },
+            { label: translate('ui.all_2'), value: 'all' },
+            { label: translate('ui.custom'), value: 'custom' },
           ]}
         />
       </Flex>
@@ -116,11 +117,11 @@ export default function ContainerLogs({
             color: TERMINAL_COLORS.foreground,
           }}
         >
-          {logs.data?.content || '暂无日志'}
+          {logs.data?.content || translate('ui.no_logs')}
         </LogText>
       )}
       <Typography.Text type="secondary">
-        每次显示所选范围内最近 500 行，最多 2 MiB。
+        {translate('ui.shows_each_of_the_most_recent_lines_in')}
       </Typography.Text>
     </Space>
   );

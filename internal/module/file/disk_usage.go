@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -50,6 +52,9 @@ func (m *Module) diskUsage(c *gin.Context) {
 			break
 		}
 		fullPath := filepath.Join(dirPath, entry.Name())
+		if isVirtualFSPath(fullPath) {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
@@ -57,12 +62,13 @@ func (m *Module) diskUsage(c *gin.Context) {
 		isDir := info.IsDir()
 		var size int64
 		if isDir {
+			dirDev, hasDev := fileDevice(info)
 			var subTrunc bool
-			size, subTrunc = walkDirSize(ctx, fullPath, 1)
+			size, subTrunc = walkDirSize(ctx, fullPath, 1, dirDev, hasDev)
 			if subTrunc {
 				truncated = true
 			}
-		} else {
+		} else if info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			size = info.Size()
 		}
 		totalSize += size
@@ -96,9 +102,29 @@ func (m *Module) diskUsage(c *gin.Context) {
 	})
 }
 
-func walkDirSize(ctx context.Context, dir string, depth int) (int64, bool) {
+func isVirtualFSPath(path string) bool {
+	cleaned := filepath.Clean(path)
+	for _, prefix := range []string{"/proc", "/sys", "/dev"} {
+		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func fileDevice(info os.FileInfo) (uint64, bool) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Dev), true
+	}
+	return 0, false
+}
+
+func walkDirSize(ctx context.Context, dir string, depth int, expectedDev uint64, hasDev bool) (int64, bool) {
 	if ctx.Err() != nil {
 		return 0, true
+	}
+	if isVirtualFSPath(dir) {
+		return 0, false
 	}
 	if depth > diskUsageMaxDepth {
 		return 0, true
@@ -113,6 +139,10 @@ func walkDirSize(ctx context.Context, dir string, depth int) (int64, bool) {
 		if ctx.Err() != nil {
 			return total, true
 		}
+		fullPath := filepath.Join(dir, entry.Name())
+		if isVirtualFSPath(fullPath) {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
@@ -122,12 +152,17 @@ func walkDirSize(ctx context.Context, dir string, depth int) (int64, bool) {
 			continue
 		}
 		if info.IsDir() {
-			sub, subTrunc := walkDirSize(ctx, filepath.Join(dir, entry.Name()), depth+1)
+			if hasDev {
+				if subDev, ok := fileDevice(info); ok && subDev != expectedDev {
+					continue
+				}
+			}
+			sub, subTrunc := walkDirSize(ctx, fullPath, depth+1, expectedDev, hasDev)
 			total += sub
 			if subTrunc {
 				truncated = true
 			}
-		} else {
+		} else if info.Mode().IsRegular() {
 			total += info.Size()
 		}
 	}

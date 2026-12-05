@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"fmt"
@@ -25,7 +26,7 @@ func (m *Module) columns(c *gin.Context) {
 		}
 		var columns []string
 		if err != nil || json.Unmarshal([]byte(setting.Value), &columns) != nil {
-			failure(c, errors.New("显示列保存或读取失败"))
+			failure(c, localize.Error("error.show_column_saving_or_reading_failed"))
 			return
 		}
 		response.OK(c, gin.H{"columns": columns})
@@ -47,19 +48,19 @@ func (m *Module) columns(c *gin.Context) {
 			}
 		}
 		if !valid || seen[key] {
-			response.Fail(c, response.Invalid, "显示列无效或重复")
+			response.FailEvent(c, response.Invalid, "api.show_column_invalid_or_duplicate")
 			return
 		}
 		seen[key] = true
 	}
 	if len(in.Columns) == 0 || !seen["actions"] {
-		response.Fail(c, response.Invalid, "操作列必须显示")
+		response.FailEvent(c, response.Invalid, "api.operation_columns_must_be_displayed")
 		return
 	}
 	data, _ := json.Marshal(in.Columns)
 	err := m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&store.Setting{Key: key, Value: string(data)}).Error
 	if err != nil {
-		failure(c, errors.New("显示列保存或读取失败"))
+		failure(c, localize.Error("error.show_column_saving_or_reading_failed"))
 		return
 	}
 	response.OK(c, in)

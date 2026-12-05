@@ -1,21 +1,24 @@
+import englishMessages from '../../i18n/en.json';
+import { t as translate } from '../../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { DatePicker, Segmented, Select, Space, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { getMonitorSiteOptions } from '../../api/siteMonitor';
+import { monitorRegion } from '../../i18n/monitor';
 
 export const PROVINCE_ALIASES: Record<string, string> = {
-  北京: '北京市',
-  天津: '天津市',
-  上海: '上海市',
-  重庆: '重庆市',
-  内蒙古: '内蒙古自治区',
-  广西: '广西壮族自治区',
-  西藏: '西藏自治区',
-  宁夏: '宁夏回族自治区',
-  新疆: '新疆维吾尔自治区',
-  香港: '香港特别行政区',
-  澳门: '澳门特别行政区',
-  台湾: '台湾省',
+  北京: translate('ui.beijing'),
+  天津: translate('ui.tianjin_city'),
+  上海: translate('ui.shanghai_city'),
+  重庆: translate('ui.chongqing'),
+  内蒙古: translate('ui.inner_mongolia_autonomous_region'),
+  广西: translate('ui.guangxi_magnificent_autonomous_region'),
+  西藏: translate('ui.tibet_autonomous_region'),
+  宁夏: translate('ui.autonomous_region_of_ningxia'),
+  新疆: translate('ui.xinjiang_uighur_autonomous_region'),
+  香港: translate('ui.hong_kong_sar'),
+  澳门: translate('ui.macao_special_administrative_region'),
+  台湾: translate('ui.taiwan_province'),
 };
 
 export function toMapProvince(raw: string): string {
@@ -30,52 +33,63 @@ export function toMapProvince(raw: string): string {
   ) {
     return s;
   }
-  return `${s}省`;
+  return translate('ui.province', s);
 }
 
-const COUNTRY_ZH_TO_EN: Record<string, string> = {
-  中国: 'China',
-  美国: 'United States of America',
-  英国: 'United Kingdom',
-  日本: 'Japan',
-  韩国: 'South Korea',
-  德国: 'Germany',
-  法国: 'France',
-  俄罗斯: 'Russia',
-  加拿大: 'Canada',
-  澳大利亚: 'Australia',
-  新加坡: 'Singapore',
-  印度: 'India',
-  巴西: 'Brazil',
-  荷兰: 'Netherlands',
-  意大利: 'Italy',
-  西班牙: 'Spain',
-  瑞士: 'Switzerland',
-  瑞典: 'Sweden',
-  挪威: 'Norway',
-  芬兰: 'Finland',
-  丹麦: 'Denmark',
-  波兰: 'Poland',
-  乌克兰: 'Ukraine',
-  土耳其: 'Turkey',
-  泰国: 'Thailand',
-  越南: 'Vietnam',
-  马来西亚: 'Malaysia',
-  印度尼西亚: 'Indonesia',
-  菲律宾: 'Philippines',
-  墨西哥: 'Mexico',
-  阿根廷: 'Argentina',
-  南非: 'South Africa',
-  阿联酋: 'United Arab Emirates',
-  沙特阿拉伯: 'Saudi Arabia',
-  以色列: 'Israel',
-  爱尔兰: 'Ireland',
-  新西兰: 'New Zealand',
-};
+const countryCodes = {
+  中国: 'monitor.country.cn',
+  美国: 'monitor.country.us',
+  英国: 'monitor.country.gb',
+  日本: 'monitor.country.jp',
+  韩国: 'monitor.country.kr',
+  德国: 'monitor.country.de',
+  法国: 'monitor.country.fr',
+  俄罗斯: 'monitor.country.ru',
+  加拿大: 'monitor.country.ca',
+  澳大利亚: 'monitor.country.au',
+  新加坡: 'monitor.country.sg',
+  印度: 'monitor.country.in',
+  巴西: 'monitor.country.br',
+  荷兰: 'monitor.country.nl',
+  意大利: 'monitor.country.it',
+  西班牙: 'monitor.country.es',
+  瑞士: 'monitor.country.ch',
+  瑞典: 'monitor.country.se',
+  挪威: 'monitor.country.no',
+  芬兰: 'monitor.country.fi',
+  丹麦: 'monitor.country.dk',
+  波兰: 'monitor.country.pl',
+  乌克兰: 'monitor.country.ua',
+  土耳其: 'monitor.country.tr',
+  泰国: 'monitor.country.th',
+  越南: 'monitor.country.vn',
+  马来西亚: 'monitor.country.my',
+  印度尼西亚: 'monitor.country.id',
+  菲律宾: 'monitor.country.ph',
+  墨西哥: 'monitor.country.mx',
+  阿根廷: 'monitor.country.ar',
+  南非: 'monitor.country.za',
+  阿联酋: 'monitor.country.ae',
+  沙特阿拉伯: 'monitor.country.sa',
+  以色列: 'monitor.country.il',
+  爱尔兰: 'monitor.country.ie',
+  新西兰: 'monitor.country.nz',
+} as const;
+
+const countryMapNames = Object.fromEntries(
+  Object.entries(countryCodes).map(([alias, code]) => [
+    alias,
+    englishMessages[code],
+  ]),
+);
 
 export function toMapCountry(raw: string): string {
   const s = raw.trim();
-  return COUNTRY_ZH_TO_EN[s] ?? s;
+  return countryMapNames[s] ?? s;
+}
+
+export function regionLabel(value: string): string {
+  return monitorRegion(value, countryMapNames);
 }
 
 const registeredMaps = new Set<'china' | 'world'>();
@@ -134,7 +148,7 @@ export function SiteSelect({
     staleTime: 30000,
   });
   const options = [
-    ...(includeAll ? [{ value: '', label: '全部网站' }] : []),
+    ...(includeAll ? [{ value: '', label: translate('ui.all_websites') }] : []),
     ...(data ?? []).map((s) => ({
       value: s.siteId,
       label: s.name || s.domains || s.siteId,
@@ -142,7 +156,11 @@ export function SiteSelect({
   ];
   return (
     <Space size={6}>
-      {showLabel && <Typography.Text type="secondary">网站：</Typography.Text>}
+      {showLabel && (
+        <Typography.Text type="secondary">
+          {translate('ui.website')}
+        </Typography.Text>
+      )}
       <Select
         value={value}
         onChange={onChange}
@@ -175,17 +193,17 @@ export function QuickRangeBar({
           onRangeChange(String(v));
         }}
         options={[
-          { label: '今日', value: 'today' },
-          { label: '昨日', value: 'yesterday' },
-          { label: '近7天', value: '7d' },
-          { label: '近30天', value: '30d' },
+          { label: translate('ui.today'), value: 'today' },
+          { label: translate('ui.yesterday'), value: 'yesterday' },
+          { label: translate('ui.almost_seven_days'), value: '7d' },
+          { label: translate('ui.almost_30_days'), value: '30d' },
         ]}
       />
       {onDateChange && (
         <DatePicker
           value={dateValue ? dayjs(dateValue) : null}
           onChange={(d) => onDateChange(d ? d.format('YYYY-MM-DD') : '')}
-          placeholder="指定日期"
+          placeholder={translate('ui.specific_date')}
         />
       )}
     </Space>

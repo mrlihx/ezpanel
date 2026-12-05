@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import {
   useCallback,
   useEffect,
@@ -51,27 +52,29 @@ import ComposeProjectDetail from './ComposeProjectDetail';
 import './compose.css';
 
 const projectStatuses = {
-  running: { color: 'success', label: '运行中' },
-  partial: { color: 'warning', label: '部分运行' },
-  stopped: { color: 'default', label: '已停止' },
-  error: { color: 'error', label: '异常退出' },
+  running: { color: 'success', label: translate('ui.running_2') },
+  partial: { color: 'warning', label: translate('ui.partially_running') },
+  stopped: { color: 'default', label: translate('ui.stopped') },
+  error: { color: 'error', label: translate('ui.abnormal_exit') },
 };
 
 function projectSource(row: ComposeProject) {
-  if (row.source === 'managed') return '面板创建';
-  return row.registered ? '外部纳管' : '外部发现';
+  if (row.source === 'managed') return translate('ui.panel_creation');
+  return row.registered
+    ? translate('ui.external_numerator')
+    : translate('ui.external_findings');
 }
 
 const actions = {
-  up: '启动',
-  start: '启动已存在容器',
-  stop: '停止',
-  restart: '重启',
-  down: '下线清理',
-  pull: '拉取镜像',
-  rebuild: '强制重建',
-  'pull-up': '拉取镜像并重建',
-  delete: '删除',
+  up: translate('ui.start'),
+  start: translate('ui.start_existing_container'),
+  stop: translate('ui.stop'),
+  restart: translate('ui.restart'),
+  down: translate('ui.downline_cleanup'),
+  pull: translate('ui.pull_the_image'),
+  rebuild: translate('ui.force_reconstruction'),
+  'pull-up': translate('ui.pull_images_and_rebuild_them'),
+  delete: translate('ui.delete_3'),
 };
 
 const defaultDelete: ComposeDeleteOptions = {
@@ -169,9 +172,9 @@ export default function ComposeProjects({
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
     const confirm = modal.confirm({
-      title: '编排配置尚未保存，确定离开？',
-      okText: '放弃修改并离开',
-      cancelText: '继续编辑',
+      title: translate('ui.the_configuration_has_not_been_saved_are_you'),
+      okText: translate('ui.undo_changes_and_leave'),
+      cancelText: translate('ui.continue_editing'),
       onOk: () => {
         hasDraft.current = false;
         blocker.proceed();
@@ -236,7 +239,11 @@ export default function ComposeProjects({
     }
     if (targets.length > 1) {
       const failed = result.length - submitted.length;
-      const summary = `已提交 ${submitted.length} 个任务，提交失败 ${failed} 个`;
+      const summary = translate(
+        'ui.submitted_a_mission_failed_to_submit_one',
+        submitted.length,
+        failed,
+      );
       if (failed) void message.warning(summary);
       else void message.success(summary);
     }
@@ -257,23 +264,27 @@ export default function ComposeProjects({
       return;
     }
     modal.confirm({
-      title: `${label}${targets.length === 1 ? `「${targets[0].name}」` : `这 ${targets.length} 个项目`}？`,
+      title: `${label}${targets.length === 1 ? `「${targets[0].name}」` : translate('ui.here_projects', targets.length)}？`,
       content:
         action === 'stop'
-          ? '容器和网络将保留。'
-          : '操作过程中项目服务可能短暂中断。',
+          ? translate('ui.containers_and_networks_will_be_retained')
+          : translate(
+              'ui.project_services_may_be_interrupted_briefly_during_the',
+            ),
       onOk: () => perform(action, targets).then(() => undefined),
     });
   }
 
   const batch: MenuProps['items'] = [
-    { key: 'up', label: '批量启动' },
-    { key: 'stop', label: '批量停止' },
-    { key: 'restart', label: '批量重启' },
+    { key: 'up', label: translate('ui.batch_start') },
+    { key: 'stop', label: translate('ui.batch_stopped') },
+    { key: 'restart', label: translate('ui.batch_restart') },
     { type: 'divider' },
     {
       key: 'delete',
-      label: batchMissingConfig ? '含配置缺失的项目，请逐项删除' : '批量删除',
+      label: batchMissingConfig
+        ? translate('ui.include_missing_items_in_the_configuration_remove_them')
+        : translate('ui.batch_delete'),
       disabled: batchMissingConfig,
       danger: true,
     },
@@ -289,14 +300,14 @@ export default function ComposeProjects({
             disabled={!online}
             onClick={() => setCreate({})}
           >
-            创建
+            {translate('ui.create')}
           </Button>
           <Button
             icon={<Upload size={15} />}
             disabled={!online}
             onClick={() => setCreate({ importing: true })}
           >
-            导入
+            {translate('ui.import_2')}
           </Button>
           <Button
             icon={<ListChecks size={16} />}
@@ -307,7 +318,9 @@ export default function ComposeProjects({
               if (picking) setSelected([]);
             }}
           >
-            {picking ? '退出多选' : '多选'}
+            {picking
+              ? translate('ui.quit_multiple_selection')
+              : translate('ui.multiple_selections')}
           </Button>
           {picking && (
             <Dropdown
@@ -320,22 +333,25 @@ export default function ComposeProjects({
               }}
             >
               <Button>
-                批量操作{picked.length ? ` (${picked.length})` : ''}
+                {translate('ui.batch_operations')}
+                {picked.length ? ` (${picked.length})` : ''}
               </Button>
             </Dropdown>
           )}
         </Space>
         <Space wrap>
           <Input.Search
-            aria-label="搜索编排项目"
-            placeholder="搜索项目名、备注或路径"
+            aria-label={translate('ui.search_and_organise_items')}
+            placeholder={translate(
+              'ui.search_for_project_name_comment_or_path',
+            )}
             allowClear
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
           />
           <Select
-            aria-label="筛选状态"
-            placeholder="全部状态"
+            aria-label={translate('ui.filter_status')}
+            placeholder={translate('ui.all_status')}
             style={{ width: 126 }}
             allowClear
             value={status}
@@ -347,7 +363,7 @@ export default function ComposeProjects({
           />
           <Button
             icon={<RefreshCw size={15} />}
-            aria-label="刷新编排项目"
+            aria-label={translate('ui.refresh_schedule_items')}
             loading={query.isFetching || detail.isFetching}
             onClick={() => {
               void query.refetch();
@@ -373,7 +389,7 @@ export default function ComposeProjects({
           onClose={() => setSubmitted([])}
           message={
             <Space wrap>
-              <span>批量任务</span>
+              <span>{translate('ui.batch_tasks')}</span>
               {submitted.map(({ id, name }) => (
                 <Button
                   key={id}
@@ -409,13 +425,13 @@ export default function ComposeProjects({
       >
         <aside
           className="compose-panel compose-project-list"
-          aria-label="编排项目"
+          aria-label={translate('ui.item_organization')}
         >
           <div className="compose-list-heading">
             <Space size={8}>
               {picking && (
                 <Checkbox
-                  aria-label="选择筛选结果"
+                  aria-label={translate('ui.select_the_filter_result')}
                   disabled={!matching.length}
                   checked={
                     !!matching.length && checkedCount === matching.length
@@ -433,7 +449,9 @@ export default function ComposeProjects({
                   }}
                 />
               )}
-              <Typography.Text strong>编排项目</Typography.Text>
+              <Typography.Text strong>
+                {translate('ui.item_organization')}
+              </Typography.Text>
             </Space>
             <Typography.Text type="secondary">
               {matching.length}
@@ -445,7 +463,11 @@ export default function ComposeProjects({
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={
-                term || status ? '没有符合条件的项目' : '暂无编排项目'
+                term || status
+                  ? translate('ui.no_eligible_projects')
+                  : translate(
+                      'ui.there_are_no_organizational_items_for_the_time',
+                    )
               }
             />
           ) : (
@@ -462,7 +484,7 @@ export default function ComposeProjects({
                       {picking && (
                         <Checkbox
                           checked={selected.includes(item.name)}
-                          aria-label={`选择 ${item.name}`}
+                          aria-label={translate('ui.selection_2', item.name)}
                           onChange={({ target }) =>
                             setSelected((keys) =>
                               target.checked
@@ -489,7 +511,7 @@ export default function ComposeProjects({
                           >
                             {online
                               ? `${statusInfo.label} ${item.running}/${item.total}`
-                              : 'Docker 离线'}
+                              : translate('ui.docker_offline')}
                           </span>
                         </span>
                       </button>
@@ -500,13 +522,15 @@ export default function ComposeProjects({
             </ul>
           )}
           <div className="compose-list-footer">
-            <Link to="/docker/containers">查看容器</Link>
+            <Link to="/docker/containers">
+              {translate('ui.view_containers')}
+            </Link>
           </div>
         </aside>
         <section
           className="compose-panel compose-workspace-detail"
           ref={detailPanel}
-          aria-label="编排项目详情"
+          aria-label={translate('ui.details_of_the_organization_of_items')}
         >
           {row ? (
             <>
@@ -518,12 +542,18 @@ export default function ComposeProjects({
                   </div>
                   <div className="compose-project-meta">
                     {!!row.createdAt && !row.createdAt.startsWith('0001-') && (
-                      <span>创建于 {formatTime(row.createdAt)}</span>
+                      <span>
+                        {translate('ui.created_on')}
+                        {formatTime(row.createdAt)}
+                      </span>
                     )}
                     {!!row.updatedAt &&
                       !row.updatedAt.startsWith('0001-') &&
                       row.updatedAt !== row.createdAt && (
-                        <span>更新于 {formatTime(row.updatedAt)}</span>
+                        <span>
+                          {translate('ui.update_on')}
+                          {formatTime(row.updatedAt)}
+                        </span>
                       )}
                     {row.remark && <span>{row.remark}</span>}
                   </div>
@@ -536,7 +566,7 @@ export default function ComposeProjects({
                   >
                     {online
                       ? `${projectStatuses[row.status].label} ${row.running}/${row.total}`
-                      : 'Docker 未运行'}
+                      : translate('ui.docker_is_not_running')}
                   </Tag>
                   <Button
                     disabled={!online || busy}
@@ -550,16 +580,17 @@ export default function ComposeProjects({
                     }
                   >
                     {row.running > 0 && row.running === row.total
-                      ? '停止'
-                      : '启动'}
+                      ? translate('ui.stop')
+                      : translate('ui.start')}
                   </Button>
                   <Button
                     disabled={!online || busy || row.missingComposeFile}
                     onClick={() =>
                       modal.confirm({
-                        title: `拉取并重建 ${row.name}？`,
-                        content:
-                          '将执行 docker compose pull 并重新创建更新的容器，服务会短暂中断。',
+                        title: translate('ui.rip_and_rebuild_2', row.name),
+                        content: translate(
+                          'ui.the_service_will_be_temporarily_interrupted_by_executing',
+                        ),
                         onOk: async () => {
                           setBusy(true);
                           try {
@@ -575,7 +606,7 @@ export default function ComposeProjects({
                       })
                     }
                   >
-                    拉取并重建
+                    {translate('ui.rip_and_rebuild')}
                   </Button>
                   {row.workDir && (
                     <Link
@@ -583,7 +614,8 @@ export default function ComposeProjects({
                       to={`/files?path=${encodeURIComponent(row.workDir)}`}
                       title={row.workDir}
                     >
-                      <FolderOpen size={15} /> 目录
+                      <FolderOpen size={15} />
+                      {translate('ui.contents')}
                     </Link>
                   )}
                   <Dropdown
@@ -592,37 +624,37 @@ export default function ComposeProjects({
                       items: [
                         {
                           key: 'restart',
-                          label: '重启',
+                          label: translate('ui.restart'),
                           disabled: !online || busy,
                         },
                         {
                           key: 'pull-up',
-                          label: '拉取镜像并重建',
+                          label: translate('ui.pull_images_and_rebuild_them'),
                           disabled: !online || busy,
                         },
                         {
                           key: 'down',
-                          label: '下线清理',
+                          label: translate('ui.downline_cleanup'),
                           disabled: !online || busy,
                         },
                         ...(!row.registered
                           ? [
                               {
                                 key: 'adopt',
-                                label: '纳管',
+                                label: translate('ui.nail'),
                                 disabled: !online || !row.workDir,
                               },
                             ]
                           : []),
                         {
                           key: 'template',
-                          label: '另存为模板',
+                          label: translate('ui.save_as_template'),
                           disabled: !detail.data || !!detail.data.fileError,
                         },
                         { type: 'divider' },
                         {
                           key: 'delete',
-                          label: '删除项目',
+                          label: translate('ui.delete_project'),
                           danger: true,
                           disabled: busy || (!online && !row.registered),
                         },
@@ -639,7 +671,7 @@ export default function ComposeProjects({
                   >
                     <Button
                       icon={<Ellipsis size={17} />}
-                      aria-label="更多编排操作"
+                      aria-label={translate('ui.more_organization_operations')}
                     />
                   </Dropdown>
                 </Space>
@@ -664,7 +696,9 @@ export default function ComposeProjects({
                   type="error"
                   message={detail.error.message}
                   action={
-                    <Button onClick={() => void detail.refetch()}>重试</Button>
+                    <Button onClick={() => void detail.refetch()}>
+                      {translate('ui.retry')}
+                    </Button>
                   }
                 />
               ) : (
@@ -678,8 +712,11 @@ export default function ComposeProjects({
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={
                 requestedProject
-                  ? `未找到编排项目「${requestedProject}」，可从左侧选择其他项目。`
-                  : '请选择或创建编排项目'
+                  ? translate(
+                      'ui.no_organization_items_were_found_and_other_items',
+                      requestedProject,
+                    )
+                  : translate('ui.please_select_or_create_a_grouping_item')
               }
             />
           )}
@@ -749,7 +786,9 @@ function DestructiveModal({
   const [images, setImages] = useState(false);
   const cleanup = options.removeContainers;
   const subject =
-    rows.length === 1 ? `「${rows[0].name}」` : `这 ${rows.length} 个项目`;
+    rows.length === 1
+      ? `「${rows[0].name}」`
+      : translate('ui.here_projects', rows.length);
   const allowFileRemoval =
     deleting && !missing && rows.length === 1 && rows[0].canRemoveFiles;
   const needsConfirmationName =
@@ -760,7 +799,9 @@ function DestructiveModal({
       open
       centered
       title={`${actions[action]}${subject}？`}
-      okText={deleting && !cleanup ? '取消纳管' : actions[action]}
+      okText={
+        deleting && !cleanup ? translate('ui.cancel_the_tube') : actions[action]
+      }
       onCancel={onClose}
       onOk={() => void onSubmit(options, images)}
       confirmLoading={busy}
@@ -784,16 +825,23 @@ function DestructiveModal({
           >
             <Space direction="vertical">
               <Radio value="cleanup" disabled={!online}>
-                删除项目并清理关联容器{missing ? '' : '和网络'}
+                {translate('ui.remove_items_and_clear_associated_containers')}
+                {missing ? '' : translate('ui.network_2')}
               </Radio>
-              <Radio value="unregister">仅取消纳管</Radio>
+              <Radio value="unregister">
+                {translate('ui.cancel_the_tube_only')}
+              </Radio>
             </Space>
           </Radio.Group>
         ) : (
           <Typography.Text>
             {missing
-              ? '停止并移除项目关联容器。'
-              : '停止并移除容器和默认网络。'}
+              ? translate(
+                  'ui.stops_and_removes_the_project_associated_container',
+                )
+              : translate(
+                  'ui.stop_and_remove_containers_and_the_default_network',
+                )}
           </Typography.Text>
         )}
         {cleanup && missing && (
@@ -801,8 +849,10 @@ function DestructiveModal({
             <Alert
               type="warning"
               showIcon
-              message="Compose 文件缺失"
-              description="仅清理与该项目标签匹配的容器，保留数据卷、网络和工作目录。"
+              message={translate('ui.compose_file_missing')}
+              description={translate(
+                'ui.only_containers_matching_the_labels_of_the_project',
+              )}
             />
             <Checkbox
               checked={!!options.allowMissingConfig}
@@ -813,7 +863,7 @@ function DestructiveModal({
                 })
               }
             >
-              确认按编排标签清理
+              {translate('ui.confirm_cleanup_by_schedule_tab')}
             </Checkbox>
           </>
         )}
@@ -824,7 +874,7 @@ function DestructiveModal({
               setOptions({ ...options, removeVolumes: event.target.checked })
             }
           >
-            同时删除项目数据卷
+            {translate('ui.delete_project_data_files_simultaneously')}
           </Checkbox>
         )}
         {cleanup && allowFileRemoval && (
@@ -834,7 +884,7 @@ function DestructiveModal({
               setOptions({ ...options, removeFiles: event.target.checked })
             }
           >
-            同时删除工作目录及文件
+            {translate('ui.remove_both_the_working_directory_and_the_file')}
           </Checkbox>
         )}
         {cleanup &&
@@ -843,13 +893,16 @@ function DestructiveModal({
           rows.length === 1 &&
           !allowFileRemoval && (
             <Typography.Text type="secondary">
-              只有面板创建的项目专用目录可以随项目删除。
+              {translate('ui.only_the_item_specific_directory_created_by_the')}
             </Typography.Text>
           )}
         {needsConfirmationName && (
           <Input
-            aria-label="确认清理的项目名称"
-            placeholder={`输入项目名称 ${rows[0].name} 确认`}
+            aria-label={translate('ui.confirm_clean_up_project_name')}
+            placeholder={translate(
+              'ui.enter_the_name_of_the_item_confirmed',
+              rows[0].name,
+            )}
             value={options.confirmName}
             onChange={(event) =>
               setOptions({ ...options, confirmName: event.target.value })
@@ -861,20 +914,24 @@ function DestructiveModal({
             checked={images}
             onChange={(event) => setImages(event.target.checked)}
           >
-            同时删除本地项目镜像
+            {translate('ui.remove_local_project_images_simultaneously')}
           </Checkbox>
         )}
         {deleting && !cleanup && (
           <Alert
             type="info"
-            message="容器和文件将保留。运行中的容器仍可能被识别为外部项目。"
+            message={translate(
+              'ui.packagings_and_documents_will_be_kept_operating_packagings',
+            )}
           />
         )}
         {(options.removeVolumes || options.removeFiles) && (
           <Alert
             type="warning"
             showIcon
-            message="勾选删除的数据卷或目录将无法恢复"
+            message={translate(
+              'ui.selected_volumes_and_directories_will_be_deleted_permanently',
+            )}
           />
         )}
       </Flex>

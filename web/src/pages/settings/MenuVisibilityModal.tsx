@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useMemo, useState } from 'react';
 import {
   Button,
@@ -31,6 +32,7 @@ import { usePluginList } from '../../api/plugin';
 import {
   buildMenuLayout,
   EXTENSIONS_GROUP_ID,
+  menuGroupTitle,
   lockedMenuKeys,
   logoutMenuItem,
   menuGroupIconOptions,
@@ -422,7 +424,11 @@ function MenuVisibilityModalInner({
           </Typography.Text>
           <Tag style={{ marginInlineEnd: 0 }}>{badgeText}</Tag>
         </Flex>
-        <Switch checked disabled aria-label={`${item.label}固定显示`} />
+        <Switch
+          checked
+          disabled
+          aria-label={translate('ui.fixed_display', item.label)}
+        />
       </Flex>
     );
   }
@@ -522,21 +528,21 @@ function MenuVisibilityModalInner({
           <Typography.Text ellipsis>{item.label}</Typography.Text>
           {item.isPlugin && (
             <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-              扩展
+              {translate('ui.extension')}
             </Tag>
           )}
           {item.isPlugin && item.running === false && (
-            <Tag style={{ marginInlineEnd: 0 }}>未运行</Tag>
+            <Tag style={{ marginInlineEnd: 0 }}>{translate('ui.not_run')}</Tag>
           )}
         </Flex>
         <Space size={2}>
           {sourceGroupId && (
-            <Tooltip title="移出分组">
+            <Tooltip title={translate('ui.remove_group_2')}>
               <Button
                 type="text"
                 size="small"
                 disabled={saving}
-                aria-label={`将${item.label}移出分组`}
+                aria-label={translate('ui.will_remove_group', item.label)}
                 icon={<FolderOutput size={14} strokeWidth={1.85} />}
                 onClick={() => promoteItemToTop(item.key, sourceGroupId)}
               />
@@ -555,11 +561,17 @@ function MenuVisibilityModalInner({
               trigger={['click']}
               disabled={saving}
             >
-              <Tooltip title={sourceGroupId ? '移动到其他分组' : '移入分组'}>
+              <Tooltip
+                title={
+                  sourceGroupId
+                    ? translate('ui.move_to_another_group')
+                    : translate('ui.move_to_group')
+                }
+              >
                 <Button
                   type="text"
                   size="small"
-                  aria-label={`将${item.label}移入分组`}
+                  aria-label={translate('ui.will_move_to_group', item.label)}
                   icon={<FolderInput size={14} strokeWidth={1.85} />}
                 />
               </Tooltip>
@@ -569,7 +581,7 @@ function MenuVisibilityModalInner({
             type="text"
             size="small"
             disabled={saving || idx === 0}
-            aria-label={`上移${item.label}`}
+            aria-label={translate('ui.move_up_2', item.label)}
             icon={<ArrowUp size={14} strokeWidth={1.85} />}
             onClick={onMoveUp}
           />
@@ -577,7 +589,7 @@ function MenuVisibilityModalInner({
             type="text"
             size="small"
             disabled={saving || idx === total - 1}
-            aria-label={`下移${item.label}`}
+            aria-label={translate('ui.move_down_2', item.label)}
             icon={<ArrowDown size={14} strokeWidth={1.85} />}
             onClick={onMoveDown}
           />
@@ -589,14 +601,18 @@ function MenuVisibilityModalInner({
             }}
           >
             {locked ? (
-              <Tooltip title="核心菜单不可隐藏">
-                <Switch checked disabled aria-label={`${item.label}不可隐藏`} />
+              <Tooltip title={translate('ui.core_menu_cannot_be_hidden')}>
+                <Switch
+                  checked
+                  disabled
+                  aria-label={translate('ui.can_not_open_message', item.label)}
+                />
               </Tooltip>
             ) : (
               <Switch
                 checked={!draftHidden.has(item.key)}
                 disabled={saving}
-                aria-label={`切换${item.label}菜单显示`}
+                aria-label={translate('ui.switch_menu_display', item.label)}
                 onChange={(checked) => toggleHidden(item.key, checked)}
               />
             )}
@@ -610,20 +626,20 @@ function MenuVisibilityModalInner({
     <>
       <Modal
         open={open}
-        title="修改面板菜单"
+        title={translate('ui.panel_menu')}
         width={600}
         onCancel={onClose}
         footer={
           <Flex justify="flex-end" gap={SPACING.sm}>
             <Button onClick={onClose} disabled={saving}>
-              取消
+              {translate('ui.cancel_2')}
             </Button>
             <Button
               type="primary"
               loading={saving}
               onClick={() => void handleSubmit()}
             >
-              保存
+              {translate('ui.save_2')}
             </Button>
           </Flex>
         }
@@ -643,7 +659,7 @@ function MenuVisibilityModalInner({
           style={{ marginBottom: SPACING.sm }}
         >
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            拖拽或使用按钮调整顺序与分组；概览固定在顶部，退出固定在底部。
+            {translate('ui.drag_and_drag_or_use_the_button_to')}
           </Typography.Text>
           <Space size={SPACING.xs}>
             <Button
@@ -658,13 +674,15 @@ function MenuVisibilityModalInner({
                 })
               }
             >
-              新建分组
+              {translate('ui.new_group')}
             </Button>
             <Popconfirm
-              title="恢复默认菜单布局？"
-              description="将清空自定义分组，恢复默认顺序并显示全部菜单。"
-              okText="恢复"
-              cancelText="取消"
+              title={translate('ui.restore_the_default_menu_layout')}
+              description={translate(
+                'ui.emptys_the_custom_group_restores_the_default_order',
+              )}
+              okText={translate('ui.restore_2')}
+              cancelText={translate('ui.cancel_2')}
               onConfirm={handleResetDefault}
             >
               <Button
@@ -672,14 +690,14 @@ function MenuVisibilityModalInner({
                 icon={<RotateCcw size={13} strokeWidth={1.85} />}
                 disabled={saving}
               >
-                恢复默认
+                {translate('ui.restore_default')}
               </Button>
             </Popconfirm>
           </Space>
         </Flex>
 
         <Flex vertical gap={6}>
-          {renderPinnedRow(overviewItem, '固定顶部')}
+          {renderPinnedRow(overviewItem, translate('ui.fixed_top'))}
 
           {draftNodes.map((node, idx) => {
             if (node.type === 'item') {
@@ -785,7 +803,11 @@ function MenuVisibilityModalInner({
                     <Button
                       type="text"
                       size="small"
-                      aria-label={expanded ? '收起分组' : '展开分组'}
+                      aria-label={
+                        expanded
+                          ? translate('ui.collapse_group')
+                          : translate('ui.expand_grouping')
+                      }
                       icon={
                         expanded ? (
                           <ChevronDown size={14} strokeWidth={2} />
@@ -812,24 +834,28 @@ function MenuVisibilityModalInner({
                       {renderMenuGroupIcon(group.icon)}
                     </span>
                     <Typography.Text strong ellipsis>
-                      {group.title}
+                      {menuGroupTitle(group)}
                     </Typography.Text>
                     <Tag style={{ marginInlineEnd: 0 }}>
-                      {group.items.length} 项
+                      {group.items.length}
+                      {translate('ui.item')}
                     </Tag>
                     {group.id === EXTENSIONS_GROUP_ID && (
                       <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
-                        默认扩展分组
+                        {translate('ui.default_extended_group')}
                       </Tag>
                     )}
                   </Flex>
                   <Space size={2}>
-                    <Tooltip title="编辑分组">
+                    <Tooltip title={translate('ui.edit_group')}>
                       <Button
                         type="text"
                         size="small"
                         disabled={saving}
-                        aria-label={`编辑分组${group.title}`}
+                        aria-label={translate(
+                          'ui.edit_group_2',
+                          menuGroupTitle(group),
+                        )}
                         icon={<Pencil size={13} strokeWidth={1.85} />}
                         onClick={() =>
                           setGroupEditor({
@@ -845,7 +871,10 @@ function MenuVisibilityModalInner({
                       type="text"
                       size="small"
                       disabled={saving || idx === 0}
-                      aria-label={`上移分组${group.title}`}
+                      aria-label={translate(
+                        'ui.move_group_up',
+                        menuGroupTitle(group),
+                      )}
                       icon={<ArrowUp size={14} strokeWidth={1.85} />}
                       onClick={() => moveTopNode(idx, idx - 1)}
                     />
@@ -853,16 +882,24 @@ function MenuVisibilityModalInner({
                       type="text"
                       size="small"
                       disabled={saving || idx === draftNodes.length - 1}
-                      aria-label={`下移分组${group.title}`}
+                      aria-label={translate(
+                        'ui.move_group_down',
+                        menuGroupTitle(group),
+                      )}
                       icon={<ArrowDown size={14} strokeWidth={1.85} />}
                       onClick={() => moveTopNode(idx, idx + 1)}
                     />
                     {group.items.length > 0 ? (
                       <Popconfirm
-                        title={`删除分组「${group.title}」？`}
-                        description="组内菜单将自动移回一级列表，不会丢失。"
-                        okText="删除"
-                        cancelText="取消"
+                        title={translate(
+                          'ui.delete_group',
+                          menuGroupTitle(group),
+                        )}
+                        description={translate(
+                          'ui.group_menu_will_automatically_move_back_to_the',
+                        )}
+                        okText={translate('ui.delete_3')}
+                        cancelText={translate('ui.cancel_2')}
                         onConfirm={() => deleteGroup(group.id)}
                       >
                         <Button
@@ -870,7 +907,10 @@ function MenuVisibilityModalInner({
                           size="small"
                           danger
                           disabled={saving}
-                          aria-label={`删除分组${group.title}`}
+                          aria-label={translate(
+                            'ui.remove_group',
+                            menuGroupTitle(group),
+                          )}
                           icon={<Trash2 size={14} strokeWidth={1.85} />}
                         />
                       </Popconfirm>
@@ -880,7 +920,10 @@ function MenuVisibilityModalInner({
                         size="small"
                         danger
                         disabled={saving}
-                        aria-label={`删除分组${group.title}`}
+                        aria-label={translate(
+                          'ui.remove_group',
+                          menuGroupTitle(group),
+                        )}
                         icon={<Trash2 size={14} strokeWidth={1.85} />}
                         onClick={() => deleteGroup(group.id)}
                       />
@@ -907,7 +950,7 @@ function MenuVisibilityModalInner({
                           paddingInline: 8,
                         }}
                       >
-                        暂无子菜单，可拖拽菜单到此处或点击菜单行右侧的「移入分组」。
+                        {translate('ui.there_is_no_submenu_to_drag_the_menu')}
                       </Typography.Text>
                     ) : (
                       group.items.map((itemKey, cIdx) =>
@@ -955,18 +998,22 @@ function MenuVisibilityModalInner({
             );
           })}
 
-          {renderPinnedRow(logoutMenuItem, '固定底部')}
+          {renderPinnedRow(logoutMenuItem, translate('ui.fixed_bottom'))}
         </Flex>
       </Modal>
 
       <Modal
         open={!!groupEditor}
-        title={groupEditor?.mode === 'create' ? '新建菜单分组' : '编辑菜单分组'}
+        title={
+          groupEditor?.mode === 'create'
+            ? translate('ui.new_menu_group')
+            : translate('ui.edit_menu_grouping')
+        }
         width={420}
         onCancel={() => setGroupEditor(null)}
         onOk={saveGroupEditor}
-        okText="确定"
-        cancelText="取消"
+        okText={translate('ui.ok_2')}
+        cancelText={translate('ui.cancel_2')}
         okButtonProps={{
           disabled:
             !groupEditor?.title.trim() || groupEditor.title.trim().length > 20,
@@ -979,13 +1026,15 @@ function MenuVisibilityModalInner({
                 strong
                 style={{ display: 'block', marginBottom: 6 }}
               >
-                分组名称
+                {translate('ui.group_name')}
               </Typography.Text>
               <Input
                 value={groupEditor.title}
                 maxLength={20}
                 showCount
-                placeholder="例如：运维管理、常用工具"
+                placeholder={translate(
+                  'ui.for_example_operational_management_commonly_used_tools',
+                )}
                 onChange={(e) =>
                   setGroupEditor({ ...groupEditor, title: e.target.value })
                 }
@@ -997,7 +1046,7 @@ function MenuVisibilityModalInner({
                 strong
                 style={{ display: 'block', marginBottom: 6 }}
               >
-                分组图标
+                {translate('ui.group_icon')}
               </Typography.Text>
               <Flex wrap="wrap" gap={8}>
                 {menuGroupIconOptions.map((opt) => {

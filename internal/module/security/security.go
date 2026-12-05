@@ -14,6 +14,7 @@ import (
 	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/hardening"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -55,7 +56,7 @@ func (m *Module) PluginStatus() (PluginSecurityStatus, error) {
 
 func (m *Module) ScanHardening() error {
 	if m.hardening == nil {
-		return errors.New("系统加固模块未初始化")
+		return localize.Error("error.system_hardening_is_not_initialized")
 	}
 	return m.hardening.Scan()
 }
@@ -81,7 +82,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/ssh/users/:name/keys", m.sshKeys)
 }
 func fail(c *gin.Context, err error) {
-	response.Fail(c, response.System, response.Summary(err.Error()))
+	response.FailError(c, response.System, err)
 }
 func run(ctx context.Context, name string, args ...string) (string, error) {
 	bin := name
@@ -89,15 +90,15 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 		var err error
 		bin, err = executor.LookPath(name)
 		if err != nil {
-			return "", fmt.Errorf("系统未安装%s", name)
+			return "", localize.Error("error.system_not_installed", fmt.Sprintf("%s", name))
 		}
 	}
 	result, err := executor.Run(ctx, 30*time.Second, bin, args...)
 	if err != nil {
-		return "", fmt.Errorf("%s操作失败：%s", name, strings.TrimSpace(result.Stderr+result.Stdout))
+		return "", localize.Error("error.operation_failed", fmt.Sprintf("%s", name), fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+result.Stdout)))
 	}
 	if result.Truncated {
-		return "", errors.New("系统响应超过读取上限")
+		return "", localize.Error("error.system_response_exceeded_the_readout_limit")
 	}
 	return result.Stdout, nil
 }

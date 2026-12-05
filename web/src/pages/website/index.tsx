@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -62,14 +63,15 @@ import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
 import { formatSize } from '../../utils/format';
 import './website.css';
-const errorText = (e: unknown) => (e instanceof Error ? e.message : '请求失败');
+const errorText = (e: unknown) =>
+  e instanceof Error ? e.message : translate('ui.request_failed');
 const projectLabels = {
-  php: 'PHP项目',
-  proxy: '反向代理',
-  go: 'Go项目',
-  python: 'Python项目',
-  nodejs: 'Node.js项目',
-  java: 'Java项目',
+  php: translate('ui.php_projects'),
+  proxy: translate('ui.reverse_proxy'),
+  go: translate('ui.go_projects'),
+  python: translate('ui.python_projects'),
+  nodejs: translate('ui.node_js_projects'),
+  java: translate('ui.java_projects'),
 };
 
 const runtimeNames: Partial<Record<Website['projectType'], string>> = {
@@ -108,7 +110,7 @@ export default function WebsitePage() {
     },
   );
   const projectType = route.tab as Website['projectType'];
-  const addTitle = `添加${projectLabels[projectType]}`;
+  const addTitle = translate('ui.add_3', projectLabels[projectType]);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const [keyword, setKeyword] = useState('');
@@ -159,7 +161,11 @@ export default function WebsitePage() {
   const [confirmName, setConfirmName] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  const [task, setTask] = useState<{ id: string; title: string }>();
+  const [task, setTask] = useState<{
+    id: string;
+    title: string;
+    kind: 'install' | 'delete' | 'backup';
+  }>();
   const [closedTask, setClosedTask] = useState<string>();
   const env = useQuery({
     queryKey: ['website-env'],
@@ -174,15 +180,15 @@ export default function WebsitePage() {
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [columnsSaving, setColumnsSaving] = useState(false);
   const columnOptions = [
-    { value: 'name', label: '网站名' },
-    { value: 'status', label: '状态' },
-    { value: 'backups', label: '备份' },
-    { value: 'root', label: '根目录' },
-    { value: 'traffic', label: '日流量' },
-    { value: 'remark', label: '备注' },
-    { value: 'php', label: '运行环境' },
-    { value: 'ssl', label: 'SSL证书' },
-    { value: 'actions', label: '操作', disabled: true },
+    { value: 'name', label: translate('ui.website_name') },
+    { value: 'status', label: translate('ui.status_3') },
+    { value: 'backups', label: translate('ui.backup_2') },
+    { value: 'root', label: translate('ui.root_directory') },
+    { value: 'traffic', label: translate('ui.day_traffic') },
+    { value: 'remark', label: translate('ui.notes') },
+    { value: 'php', label: translate('ui.runtimes') },
+    { value: 'ssl', label: translate('ui.ssl_certificate_2') },
+    { value: 'actions', label: translate('ui.actions_2'), disabled: true },
   ];
   const visible =
     columnSettings.data?.columns ?? columnOptions.map((item) => item.value);
@@ -201,7 +207,11 @@ export default function WebsitePage() {
   };
   const install = () => {
     if (env.data?.activeTaskId)
-      setTask({ id: env.data.activeTaskId, title: '安装 OpenResty' });
+      setTask({
+        id: env.data.activeTaskId,
+        title: translate('ui.install_openresty'),
+        kind: 'install',
+      });
     else navigate('/apps?install=openresty');
   };
   const create = async (values: SiteInput, database?: SiteDatabaseInput) => {
@@ -213,8 +223,10 @@ export default function WebsitePage() {
       const site = await saveWebsite(undefined, values);
       ports = site.firewallPorts?.join('、') ?? '';
       notice = site.enabled
-        ? '站点已添加'
-        : '项目已添加，请在运行设置中保存启动配置';
+        ? translate('ui.site_added')
+        : translate(
+            'ui.item_added_save_startup_configuration_in_running_settings',
+          );
     } catch (e) {
       setError(errorText(e));
       setPending(false);
@@ -234,19 +246,27 @@ export default function WebsitePage() {
         );
         void message.success(
           ports
-            ? `站点和数据库已创建，已配置 TCP ${ports} 放行规则`
-            : '站点和数据库已创建',
+            ? translate(
+                'ui.sites_and_databases_created_configured_tcp_release_rules',
+                ports,
+              )
+            : translate('ui.site_and_database_created'),
         );
       } catch (e) {
         modal.warning({
-          title: '站点已创建，数据库创建失败',
-          content: `${errorText(e)}。站点已保留，请在数据库页面继续创建，无需重新添加站点。`,
-          okText: '知道了',
+          title: translate('ui.site_created_database_created_failed'),
+          content: translate(
+            'ui.sites_are_kept_please_continue_to_create_on',
+            errorText(e),
+          ),
+          okText: translate('ui.okay_3'),
         });
       }
     } else {
       void message.success(
-        ports ? `${notice}，已配置 TCP ${ports} 放行规则` : notice,
+        ports
+          ? translate('ui.configured_tcp_release_rules', notice, ports)
+          : notice,
       );
     }
     setAdding(undefined);
@@ -262,14 +282,20 @@ export default function WebsitePage() {
       const result = await deleteWebsite(deletedId, deleteFiles, confirmName);
       setDeleting(undefined);
       if (result.taskId)
-        setTask({ id: result.taskId, title: '删除站点与目录' });
+        setTask({
+          id: result.taskId,
+          title: translate('ui.delete_website_and_its_directory'),
+          kind: 'delete',
+        });
       else {
         await removeCachedRows<Website>(
           client,
           ['websites'],
           (row) => row.id === deletedId,
         );
-        void message.success('站点配置已删除，目录已保留');
+        void message.success(
+          translate('ui.site_configuration_deleted_directory_maintained'),
+        );
         void client.invalidateQueries({
           queryKey: ['software-catalog'],
           refetchType: 'none',
@@ -288,7 +314,7 @@ export default function WebsitePage() {
   const columns: TableColumnsType<Website> = [
     {
       key: 'name',
-      title: '网站名',
+      title: translate('ui.website_name'),
       dataIndex: 'name',
       className: 'website-list-name',
       ellipsis: true,
@@ -313,7 +339,7 @@ export default function WebsitePage() {
     },
     {
       key: 'status',
-      title: '状态',
+      title: translate('ui.status_3'),
       render: (_, row) => (
         <WebsiteStatus
           site={row}
@@ -331,20 +357,22 @@ export default function WebsitePage() {
     },
     {
       key: 'backups',
-      title: '备份',
+      title: translate('ui.backup_2'),
       render: (_, row) => (
         <Button
           type="link"
           style={{ padding: 0 }}
           onClick={() => setBackups(row)}
         >
-          {row.backupCount > 0 ? `${row.backupCount}份` : '无备份'}
+          {row.backupCount > 0
+            ? translate('ui.grandpa', row.backupCount)
+            : translate('ui.no_backup')}
         </Button>
       ),
     },
     {
       key: 'root',
-      title: '根目录',
+      title: translate('ui.root_directory'),
       className: 'website-list-root',
       ellipsis: true,
       render: (_, row) =>
@@ -370,12 +398,12 @@ export default function WebsitePage() {
     },
     {
       key: 'traffic',
-      title: '日流量',
+      title: translate('ui.day_traffic'),
       render: (_, row) => (
         <Tooltip
           title={
             row.trafficNotice ||
-            '按面板时区统计现存访问日志中的当日响应体字节，每分钟更新缓存'
+            translate('ui.statistics_the_daily_response_byte_in_the_existing')
           }
         >
           {formatSize(row.dailyTraffic)}
@@ -384,13 +412,13 @@ export default function WebsitePage() {
     },
     {
       key: 'remark',
-      title: '备注',
+      title: translate('ui.notes'),
       dataIndex: 'remark',
       className: 'website-list-remark',
       render: (_, row) => (
         <InlineRemark
           value={row.remark}
-          label={`编辑${row.name}备注`}
+          label={translate('ui.edit_remarks', row.name)}
           maxLength={512}
           onSave={async (remark) => {
             await request(
@@ -407,7 +435,7 @@ export default function WebsitePage() {
     },
     {
       key: 'php',
-      title: '运行环境',
+      title: translate('ui.runtimes'),
       render: (_, row) => (
         <Typography.Link
           onClick={() =>
@@ -430,18 +458,21 @@ export default function WebsitePage() {
                 : '—'
               : row.type === 'proxy'
                 ? projectLabels[row.projectType]
-                : row.phpVersion || '纯静态'}
+                : row.phpVersion || translate('ui.pure_static')}
         </Typography.Link>
       ),
     },
     {
       key: 'ssl',
-      title: 'SSL证书',
+      title: translate('ui.ssl_certificate_2'),
       render: (_, row) => (
         <Tooltip
           title={
             row.sslExpireAt
-              ? `到期：${new Date(row.sslExpireAt).toLocaleString()}`
+              ? translate(
+                  'ui.expires',
+                  new Date(row.sslExpireAt).toLocaleString(),
+                )
               : ''
           }
         >
@@ -454,14 +485,16 @@ export default function WebsitePage() {
               })
             }
           >
-            {row.sslEnabled ? '已部署' : '未部署'}
+            {row.sslEnabled
+              ? translate('ui.deployed')
+              : translate('ui.not_deployed')}
           </Typography.Link>
         </Tooltip>
       ),
     },
     {
       key: 'actions',
-      title: '操作',
+      title: translate('ui.actions_2'),
       fixed: fixedActions,
       render: (_, row) => (
         <Space size="small">
@@ -479,7 +512,7 @@ export default function WebsitePage() {
               setSettings({ id: row.id, projectType: row.projectType })
             }
           >
-            设置
+            {translate('ui.settings_2')}
           </Button>
           <Button
             type="link"
@@ -493,7 +526,7 @@ export default function WebsitePage() {
               setError('');
             }}
           >
-            删除
+            {translate('ui.delete_3')}
           </Button>
           <ResourceActions items={pluginActions(row.id, row.name)} />
         </Space>
@@ -506,7 +539,7 @@ export default function WebsitePage() {
       showIcon
       closable
       onClose={() => setError('')}
-      message="操作失败"
+      message={translate('ui.operation_failed')}
       description={
         <pre
           style={{
@@ -543,7 +576,9 @@ export default function WebsitePage() {
         <Alert
           type="warning"
           showIcon
-          message="环境状态刷新失败，正在显示上次检测结果"
+          message={translate(
+            'ui.environmental_status_refreshing_failed_showing_last_test_results',
+          )}
           description={errorText(env.error)}
           style={{ marginBottom: SPACING.lg }}
         />
@@ -554,16 +589,24 @@ export default function WebsitePage() {
         <Alert
           type="error"
           showIcon
-          message="OpenResty 环境检测失败"
+          message={translate('ui.openresty_environment_test_failed')}
           description={errorText(env.error)}
-          action={<Button onClick={() => void env.refetch()}>重新检测</Button>}
+          action={
+            <Button onClick={() => void env.refetch()}>
+              {translate('ui.retest')}
+            </Button>
+          }
         />
       ) : !env.data?.installed ? (
         <ApplicationInstallGuide
           name="OpenResty"
           install={install}
           onDetect={() => void env.refetch()}
-          installText={env.data?.activeTaskId ? '查看安装进度' : undefined}
+          installText={
+            env.data?.activeTaskId
+              ? translate('ui.view_installation_progress')
+              : undefined
+          }
         />
       ) : (
         <>
@@ -571,25 +614,28 @@ export default function WebsitePage() {
             <Alert
               type="warning"
               showIcon
-              message="当前 OpenResty 不可受控管理"
-              description="检测到非本商店管理的安装或未知服务，请手工管理；面板不会覆盖现有安装。"
+              message={translate('ui.current_openretty_unmanageable')}
+              description={translate(
+                'ui.installations_or_unknown_services_that_are_not_managed',
+              )}
               style={{ marginBottom: SPACING.lg }}
             />
           )}
           {env.data.activeTaskId && (
             <Alert
               type="info"
-              message="OpenResty 安装任务正在进行"
+              message={translate('ui.openresty_installation_is_ongoing')}
               action={
                 <Button
                   onClick={() =>
                     setTask({
                       id: env.data.activeTaskId!,
-                      title: '安装 OpenResty',
+                      title: translate('ui.install_openresty'),
+                      kind: 'install',
                     })
                   }
                 >
-                  查看进度
+                  {translate('ui.view_progress')}
                 </Button>
               }
               style={{ marginBottom: SPACING.lg }}
@@ -598,9 +644,13 @@ export default function WebsitePage() {
           {list.isError && (
             <Alert
               type="error"
-              message="站点列表刷新失败"
+              message={translate('ui.failed_to_refresh_list_of_sites')}
               description={errorText(list.error)}
-              action={<Button onClick={() => void list.refetch()}>重试</Button>}
+              action={
+                <Button onClick={() => void list.refetch()}>
+                  {translate('ui.retry')}
+                </Button>
+              }
               style={{ marginBottom: SPACING.lg }}
             />
           )}
@@ -630,7 +680,7 @@ export default function WebsitePage() {
                     disabled={!env.data.manageable}
                     onClick={() => setAdvancedOpen(true)}
                   >
-                    高级设置
+                    {translate('ui.advanced_settings')}
                   </Button>
                 )}
                 <ApplicationServiceControl
@@ -642,7 +692,7 @@ export default function WebsitePage() {
               </Space>
               <Space wrap>
                 <Input.Search
-                  placeholder="搜索名称或域名"
+                  placeholder={translate('ui.search_for_name_or_domain')}
                   allowClear
                   onSearch={(value) => {
                     setKeyword(value);
@@ -651,7 +701,7 @@ export default function WebsitePage() {
                   style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
                 />
                 <Button
-                  aria-label="刷新站点"
+                  aria-label={translate('ui.refresh_sites')}
                   icon={<RotateCw size={16} strokeWidth={1.9} />}
                   loading={list.isFetching}
                   onClick={refresh}
@@ -695,7 +745,7 @@ export default function WebsitePage() {
                             )
                           }
                         >
-                          全选
+                          {translate('ui.select_all')}
                         </Button>
                         <Button
                           size="small"
@@ -719,15 +769,15 @@ export default function WebsitePage() {
                             }
                           }}
                         >
-                          应用
+                          {translate('ui.apply_2')}
                         </Button>
                       </Space>
                     </Space>
                   }
                 >
                   <Button
-                    aria-label="显示列"
-                    title="显示列"
+                    aria-label={translate('ui.show_columns')}
+                    title={translate('ui.show_columns')}
                     icon={<Settings size={16} strokeWidth={1.9} />}
                   />
                 </Popover>
@@ -745,9 +795,9 @@ export default function WebsitePage() {
               dataSource={list.data?.list ?? []}
               locale={{
                 emptyText: list.isError ? (
-                  '列表加载失败，请重试'
+                  translate('ui.list_load_failed_try_again')
                 ) : (
-                  <Empty description="尚未添加站点" />
+                  <Empty description={translate('ui.no_site_added_yet')} />
                 ),
               }}
               pagination={{
@@ -781,7 +831,7 @@ export default function WebsitePage() {
         />
       )}
       <Modal
-        title="删除站点"
+        title={translate('ui.remove_site')}
         open={!!deleting}
         onCancel={() => {
           if (!pending) setDeleting(undefined);
@@ -801,14 +851,18 @@ export default function WebsitePage() {
         {errorAlert}
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Typography.Text>
-            删除「{deleting?.name}」的 OpenResty 配置及证书。
+            {translate('ui.delete_8')}
+            {deleting?.name}
+            {translate(
+              'ui.the_openresty_configuration_and_certificate_are_available_on',
+            )}
           </Typography.Text>
           <Checkbox
             checked={deleteFiles}
             disabled={!deleting?.canDeleteFiles}
             onChange={(event) => setDeleteFiles(event.target.checked)}
           >
-            删除站点目录
+            {translate('ui.remove_site_directory')}
           </Checkbox>
           {!deleting?.canDeleteFiles && (
             <Typography.Text type="secondary">
@@ -818,16 +872,25 @@ export default function WebsitePage() {
           {deleteFiles && (
             <Alert
               type="warning"
-              message="目录会永久删除。配置提交后若目录清理失败，站点仍保持已删除。"
+              message={translate(
+                'ui.the_directory_is_permanently_deleted_if_the_directory',
+              )}
             />
           )}
           <Typography.Text>
-            输入网站名「{deleting?.name}」确认删除
-            {deleteFiles ? '站点及目录' : '站点配置（保留目录）'}。
+            {translate('ui.enter_a_website_name')}
+            {deleting?.name}
+            {translate('ui.confirmed_deleted')}
+            {deleteFiles
+              ? translate('ui.sites_and_directorys')
+              : translate('ui.site_configuration_reserve_directory')}
+            。
           </Typography.Text>
           <Input
-            aria-label="确认网站名"
-            placeholder="输入完整网站名确认"
+            aria-label={translate('ui.confirmation_of_website_name')}
+            placeholder={translate(
+              'ui.enter_the_full_website_name_confirmation',
+            )}
             value={confirmName}
             onChange={(event) => setConfirmName(event.target.value)}
           />
@@ -857,12 +920,20 @@ export default function WebsitePage() {
       {backups && (
         <BackupsModal
           key={backups.id}
-          title={`[${backups.name}] 网站备份`}
+          title={translate('ui.web_site_backup', backups.name)}
           scope={{ kind: 'site', websiteId: backups.id }}
           allowCreate={!!backups.root}
-          createDisabledReason="反向代理站点没有本地网站目录可备份"
+          createDisabledReason={translate(
+            'ui.this_reverse_proxy_site_has_no_local_directory',
+          )}
           onClose={() => setBackups(undefined)}
-          onStarted={(id) => setTask({ id, title: '备份网站' })}
+          onStarted={(id) =>
+            setTask({
+              id,
+              title: translate('ui.backup_website'),
+              kind: 'backup',
+            })
+          }
         />
       )}
       {advancedOpen && (
@@ -880,13 +951,13 @@ export default function WebsitePage() {
           taskId={task.id}
           title={task.title}
           open={closedTask !== task.id}
-          watchWhenClosed={task.title === '删除站点与目录'}
+          watchWhenClosed={task.kind === 'delete'}
           onClose={() => {
-            if (task.title === '删除站点与目录') setClosedTask(task.id);
+            if (task.kind === 'delete') setClosedTask(task.id);
             else setTask(undefined);
           }}
           onSettled={(finished) => {
-            if (task.title !== '删除站点与目录') {
+            if (task.kind !== 'delete') {
               refresh();
               return;
             }
@@ -908,7 +979,7 @@ export default function WebsitePage() {
             }
           }}
           onRetry={
-            task.title === '安装 OpenResty'
+            task.kind === 'install'
               ? () => {
                   setTask(undefined);
                   install();

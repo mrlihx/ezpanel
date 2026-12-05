@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/version"
 	"github.com/gin-gonic/gin"
@@ -150,7 +151,6 @@ type counters struct {
 	cores map[string]cpu.TimesStat
 	net   map[string]netstat.IOCountersStat
 	io    map[string]disk.IOCountersStat
-	procs map[int32]procSample
 }
 type Module struct {
 	db             *gorm.DB
@@ -158,8 +158,11 @@ type Module struct {
 	mu             sync.RWMutex
 	overview       Overview
 	point          Point
-	history        []Point
+	history        compactHistory
+	processMu      sync.Mutex
 	processes      map[string][]Process
+	processAt      time.Time
+	processSamples map[int32]procSample
 	clients        map[chan Point]struct{}
 	previous       counters
 	auth           *auth.Service
@@ -171,6 +174,17 @@ type Module struct {
 	networkAttempt time.Time
 	networkError   error
 	panelMeta      panelMetaCache
+	staticOnce     sync.Once
+	staticOSName   string
+	staticOSVer    string
+	staticRelease  string
+	staticCPUModel string
+	staticCPUFreq  float64
+	staticLogical  *int
+	staticPhysical *int
+	slowSampleAt   time.Time
+	cachedDisks    []Disk
+	cachedIfaces   netstat.InterfaceStatList
 }
 
 func New(ctx context.Context, a *auth.Service) *Module {
@@ -180,7 +194,7 @@ func New(ctx context.Context, a *auth.Service) *Module {
 	m.startPanelMetaLoop(ctx)
 	go func() {
 		defer close(m.done)
-		tick := time.NewTicker(2 * time.Second)
+		tick := time.NewTicker(historySampleInterval)
 		defer tick.Stop()
 		for {
 			select {
@@ -238,13 +252,15 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	g.GET("/api/sysinfo/processes", func(c *gin.Context) {
 		s, n, e := parseQuery(c.Request.URL.RawQuery)
 		if e != nil {
-			response.Fail(c, response.Invalid, "排序或数量无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_sorting_or_quantity")
 			return
 		}
-		m.mu.RLock()
-		rows := m.processes[s]
-		m.mu.RUnlock()
-		response.OK(c, filterProcesses(rows, c.Query("keyword"), n))
+		rows, err := m.sampleProcesses(c.Request.Context())
+		if err != nil {
+			response.FailEvent(c, response.System, "api.process_list_unavailable")
+			return
+		}
+		response.OK(c, processLabels(filterProcesses(rows[s], c.Query("keyword"), n), localize.FromRequest(c.Request)))
 	})
 	g.GET("/ws/sysinfo", m.socket)
 }
@@ -280,6 +296,7 @@ func (m *Module) socket(c *gin.Context) {
 	}
 	defer conn.Close()
 	dashboard := c.Query("view") == "dashboard"
+	locale := localize.FromRequest(c.Request)
 	conn.SetReadLimit(4096)
 	updates := make(chan dashboardSubscription, 1)
 	streamCtx, stopStream := context.WithCancel(c.Request.Context())
@@ -348,8 +365,8 @@ func (m *Module) socket(c *gin.Context) {
 				return
 			}
 		case p := <-ch:
-			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if !dashboard {
+				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				if conn.WriteJSON(p) != nil {
 					return
 				}
@@ -357,16 +374,17 @@ func (m *Module) socket(c *gin.Context) {
 			}
 			frame := dashboardFrame{Point: &p}
 			if p.TS.Sub(lastOverview) >= dashboardDetailsInterval {
-				m.populateDashboard(&frame, subscription.Processes)
+				m.populateDashboard(streamCtx, &frame, subscription.Processes, locale)
 				lastOverview = p.TS
 			}
 			if subscription.Network != nil && !networkBusy && p.TS.Sub(lastNetwork) >= dashboardDetailsInterval {
 				networkBusy = true
 				lastNetwork = p.TS
 				go func(filter dashboardNetworkFilter) {
-					networkResults <- m.dashboardNetwork(streamCtx, filter, adminDetails)
+					networkResults <- m.dashboardNetwork(streamCtx, filter, adminDetails, locale)
 				}(*subscription.Network)
 			}
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if conn.WriteJSON(frame) != nil {
 				return
 			}
@@ -386,7 +404,7 @@ func (m *Module) sample(ctx context.Context) {
 	if !prev.at.IsZero() {
 		elapsed = now.Sub(prev.at).Seconds()
 	}
-	next := counters{at: now, net: map[string]netstat.IOCountersStat{}, io: map[string]disk.IOCountersStat{}, procs: map[int32]procSample{}, cores: map[string]cpu.TimesStat{}}
+	next := counters{at: now, net: map[string]netstat.IOCountersStat{}, io: map[string]disk.IOCountersStat{}, cores: map[string]cpu.TimesStat{}}
 	o := Overview{Arch: runtime.GOARCH, PanelVersion: version.Version, IPs: []string{}, Disks: []Disk{}}
 	p := Point{TS: now, Networks: []Network{}}
 	if h, e := host.InfoWithContext(ctx); e == nil {
@@ -399,29 +417,46 @@ func (m *Module) sample(ctx context.Context) {
 		boot := time.Unix(int64(h.BootTime), 0).UTC()
 		o.BootTime = &boot
 	}
-	if release, err := os.ReadFile("/etc/os-release"); err == nil {
-		for _, line := range strings.Split(string(release), "\n") {
-			key, value, _ := strings.Cut(line, "=")
-			switch key {
-			case "NAME":
-				o.PlatformName = strings.Trim(value, "\"'")
-			case "VERSION_ID":
-				o.PlatformVersion = strings.Trim(value, "\"'")
-			case "PRETTY_NAME":
-				o.Release = strings.Trim(value, "\"'")
+	m.staticOnce.Do(func() {
+		if release, err := os.ReadFile("/etc/os-release"); err == nil {
+			for _, line := range strings.Split(string(release), "\n") {
+				key, value, _ := strings.Cut(line, "=")
+				switch key {
+				case "NAME":
+					m.staticOSName = strings.Trim(value, "\"'")
+				case "VERSION_ID":
+					m.staticOSVer = strings.Trim(value, "\"'")
+				case "PRETTY_NAME":
+					m.staticRelease = strings.Trim(value, "\"'")
+				}
 			}
 		}
+		if infos, e := cpu.InfoWithContext(ctx); e == nil && len(infos) > 0 {
+			m.staticCPUModel = infos[0].ModelName
+			m.staticCPUFreq = infos[0].Mhz
+		}
+		if cores, e := cpu.CountsWithContext(ctx, true); e == nil && cores > 0 {
+			c := cores
+			m.staticLogical = &c
+		}
+		if cores, e := cpu.CountsWithContext(ctx, false); e == nil && cores > 0 {
+			c := cores
+			m.staticPhysical = &c
+		}
+	})
+	if m.staticOSName != "" {
+		o.PlatformName = m.staticOSName
 	}
-	if infos, e := cpu.InfoWithContext(ctx); e == nil && len(infos) > 0 {
-		o.CPU.Model = infos[0].ModelName
-		o.CPU.FrequencyMHz = infos[0].Mhz
+	if m.staticOSVer != "" {
+		o.PlatformVersion = m.staticOSVer
 	}
-	if cores, e := cpu.CountsWithContext(ctx, true); e == nil && cores > 0 {
-		o.CPU.Cores = &cores
+	if m.staticRelease != "" {
+		o.Release = m.staticRelease
 	}
-	if cores, e := cpu.CountsWithContext(ctx, false); e == nil && cores > 0 {
-		o.CPU.PhysicalCores = &cores
-	}
+	o.CPU.Model = m.staticCPUModel
+	o.CPU.FrequencyMHz = m.staticCPUFreq
+	o.CPU.Cores = m.staticLogical
+	o.CPU.PhysicalCores = m.staticPhysical
 	if times, e := cpu.TimesWithContext(ctx, false); e == nil && len(times) > 0 {
 		t := times[0]
 		next.cpu = t
@@ -472,22 +507,32 @@ func (m *Module) sample(ctx context.Context) {
 			o.Mem.SwapUsed = &s.Used
 		}
 	}
-	if parts, e := disk.PartitionsWithContext(ctx, false); e == nil {
-		for _, part := range parts {
-			if v, e := disk.UsageWithContext(ctx, part.Mountpoint); e == nil {
-				o.Disks = append(o.Disks, Disk{
-					Mount: part.Mountpoint, Device: part.Device, FSType: part.Fstype,
-					Total: v.Total, Used: v.Used, Free: v.Free, UsedPercent: v.UsedPercent,
-					InodesTotal: v.InodesTotal, InodesUsed: v.InodesUsed, InodesFree: v.InodesFree, InodesUsedPercent: v.InodesUsedPercent,
-				})
+	m.mu.RLock()
+	hasClients := len(m.clients) > 0
+	m.mu.RUnlock()
+	if hasClients || m.slowSampleAt.IsZero() || now.Sub(m.slowSampleAt) >= 30*time.Second {
+		var disks []Disk
+		if parts, e := disk.PartitionsWithContext(ctx, false); e == nil {
+			for _, part := range parts {
+				if v, e := disk.UsageWithContext(ctx, part.Mountpoint); e == nil {
+					disks = append(disks, Disk{
+						Mount: part.Mountpoint, Device: part.Device, FSType: part.Fstype,
+						Total: v.Total, Used: v.Used, Free: v.Free, UsedPercent: v.UsedPercent,
+						InodesTotal: v.InodesTotal, InodesUsed: v.InodesUsed, InodesFree: v.InodesFree, InodesUsedPercent: v.InodesUsedPercent,
+					})
+				}
 			}
 		}
+		ifaces, _ := netstat.InterfacesWithContext(ctx)
+		m.cachedDisks = disks
+		m.cachedIfaces = ifaces
+		m.slowSampleAt = now
 	}
-	interfaces, _ := netstat.InterfacesWithContext(ctx)
+	o.Disks = append(o.Disks, m.cachedDisks...)
 	m.panelMeta.mu.RLock()
 	publicIP := m.panelMeta.publicIP
 	m.panelMeta.mu.RUnlock()
-	o.IPs = serverIPAddresses(interfaces, publicIP, "/sys/class/net")
+	o.IPs = serverIPAddresses(m.cachedIfaces, publicIP, "/sys/class/net")
 	if stats, e := netstat.IOCountersWithContext(ctx, true); e == nil {
 		var up, down float64
 		var sent, recv uint64
@@ -591,35 +636,71 @@ func (m *Module) sample(ctx context.Context) {
 			p.DiskWriteLatency = &wlat
 		}
 	}
-	processes := []Process{}
-	identities := map[int32]processIdentity{}
-	if list, e := process.ProcessesWithContext(ctx); e == nil {
-		for _, pr := range list {
-			identity := readIdentity(ctx, pr)
-			identities[pr.Pid] = identity
-			item := identity.Process
-			item.User, _ = pr.UsernameWithContext(ctx)
-			item.Status, _ = pr.StatusWithContext(ctx)
-			if v, e := pr.MemoryInfoWithContext(ctx); e == nil {
-				item.MemoryBytes = &v.RSS
-				if o.Mem != nil && o.Mem.Total > 0 {
-					percent := float64(v.RSS) / float64(o.Mem.Total) * 100
-					item.Mem = &percent
-				}
-			}
-			started := item.Started
-			if started > 0 {
-				if t, e := pr.TimesWithContext(ctx); e == nil {
-					s := procSample{started, t.User + t.System}
-					next.procs[pr.Pid] = s
-					if b, ok := prev.procs[pr.Pid]; ok && b.started == started && s.seconds >= b.seconds && elapsed > 0 && o.CPU.Cores != nil {
-						v := (s.seconds - b.seconds) / elapsed / float64(*o.CPU.Cores) * 100
-						item.CPU = &v
-					}
-				}
-			}
-			processes = append(processes, item)
+	m.previous = next
+	m.mu.Lock()
+	m.overview = o
+	m.point = p
+	m.recordPoint(p)
+	for ch := range m.clients {
+		select {
+		case ch <- p:
+		default:
 		}
+	}
+	m.mu.Unlock()
+}
+
+// HTTP 和概览 WebSocket 共用一份按需采集的快照。
+func (m *Module) sampleProcesses(ctx context.Context) (map[string][]Process, error) {
+	m.processMu.Lock()
+	defer m.processMu.Unlock()
+	now := time.Now()
+	elapsed := now.Sub(m.processAt).Seconds()
+	if !m.processAt.IsZero() && elapsed < 2 {
+		return m.processes, nil
+	}
+	m.mu.RLock()
+	o := m.overview
+	m.mu.RUnlock()
+	next := make(map[int32]procSample)
+
+	list, err := process.ProcessesWithContext(ctx)
+	if err != nil {
+		return m.processes, err
+	}
+	if len(list) == 0 {
+		return m.processes, localize.Error("api.process_list_unavailable")
+	}
+	processes := make([]Process, 0, len(list))
+	identities := make(map[int32]processIdentity, len(list))
+	for _, pr := range list {
+		if err := ctx.Err(); err != nil {
+			return m.processes, err
+		}
+		identity := readIdentity(ctx, pr)
+		identities[pr.Pid] = identity
+		item := identity.Process
+		item.User, _ = pr.UsernameWithContext(ctx)
+		item.Status, _ = pr.StatusWithContext(ctx)
+		if v, e := pr.MemoryInfoWithContext(ctx); e == nil {
+			item.MemoryBytes = &v.RSS
+			if o.Mem != nil && o.Mem.Total > 0 {
+				percent := float64(v.RSS) / float64(o.Mem.Total) * 100
+				item.Mem = &percent
+			}
+		}
+		started := item.Started
+		if started > 0 {
+			if t, e := pr.TimesWithContext(ctx); e == nil {
+				s := procSample{started, t.User + t.System}
+				next[pr.Pid] = s
+				if b, ok := m.processSamples[pr.Pid]; ok && b.started == started && s.seconds >= b.seconds && elapsed > 0 && o.CPU.Cores != nil && *o.CPU.Cores > 0 {
+					v := (s.seconds - b.seconds) / elapsed / float64(*o.CPU.Cores) * 100
+					item.CPU = &v
+				}
+			}
+		}
+		processes = append(processes, item)
 	}
 	for i := range processes {
 		reason := protection(identities[processes[i].PID], identities)
@@ -635,19 +716,9 @@ func (m *Module) sample(ctx context.Context) {
 		a, b := byMemory[i].Mem, byMemory[j].Mem
 		return a != nil && (b == nil || *a > *b)
 	})
-	m.previous = next
-	m.mu.Lock()
-	m.overview = o
-	m.point = p
-	m.recordPoint(p)
 	m.processes = map[string][]Process{"cpu": processes, "mem": byMemory}
-	for ch := range m.clients {
-		select {
-		case ch <- p:
-		default:
-		}
-	}
-	m.mu.Unlock()
+	m.processAt, m.processSamples = now, next
+	return m.processes, nil
 }
 
 func parseLoadProcs(raw string) (running, total int) {

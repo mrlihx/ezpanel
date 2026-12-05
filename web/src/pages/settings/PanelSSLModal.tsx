@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -46,7 +47,7 @@ export default function PanelSSLModal({
     <Modal
       open
       maskClosable={false}
-      title="面板SSL配置"
+      title={translate('ui.panel_ssl_configuration')}
       width={LAYOUT.toolboxWidth}
       onCancel={onClose}
       footer={null}
@@ -74,7 +75,7 @@ export default function PanelSSLModal({
           items={[
             {
               key: 'current',
-              label: '当前证书',
+              label: translate('ui.current_certificate'),
               forceRender: true,
               children: (
                 <>
@@ -86,18 +87,18 @@ export default function PanelSSLModal({
                       items={[
                         {
                           key: 'domains',
-                          label: '证书域名',
+                          label: translate('ui.certificate_domain_name'),
                           children: info.domains.join('、'),
                           span: 2,
                         },
                         {
                           key: 'issuer',
-                          label: '签发机构',
+                          label: translate('ui.issuer'),
                           children: info.issuer,
                         },
                         {
                           key: 'expiry',
-                          label: '到期时间',
+                          label: translate('ui.due_date'),
                           children: formatTime(info.notAfter),
                         },
                       ]}
@@ -106,15 +107,19 @@ export default function PanelSSLModal({
                   <Row gutter={SPACING.lg}>
                     <Col xs={24} md={12}>
                       <Form.Item
-                        label="证书（PEM）"
+                        label={translate('ui.certificate_pem')}
                         name="certificate"
                         rules={[
                           {
                             required: tab === 'current',
-                            message: '请填写完整证书链',
+                            message: translate(
+                              'ui.please_complete_the_certificate_chain',
+                            ),
                           },
                         ]}
-                        extra="完整证书链须覆盖面板访问域名或IP。"
+                        extra={translate(
+                          'ui.the_complete_certificate_chain_must_have_an_extension',
+                        )}
                       >
                         <Input.TextArea
                           rows={12}
@@ -126,19 +131,25 @@ export default function PanelSSLModal({
                     </Col>
                     <Col xs={24} md={12}>
                       <Form.Item
-                        label="私钥（KEY）"
+                        label={translate('ui.private_key_key')}
                         name="privateKey"
                         rules={[
                           {
                             required:
                               tab === 'current' && !settings.keyConfigured,
-                            message: '请填写与证书匹配的私钥',
+                            message: translate(
+                              'ui.please_fill_in_the_private_key_matching_the',
+                            ),
                           },
                         ]}
                         extra={
                           settings.keyConfigured
-                            ? '留空继续使用已保存的私钥。更换证书时可粘贴配套私钥。'
-                            : '请粘贴与证书匹配的 PEM 私钥。'
+                            ? translate(
+                                'ui.leave_empty_the_saved_private_key_to_continue',
+                              )
+                            : translate(
+                                'ui.please_paste_the_pem_private_key_matching_the',
+                              )
                         }
                       >
                         <Input.TextArea
@@ -156,7 +167,7 @@ export default function PanelSSLModal({
             },
             {
               key: 'free',
-              label: '申请证书',
+              label: translate('ui.request_certificate'),
               children: (
                 <CertificateWorkspace
                   mode="free"
@@ -168,7 +179,7 @@ export default function PanelSSLModal({
             },
             {
               key: 'folder',
-              label: '证书夹',
+              label: translate('ui.certificate_folder'),
               children: (
                 <CertificateWorkspace mode="folder" onDeploy={deploy} />
               ),
@@ -178,12 +189,12 @@ export default function PanelSSLModal({
         <Alert
           type="info"
           showIcon
-          message="保存或部署证书后，面板将切换为HTTPS并要求重新登录。"
+          message={translate('ui.when_you_save_or_deploy_the_certificate_the')}
           style={{ marginBottom: SPACING.lg }}
         />
         {tab === 'current' && (
           <Button type="primary" onClick={() => form.submit()} loading={busy}>
-            保存并应用
+            {translate('ui.save_and_apply')}
           </Button>
         )}
       </Form>

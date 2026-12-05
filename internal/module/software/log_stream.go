@@ -39,7 +39,7 @@ func (m *Module) streamSoftwareLog(c *gin.Context, path string) {
 			}
 		}
 	}()
-	eventstream.Serve(c, m.auth, m.tasks.Done(), changes, func(stream eventstream.Stream) bool {
+	eventstream.ServeModule(c, m.auth, m.Name(), m.tasks.Done(), changes, func(stream eventstream.Stream) bool {
 		text, err := logview.Read(path)
 		if err != nil {
 			stream.Send("stream-error", "", response.Summary(err.Error()))

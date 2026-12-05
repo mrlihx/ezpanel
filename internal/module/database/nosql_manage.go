@@ -17,6 +17,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -39,11 +40,11 @@ func connectMongo(ctx context.Context, v noSQLConnection, password string) (*mon
 	}
 	client, err := mongo.Connect(opts)
 	if err != nil {
-		return nil, errors.New("MongoDB连接配置失败")
+		return nil, localize.Error("error.the_mongodb_connection_configuration_failed")
 	}
 	if err = client.Ping(ctx, nil); err != nil {
 		client.Disconnect(context.WithoutCancel(ctx))
-		return nil, errors.New("MongoDB连接失败，请检查地址、认证、TLS和访问权限")
+		return nil, localize.Error("error.the_mongodb_connection_failed_check_address_authentication")
 	}
 	return client, nil
 }
@@ -68,7 +69,7 @@ func mongoBusinessDatabase(name string) bool {
 }
 func (m *Module) mongoMetadata(c *gin.Context) {
 	if c.Param("engine") != "mongodb" || !mongoBusinessDatabase(c.Param("database")) {
-		response.Fail(c, response.Invalid, "数据库名称无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_is_invalid")
 		return
 	}
 	if _, _, err := m.noSQLConnection(c); err != nil {
@@ -82,7 +83,7 @@ func (m *Module) mongoMetadata(c *gin.Context) {
 		return
 	}
 	if !utf8.ValidString(in.Remark) || utf8.RuneCountInString(in.Remark) > 500 || strings.ContainsRune(in.Remark, 0) {
-		response.Fail(c, response.Invalid, "备注最多500字，不能包含空字符")
+		response.FailEvent(c, response.Invalid, "api.a_maximum_of_500_words_cannot_contain")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey("mongodb:" + c.Param("connection")))
@@ -100,20 +101,20 @@ func (m *Module) mongoMetadata(c *gin.Context) {
 }
 func (m *Module) revealMongoPassword(c *gin.Context) {
 	if !mongoBusinessDatabase(c.Param("database")) {
-		response.Fail(c, response.Invalid, "数据库名称无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_is_invalid")
 		return
 	}
 	m.withMongo(c, func(ctx context.Context, client *mongo.Client) error {
 		var row store.MongoMetadata
 		if err := m.db.First(&row, "connection_id = ? AND name = ?", c.Param("connection"), c.Param("database")).Error; err != nil {
-			return errors.New("未记录此库专属账号密码")
+			return localize.Error("error.no_unique_account_code_recorded_for_this")
 		}
 		users, err := mongoUsers(ctx, client, row.Name)
 		if err != nil {
 			return err
 		}
 		if row.Username == "" || row.PasswordEnc == "" || !slices.Contains(users, row.Username) {
-			return errors.New("未记录此库现有账号的密码")
+			return localize.Error("error.no_password_to_record_the_current_account")
 		}
 		password, err := store.Decrypt(m.cfg.AESKey, row.PasswordEnc)
 		if err != nil {
@@ -127,7 +128,7 @@ func (m *Module) revealMongoPassword(c *gin.Context) {
 func (m *Module) createMongoDatabaseAccount(c *gin.Context) {
 	name, connection := c.Param("database"), c.Param("connection")
 	if c.Param("engine") != "mongodb" || !mongoBusinessDatabase(name) {
-		response.Fail(c, response.Invalid, "数据库名称无效")
+		response.FailEvent(c, response.Invalid, "api.database_name_is_invalid")
 		return
 	}
 	var in struct{ Username, Password string }
@@ -137,7 +138,7 @@ func (m *Module) createMongoDatabaseAccount(c *gin.Context) {
 	in.Username = strings.TrimSpace(in.Username)
 	if in.Username == "" || len(in.Username) > 128 || strings.ContainsRune(in.Username, 0) ||
 		in.Password == "" || len(in.Password) > 4096 || strings.ContainsRune(in.Password, 0) {
-		response.Fail(c, response.Invalid, "请输入有效的专属账号和密码")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_valid_unique_account_number")
 		return
 	}
 	release, err := m.tasks.Acquire(LockKey("mongodb:" + connection))
@@ -159,7 +160,7 @@ func (m *Module) createMongoDatabaseAccount(c *gin.Context) {
 			return err
 		}
 		if len(users) > 0 {
-			return errors.New("此库已有独立账号，请在列表中使用改密")
+			return localize.Error("error.this_library_has_a_separate_account_number")
 		}
 		if err := m.mongoCreateAccount(ctx, client, connection, name, in.Username, in.Password); err != nil {
 			return err
@@ -178,14 +179,14 @@ func (m *Module) mongoCreateAccount(ctx context.Context, client *mongo.Client, c
 		{Key: "createUser", Value: username}, {Key: "pwd", Value: password},
 		{Key: "roles", Value: bson.A{bson.D{{Key: "role", Value: "readWrite"}, {Key: "db", Value: name}}}},
 	}).Err(); err != nil {
-		return errors.New("专属账号创建失败，请检查用户管理权限")
+		return localize.Error("error.could_not_create_the_dedicated_account_check")
 	}
 	row := store.MongoMetadata{ConnectionID: connection, Name: name, Username: username, PasswordEnc: encrypted}
 	if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "connection_id"}, {Name: "name"}},
 		DoUpdates: clause.AssignmentColumns([]string{"username", "password_enc"}),
 	}).Create(&row).Error; err != nil {
-		return errors.New("专属账号已创建，但面板密码记录保存失败")
+		return localize.Error("error.entitled_account_created_but_panel_password_record")
 	}
 	return nil
 }
@@ -208,18 +209,18 @@ func (m *Module) mongoChangePassword(ctx context.Context, client *mongo.Client, 
 		}
 	}
 	if username == "" || !slices.Contains(users, username) {
-		return errors.New("请选择此库实际存在的用户；多个用户时请单独修改")
+		return localize.Error("error.please_select_the_user_that_actually_exists")
 	}
 	encrypted, err := store.Encrypt(m.cfg.AESKey, password)
 	if err != nil {
 		return err
 	}
 	if err = client.Database(name).RunCommand(ctx, bson.D{{Key: "updateUser", Value: username}, {Key: "pwd", Value: password}}).Err(); err != nil {
-		return errors.New("账号密码修改失败，请检查用户管理权限")
+		return localize.Error("error.the_account_password_change_failed_check_user")
 	}
 	row := store.MongoMetadata{ConnectionID: connection, Name: name, Username: username, PasswordEnc: encrypted}
 	if err = m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "connection_id"}, {Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"username", "password_enc"})}).Create(&row).Error; err != nil {
-		return errors.New("账号密码已修改，但面板密码记录保存失败")
+		return localize.Error("error.account_password_changed_but_panel_password_record")
 	}
 	return nil
 }
@@ -240,7 +241,7 @@ func (m *Module) mongoBackup(ctx context.Context, v noSQLConnection, password, n
 		return err
 	}
 	if _, err = policy.Check(dir, true); err != nil {
-		return errors.New("数据库备份目录不可用或指向受保护目录")
+		return localize.Error("error.database_backup_directory_is_not_available_or")
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -267,7 +268,8 @@ func (m *Module) mongoBackup(ctx context.Context, v noSQLConnection, password, n
 	if v.TLS {
 		args = append(args, "--ssl")
 	}
-	path, lookErr := executor.LookPath("mongodump")
+	var path string
+	var lookErr error
 	if v.IsLocal {
 		path, lookErr = executor.LookPath("docker")
 		script := `file=$(mktemp) || exit 1
@@ -275,7 +277,9 @@ trap 'rm -f "$file"' EXIT
 cat > "$file" || exit 1
 mongodump --config="$file" "$@"`
 		args = append([]string{"exec", "-i", container, "sh", "-c", script, "mongodump"}, args...)
-	} else if lookErr == nil && v.Username != "" {
+	} else {
+		path, lookErr = executor.LookPath("mongodump")
+		if lookErr == nil && v.Username != "" {
 		credentials, fileErr := os.CreateTemp(dir, ".mongo-credentials-*")
 		if fileErr != nil {
 			temp.Close()
@@ -288,15 +292,16 @@ mongodump --config="$file" "$@"`
 			return errors.Join(fileErr, err)
 		}
 		args = append(args, "--config", credentials.Name())
+		}
 	}
 	if lookErr != nil {
 		temp.Close()
-		return errors.New("缺少 MongoDB 备份客户端")
+		return localize.Error("error.missing_mongodb_backup_client")
 	}
 	_, err = executor.Pipe(ctx, time.Hour, nil, strings.NewReader(string(raw)), temp, path, args...)
 	closeErr := temp.Close()
 	if err != nil {
-		return errors.New("mongodump备份失败，请检查工具版本、连接认证及备份权限")
+		return localize.Error("error.backup_failed_for_mongodump_check_tool_version")
 	}
 	if closeErr != nil {
 		return closeErr
@@ -306,7 +311,7 @@ mongodump --config="$file" "$@"`
 		return err
 	}
 	if info.Size() == 0 {
-		return errors.New("mongodump未生成有效备份文件")
+		return localize.Error("error.mongodump_did_not_generate_a_valid_backup")
 	}
 	final := filepath.Join(dir, filename)
 	if err = os.Link(temp.Name(), final); err != nil {
@@ -315,14 +320,14 @@ mongodump --config="$file" "$@"`
 	row := store.MongoBackup{BackupFile: store.BackupFile{FileName: filename, StorageType: "local", Method: "manual"}, ID: id, ConnectionID: v.ID, ConnectionName: v.Name, Database: name, FilePath: final, Size: info.Size(), CreatedAt: time.Now().UTC()}
 	if err = m.db.Create(&row).Error; err != nil {
 		os.Remove(final)
-		return errors.New("备份登记失败")
+		return localize.Error("error.backup_registration_failed")
 	}
 	return nil
 }
 
 func (m *Module) mongoBatch(c *gin.Context) {
 	if c.Param("engine") != "mongodb" {
-		response.Fail(c, response.Invalid, "仅用于MongoDB")
+		response.FailEvent(c, response.Invalid, "api.for_mongodb_only")
 		return
 	}
 	var in struct {
@@ -336,21 +341,21 @@ func (m *Module) mongoBatch(c *gin.Context) {
 		return
 	}
 	if len(in.Databases) < 1 || len(in.Databases) > 100 || (in.Action != "password" && in.Action != "backup" && in.Action != "delete") {
-		response.Fail(c, response.Invalid, "请选择1至100个数据库及有效操作")
+		response.FailEvent(c, response.Invalid, "api.select_1_to_100_databases_and_operate")
 		return
 	}
 	for _, name := range in.Databases {
 		if !mongoBusinessDatabase(name) {
-			response.Fail(c, response.Invalid, "数据库名称无效或为系统数据库")
+			response.FailEvent(c, response.Invalid, "api.database_name_is_invalid_or_system_database")
 			return
 		}
 	}
 	if in.Action == "password" && (!utf8.ValidString(in.Password) || len(in.Password) == 0 || utf8.RuneCountInString(in.Password) > 1024 || strings.ContainsRune(in.Password, 0)) {
-		response.Fail(c, response.Invalid, "请输入1至1024字密码，不能包含空字符")
+		response.FailEvent(c, response.Invalid, "api.please_enter_1_to_1024_word_password")
 		return
 	}
-	if in.Action == "delete" && in.Confirmation != "删除数据库" {
-		response.Fail(c, response.Invalid, "请输入删除数据库确认操作")
+	if in.Action == "delete" && !localize.ValidConfirmation(in.Confirmation, "confirm.database") {
+		response.FailEvent(c, response.Invalid, "api.please_enter_the_deletion_database_confirmation_operation")
 		return
 	}
 	v, password, err := m.noSQLConnection(c)
@@ -360,7 +365,7 @@ func (m *Module) mongoBatch(c *gin.Context) {
 	}
 	if in.Action == "backup" && !v.IsLocal {
 		if _, err = executor.LookPath("mongodump"); err != nil {
-			response.Fail(c, response.Forbidden, "请先在面板服务器安装 MongoDB Database Tools（mongodump，需支持 --config）")
+			response.FailEvent(c, response.Forbidden, "api.please_install_mongodb_datatools_on_the_panel")
 			return
 		}
 	}
@@ -392,7 +397,7 @@ func (m *Module) mongoBatch(c *gin.Context) {
 					}
 				}
 			}
-			item := task.ItemResult{Target: name, Msg: "操作完成"}
+			item := task.ItemResult{Target: name, Msg: localize.Encode(localize.New("task.operation_completed"))}
 			if err != nil {
 				item.Code = response.System
 				item.Msg = response.Summary(err.Error(), password, in.Password)
@@ -404,7 +409,7 @@ func (m *Module) mongoBatch(c *gin.Context) {
 			log.Line(name + "：" + item.Msg)
 		}
 		if result.FailedCount > 0 {
-			return result, errors.New("部分MongoDB操作失败，请查看逐项结果")
+			return result, localize.Error("error.partial_mongodb_operation_failed_see_item_by")
 		}
 		return result, nil
 	})

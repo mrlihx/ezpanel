@@ -64,11 +64,11 @@ func (m *Module) UpgradeManagedSiteConfigs(ctx context.Context) error {
 			for _, server := range siteServers(site) {
 				if server.SSL && server.Port != 443 && bytes.Contains(cfg.content, fmt.Appendf(nil, "    listen %d;\n", server.Port)) {
 					if err := m.validateSites(site); err != nil {
-						slog.Warn("跳过站点自定义 HTTPS 端口迁移", "site", site.Name, "error", err)
+						slog.Warn("runtime.skip_site_custom_https_port_migration", "site", site.Name, "error", err)
 						break
 					}
 					if err := m.inspectConfiguration(site, false); err != nil {
-						slog.Warn("跳过站点自定义 HTTPS 端口迁移", "site", site.Name, "error", err)
+						slog.Warn("runtime.skip_site_custom_https_port_migration", "site", site.Name, "error", err)
 						break
 					}
 					extras, err := m.loadWebsiteExtras(site.ID)

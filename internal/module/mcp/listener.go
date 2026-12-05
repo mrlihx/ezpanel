@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 
 	"github.com/gin-gonic/gin"
@@ -59,7 +60,7 @@ func (m *Module) applyListenerLocked(ctx context.Context, cfg Config, panel conf
 	}
 	port := cfg.listenPort(panel.Port)
 	if port < 1 || port > 65535 || port == panel.Port {
-		return errors.New("MCP 端口须为 1 至 65535，且不能与面板端口相同")
+		return localize.Error("error.mcp_port_must_be_1_to_65535")
 	}
 	next := listenerConfig{panel.ListenAddr, port, panel.TLSCert, panel.TLSKey}
 	previous := m.bound
@@ -87,7 +88,7 @@ func (m *Module) bindListenerLocked(panel config.Config, next listenerConfig) er
 	}
 	panel.ListenAddr, panel.Port, panel.TLSCert, panel.TLSKey = next.address, next.port, next.cert, next.key
 	if err := m.listener.Apply(panel); err != nil {
-		return fmt.Errorf("无法启动 MCP 端口 %d，请检查端口占用或 TLS 证书", next.port)
+		return localize.Error("error.could_not_start_mcp_port_check_port", fmt.Sprintf("%d", next.port))
 	}
 	m.bound = next
 	return nil
@@ -102,7 +103,7 @@ func (m *Module) syncListenerPort(ctx context.Context, bound listenerConfig) err
 		port = 0
 	}
 	if err := m.syncPort(ctx, port); err != nil {
-		return fmt.Errorf("同步 MCP 防火墙规则失败：%w", err)
+		return localize.Wrap("error.synchronising_mcp_firewall_rule_failed", 0, err)
 	}
 	return nil
 }
@@ -110,7 +111,7 @@ func (m *Module) syncListenerPort(ctx context.Context, bound listenerConfig) err
 func (m *Module) updateListenerLocked(ctx context.Context, old, next Config, portSpecified bool) (int, error) {
 	panel := m.cfg.Current()
 	if portSpecified && (next.Port < 1 || next.Port > 65535 || next.Port == panel.Port) {
-		return response.Invalid, errors.New("MCP 端口须为 1 至 65535，且不能与面板端口相同")
+		return response.Invalid, localize.Error("error.mcp_port_must_be_1_to_65535")
 	}
 	if !next.Enabled {
 		if err := m.saveConfigLocked(next); err != nil {
@@ -118,8 +119,9 @@ func (m *Module) updateListenerLocked(ctx context.Context, old, next Config, por
 		}
 		// 即使防火墙暂时无法更新，也按用户要求关闭监听。
 		if err := m.applyListenerLocked(ctx, next, panel); err != nil {
-			m.listenErr = "MCP 服务已停止，但端口规则清理失败：" + err.Error()
-			return response.Internal, errors.New(m.listenErr)
+			failure := localize.Error("mcp.port_cleanup_failed", err)
+			m.listenErr = localize.StoreError(failure)
+			return response.Internal, failure
 		}
 		m.listenErr = ""
 		return 0, nil
@@ -148,7 +150,7 @@ func (m *Module) SyncPanelListener(ctx context.Context, panel config.Config) err
 	if err != nil {
 		// 如新监听配置不生效，释放旧入口，避免继续通过旧地址或协议接入。
 		_ = m.bindListenerLocked(panel, listenerConfig{})
-		m.listenErr = err.Error()
+		m.listenErr = localize.StoreError(err)
 		return errors.Join(err, m.syncListenerPort(context.WithoutCancel(ctx), listenerConfig{}))
 	}
 	m.listenErr = ""

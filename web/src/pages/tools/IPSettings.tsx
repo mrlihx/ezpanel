@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -46,7 +47,9 @@ export default function IPSettings({
     mutationFn: finishIPSettings,
     onSuccess: (_, action) =>
       void message.success(
-        action === 'confirm' ? 'IP 设置已保存' : '已恢复原 IP 设置',
+        action === 'confirm'
+          ? translate('ui.ip_settings_saved')
+          : translate('ui.restored_original_ip_settings'),
       ),
     onSettled: onChanged,
   });
@@ -55,7 +58,7 @@ export default function IPSettings({
       <Alert
         showIcon
         type="info"
-        message="当前系统需要 Netplan 和 D-Bus 才能修改 IP 设置"
+        message={translate('ui.netplan_and_d_bus_are_required_to_edit')}
       />
     );
   }
@@ -63,7 +66,11 @@ export default function IPSettings({
   const device = devices.find((item) => item.id === selected) ?? devices[0];
   if (!device) {
     return (
-      <Alert showIcon type="info" message="未找到由 Netplan 管理的有线网卡" />
+      <Alert
+        showIcon
+        type="info"
+        message={translate('ui.no_cable_card_managed_by_netplan_found')}
+      />
     );
   }
   const values = family === 4 ? device.ipv4 : device.ipv6;
@@ -72,7 +79,7 @@ export default function IPSettings({
     <Space direction="vertical" size={SPACING.lg} style={{ width: '100%' }}>
       <Space wrap>
         <Select
-          aria-label="网卡"
+          aria-label={translate('ui.network_interface')}
           style={{ minWidth: 160 }}
           value={device.id}
           onChange={setSelected}
@@ -82,7 +89,7 @@ export default function IPSettings({
           }))}
         />
         <Segmented<4 | 6>
-          aria-label="IP 协议"
+          aria-label={translate('ui.ip_protocol')}
           value={family}
           onChange={setFamily}
           options={[
@@ -92,10 +99,10 @@ export default function IPSettings({
         />
       </Space>
       <Space wrap>
-        当前地址
+        {translate('ui.current_address')}
         {device.current.length
           ? device.current.map((address) => <Tag key={address}>{address}</Tag>)
-          : '暂无'}
+          : translate('ui.not_yet')}
       </Space>
       <Form<IPForm>
         key={`${device.id}:${family}:${JSON.stringify(values)}`}
@@ -138,7 +145,11 @@ export default function IPSettings({
         }}
       >
         {family === 6 && (
-          <Form.Item name="enabled" label="启用 IPv6" valuePropName="checked">
+          <Form.Item
+            name="enabled"
+            label={translate('ui.enable_ipv6')}
+            valuePropName="checked"
+          >
             <Switch />
           </Form.Item>
         )}
@@ -150,7 +161,9 @@ export default function IPSettings({
             family === 6 && !getFieldValue('enabled') ? (
               <Alert
                 type="info"
-                message="关闭后将清除该网卡的 IPv6 地址和默认网关，并停用 DHCPv6 和路由通告。"
+                message={translate(
+                  'ui.the_ipv6_address_and_default_gateway_of_the',
+                )}
               />
             ) : (
               <>
@@ -162,20 +175,26 @@ export default function IPSettings({
                   <Switch />
                 </Form.Item>
                 {family === 6 && (
-                  <Form.Item name="acceptRA" label="IPv6 路由通告">
+                  <Form.Item
+                    name="acceptRA"
+                    label={translate('ui.ipv6_route_announcement')}
+                  >
                     <Select
                       options={[
-                        { label: '系统默认', value: 'default' },
-                        { label: '接收', value: 'yes' },
-                        { label: '关闭', value: 'no' },
+                        {
+                          label: translate('ui.system_default'),
+                          value: 'default',
+                        },
+                        { label: translate('ui.received'), value: 'yes' },
+                        { label: translate('ui.close_2'), value: 'no' },
                       ]}
                     />
                   </Form.Item>
                 )}
                 <Form.Item
                   name="addresses"
-                  label="静态地址"
-                  extra="填写 IP 和前缀长度，每行一个。可和 DHCP 一起使用。"
+                  label={translate('ui.static_address')}
+                  extra={translate('ui.fill_in_the_ip_and_prefix_length_one')}
                 >
                   <Input.TextArea
                     rows={3}
@@ -184,8 +203,11 @@ export default function IPSettings({
                     }
                   />
                 </Form.Item>
-                <Form.Item name="gateway" label="静态网关">
-                  <Input placeholder="可留空" />
+                <Form.Item
+                  name="gateway"
+                  label={translate('ui.static_gateway')}
+                >
+                  <Input placeholder={translate('ui.can_leave_a_space')} />
                 </Form.Item>
               </>
             )
@@ -193,7 +215,7 @@ export default function IPSettings({
         </Form.Item>
         <Form.Item label=" ">
           <Button type="primary" htmlType="submit" loading={start.isPending}>
-            试用设置
+            {translate('ui.trial_settings')}
           </Button>
         </Form.Item>
       </Form>
@@ -201,19 +223,24 @@ export default function IPSettings({
         <Alert
           showIcon
           type="warning"
-          message={`IP 设置正在试用，请在 ${formatTime(data.trial.deadline)} 前确认`}
-          description="超时自动恢复原设置。如果面板地址已变更，请用可访问的面板地址重新进入此页确认。"
+          message={translate(
+            'ui.ip_settings_are_being_tested_please_in_prior',
+            formatTime(data.trial.deadline),
+          )}
+          description={translate(
+            'ui.reverts_the_previous_settings_automatically_after_the_time',
+          )}
           action={
             <Space wrap>
               <Button loading={busy} onClick={() => finish.mutate('cancel')}>
-                恢复原设置
+                {translate('ui.restore_previous_settings')}
               </Button>
               <Button
                 type="primary"
                 loading={busy}
                 onClick={() => finish.mutate('confirm')}
               >
-                确认并保存
+                {translate('ui.confirm_and_save')}
               </Button>
             </Space>
           }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -29,7 +30,7 @@ func (m *Module) databaseDiagnostics(c *gin.Context) {
 	defer cancel()
 	engine, id, view := c.Param("engine"), c.Param("instance"), c.Param("view")
 	if c.Request.Method == "DELETE" && (engine != "mysql" || view != "binlog") {
-		response.Fail(c, response.Invalid, "仅支持清理 MySQL 二进制日志")
+		response.FailEvent(c, response.Invalid, "api.only_support_cleaning_mysql_binary_log")
 		return
 	}
 	row, err := m.packages.DatabaseInstance(ctx, engine, id)
@@ -38,7 +39,7 @@ func (m *Module) databaseDiagnostics(c *gin.Context) {
 		return
 	}
 	if row.ContainerID == "" {
-		response.Fail(c, response.NotFound, "数据库实例不存在")
+		response.FailEvent(c, response.NotFound, "api.database_instance_does_not_exist")
 		return
 	}
 	if view == "tuning" && (engine == "mysql" || engine == "redis") {
@@ -60,7 +61,7 @@ func (m *Module) databaseDiagnostics(c *gin.Context) {
 		return
 	}
 	if !row.Running {
-		response.Fail(c, response.Invalid, "请先启动实例")
+		response.FailEvent(c, response.Invalid, "api.please_start_the_instance_first")
 		return
 	}
 	switch engine {
@@ -72,7 +73,7 @@ func (m *Module) databaseDiagnostics(c *gin.Context) {
 		err = m.redisDiagnostics(ctx, c, row, view)
 	case "memcached":
 		if view != "status" && view != "performance" {
-			err = errors.New("无效的 Memcached 诊断类型")
+			err = localize.Error("error.invalid_memcached_diagnostic_type")
 			break
 		}
 		var settings, metrics map[string]string
@@ -81,7 +82,7 @@ func (m *Module) databaseDiagnostics(c *gin.Context) {
 			response.OK(c, gin.H{"variables": settings, "metrics": metrics})
 		}
 	default:
-		err = errors.New("无效的数据库诊断类型")
+		err = localize.Error("error.invalid_database_diagnostic_type")
 	}
 	if err != nil {
 		failure(c, err)
@@ -110,7 +111,7 @@ func (m *Module) mysqlDiagnostics(ctx context.Context, c *gin.Context, row pkgmg
 		return err
 	}
 	if entry.ID == "" {
-		return errors.New("该实例的本机连接尚未登记")
+		return localize.Error("error.the_local_connection_to_this_instance_is")
 	}
 	if id != "" {
 		entry.Host, entry.Port = "127.0.0.1", row.Port
@@ -210,11 +211,11 @@ func (m *Module) mysqlDiagnostics(ctx context.Context, c *gin.Context, row pkgmg
 				response.OK(c, nil)
 				return nil
 			}
-			return errors.New("当前二进制日志不能清理，或日志已变更")
+			return localize.Error("error.the_binary_log_is_active_or_has")
 		}
 		response.OK(c, gin.H{"enabled": enabled == 1, "files": files})
 	default:
-		return errors.New("无效的 MySQL 诊断类型")
+		return localize.Error("error.invalid_mysql_diagnostic_type")
 	}
 	return nil
 }
@@ -393,7 +394,7 @@ func (m *Module) redisDiagnostics(ctx context.Context, c *gin.Context, row pkgmg
 				response.OK(c, log)
 			}
 		default:
-			return errors.New("无效的 Redis 诊断类型")
+			return localize.Error("error.invalid_redis_diagnostic_type")
 		}
 		return nil
 	})
@@ -422,7 +423,7 @@ func redisInfoMetrics(reply any) map[string]string {
 func memcachedStats(ctx context.Context, port int) (map[string]string, map[string]string, error) {
 	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
-		return nil, nil, errors.New("无法连接该 Memcached 实例")
+		return nil, nil, localize.Error("error.could_not_connect_the_memcached_instance")
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
@@ -441,12 +442,12 @@ func memcachedStats(ctx context.Context, port int) (map[string]string, map[strin
 			}
 			fields := strings.SplitN(line, " ", 3)
 			if len(fields) != 3 || fields[0] != "STAT" {
-				return nil, nil, errors.New("Memcached 状态响应无效")
+				return nil, nil, localize.Error("error.memcached_status_response_invalid")
 			}
 			value[fields[1]] = fields[2]
 		}
 		if !done {
-			return nil, nil, errors.New("Memcached 状态响应中断")
+			return nil, nil, localize.Error("error.memcached_state_response_aborted")
 		}
 	}
 	values[1]["host_port"] = strconv.Itoa(port)

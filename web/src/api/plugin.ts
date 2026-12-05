@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { request } from './client';
 export type PluginEnv = {
@@ -15,6 +16,7 @@ export type PluginEnv = {
     | 'file'
     | 'directory';
   options?: string[];
+  optionLabels?: Record<string, string>;
   help?: string;
 };
 export type PluginSettings = {
@@ -126,15 +128,15 @@ export type Inspection = {
   };
 };
 export const pluginStatusLabel: Record<string, string> = {
-  disabled: '未启用',
-  starting: '启动中',
-  waiting: '等待启动',
-  recovering: '恢复中',
-  blocked: '等待依赖',
-  running: '运行中',
-  stopping: '停止中',
-  crashed: '已崩溃',
-  failed: '启动失败',
+  disabled: translate('ui.not_enabled'),
+  starting: translate('ui.starting'),
+  waiting: translate('ui.waiting_for_startup'),
+  recovering: translate('ui.restoring'),
+  blocked: translate('ui.waiting_for_dependency'),
+  running: translate('ui.running_2'),
+  stopping: translate('ui.stopping'),
+  crashed: translate('ui.crashed'),
+  failed: translate('ui.failed_to_start'),
 };
 export function usePluginList(poll = false, refreshOnMount = false) {
   return useQuery({

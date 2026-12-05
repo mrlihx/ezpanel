@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { ComponentProps, CSSProperties } from 'react';
 import { Table, type TableProps } from 'antd';
 import './ContentSizedTable.css';
@@ -48,8 +49,9 @@ export default function ContentSizedTable<Row extends object>({
     const width = 'width' in column ? column.width : undefined;
     const actions =
       column.key === 'actions' ||
-      (column.title === '操作' && !('dataIndex' in column && column.dataIndex));
-    const remark = column.key === 'remark' || column.title === '备注';
+      (column.title === t('ui.actions_2') &&
+        !('dataIndex' in column && column.dataIndex));
+    const remark = column.key === 'remark' || column.title === t('ui.notes');
     const dataKey = 'dataIndex' in column ? column.dataIndex : column.key;
     const grow =
       !legacySizing &&

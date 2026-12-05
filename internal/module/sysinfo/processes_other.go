@@ -8,5 +8,5 @@ import (
 )
 
 func terminatePID(context.Context, int32, int64) error {
-	return &processFailure{response.Forbidden, "进程终止仅支持具备pidfd的Linux系统"}
+	return &processFailure{response.Forbidden, "process.process_termination_only_supports_linux_systems_with"}
 }

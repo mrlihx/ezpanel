@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { useState } from 'react';
 import {
   Button,
@@ -18,13 +19,13 @@ import ContentSizedTable from '../../../components/ContentSizedTable';
 import { formatSize } from '../../../utils/format';
 
 const states: Record<string, string> = {
-  running: '运行中',
-  exited: '已停止',
-  paused: '已暂停',
-  created: '已创建',
-  restarting: '正在重启',
-  dead: '异常退出',
-  removing: '正在移除',
+  running: translate('ui.running_2'),
+  exited: translate('ui.stopped'),
+  paused: translate('ui.paused'),
+  created: translate('ui.created_2'),
+  restarting: translate('ui.restarting'),
+  dead: translate('ui.abnormal_exit'),
+  removing: translate('ui.removing'),
 };
 
 export function composeServiceName(row: ComposeContainer) {
@@ -60,7 +61,10 @@ function resourceUsage(stats?: DockerStats) {
       previousTotal !== undefined && cpuDelta >= 0 && systemDelta > 0
         ? `${((cpuDelta / systemDelta) * (cores ?? 1) * 100).toFixed(1)}%`
         : '—',
-    total: total === undefined ? '—' : `${(total / 1e9).toFixed(1)} 秒`,
+    total:
+      total === undefined
+        ? '—'
+        : translate('ui.sec_2', (total / 1e9).toFixed(1)),
     cpuTime:
       previousTotal === undefined || total === undefined || cpuDelta < 0
         ? '—'
@@ -96,17 +100,17 @@ function ContainerUsage({
       ),
   });
   const info = [
-    ['CPU 使用', usage.cpuTime],
-    ['CPU 总计', usage.total],
-    ['核心数', usage.cores],
-    ['内存使用', usage.memory],
-    ['缓存使用', usage.cache],
-    ['内存限额', usage.limit],
+    [translate('ui.cpu_use'), usage.cpuTime],
+    [translate('ui.total_cpu'), usage.total],
+    [translate('ui.cpu_cores'), usage.cores],
+    [translate('ui.memory_usage'), usage.memory],
+    [translate('ui.cache_usage'), usage.cache],
+    [translate('ui.memory_limit'), usage.limit],
   ];
   const sizeInfo = size.data
     ? [
-        ['可写层', size.data.SizeRw],
-        ['根文件系统', size.data.SizeRootFs],
+        [translate('ui.writing_layers'), size.data.SizeRw],
+        [translate('ui.root_file_system'), size.data.SizeRootFs],
       ].map(([label, bytes]) => [
         label,
         typeof bytes === 'number' && bytes >= 0 ? formatSize(bytes) : '—',
@@ -119,11 +123,12 @@ function ContainerUsage({
           CPU <strong>{usage.cpu}</strong>
         </span>
         <span>
-          内存 <strong>{usage.memoryPercent}</strong>
+          {translate('ui.memory_2')}
+          <strong>{usage.memoryPercent}</strong>
         </span>
       </div>
       <Popover
-        title={`资源用量 · ${name}`}
+        title={translate('ui.resource_use_2', name)}
         trigger="click"
         placement="bottomRight"
         content={
@@ -141,7 +146,7 @@ function ContainerUsage({
               loading={size.isPending}
               onClick={() => size.mutate()}
             >
-              获取容器大小
+              {translate('ui.retrieving_container_size')}
             </Button>
           </Flex>
         }
@@ -150,7 +155,7 @@ function ContainerUsage({
           type="text"
           size="small"
           icon={<Ellipsis size={16} />}
-          aria-label={`查看 ${name} 的 CPU、内存和容器大小`}
+          aria-label={translate('ui.view_cpu_memory_and_container_size', name)}
         />
       </Popover>
     </Flex>
@@ -213,11 +218,13 @@ export default function ComposeServicesTab({
       pagination={false}
       scroll={{ y: 236 }}
       size="small"
-      locale={{ emptyText: '项目尚无容器' }}
+      locale={{
+        emptyText: translate('ui.no_containers_available_for_the_project'),
+      }}
       columns={[
         {
           key: 'name',
-          title: '容器名称',
+          title: translate('ui.name_of_container'),
           render: (_, row) => {
             const name = containerName(row);
             const service = composeServiceName(row);
@@ -248,7 +255,7 @@ export default function ComposeServicesTab({
         },
         {
           key: 'state',
-          title: '状态',
+          title: translate('ui.status_3'),
           render: (_, row) => (
             <Tag
               color={
@@ -266,7 +273,7 @@ export default function ComposeServicesTab({
         },
         {
           key: 'usage',
-          title: '资源用量',
+          title: translate('ui.resource_use'),
           render: (_, row) => (
             <ContainerUsage
               id={row.Id}
@@ -277,7 +284,7 @@ export default function ComposeServicesTab({
         },
         {
           key: 'actions',
-          title: '操作',
+          title: translate('ui.actions_2'),
           render: (_, row) => {
             const name = containerName(row);
             const started = ['running', 'paused', 'restarting'].includes(
@@ -292,14 +299,14 @@ export default function ComposeServicesTab({
                   disabled={!active || row.State !== 'running'}
                   onClick={() => onTerminal(row.Id)}
                 >
-                  终端
+                  {translate('ui.terminal')}
                 </Button>
                 <Button
                   type="link"
                   size="small"
                   onClick={() => onContainer(row.Id, name, 'logs')}
                 >
-                  日志
+                  {translate('ui.logs')}
                 </Button>
                 <Dropdown
                   trigger={['click']}
@@ -307,15 +314,20 @@ export default function ComposeServicesTab({
                     items: [
                       {
                         key: action,
-                        label: started ? '停止' : '启动',
+                        label: started
+                          ? translate('ui.stop')
+                          : translate('ui.start'),
                         disabled: !active || !!busy,
                       },
                       {
                         key: 'restart',
-                        label: '重启',
+                        label: translate('ui.restart'),
                         disabled: !active || !!busy,
                       },
-                      { key: 'stats', label: '实时监控' },
+                      {
+                        key: 'stats',
+                        label: translate('ui.real_time_monitoring'),
+                      },
                     ],
                     onClick: ({ key }) => {
                       if (key === 'stats') onContainer(row.Id, name, key);
@@ -328,7 +340,7 @@ export default function ComposeServicesTab({
                     size="small"
                     loading={busy === row.Id}
                     icon={<Ellipsis size={16} />}
-                    aria-label={`更多容器操作 · ${name}`}
+                    aria-label={translate('ui.more_container_operations', name)}
                   />
                 </Dropdown>
               </Space>

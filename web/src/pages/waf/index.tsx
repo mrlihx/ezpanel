@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Skeleton } from 'antd';
 import { useParams } from 'react-router-dom';
 import SectionTabs from '../../components/SectionTabs';
@@ -36,12 +37,12 @@ export default function WAFPage() {
         activeKey={section}
         onChange={selectTab}
         items={[
-          { key: 'overview', label: '安全概览' },
-          { key: 'sites', label: '网站防护' },
-          { key: 'lists', label: '黑白名单' },
-          { key: 'events', label: '防护日志' },
-          { key: 'rules', label: '防护规则' },
-          { key: 'global', label: '全局设置' },
+          { key: 'overview', label: translate('ui.security_overview') },
+          { key: 'sites', label: translate('ui.website_protection') },
+          { key: 'lists', label: translate('ui.black_white_list') },
+          { key: 'events', label: translate('ui.waf_logs') },
+          { key: 'rules', label: translate('ui.protection_rules_2') },
+          { key: 'global', label: translate('ui.global_settings') },
         ]}
       />
       {section === 'overview' ? (

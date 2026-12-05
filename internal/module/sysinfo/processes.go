@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -29,7 +31,7 @@ type processFailure struct {
 	message string
 }
 
-func (e *processFailure) Error() string { return e.message }
+func (e *processFailure) Error() string { return localize.Chinese.Label(e.message, e.message) }
 
 func readIdentity(ctx context.Context, pr *process.Process) processIdentity {
 	v := processIdentity{Process: Process{PID: pr.Pid}}
@@ -60,37 +62,37 @@ func readIdentity(ctx context.Context, pr *process.Process) processIdentity {
 
 func protection(v processIdentity, identities map[int32]processIdentity) string {
 	if v.PID <= 2 {
-		return "系统基础进程不可终止"
+		return "process.the_system_foundation_process_cannot_be_terminated"
 	}
 	if v.PID == int32(os.Getpid()) || v.panel {
-		return "面板及同一可执行程序不可终止"
+		return "process.panel_and_the_same_enforceable_application_cannot"
 	}
 	if v.PPID == 2 && v.exe == "" {
-		return "内核线程不可终止"
+		return "process.the_kernel_s_indestructible"
 	}
 	if v.unreadable {
-		return "进程身份无法完整读取，禁止终止"
+		return "process.process_identity_not_fully_read_no_termination"
 	}
 	for _, name := range []string{strings.ToLower(v.Name), strings.ToLower(filepath.Base(v.exe))} {
 		if strings.HasPrefix(name, "systemd") || strings.HasPrefix(name, "containerd-shim") {
-			return "系统关键守护进程不可终止"
+			return "process.system_critical_daemon_is_not_terminated"
 		}
 		switch name {
 		case "init", "sshd", "ssh", "sshd-session", "dbus-daemon", "dbus-broker", "dbus-broker-launch", "networkmanager", "networkd-dispatcher", "dhclient", "dhcpcd", "dhcpcd-run-hooks", "wpa_supplicant", "iwd", "connmand", "udhcpc", "udevd", "syslogd", "syslog-ng", "rsyslogd", "klogd", "journald", "auditd", "audispd", "cron", "crond", "anacron", "containerd", "dockerd", "docker-proxy", "polkitd":
-			return "系统关键守护进程不可终止"
+			return "process.system_critical_daemon_is_not_terminated"
 		}
 	}
 	seen := map[int32]bool{v.PID: true}
 	for parent := v.PPID; parent > 2; {
 		if parent == int32(os.Getpid()) {
-			return "面板子进程不可终止"
+			return "process.panel_process_cannot_be_terminated"
 		}
 		ancestor, ok := identities[parent]
 		if !ok || ancestor.unreadable || seen[parent] {
-			return "进程祖先身份无法确认，禁止终止"
+			return "process.the_process_s_ancestral_identity_cannot_be"
 		}
 		if ancestor.panel {
-			return "面板子进程不可终止"
+			return "process.panel_process_cannot_be_terminated"
 		}
 		seen[parent] = true
 		parent = ancestor.PPID
@@ -98,10 +100,19 @@ func protection(v processIdentity, identities map[int32]processIdentity) string 
 	return ""
 }
 
+// 进程快照由不同语言的会话共享，只翻译输出副本。
+func processLabels(rows []Process, locale localize.Locale) []Process {
+	rows = slices.Clone(rows)
+	for i := range rows {
+		rows[i].ProtectedReason = locale.Label(rows[i].ProtectedReason, "")
+	}
+	return rows
+}
+
 func processPID(c *gin.Context) (int32, bool) {
 	n, e := strconv.ParseInt(c.Param("pid"), 10, 32)
 	if e != nil || n <= 0 {
-		response.Fail(c, response.Invalid, "PID无效")
+		response.FailEvent(c, response.Invalid, "api.pid_invalid")
 		return 0, false
 	}
 	return int32(n), true
@@ -110,7 +121,7 @@ func processPID(c *gin.Context) (int32, bool) {
 func liveIdentity(ctx context.Context, pid int32) (processIdentity, map[int32]processIdentity, error) {
 	pr, e := process.NewProcessWithContext(ctx, pid)
 	if e != nil {
-		return processIdentity{}, nil, &processFailure{response.NotFound, "进程已退出或无法读取"}
+		return processIdentity{}, nil, &processFailure{response.NotFound, "process.process_exited_or_not_readable"}
 	}
 	v := readIdentity(ctx, pr)
 	identities := map[int32]processIdentity{pid: v}
@@ -139,34 +150,34 @@ func (m *Module) processDetail(c *gin.Context) {
 	}
 	started, e := strconv.ParseInt(c.Query("started"), 10, 64)
 	if e != nil || started <= 0 {
-		response.Fail(c, response.Invalid, "须提供列表中的有效创建时间")
+		response.FailEvent(c, response.Invalid, "api.should_provide_a_valid_creation_time_in")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 	identity, ancestors, e := liveIdentity(ctx, pid)
 	if e != nil {
-		response.Fail(c, response.NotFound, e.Error())
+		response.FailError(c, response.NotFound, e)
 		return
 	}
 	if identity.Started != started {
-		response.Fail(c, response.Conflict, "进程身份已变化，请刷新列表")
+		response.FailEvent(c, response.Conflict, "api.process_identity_changed_please_refresh_the_list")
 		return
 	}
 	item := identity.Process
 	item.ProtectedReason = protection(identity, ancestors)
 	item.Protected = item.ProtectedReason != ""
-	m.mu.RLock()
+	m.processMu.Lock()
 	for _, sampled := range m.processes["cpu"] {
 		if sampled.PID == pid && sampled.Started == started {
 			item.CPU, item.Mem = sampled.CPU, sampled.Mem
 			break
 		}
 	}
-	m.mu.RUnlock()
+	m.processMu.Unlock()
 	pr, e := process.NewProcessWithContext(ctx, pid)
 	if e != nil {
-		response.Fail(c, response.NotFound, "进程已退出或无法读取")
+		response.FailEvent(c, response.NotFound, "api.process_exited_or_not_readable")
 		return
 	}
 	item.User, _ = pr.UsernameWithContext(ctx)
@@ -183,10 +194,11 @@ func (m *Module) processDetail(c *gin.Context) {
 	// 使用新对象读取创建时间，避免 gopsutil 的对象缓存掩盖 PID 重用。
 	check := &process.Process{Pid: pid}
 	if current, e := check.CreateTimeWithContext(ctx); e != nil || current != started {
-		response.Fail(c, response.Conflict, "进程已退出或身份已变化，请刷新列表")
+		response.FailEvent(c, response.Conflict, "api.process_exited_or_identity_changed_please_refresh")
 		return
 	}
 	startedAt := time.UnixMilli(started).UTC()
+	item.ProtectedReason = localize.FromRequest(c.Request).Label(item.ProtectedReason, "")
 	response.OK(c, struct {
 		Process
 		Exe       string    `json:"exe"`
@@ -209,7 +221,7 @@ func (m *Module) terminate(c *gin.Context) {
 		return
 	}
 	if input.Started <= 0 {
-		response.Fail(c, response.Invalid, "须提供列表中的有效创建时间")
+		response.FailEvent(c, response.Invalid, "api.should_provide_a_valid_creation_time_in")
 		return
 	}
 	defer func() {
@@ -227,7 +239,7 @@ func (m *Module) terminate(c *gin.Context) {
 			phase = "signal_sent"
 		}
 		// 审计只保存身份与信号结果，不保存命令及参数。
-		if m.db.Create(&store.OpLog{Username: username, IP: m.auth.ClientIP(c), Module: "process", Action: "terminate", Target: fmt.Sprintf("终止进程[pid=%d]", pid), Phase: phase, Success: code == 0, ErrorCode: code, CreatedAt: time.Now().UTC()}).Error == nil {
+		if m.db.Create(&store.OpLog{Username: username, IP: m.auth.ClientIP(c), Module: "process", Action: "terminate", Target: localize.EncodeAudit("audit.terminate_process", fmt.Sprintf("pid=%d", pid)), Phase: phase, Success: code == 0, ErrorCode: code, CreatedAt: time.Now().UTC()}).Error == nil {
 			c.Set("panel.auditRecorded", true)
 		}
 	}()
@@ -235,11 +247,11 @@ func (m *Module) terminate(c *gin.Context) {
 	defer cancel()
 	if e := terminatePID(ctx, pid, input.Started); e != nil {
 		if failure, ok := e.(*processFailure); ok {
-			response.Fail(c, failure.code, failure.message)
+			response.Fail(c, failure.code, localize.FromRequest(c.Request).Label(failure.message, failure.message))
 		} else {
-			response.Fail(c, response.System, e.Error())
+			response.FailError(c, response.System, e)
 		}
 		return
 	}
-	response.OK(c, gin.H{"message": "已发送SIGTERM，请刷新确认进程是否退出"})
+	response.OK(c, gin.H{"message": localize.FromRequest(c.Request).Render(localize.New("panel.sent_sigterm_refresh_to_see_whether_the"))})
 }

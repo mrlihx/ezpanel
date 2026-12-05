@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Dropdown, Flex, Space, Tooltip, Typography } from 'antd';
 import { ChevronDown, Pause, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -43,11 +44,16 @@ function ContainerMoreActions({
       onOpenChange={setOpen}
       menu={{
         items: [
-          ...(editable ? [{ key: 'edit', label: '编辑配置' }] : []),
-          { key: 'restart', label: '资源与重启策略' },
-          ...(!owner ? [{ key: 'rename', label: '重命名' }] : []),
-          { key: 'logs', label: '日志' },
-          { key: 'stats', label: '实时监控' },
+          ...(editable
+            ? [{ key: 'edit', label: translate('ui.edit_configuration') }]
+            : []),
+          {
+            key: 'restart',
+            label: translate('ui.resources_and_restart_policy'),
+          },
+          ...(!owner ? [{ key: 'rename', label: translate('ui.rename') }] : []),
+          { key: 'logs', label: translate('ui.logs') },
+          { key: 'stats', label: translate('ui.real_time_monitoring') },
           ...pluginActions,
         ],
         onClick: ({ key }) => {
@@ -57,7 +63,7 @@ function ContainerMoreActions({
       }}
     >
       <Button type="link" style={{ padding: 0 }}>
-        更多
+        {translate('ui.more')}
       </Button>
     </Dropdown>
   );
@@ -122,19 +128,23 @@ export default function DockerContainersPanel({
             disabled={!online}
             onClick={() => open({ kind: 'container' })}
           >
-            创建容器
+            {translate('ui.create_container')}
           </Button>
           <Dropdown
             disabled={!online || !selected.length || busy}
             menu={{
               items: [
-                { key: 'start', label: '批量启动' },
-                { key: 'stop', label: '批量停止' },
-                { key: 'restart', label: '批量重启' },
+                { key: 'start', label: translate('ui.batch_start') },
+                { key: 'stop', label: translate('ui.batch_stopped') },
+                { key: 'restart', label: translate('ui.batch_restart') },
               ],
               onClick: ({ key }) =>
                 modal.confirm({
-                  title: `对${selected.length}个容器执行${key}？`,
+                  title: translate(
+                    'ui.yeah_packaging_execution',
+                    selected.length,
+                    key,
+                  ),
                   onOk: () =>
                     run(async () => {
                       const failures: {
@@ -154,14 +164,18 @@ export default function DockerContainersPanel({
                             message:
                               error instanceof Error
                                 ? error.message
-                                : '操作失败',
+                                : translate('ui.operation_failed'),
                           });
                         }
                       }
                       setSelected(failures.map(({ id }) => id));
                       if (failures.length) {
                         modal.warning({
-                          title: `成功 ${selected.length - failures.length} 项，失败 ${failures.length} 项`,
+                          title: translate(
+                            'ui.success_item_failed_item',
+                            selected.length - failures.length,
+                            failures.length,
+                          ),
                           content: (
                             <ul
                               style={{
@@ -189,10 +203,13 @@ export default function DockerContainersPanel({
                 }),
             }}
           >
-            <Button>批量操作（{selected.length}）</Button>
+            <Button>
+              {translate('ui.batch_operations_bulk_operations')}
+              {selected.length}）
+            </Button>
           </Dropdown>
           <Button onClick={() => prune('containers')} disabled={!online}>
-            清理已停止独立容器
+            {translate('ui.cleaning_of_stopped_stand_alone_containers')}
           </Button>
         </Space>
         {filter}
@@ -212,7 +229,7 @@ export default function DockerContainersPanel({
         )}
         columns={[
           {
-            title: '容器名称',
+            title: translate('ui.name_of_container'),
             key: 'Names',
             width: 220,
             ellipsis: true,
@@ -234,7 +251,7 @@ export default function DockerContainersPanel({
             ),
           },
           {
-            title: '容器ID',
+            title: translate('ui.container_id_2'),
             width: 135,
             responsive: ['md'],
             render: (_, row) => (
@@ -246,7 +263,7 @@ export default function DockerContainersPanel({
             ),
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             width: 108,
             render: (_, row) => (
               <Dropdown
@@ -255,7 +272,20 @@ export default function DockerContainersPanel({
                   items: actions(row),
                   onClick: ({ key }) =>
                     modal.confirm({
-                      title: `${({ start: '启动', stop: '停止', restart: '重启', kill: '强制停止', pause: '暂停', unpause: '恢复' } as Record<string, string>)[key]}容器 ${itemName(row)}？`,
+                      title: translate(
+                        'ui.containers',
+                        (
+                          {
+                            start: translate('ui.start'),
+                            stop: translate('ui.stop'),
+                            restart: translate('ui.restart'),
+                            kill: translate('ui.force_stop'),
+                            pause: translate('ui.pause'),
+                            unpause: translate('ui.restore_2'),
+                          } as Record<string, string>
+                        )[key],
+                        itemName(row),
+                      ),
                       okButtonProps: { danger: key === 'kill' },
                       onOk: () => action(row, key),
                     }),
@@ -286,13 +316,13 @@ export default function DockerContainersPanel({
                   >
                     {(
                       {
-                        running: '运行中',
-                        paused: '已暂停',
-                        restarting: '重启中',
-                        created: '已创建',
-                        exited: '已停止',
-                        dead: '已停止',
-                        removing: '删除中',
+                        running: translate('ui.running_2'),
+                        paused: translate('ui.paused'),
+                        restarting: translate('ui.restarting_2'),
+                        created: translate('ui.created_2'),
+                        exited: translate('ui.stopped'),
+                        dead: translate('ui.stopped'),
+                        removing: translate('ui.deleting'),
                       } as Record<string, string>
                     )[row.State] ?? row.State}
                   </Button>
@@ -301,7 +331,7 @@ export default function DockerContainersPanel({
             ),
           },
           {
-            title: '镜像名称 / 标签',
+            title: translate('ui.image_name_tab'),
             dataIndex: 'Image',
             width: 260,
             ellipsis: true,
@@ -311,7 +341,7 @@ export default function DockerContainersPanel({
             },
           },
           {
-            title: '端口',
+            title: translate('ui.port'),
             width: 192,
             ellipsis: true,
             render: (_, r) =>
@@ -321,14 +351,14 @@ export default function DockerContainersPanel({
               ).join(', '),
           },
           {
-            title: '创建时间',
+            title: translate('ui.created'),
             width: 160,
             responsive: ['lg'],
             render: (_, r) =>
               formatTime(new Date(r.Created * 1000).toISOString()),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 240,
             fixed: fixedActions,
             render: (_, row) => (
@@ -344,7 +374,7 @@ export default function DockerContainersPanel({
                     })
                   }
                 >
-                  管理
+                  {translate('ui.management_2')}
                 </Button>
                 <Button
                   type="link"
@@ -352,7 +382,7 @@ export default function DockerContainersPanel({
                   disabled={row.State !== 'running'}
                   onClick={() => setTerminal(row.Id)}
                 >
-                  终端
+                  {translate('ui.terminal')}
                 </Button>
                 <Button
                   type="link"
@@ -362,7 +392,7 @@ export default function DockerContainersPanel({
                     setFilesTarget({ id: row.Id, name: itemName(row) })
                   }
                 >
-                  文件
+                  {translate('ui.files')}
                 </Button>
                 <Button
                   type="link"
@@ -377,7 +407,7 @@ export default function DockerContainersPanel({
                     )
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
                 <ContainerMoreActions
                   row={row}

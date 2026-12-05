@@ -1,13 +1,14 @@
 package pathsafe
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ezpanel/internal/localize"
 )
 
-var ErrProtected = errors.New("受保护路径")
+var ErrProtected = localize.Error("error.protected_path")
 
 type Policy struct {
 	install       string
@@ -21,7 +22,7 @@ func Contains(root, path string) bool {
 }
 func New(install string) (*Policy, error) {
 	if !filepath.IsAbs(install) {
-		return nil, errors.New("安装目录必须是绝对路径")
+		return nil, localize.Error("error.install_directory_must_be_absolute_path")
 	}
 	real, e := resolve(install)
 	if e != nil {
@@ -73,7 +74,7 @@ func resolve(path string) (string, error) {
 }
 func (p *Policy) check(path string, write, follow bool) (string, error) {
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
-		return "", errors.New("路径必须为绝对路径")
+		return "", localize.Error("error.the_path_must_be_absolute")
 	}
 	path = filepath.Clean(path)
 	var real string

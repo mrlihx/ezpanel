@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Form, Modal } from 'antd';
 import { LAYOUT } from '../../styles/tokens';
 import SiteForm, { type SiteFormValues } from './SiteForm';
@@ -18,7 +19,7 @@ export function NodeAddModal({
   const [form] = Form.useForm<SiteFormValues>();
   return (
     <Modal
-      title="添加Node.js项目"
+      title={translate('ui.add_node_js_item')}
       open
       width={LAYOUT.databaseModalWidth}
       centered
@@ -27,7 +28,7 @@ export function NodeAddModal({
         if (!pending) onClose();
       }}
       onOk={() => form.submit()}
-      okText="创建项目"
+      okText={translate('ui.create_item_2')}
       confirmLoading={pending}
       closable={!pending}
       cancelButtonProps={{ disabled: pending }}
@@ -39,19 +40,22 @@ export function NodeAddModal({
 }
 
 export function NodeSettingsModal(props: ProjectSettingsProps) {
-  const dialog = useSettingsDialog(props, 'Node.js项目设置');
+  const dialog = useSettingsDialog(
+    props,
+    translate('ui.node_js_project_settings'),
+  );
   const sections = [
     { key: 'runtime' },
-    { key: 'domains', label: '域名管理' },
+    { key: 'domains', label: translate('ui.domain_name_management') },
     { key: 'rewrite' },
     { key: 'ssl' },
     { key: 'redirect' },
     { key: 'extras' },
-    { key: 'dependencies', label: '模块管理' },
+    { key: 'dependencies', label: translate('ui.module_management') },
     { key: 'runtime-load' },
     { key: 'runtime-service' },
-    { key: 'runtime-logs', label: '项目日志' },
-    { key: 'logs', label: '网站日志' },
+    { key: 'runtime-logs', label: translate('ui.project_log') },
+    { key: 'logs', label: translate('ui.website_logs') },
     { key: 'snapshots' },
     { key: 'clone' },
   ];

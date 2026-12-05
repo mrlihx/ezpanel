@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -41,38 +42,52 @@ export default function URLFields() {
   }
   return (
     <>
-      <Form.Item name="urlMethod" label="请求方式">
+      <Form.Item name="urlMethod" label={translate('ui.method_of_request')}>
         <Select
           options={[{ value: 'GET' }, { value: 'POST' }]}
           style={{ maxWidth: 160 }}
         />
       </Form.Item>
-      <Form.Item label="目标 URL" required htmlFor="url">
+      <Form.Item label={translate('ui.target_url')} required htmlFor="url">
         <Space.Compact block>
           <Form.Item
             name="url"
             noStyle
-            rules={[{ required: true, message: '请输入目标 URL' }]}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_enter_the_target_url'),
+              },
+            ]}
           >
             <Input placeholder="https://example.com/cron" />
           </Form.Item>
           <Button loading={testing} onClick={() => void test().catch(() => {})}>
-            测试访问
+            {translate('ui.test_access')}
           </Button>
         </Space.Compact>
       </Form.Item>
       <Form.Item name="userAgent" label="User-Agent">
-        <Input placeholder="使用默认 User-Agent" maxLength={1024} />
+        <Input
+          placeholder={translate('ui.use_default_user_agent')}
+          maxLength={1024}
+        />
       </Form.Item>
       {method === 'POST' && (
-        <Form.Item label="请求参数">
+        <Form.Item label={translate('ui.request_parameters')}>
           <Form.List name="urlParams">
             {(fields, { add, remove }) => (
               <>
                 <div className="cron-url-parameters" aria-hidden="true">
-                  <Typography.Text strong>参数名</Typography.Text>
-                  <Typography.Text strong>参数值</Typography.Text>
-                  <Typography.Text strong>操作</Typography.Text>
+                  <Typography.Text strong>
+                    {translate('ui.parameter_name')}
+                  </Typography.Text>
+                  <Typography.Text strong>
+                    {translate('ui.parameter_value')}
+                  </Typography.Text>
+                  <Typography.Text strong>
+                    {translate('ui.actions_2')}
+                  </Typography.Text>
                 </div>
                 {fields.map((field) => (
                   <div className="cron-url-parameters" key={field.key}>
@@ -82,17 +97,19 @@ export default function URLFields() {
                         {
                           required: true,
                           whitespace: true,
-                          message: '请输入参数名',
+                          message: translate(
+                            'ui.please_enter_an_argument_name',
+                          ),
                         },
                       ]}
                     >
-                      <Input aria-label="参数名" />
+                      <Input aria-label={translate('ui.parameter_name')} />
                     </Form.Item>
                     <Form.Item name={[field.name, 'value']}>
-                      <Input aria-label="参数值" />
+                      <Input aria-label={translate('ui.parameter_value')} />
                     </Form.Item>
                     <Button
-                      aria-label="删除参数"
+                      aria-label={translate('ui.remove_parameters')}
                       icon={<MinusCircleOutlined />}
                       type="text"
                       danger
@@ -105,7 +122,7 @@ export default function URLFields() {
                   onClick={() => add({ name: '', value: '' })}
                   disabled={fields.length >= 100}
                 >
-                  添加参数
+                  {translate('ui.add_parameter')}
                 </Button>
               </>
             )}
@@ -115,7 +132,7 @@ export default function URLFields() {
       {result && (
         <Modal
           open
-          title="URL 测试结果"
+          title={translate('ui.url_test_results')}
           width={720}
           footer={null}
           onCancel={() => setResult(undefined)}
@@ -126,22 +143,24 @@ export default function URLFields() {
             items={[
               {
                 key: 'time',
-                label: '响应时间',
-                children: result.durationMs + ' 毫秒',
+                label: translate('ui.response_time'),
+                children: result.durationMs + translate('ui.milliseconds'),
               },
               {
                 key: 'status',
-                label: '响应状态',
+                label: translate('ui.response_status'),
                 children: result.statusCode
                   ? 'HTTP ' + result.statusCode
-                  : '请求失败',
+                  : translate('ui.request_failed'),
               },
             ]}
           />
           {result.error && (
             <Alert type="error" message={result.error} showIcon />
           )}
-          <Typography.Text strong>响应内容</Typography.Text>
+          <Typography.Text strong>
+            {translate('ui.response_content')}
+          </Typography.Text>
           <pre
             style={{
               maxHeight: '45vh',
@@ -155,11 +174,11 @@ export default function URLFields() {
               color: TERMINAL_COLORS.foreground,
             }}
           >
-            {result.body || '暂无响应内容'}
+            {result.body || translate('ui.no_response_at_this_time')}
           </pre>
           {result.truncated && (
             <Typography.Text type="secondary">
-              已显示响应内容的前 64 KiB。
+              {translate('ui.the_response_content_is_shown_in_front_of')}
             </Typography.Text>
           )}
         </Modal>

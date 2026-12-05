@@ -2,19 +2,18 @@ package file
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
 )
@@ -34,19 +33,21 @@ func (m *Module) remote(c *gin.Context) {
 	}
 	in.URL = strings.TrimSpace(in.URL)
 	if (in.Type != "download" && in.Type != "git") || len(in.URL) > 8192 || len(in.Branch) > 255 || strings.ContainsAny(in.URL+in.Branch, "\x00\r\n") {
-		response.Fail(c, response.Invalid, "下载或克隆参数无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_download_or_clone_parameter")
 		return
 	}
-	sourcePath := ""
+	sourcePath, auditSource := "", in.URL
 	if in.Type == "git" && gitSSHURLPattern.MatchString(in.URL) {
 		_, sourcePath, _ = strings.Cut(in.URL, ":")
 	} else {
 		parsed, err := url.Parse(in.URL)
 		if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https" && (in.Type != "git" || parsed.Scheme != "ssh")) {
-			response.Fail(c, response.Invalid, "请输入HTTP(S)链接或有效的Git SSH仓库地址")
+			response.FailEvent(c, response.Invalid, "api.please_enter_a_link_to_http_s")
 			return
 		}
 		sourcePath = parsed.Path
+		parsed.User, parsed.RawQuery, parsed.Fragment, parsed.ForceQuery = nil, "", "", false
+		auditSource = parsed.String()
 	}
 	if in.Name == "" {
 		in.Name = filepath.Base(strings.TrimRight(sourcePath, "/"))
@@ -58,11 +59,11 @@ func (m *Module) remote(c *gin.Context) {
 		}
 	}
 	if !nameValid(in.Name) {
-		response.Fail(c, response.Invalid, "保存名称必须为单个文件或目录名称")
+		response.FailEvent(c, response.Invalid, "api.save_name_must_be_a_single_file")
 		return
 	}
 	if !filepath.IsAbs(in.Dir) {
-		response.Fail(c, response.Invalid, "保存目录须为绝对路径")
+		response.FailEvent(c, response.Invalid, "api.save_directory_must_be_absolute_path")
 		return
 	}
 	dest, err := m.policy.CheckLink(filepath.Join(in.Dir, in.Name), true)
@@ -78,14 +79,14 @@ func (m *Module) remote(c *gin.Context) {
 	if in.Type == "git" {
 		git, err = executor.LookPath("git")
 		if err != nil {
-			response.Fail(c, response.System, "系统未安装Git，请先安装Git后再克隆")
+			response.FailEvent(c, response.System, "api.git_is_not_installed_please_install_git")
 			return
 		}
 	}
 	if in.Type == "git" {
-		setAudit(c, "git", fmt.Sprintf("克隆仓库 %s 到 %s", in.URL, dest))
+		setAudit(c, "git", "audit.file.cloned_repo", auditSource, dest)
 	} else {
-		setAudit(c, "download", fmt.Sprintf("远程下载 %s 到 %s", in.URL, dest))
+		setAudit(c, "download", "audit.file.downloaded_remote", auditSource, dest)
 	}
 	m.submit(c, in.Type, []string{dest}, func(ctx context.Context, target string) error {
 		if in.Type == "download" {
@@ -100,10 +101,10 @@ func (m *Module) remote(c *gin.Context) {
 				Timeout:   time.Hour,
 				CheckRedirect: func(r *http.Request, via []*http.Request) error {
 					if len(via) > 5 {
-						return errors.New("重定向超过5次")
+						return localize.Error("error.redirecting_more_than_five_times")
 					}
 					if r.URL.Scheme != "http" && r.URL.Scheme != "https" {
-						return errors.New("仅允许通过 HTTP/HTTPS 下载")
+						return localize.Error("error.allow_downloads_only_via_http_https")
 					}
 					return nil
 				},
@@ -114,7 +115,7 @@ func (m *Module) remote(c *gin.Context) {
 			}
 			defer res.Body.Close()
 			if res.StatusCode != http.StatusOK {
-				return fmt.Errorf("下载返回HTTP %d", res.StatusCode)
+				return localize.Error("error.download_back_to_http", fmt.Sprintf("%d", res.StatusCode))
 			}
 			return m.atomic(ctx, target, res.Body, false, 2<<30, 0755)
 		}
@@ -148,62 +149,21 @@ func (m *Module) remote(c *gin.Context) {
 }
 
 func (m *Module) safeDownloadTransport() *http.Transport {
-	dialer := net.Dialer{Timeout: 10 * time.Second}
+	cfg := m.cfg.Current()
+	var extraPorts []int
+	if m.mcpPort != nil {
+		if mcpPort := m.mcpPort(); mcpPort > 0 {
+			extraPorts = append(extraPorts, mcpPort)
+		}
+	}
 	return &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
 		ResponseHeaderTimeout: 30 * time.Second,
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			host, portText, err := net.SplitHostPort(address)
-			if err != nil {
-				return nil, errors.New("下载地址无效")
-			}
-			port, err := strconv.Atoi(portText)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil || len(ips) == 0 {
-				return nil, errors.New("下载域名解析失败")
-			}
-			panelPort := m.cfg.Current().Port
-			mcpPort := 0
-			if m.mcpPort != nil {
-				mcpPort = m.mcpPort()
-			}
-			var local []net.IP
-			if addrs, err := net.InterfaceAddrs(); err == nil {
-				for _, a := range addrs {
-					if ip, _, err := net.ParseCIDR(a.String()); err == nil {
-						local = append(local, ip)
-					}
-				}
-			}
-			for _, resolved := range ips {
-				ip := resolved.IP
-				if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-					ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254")) {
-					return nil, errors.New("禁止从链路本地或云元数据地址下载")
-				}
-				isLocal := ip.IsLoopback()
-				for _, own := range local {
-					if ip.Equal(own) {
-						isLocal = true
-						break
-					}
-				}
-				if isLocal && (port == panelPort || port == mcpPort) {
-					return nil, errors.New("禁止从本机面板管理端口下载")
-				}
-			}
-			var last error
-			for _, resolved := range ips {
-				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), portText))
-				if err == nil {
-					return conn, nil
-				}
-				last = err
-			}
-			return nil, last
-		},
+		DialContext: pathsafe.NewSSRFDialContext(pathsafe.SSRFOptions{
+			DialTimeout:       10 * time.Second,
+			PanelPort:         cfg.Port,
+			PanelOrigin:       cfg.PanelOrigin(""),
+			PublicURL:         cfg.PublicURL,
+			ExtraBlockedPorts: extraPorts,
+		}),
 	}
 }

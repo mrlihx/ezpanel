@@ -2,6 +2,7 @@ package software
 
 import (
 	"context"
+	"ezpanel/internal/localize"
 	"net/http"
 	"path/filepath"
 
@@ -31,13 +32,13 @@ func (m *Module) frpRoutes(r *gin.RouterGroup) {
 func (m *Module) frpConfig(c *gin.Context) {
 	role := c.Param("role")
 	if !pkgmgr.ValidFRPRole(role) {
-		response.Fail(c, response.Invalid, "Frp 服务类型无效")
+		response.FailEvent(c, response.Invalid, "api.frp_service_type_invalid")
 		return
 	}
 	if c.Request.Method == http.MethodGet {
 		out, err := m.packages.FRPConfig(role)
 		if err != nil {
-			response.Fail(c, response.Invalid, response.Summary(err.Error()))
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		response.OK(c, out)
@@ -57,7 +58,7 @@ func (m *Module) frpConfig(c *gin.Context) {
 	defer release()
 	mode, err := m.packages.SaveFRPConfig(c.Request.Context(), role, input)
 	if err != nil {
-		response.Fail(c, response.Invalid, response.Summary(err.Error()))
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, gin.H{"mode": mode})
@@ -71,9 +72,9 @@ func (m *Module) frpAction(c *gin.Context) {
 	if !response.Bind(c, &input) {
 		return
 	}
-	labels := map[string]string{"install": "安装", "reinstall": "重新安装", "uninstall": "卸载", "start": "启动", "stop": "停止", "restart": "重启", "reload": "重载配置"}
+	labels := map[string]string{"install": "software.frp.action.install", "reinstall": "software.frp.action.reinstall", "uninstall": "software.frp.action.uninstall", "start": "software.frp.action.start", "stop": "software.frp.action.stop", "restart": "software.frp.action.restart", "reload": "software.frp.action.reload"}
 	if !pkgmgr.ValidFRPRole(role) || labels[input.Action] == "" || input.Action == "reload" && role != "frpc" {
-		response.Fail(c, response.Invalid, "Frp 服务操作无效")
+		response.FailEvent(c, response.Invalid, "api.frp_service_operation_invalid")
 		return
 	}
 	rows, err := m.packages.FRPServices(c.Request.Context())
@@ -88,14 +89,14 @@ func (m *Module) frpAction(c *gin.Context) {
 		}
 	}
 	if input.Action == "install" && service.Installed || input.Action != "install" && !service.Installed {
-		response.Fail(c, response.Invalid, "服务状态已变化，请刷新后重试")
+		response.FailEvent(c, response.Invalid, "api.the_service_status_has_changed_please_refresh")
 		return
 	}
 	if input.Action == "reinstall" {
 		input.Version = service.Version
 	}
 	if input.Action == "install" && input.Version == "" {
-		response.Fail(c, response.Invalid, "请选择安装版本")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_installation_version")
 		return
 	}
 	c.Set("panel.auditName", role)
@@ -119,7 +120,7 @@ func (m *Module) frpAction(c *gin.Context) {
 		return
 	}
 	session := auth.Current(c)
-	id, err := m.tasks.Submit(task.Meta{Module: "software", Action: input.Action, Target: labels[input.Action] + " Frp 服务[" + role + "]", ResourceID: "frp", LockKey: "software-install:frp", Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
+	id, err := m.tasks.Submit(task.Meta{Module: "software", Action: input.Action, TargetEvent: localize.New("task.target.frp_service", localize.New(labels[input.Action]), role), ResourceID: "frp", LockKey: "software-install:frp", Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
 		err := m.packages.FRPAction(ctx, role, input.Action, input.Version, log.Line)
 		if err != nil {
 			return nil, err
@@ -136,13 +137,13 @@ func (m *Module) frpAction(c *gin.Context) {
 func (m *Module) frpLog(c *gin.Context) {
 	role := c.Param("role")
 	if !pkgmgr.ValidFRPRole(role) {
-		response.Fail(c, response.Invalid, "Frp 服务类型无效")
+		response.FailEvent(c, response.Invalid, "api.frp_service_type_invalid")
 		return
 	}
 	path := filepath.Join(m.cfg.Layout().AppLogDir("frp"), role+".log")
 	if c.Request.Method == http.MethodDelete {
 		if err := logview.Clear(path); err != nil {
-			response.Fail(c, response.System, response.Summary(err.Error()))
+			response.FailError(c, response.System, err)
 			return
 		}
 		response.OK(c, nil)
@@ -154,7 +155,7 @@ func (m *Module) frpLog(c *gin.Context) {
 	}
 	text, err := logview.Read(path)
 	if err != nil {
-		response.Fail(c, response.System, response.Summary(err.Error()))
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, text)

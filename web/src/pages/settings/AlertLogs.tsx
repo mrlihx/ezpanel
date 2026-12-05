@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Alert, Button, Flex, Input, Segmented, Tag } from 'antd';
 import { useQuery } from '@tanstack/react-query';
@@ -39,22 +40,22 @@ export default function AlertLogs({
       <Flex wrap gap={SPACING.md} justify="space-between">
         <Flex align="center" wrap gap={SPACING.sm}>
           <Button onClick={() => void logs.refetch()} loading={logs.isFetching}>
-            刷新日志
+            {translate('ui.refresh_logs')}
           </Button>
           {ruleId && (
             <Tag closable onClose={clearRule}>
-              {ruleName ?? '指定任务'}
+              {ruleName ?? translate('ui.task_assignment')}
             </Tag>
           )}
         </Flex>
         <Flex wrap gap={SPACING.sm}>
           <Segmented<AlertLogStatus | 'all'>
-            aria-label="发送结果"
+            aria-label={translate('ui.send_results')}
             value={status ?? 'all'}
             options={[
-              { value: 'all', label: '全部' },
-              { value: 'success', label: '发送成功' },
-              { value: 'failed', label: '发送失败' },
+              { value: 'all', label: translate('ui.all_2') },
+              { value: 'success', label: translate('ui.sent_successfully') },
+              { value: 'failed', label: translate('ui.sending_failed') },
             ]}
             onChange={(value) => {
               setPage(1);
@@ -62,8 +63,10 @@ export default function AlertLogs({
             }}
           />
           <Input.Search
-            aria-label="搜索告警日志"
-            placeholder="任务名称、渠道或失败原因"
+            aria-label={translate('ui.search_alert_logs')}
+            placeholder={translate(
+              'ui.name_of_task_channel_or_cause_of_failure',
+            )}
             allowClear
             style={{ width: 240, maxWidth: '100%' }}
             onSearch={(value) => {
@@ -84,7 +87,9 @@ export default function AlertLogs({
         dataSource={logs.data?.list}
         locale={{
           emptyText:
-            status || keyword ? '没有符合条件的告警日志' : '暂无告警日志',
+            status || keyword
+              ? translate('ui.no_eligible_alarm_log')
+              : translate('ui.i_m_not_going_to_call_the_alarm'),
         }}
         pagination={{
           current: page,
@@ -97,25 +102,29 @@ export default function AlertLogs({
           },
         }}
         columns={[
-          { title: '发送时间', dataIndex: 'createdAt', render: formatTime },
-          { title: '任务名称', dataIndex: 'title' },
           {
-            title: '告警渠道',
+            title: translate('ui.send_time'),
+            dataIndex: 'createdAt',
+            render: formatTime,
+          },
+          { title: translate('ui.task_name'), dataIndex: 'title' },
+          {
+            title: translate('ui.the_police_channel'),
             dataIndex: 'channelName',
             render: (_, row) =>
               `${row.channelName}（${alertChannelName(row.kind)}）`,
           },
           {
-            title: '发送结果',
+            title: translate('ui.send_results'),
             dataIndex: 'success',
             render: (success: boolean) => (
               <Tag color={success ? 'success' : 'error'}>
-                {success ? '成功' : '失败'}
+                {success ? translate('ui.success') : translate('ui.failed')}
               </Tag>
             ),
           },
           {
-            title: '失败原因',
+            title: translate('ui.reason_for_failure'),
             dataIndex: 'error',
             render: (error?: string) => error || '—',
           },

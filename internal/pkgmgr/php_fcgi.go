@@ -10,13 +10,15 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 // 直接访问本机FastCGI，不给Nginx增加公开状态地址。
 func FastCGI(ctx context.Context, network, endpoint string, fields []string, input io.Reader, output io.Writer) error {
 	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, endpoint)
 	if err != nil {
-		return errors.New("无法连接 PHP-FPM")
+		return localize.Error("error.could_not_connect_php_fpm")
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -79,7 +81,7 @@ func FastCGI(ctx context.Context, network, endpoint string, fields []string, inp
 			return err
 		}
 		if header[0] != 1 {
-			return errors.New("FPM状态响应版本无效")
+			return localize.Error("error.fpm_status_response_version_invalid")
 		}
 		body := make([]byte, int(binary.BigEndian.Uint16(header[4:6]))+int(header[6]))
 		if _, err = io.ReadFull(conn, body); err != nil {
@@ -92,7 +94,7 @@ func FastCGI(ctx context.Context, network, endpoint string, fields []string, inp
 		}
 		if header[1] == 3 {
 			if len(body) < 8 || body[4] != 0 {
-				return errors.New("FPM 请求失败")
+				return localize.Error("error.fpm_request_failed")
 			}
 			return nil
 		}
@@ -109,11 +111,11 @@ func readFPMStatus(ctx context.Context, network, endpoint, path string) (map[str
 	}
 	_, body, ok := bytes.Cut(output.Bytes(), []byte("\r\n\r\n"))
 	if !ok {
-		return nil, errors.New("FPM未返回有效状态，请重载服务后重试")
+		return nil, localize.Error("error.fpm_did_not_return_to_active_state")
 	}
 	values := map[string]any{}
 	if json.Unmarshal(body, &values) != nil || values["pool"] == nil {
-		return nil, errors.New("FPM状态尚未生效，请重载服务后刷新")
+		return nil, localize.Error("error.the_fpm_status_is_not_yet_effective")
 	}
 	return values, nil
 }

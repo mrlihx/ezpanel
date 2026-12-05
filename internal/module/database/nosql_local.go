@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -75,7 +76,7 @@ func (m *Module) ensureNoSQLLocal(ctx context.Context, engine string) (bool, err
 		if saved.Key == "" && v.PasswordEnc == "" {
 			password, readErr := os.ReadFile(state.InitialPasswordPath)
 			if readErr != nil {
-				return true, errors.New("本机数据库初始化凭据无法读取")
+				return true, localize.Error("error.initiation_of_the_database_cannot_be_read")
 			}
 			if engine == "mongodb" {
 				v.Username = "panelAdmin"
@@ -96,7 +97,7 @@ func (m *Module) ensureNoSQLLocal(ctx context.Context, engine string) (bool, err
 				continue
 			}
 			if readErr != nil {
-				return true, errors.New("本机数据库配置读取失败")
+				return true, localize.Error("error.failed_to_read_in_the_current_database")
 			}
 			if engine == "mongodb" {
 				var cfg struct {
@@ -106,7 +107,7 @@ func (m *Module) ensureNoSQLLocal(ctx context.Context, engine string) (bool, err
 					} `yaml:"net"`
 				}
 				if err = yaml.Unmarshal(data, &cfg); err != nil {
-					return true, errors.New("MongoDB配置解析失败")
+					return true, localize.Error("error.mongodb_configuration_resolution_failed")
 				}
 				if cfg.Net.Port > 0 {
 					v.Port = cfg.Net.Port
@@ -130,7 +131,7 @@ func (m *Module) ensureNoSQLLocal(ctx context.Context, engine string) (bool, err
 					case "port":
 						value, e := strconv.Atoi(fields[1])
 						if e != nil || value < 1 || value > 65535 {
-							return true, errors.New("Redis TCP端口无效或已禁用")
+							return true, localize.Error("error.redis_tcp_port_is_invalid_or_disabled")
 						}
 						v.Port = value
 					case "bind":

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"ezpanel/internal/localize"
 	"github.com/gin-gonic/gin"
 	"net/http/httptest"
 	"testing"
@@ -17,6 +18,7 @@ func TestHardeningAuditDescription(t *testing.T) {
 		router := gin.New()
 		router.Handle(item.method, item.path, func(c *gin.Context) {
 			_, target, skip := classifyAudit(c, "security", item.method, item.action, "配置文件")
+			target = localize.Chinese.AuditTarget(target)
 			if skip || target != item.expected {
 				t.Errorf("%s: target=%q skip=%v", item.action, target, skip)
 			}
@@ -59,6 +61,7 @@ func TestClassifyAuditDescriptions(t *testing.T) {
 		router := gin.New()
 		router.Handle(tc.method, tc.pattern, func(c *gin.Context) {
 			mod, target, skip := classifyAudit(c, tc.module, tc.method, tc.action, tc.name)
+			target = localize.Chinese.AuditTarget(target)
 			if mod != tc.wantMod || target != tc.wantText || skip != tc.wantSkip {
 				t.Errorf("%s %s: got (%q, %q, %v), want (%q, %q, %v)",
 					tc.method, tc.pattern, mod, target, skip, tc.wantMod, tc.wantText, tc.wantSkip)

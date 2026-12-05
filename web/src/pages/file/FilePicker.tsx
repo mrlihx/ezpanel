@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -22,7 +23,7 @@ import { LAYOUT } from '../../styles/tokens';
 import './DirectoryPicker.css';
 
 export default function FilePicker({
-  title = '选择文件',
+  title = translate('ui.select_file'),
   initialPath = '/',
   allowDirectories = false,
   onSelect,
@@ -85,25 +86,25 @@ export default function FilePicker({
         disabled:
           (!selected && !allowDirectories) || query.isFetching || !!query.error,
       }}
-      okText="确认"
+      okText={translate('ui.confirm_2')}
     >
       <div className="file-picker-toolbar">
         <Button
           icon={<ArrowUpOutlined />}
-          aria-label="上一级目录"
+          aria-label={translate('ui.upper_directory')}
           disabled={current === '/'}
           onClick={() => go(current.slice(0, current.lastIndexOf('/')) || '/')}
         />
         <Input.Search
-          aria-label="目录绝对路径"
+          aria-label={translate('ui.absolute_directory_path')}
           value={address}
           onChange={(event) => setAddress(event.target.value)}
           onSearch={go}
-          enterButton="前往"
+          enterButton={translate('ui.go')}
         />
         <Button
           icon={<ReloadOutlined />}
-          aria-label="刷新目录"
+          aria-label={translate('ui.refresh_directory')}
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         />
@@ -113,7 +114,7 @@ export default function FilePicker({
           {
             title: (
               <Button type="link" size="small" onClick={() => go('/')}>
-                根目录
+                {translate('ui.root_directory')}
               </Button>
             ),
           },
@@ -173,7 +174,7 @@ export default function FilePicker({
         }}
         columns={[
           {
-            title: '名称',
+            title: translate('ui.name'),
             dataIndex: 'name',
             render: (_, row) =>
               row.isDir ? (
@@ -201,14 +202,14 @@ export default function FilePicker({
               ),
           },
           {
-            title: '大小',
+            title: translate('ui.size'),
             dataIndex: 'size',
             width: 100,
             render: (size: number | null, row) =>
               row.isDir ? '—' : formatSize(size),
           },
           {
-            title: '修改时间',
+            title: translate('ui.modified'),
             dataIndex: 'modTime',
             width: 175,
             render: formatTime,
@@ -217,17 +218,19 @@ export default function FilePicker({
       />
       <div style={{ marginTop: 12 }}>
         <Typography.Text>
-          {allowDirectories ? '当前选择：' : '当前选中文件：'}
+          {allowDirectories
+            ? translate('ui.current_selection')
+            : translate('ui.current_selected_file_2')}
         </Typography.Text>
         <Input
           value={selected ?? (allowDirectories ? current : '')}
           placeholder={
             allowDirectories
-              ? '选择文件或目录，双击文件夹进入目录'
-              : '请在上方列表点击选择文件（双击文件夹进入目录）'
+              ? translate('ui.select_a_file_or_directory_double_click_the')
+              : translate('ui.please_click_on_the_list_above_to_select')
           }
           readOnly
-          aria-label="当前选中文件"
+          aria-label={translate('ui.current_selected_file')}
         />
       </div>
     </Modal>

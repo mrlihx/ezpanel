@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -23,6 +24,8 @@ type Module struct {
 	blockedPorts func() []int
 	uptimeOnce   sync.Once
 	uptimeCancel context.CancelFunc
+	uptimeDone   chan struct{}
+	uptimeActive sync.Map
 }
 
 func New(db *gorm.DB, cfg config.Config, packages *pkgmgr.Manager, blockedPorts func() []int) *Module {
@@ -66,7 +69,7 @@ func (m *Module) writeDelivery(ruleID, title string, item channel, sendErr error
 func deliveryResult(ruleID, title string, item channel, sendErr error) *deliveryLog {
 	row := deliveryLog{ID: store.ID(), RuleID: ruleID, Title: title, ChannelName: item.Name, Kind: item.Kind, Success: sendErr == nil}
 	if sendErr != nil {
-		row.Error = response.Summary(sendErr.Error())
+		row.Error = localize.StoreError(sendErr)
 	}
 	return &row
 }
@@ -87,7 +90,7 @@ func (m *Module) logs(c *gin.Context) {
 		query = query.Where("success = ?", false)
 	case "", "all":
 	default:
-		response.Fail(c, response.Invalid, "发送状态无效")
+		response.FailEvent(c, response.Invalid, "api.send_status_invalid")
 		return
 	}
 	if term := strings.TrimSpace(c.Query("keyword")); term != "" {
@@ -104,6 +107,11 @@ func (m *Module) logs(c *gin.Context) {
 			response.Fail(c, response.Internal, "")
 			return
 		}
+	}
+	locale := localize.FromRequest(c.Request)
+	for i := range rows {
+		rows[i].Title = locale.Record(rows[i].Title)
+		rows[i].Error = locale.Record(rows[i].Error)
 	}
 	response.OK(c, gin.H{"list": rows, "total": count})
 }

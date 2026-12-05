@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -59,9 +60,9 @@ export function SSOModal({
   return (
     <Modal
       open={open}
-      title="单点登录设置"
+      title={translate('ui.single_sign_on_settings')}
       width={600}
-      okText="保存"
+      okText={translate('ui.save_2')}
       okButtonProps={{ htmlType: 'submit', form: 'panel-sso-modal-form' }}
       destroyOnHidden
       onCancel={onClose}
@@ -111,7 +112,7 @@ function SSOForm({
     onSuccess: (data) => {
       client.setQueryData(['panel-sso'], data);
       void client.invalidateQueries({ queryKey: ['panel-branding'] });
-      void message.success('单点登录设置已保存');
+      void message.success(translate('ui.single_sign_on_settings_saved'));
       onSaved?.(data);
     },
   });
@@ -131,55 +132,66 @@ function SSOForm({
       colon={false}
       onFinish={(values) => save.mutate(values)}
     >
-      <Form.Item name="enabled" label="单点登录" valuePropName="checked">
+      <Form.Item
+        name="enabled"
+        label={translate('ui.single_sign_on')}
+        valuePropName="checked"
+      >
         <Switch />
       </Form.Item>
       <Form.Item
         name="pluginId"
-        label="登录渠道"
+        label={translate('ui.login_channel')}
         rules={[{ required: enabled }]}
       >
         <Select
           options={options}
           loading={plugins.isFetching}
-          placeholder="选择已启用的 OIDC 插件"
+          placeholder={translate('ui.select_enabled_oidc_plugin')}
         />
       </Form.Item>
-      <Form.Item label="回调地址">
+      <Form.Item label={translate('ui.callback_address')}>
         <Typography.Text copyable>{config.callback}</Typography.Text>
       </Form.Item>
       <Form.Item
         name="issuer"
-        label="签发者地址"
+        label={translate('ui.issuer_address')}
         rules={[{ required: enabled }]}
       >
         <Input placeholder="https://identity.example.com/realm" />
       </Form.Item>
       <Form.Item
         name="clientId"
-        label="客户端 ID"
+        label={translate('ui.client_id')}
         rules={[{ required: enabled }]}
       >
         <Input maxLength={256} />
       </Form.Item>
       <Form.Item
         name="clientSecret"
-        label="客户端密钥"
+        label={translate('ui.client_key')}
         rules={[{ required: enabled && !config.secretSet }]}
       >
         <Input.Password
           maxLength={4096}
           autoComplete="new-password"
-          placeholder={config.secretSet ? '留空保留现有密钥' : undefined}
+          placeholder={
+            config.secretSet
+              ? translate('ui.leave_empty_existing_key')
+              : undefined
+          }
         />
       </Form.Item>
       <Form.Item
         name="subject"
-        label="账号 Subject"
+        label={translate('ui.account_subject')}
         rules={[{ required: enabled }]}
         style={hideSubmit ? { marginBottom: 0 } : undefined}
       >
-        <Input maxLength={255} placeholder="身份系统签发的 sub 值" />
+        <Input
+          maxLength={255}
+          placeholder={translate('ui.sub_values_issued_by_the_identity_system')}
+        />
       </Form.Item>
       {!hideSubmit && (
         <Button
@@ -188,7 +200,7 @@ function SSOForm({
           loading={save.isPending}
           style={{ marginTop: SPACING.sm }}
         >
-          保存
+          {translate('ui.save_2')}
         </Button>
       )}
     </Form>

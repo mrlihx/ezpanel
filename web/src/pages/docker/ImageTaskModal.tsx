@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import {
   App,
@@ -35,11 +36,15 @@ export default function ImageTaskModal({
   return (
     <Modal
       open
-      title={mode === 'load' ? '导入镜像' : '构建镜像'}
+      title={
+        mode === 'load'
+          ? translate('ui.import_image')
+          : translate('ui.build_images')
+      }
       width={mode === 'build' ? 860 : LAYOUT.databaseModalWidth}
       onCancel={onClose}
       confirmLoading={busy}
-      okText="提交任务"
+      okText={translate('ui.commit_tasks')}
       onOk={() => form.submit()}
       styles={{ body: { maxHeight: '70dvh', overflowY: 'auto' } }}
     >
@@ -51,7 +56,7 @@ export default function ImageTaskModal({
         colon={false}
         onFinish={async (values) => {
           if (mode === 'build' && source === 'upload' && !fileName) {
-            void message.error('请选择Dockerfile');
+            void message.error(translate('ui.select_a_dockerfile'));
             return;
           }
           setBusy(true);
@@ -82,32 +87,36 @@ export default function ImageTaskModal({
         {mode === 'load' ? (
           <Form.Item
             name="path"
-            label="镜像归档"
+            label={translate('ui.image_archive')}
             rules={[{ required: true }]}
-            extra="填写服务器上的绝对路径，支持docker save导出的tar及Docker支持的压缩归档。"
+            extra={translate('ui.fills_out_the_absolute_path_on_the_server')}
           >
             <Input placeholder="/www/backup/images/app.tar.gz" />
           </Form.Item>
         ) : (
           <>
-            <Form.Item name="tag" label="镜像名称" rules={[{ required: true }]}>
+            <Form.Item
+              name="tag"
+              label={translate('ui.image_name')}
+              rules={[{ required: true }]}
+            >
               <Input placeholder="my-app:latest" />
             </Form.Item>
-            <Form.Item label="Dockerfile来源">
+            <Form.Item label={translate('ui.dockerfile_source')}>
               <Select
                 value={source}
                 onChange={setSource}
                 options={[
-                  { value: 'inline', label: '直接输入内容' },
-                  { value: 'upload', label: '选择本机文件' },
-                  { value: 'server', label: '服务器文件' },
+                  { value: 'inline', label: translate('ui.direct_input') },
+                  { value: 'upload', label: translate('ui.select_local_file') },
+                  { value: 'server', label: translate('ui.server_file') },
                 ]}
               />
             </Form.Item>
             {source === 'server' ? (
               <Form.Item
                 name="filePath"
-                label="Dockerfile路径"
+                label={translate('ui.dockerfile_path')}
                 rules={[{ required: true }]}
               >
                 <Input placeholder="/www/project/Dockerfile" />
@@ -115,13 +124,15 @@ export default function ImageTaskModal({
             ) : (
               <>
                 {source === 'upload' && (
-                  <Form.Item label="选择文件">
+                  <Form.Item label={translate('ui.select_file')}>
                     <Upload
                       maxCount={1}
                       showUploadList={false}
                       beforeUpload={async (file) => {
                         if (file.size > 1024 * 1024) {
-                          void message.error('Dockerfile不能超过1MiB');
+                          void message.error(
+                            translate('ui.dockerfile_must_be_1_mib_or_smaller'),
+                          );
                           return false;
                         }
                         setContent(await file.text());
@@ -129,7 +140,9 @@ export default function ImageTaskModal({
                         return false;
                       }}
                     >
-                      <Button icon={<UploadOutlined />}>选择Dockerfile</Button>
+                      <Button icon={<UploadOutlined />}>
+                        {translate('ui.select_dockerfile')}
+                      </Button>
                     </Upload>
                     {fileName && (
                       <span style={{ marginLeft: 12 }}>{fileName}</span>
@@ -158,11 +171,15 @@ export default function ImageTaskModal({
             )}
             <Form.Item
               name="contextPath"
-              label="构建目录"
+              label={translate('ui.build_directory')}
               extra={
                 source === 'server'
-                  ? '留空使用Dockerfile所在目录，遵循目录内的.dockerignore。'
-                  : '可选服务器目录，COPY/ADD所需文件放在此目录；留空时仅包含Dockerfile。'
+                  ? translate(
+                      'ui.leave_empty_the_dockerfile_directory_and_follow_the',
+                    )
+                  : translate(
+                      'ui.optional_server_directory_where_the_documents_required_by',
+                    )
               }
             >
               <Input placeholder="/www/project" />

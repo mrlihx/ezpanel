@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Button, Flex, Space } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { formatTime } from '../../utils/format';
@@ -42,10 +43,10 @@ export default function DockerVolumesPanel({
             disabled={!online}
             onClick={() => open({ kind: 'volume' })}
           >
-            添加存储卷
+            {translate('ui.add_a_memory_scroll')}
           </Button>
           <Button disabled={!online} onClick={() => prune('volumes')}>
-            清理未使用存储卷
+            {translate('ui.cleanup_of_unused_memory')}
           </Button>
         </Space>
         {filter}
@@ -57,19 +58,19 @@ export default function DockerVolumesPanel({
         loading={volumeList.isLoading}
         columns={[
           {
-            title: '存储卷',
+            title: translate('ui.storage_volume'),
             dataIndex: 'Name',
             width: 200,
             ellipsis: true,
           },
           {
-            title: '挂载点',
+            title: translate('ui.mount_point'),
             dataIndex: 'Mountpoint',
             width: 184,
             ellipsis: true,
           },
           {
-            title: '所属容器',
+            title: translate('ui.consignment'),
             width: 220,
             ellipsis: true,
             render: (_, row) =>
@@ -83,20 +84,20 @@ export default function DockerVolumesPanel({
                 .map(itemName)
                 .join(', ') ||
               (containerList.data
-                ? '未使用'
+                ? translate('ui.unused')
                 : containerList.isError
-                  ? '读取失败'
-                  : '加载中'),
+                  ? translate('ui.could_not_read')
+                  : translate('ui.loading_2')),
           },
-          { title: '驱动', dataIndex: 'Driver', width: 100 },
+          { title: translate('ui.driver'), dataIndex: 'Driver', width: 100 },
           {
-            title: '创建时间',
+            title: translate('ui.created'),
             dataIndex: 'CreatedAt',
             width: 185,
             render: (value?: string) => (value ? formatTime(value) : '—'),
           },
           {
-            title: '标签',
+            title: translate('ui.label'),
             width: 220,
             ellipsis: true,
             render: (_, row) =>
@@ -105,7 +106,7 @@ export default function DockerVolumesPanel({
                 .join(', ') || '—',
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             fixed: fixedActions,
             width: 150,
             render: (_, row) => (
@@ -123,14 +124,14 @@ export default function DockerVolumesPanel({
                     )
                   }
                 >
-                  详情
+                  {translate('ui.details_2')}
                 </Button>
                 <Button
                   type="link"
                   danger
                   onClick={() => destroy('volumes', row.Name, row.Name)}
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),

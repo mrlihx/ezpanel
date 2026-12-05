@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,7 +96,7 @@ func (m *Manager) Settings(ctx context.Context, id string, kind ...string) (Sett
 		return Settings{}, e
 	}
 	if len(b) > 1<<20 {
-		return Settings{}, errors.New("配置超过1MiB，请在文件管理中编辑")
+		return Settings{}, localize.Error("error.configure_more_than_1_mib_please_edit_2")
 	}
 	hash := sha256.Sum256(b)
 	out := Settings{Path: path, Content: string(b), Revision: hex.EncodeToString(hash[:]), Missing: missing}
@@ -131,10 +131,10 @@ func (m *Manager) saveSettingsUnlocked(ctx context.Context, id, content, revisio
 		return e
 	}
 	if current.Revision != revision {
-		return errors.New("配置已被修改，请重新加载后保存")
+		return localize.Error("error.configuration_modified_save_after_reloading")
 	}
 	if id == "docker" && !json.Valid([]byte(content)) {
-		return errors.New("Docker 配置必须是有效 JSON")
+		return localize.Error("error.docker_configuration_must_be_valid_json")
 	}
 	path := current.Path
 	if real, err := filepath.EvalSymlinks(path); err == nil {
@@ -207,7 +207,7 @@ func (m *Manager) saveSettingsUnlocked(ctx context.Context, id, content, revisio
 			if restoreErr := os.WriteFile(path, []byte(current.Content), mode); restoreErr != nil {
 				return errors.Join(err, restoreErr)
 			}
-			return errors.New("Nginx 配置检查失败，已恢复原配置")
+			return localize.Error("error.nginx_configuration_check_failed_restored_to_previous")
 		}
 	}
 	if id == "docker" {
@@ -224,7 +224,7 @@ func (m *Manager) saveSettingsUnlocked(ctx context.Context, id, content, revisio
 			if restoreErr := os.WriteFile(path, []byte(current.Content), mode); restoreErr != nil {
 				return errors.Join(err, restoreErr)
 			}
-			return errors.New("Docker配置检查失败，已恢复原配置")
+			return localize.Error("error.docker_configuration_check_failed_original_configuration_restored")
 		}
 	}
 	if IsPHP(id) {
@@ -232,7 +232,7 @@ func (m *Manager) saveSettingsUnlocked(ctx context.Context, id, content, revisio
 			if restore := os.WriteFile(path, []byte(current.Content), mode); restore != nil {
 				return errors.Join(err, restore)
 			}
-			return fmt.Errorf("%w，已恢复原配置", err)
+			return localize.Wrap("error.restored", 0, err)
 		}
 	}
 	return nil

@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -85,7 +87,7 @@ export default function Overview() {
   const syncMutation = useMutation({
     mutationFn: syncWAFEngine,
     onSuccess: () => {
-      message.success('WAF 引擎已同步并重载');
+      message.success(translate('ui.waf_engine_synchronized_and_reloaded'));
       void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
     },
   });
@@ -94,11 +96,11 @@ export default function Overview() {
     mutationFn: (ip: string) =>
       createWAFBan({
         ip,
-        reason: '从 WAF 概览 Top 攻击源手动封禁',
+        reason: translate('ui.from_waf_overview_top_attack_source_manual_ban'),
         duration: 86400,
       }),
     onSuccess: () => {
-      message.success('已封禁该 IP（24 小时）');
+      message.success(translate('ui.the_ip_24_hours_is_blocked'));
       void queryClient.invalidateQueries({ queryKey: ['waf-overview'] });
       void queryClient.invalidateQueries({ queryKey: ['waf-bans'] });
     },
@@ -108,7 +110,7 @@ export default function Overview() {
     mutationFn: deleteWAFBan,
     onSuccess: async (_, id) => {
       await removeCachedRows(queryClient, ['waf-bans'], (row) => row.id === id);
-      message.success('已解封该 IP');
+      message.success(translate('ui.unsealed_the_ip'));
       void queryClient.invalidateQueries({
         queryKey: ['waf-bans-history'],
         refetchType: 'none',
@@ -123,7 +125,7 @@ export default function Overview() {
   const syncFirewallMutation = useMutation({
     mutationFn: syncWAFBanFirewall,
     onSuccess: () => {
-      message.success('已下沉至系统防火墙（nftables）');
+      message.success(translate('ui.sinked_to_system_firewalls_nftables'));
       void queryClient.invalidateQueries({ queryKey: ['waf-bans'] });
     },
   });
@@ -133,11 +135,15 @@ export default function Overview() {
       <Alert
         type="error"
         showIcon
-        message="加载 WAF 概览失败"
-        description={error instanceof Error ? error.message : '请稍后重试'}
+        message={translate('ui.failed_to_load_waf_overview')}
+        description={
+          error instanceof Error
+            ? error.message
+            : translate('ui.please_try_again_later')
+        }
         action={
           <Button size="small" onClick={() => void refetch()}>
-            重试
+            {translate('ui.retry')}
           </Button>
         }
       />
@@ -224,7 +230,7 @@ export default function Overview() {
     },
     series: [
       {
-        name: '入站',
+        name: t('ui.inbound'),
         type: 'line',
         smooth: true,
         showSymbol: false,
@@ -235,7 +241,7 @@ export default function Overview() {
         ),
       },
       {
-        name: '出站',
+        name: t('ui.outbound'),
         type: 'line',
         smooth: true,
         showSymbol: false,
@@ -271,7 +277,7 @@ export default function Overview() {
     },
     series: [
       {
-        name: '拦截',
+        name: t('ui.blocked_2'),
         type: 'line',
         smooth: true,
         showSymbol: false,
@@ -280,7 +286,7 @@ export default function Overview() {
         data: data.trend.map((p) => p.blocked),
       },
       {
-        name: '观察记录',
+        name: t('ui.observed'),
         type: 'line',
         smooth: true,
         showSymbol: false,
@@ -309,8 +315,10 @@ export default function Overview() {
         <Alert
           type="warning"
           showIcon
-          message="尚未检测到 OpenResty"
-          description="WAF 防护引擎依赖 OpenResty（内置 LuaJIT），请先在「应用管理」安装并启动 OpenResty。"
+          message={translate('ui.openretty_not_detected')}
+          description={translate(
+            'ui.the_waf_protection_engine_relies_on_openresty_inline',
+          )}
         />
       )}
 
@@ -333,15 +341,19 @@ export default function Overview() {
                 }
               />
               <Typography.Text strong style={{ fontSize: 15 }}>
-                {data.enabled ? 'WAF 防护运行中' : 'WAF 全局防护已关闭'}
+                {data.enabled
+                  ? translate('ui.waf_protection_operation_in_progress')
+                  : translate('ui.waf_global_protection_is_off')}
               </Typography.Text>
             </Space>
             <Tag color={data.mode === 'block' ? 'red' : 'orange'}>
-              {data.mode === 'block' ? '拦截模式' : '仅观察模式'}
+              {data.mode === 'block'
+                ? translate('ui.blocking_mode')
+                : translate('ui.monitoring_only')}
             </Tag>
             <Space size={6} wrap>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                近10分钟状态码：
+                {translate('ui.almost_10_minutes_of_status_code')}
               </Typography.Text>
               <Tag color="success">2xx/3xx: {statusBar.s2xx}</Tag>
               <Tag color="warning">4xx: {statusBar.s4xx}</Tag>
@@ -359,7 +371,7 @@ export default function Overview() {
               loading={syncMutation.isPending}
               onClick={() => syncMutation.mutate()}
             >
-              重载引擎
+              {translate('ui.reload_engine')}
             </Button>
             <Button
               icon={<RefreshCw size={14} />}
@@ -375,7 +387,7 @@ export default function Overview() {
         <Col xs={12} md={6}>
           <Card size="small">
             <Statistic
-              title="今日拦截"
+              title={translate('ui.interception_today')}
               value={data.todayBlocked}
               valueStyle={{
                 color:
@@ -387,11 +399,12 @@ export default function Overview() {
         <Col xs={12} md={6}>
           <Card size="small">
             <Statistic
-              title="今日总请求"
+              title={translate('ui.today_s_request')}
               value={data.todayRequests ?? 0}
               suffix={
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  拦截率 {blockRate}%
+                  {translate('ui.interception_rate')}
+                  {blockRate}%
                 </Typography.Text>
               }
             />
@@ -402,14 +415,14 @@ export default function Overview() {
             <Statistic
               title={
                 <Flex justify="space-between" align="center">
-                  <span>活跃封禁 IP</span>
+                  <span>{translate('ui.active_ban_ip')}</span>
                   <Button
                     type="link"
                     size="small"
                     style={{ padding: 0, height: 'auto' }}
                     onClick={() => setBansDrawerOpen(true)}
                   >
-                    管理
+                    {translate('ui.management_2')}
                   </Button>
                 </Flex>
               }
@@ -420,7 +433,7 @@ export default function Overview() {
         <Col xs={12} md={6}>
           <Card size="small">
             <Statistic
-              title="受保护站点"
+              title={translate('ui.protected_sites')}
               value={data.protectedSites}
               suffix={`/ ${data.totalSites}`}
             />
@@ -434,10 +447,11 @@ export default function Overview() {
           <Flex vertical gap={SPACING.md}>
             <Card
               size="small"
-              title="实时 QPS（近 10 分钟）"
+              title={translate('ui.real_time_qps_near_10_minutes')}
               extra={
                 <Tag color="processing" style={{ marginRight: 0 }}>
-                  当前 {currentQPS} req/s
+                  {translate('ui.current_3')}
+                  {currentQPS} req/s
                 </Tag>
               }
             >
@@ -449,11 +463,12 @@ export default function Overview() {
             </Card>
             <Card
               size="small"
-              title="网站实时流量（近 10 分钟）"
+              title={translate('ui.real_time_traffic_on_the_website_nearly_10')}
               extra={
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  入 {formatTrafficRate(currentIn)} · 出{' '}
-                  {formatTrafficRate(currentOut)}
+                  {translate('ui.enter')}
+                  {formatTrafficRate(currentIn)}
+                  {translate('ui.out')} {formatTrafficRate(currentOut)}
                 </Typography.Text>
               }
             >
@@ -468,7 +483,7 @@ export default function Overview() {
         <Col xs={24} lg={16}>
           <Card
             size="small"
-            title="防护趋势"
+            title={translate('ui.protection_trends')}
             style={{ height: '100%' }}
             extra={
               <Segmented
@@ -476,8 +491,8 @@ export default function Overview() {
                 value={range}
                 onChange={(val) => setRange(val as '24h' | '7d')}
                 options={[
-                  { label: '24 小时', value: '24h' },
-                  { label: '近 7 天', value: '7d' },
+                  { label: translate('ui.24_hours'), value: '24h' },
+                  { label: translate('ui.nearly_7_days'), value: '7d' },
                 ]}
               />
             }
@@ -496,7 +511,7 @@ export default function Overview() {
         <Col xs={24} lg={8}>
           <Card
             size="small"
-            title="受攻击站点 Top 5"
+            title={translate('ui.targeted_site_top_5')}
             style={{ height: '100%' }}
           >
             <Table
@@ -504,11 +519,19 @@ export default function Overview() {
               rowKey="siteId"
               pagination={false}
               dataSource={data.topSites}
-              locale={{ emptyText: <Empty description="暂无记录" /> }}
+              locale={{
+                emptyText: (
+                  <Empty description={translate('ui.no_record_available')} />
+                ),
+              }}
               columns={[
-                { title: '站点', dataIndex: 'name', ellipsis: true },
                 {
-                  title: '拦截次数',
+                  title: translate('ui.site'),
+                  dataIndex: 'name',
+                  ellipsis: true,
+                },
+                {
+                  title: translate('ui.blocks'),
                   dataIndex: 'count',
                   width: 90,
                   align: 'right',
@@ -519,17 +542,31 @@ export default function Overview() {
           </Card>
         </Col>
         <Col xs={24} lg={8}>
-          <Card size="small" title="攻击类型" style={{ height: '100%' }}>
+          <Card
+            size="small"
+            title={translate('ui.type_of_attack')}
+            style={{ height: '100%' }}
+          >
             <Table
               size="small"
               rowKey="group"
               pagination={false}
               dataSource={data.ruleGroups}
-              locale={{ emptyText: <Empty description="暂无攻击类型记录" /> }}
+              locale={{
+                emptyText: (
+                  <Empty
+                    description={translate('ui.no_record_of_type_of_attack')}
+                  />
+                ),
+              }}
               columns={[
-                { title: '类型', dataIndex: 'label', ellipsis: true },
                 {
-                  title: '数量',
+                  title: translate('ui.type'),
+                  dataIndex: 'label',
+                  ellipsis: true,
+                },
+                {
+                  title: translate('ui.number'),
                   dataIndex: 'count',
                   width: 90,
                   align: 'right',
@@ -542,7 +579,7 @@ export default function Overview() {
         <Col xs={24} lg={8}>
           <Card
             size="small"
-            title="高频攻击源 IP Top 5"
+            title={translate('ui.high_frequency_attack_source_ip_top_5')}
             style={{ height: '100%' }}
           >
             <Table
@@ -550,10 +587,14 @@ export default function Overview() {
               rowKey="ip"
               pagination={false}
               dataSource={data.topIPs.slice(0, 5)}
-              locale={{ emptyText: <Empty description="暂无记录" /> }}
+              locale={{
+                emptyText: (
+                  <Empty description={translate('ui.no_record_available')} />
+                ),
+              }}
               columns={[
                 {
-                  title: 'IP / 归属地',
+                  title: translate('ui.ip_place_of_origin'),
                   render: (_, row) => (
                     <Space direction="vertical" size={0}>
                       <Typography.Text
@@ -565,28 +606,28 @@ export default function Overview() {
                         type="secondary"
                         style={{ fontSize: 11 }}
                       >
-                        {row.location || '未知'}
+                        {row.location || translate('ui.unknown')}
                       </Typography.Text>
                     </Space>
                   ),
                 },
                 {
-                  title: '次数',
+                  title: translate('ui.number_2'),
                   dataIndex: 'count',
                   width: 68,
                   align: 'right',
                 },
                 {
-                  title: '操作',
+                  title: translate('ui.actions_2'),
                   width: 66,
                   align: 'right',
                   render: (_, row) => (
                     <Popconfirm
-                      title={`确认封禁 IP ${row.ip}（24 小时）？`}
+                      title={translate('ui.confirm_block_ip_24_hours', row.ip)}
                       onConfirm={() => quickBanMutation.mutate(row.ip)}
                     >
                       <Button type="link" size="small" danger>
-                        封禁
+                        {translate('ui.block')}
                       </Button>
                     </Popconfirm>
                   ),
@@ -599,7 +640,7 @@ export default function Overview() {
 
       {/* 活跃封禁 IP 管理抽屉 */}
       <Drawer
-        title="活跃封禁 IP 管理"
+        title={translate('ui.actively_block_ip_administration')}
         width={680}
         open={bansDrawerOpen}
         onClose={() => setBansDrawerOpen(false)}
@@ -616,7 +657,11 @@ export default function Overview() {
             showSizeChanger: false,
             onChange: setBansPage,
           }}
-          locale={{ emptyText: '当前无活跃封禁 IP' }}
+          locale={{
+            emptyText: translate(
+              'ui.there_is_currently_no_active_containment_ip',
+            ),
+          }}
           columns={[
             {
               title: 'IP',
@@ -626,22 +671,26 @@ export default function Overview() {
                     {row.ip}
                   </Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                    {row.location || '未知'}
+                    {row.location || translate('ui.unknown')}
                   </Typography.Text>
                 </Space>
               ),
             },
-            { title: '封禁原因', dataIndex: 'reason', ellipsis: true },
             {
-              title: '到期时间',
+              title: translate('ui.reason_for_ban'),
+              dataIndex: 'reason',
+              ellipsis: true,
+            },
+            {
+              title: translate('ui.due_date'),
               width: 145,
               render: (_, row) =>
                 row.expiresAt === 0
-                  ? '永久'
+                  ? translate('ui.permanent')
                   : dayjs.unix(row.expiresAt).format('MM-DD HH:mm'),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               width: 150,
               render: (_, row) => (
                 <Space size={4}>
@@ -651,15 +700,15 @@ export default function Overview() {
                       type="link"
                       onClick={() => syncFirewallMutation.mutate(row.id)}
                     >
-                      下沉防火墙
+                      {translate('ui.down_the_firewall')}
                     </Button>
                   )}
                   <Popconfirm
-                    title={`确认解封 ${row.ip}？`}
+                    title={translate('ui.confirm_unlock', row.ip)}
                     onConfirm={() => deleteBanMutation.mutate(row.id)}
                   >
                     <Button size="small" type="link" danger>
-                      解封
+                      {translate('ui.unblock')}
                     </Button>
                   </Popconfirm>
                 </Space>

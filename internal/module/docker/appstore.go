@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"ezpanel/internal/catalog"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
@@ -67,7 +67,7 @@ func (m *Module) upgradeComposeProject(c *gin.Context) {
 		name = c.Param("name")
 	}
 	if !validExistingComposeName(name) {
-		response.Fail(c, response.Invalid, "Compose 项目名称无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_compose_project_name")
 		return
 	}
 	m.submitComposeTask(c, name, "upgrade", func(ctx context.Context, log *task.Log) error {
@@ -167,7 +167,7 @@ func sanitizeContainerPath(raw string) (string, error) {
 		return "/", nil
 	}
 	if strings.ContainsAny(raw, "\x00\r\n") {
-		return "", errors.New("路径包含无效字符")
+		return "", localize.Error("error.path_contains_invalid_characters")
 	}
 	if !strings.HasPrefix(raw, "/") {
 		raw = "/" + raw
@@ -273,7 +273,7 @@ func (m *Module) listContainerFiles(c *gin.Context) {
 	}
 	dirPath, err := sanitizeContainerPath(c.Query("path"))
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -294,7 +294,8 @@ func (m *Module) listContainerFiles(c *gin.Context) {
 		if code != 0 {
 			msg := strings.TrimSpace(out)
 			if msg == "" {
-				msg = "无法读取容器目录内容，请确认容器正在运行且路径存在"
+				response.FailEvent(c, response.Invalid, "docker.file.list")
+				return
 			}
 			response.Fail(c, response.Invalid, response.Summary(msg))
 			return
@@ -328,7 +329,7 @@ func (m *Module) downloadContainerFile(c *gin.Context) {
 	}
 	filePath, err := sanitizeContainerPath(c.Query("path"))
 	if err != nil || filePath == "/" {
-		response.Fail(c, response.Invalid, "请指定要下载的文件路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_the_file_path_to_download")
 		return
 	}
 	res, err := m.call(c.Request.Context(), "GET", "/containers/"+id+"/archive?path="+url.QueryEscape(filePath), nil, "")
@@ -342,11 +343,11 @@ func (m *Module) downloadContainerFile(c *gin.Context) {
 	tr := tar.NewReader(res.Body)
 	hdr, err := tr.Next()
 	if err != nil {
-		fail(c, fmt.Errorf("读取容器文件失败：%w", err))
+		fail(c, localize.Wrap("error.failed_to_read_container_file", 0, err))
 		return
 	}
 	if hdr.Typeflag == tar.TypeDir {
-		response.Fail(c, response.Invalid, "暂不支持直接下载目录，请选择具体文件")
+		response.FailEvent(c, response.Invalid, "api.direct_downloading_directories_is_not_supported_select")
 		return
 	}
 	filename := base
@@ -370,7 +371,7 @@ func (m *Module) copyTarToContainer(ctx context.Context, id, destDir string, tar
 	req.Header.Set("Content-Type", "application/x-tar")
 	res, err := m.client.Do(req)
 	if err != nil {
-		return errors.New("无法连接本机Docker，请检查安装和服务状态")
+		return localize.Error("error.unable_to_connect_to_this_machine_docker")
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 400 {
@@ -391,7 +392,7 @@ func (m *Module) copyFileToContainer(ctx context.Context, id, filePath string, d
 	destDir := path.Dir(filePath)
 	baseName := path.Base(filePath)
 	if baseName == "" || baseName == "." || baseName == "/" {
-		return errors.New("文件路径无效")
+		return localize.Error("error.file_path_invalid")
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -423,7 +424,7 @@ func (m *Module) readContainerFileContent(c *gin.Context) {
 	}
 	filePath, err := sanitizeContainerPath(c.Query("path"))
 	if err != nil || filePath == "/" {
-		response.Fail(c, response.Invalid, "请指定要读取的文件路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_the_path_to_the_file")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -439,11 +440,11 @@ func (m *Module) readContainerFileContent(c *gin.Context) {
 	tr := tar.NewReader(res.Body)
 	hdr, err := tr.Next()
 	if err != nil {
-		fail(c, fmt.Errorf("读取容器文件失败：%w", err))
+		fail(c, localize.Wrap("error.failed_to_read_container_file", 0, err))
 		return
 	}
 	if hdr.Typeflag == tar.TypeDir {
-		response.Fail(c, response.Invalid, "无法在线编辑目录")
+		response.FailEvent(c, response.Invalid, "api.cannot_edit_directory_online")
 		return
 	}
 
@@ -457,7 +458,8 @@ func (m *Module) readContainerFileContent(c *gin.Context) {
 		if code != 0 {
 			msg := strings.TrimSpace(out)
 			if msg == "" {
-				msg = "无法读取符号链接指向的文件"
+				response.FailEvent(c, response.Invalid, "docker.file.symlink")
+				return
 			}
 			response.Fail(c, response.Invalid, response.Summary(msg))
 			return
@@ -465,22 +467,22 @@ func (m *Module) readContainerFileContent(c *gin.Context) {
 		data = []byte(out)
 	} else {
 		if hdr.Size > maxContainerTextFileBytes {
-			response.Fail(c, response.Invalid, "文件超过 512KB，暂不支持在线编辑")
+			response.FailEvent(c, response.Invalid, "api.512_kb_more_files_are_not_supported")
 			return
 		}
 		data, err = io.ReadAll(io.LimitReader(tr, maxContainerTextFileBytes+1))
 		if err != nil {
-			fail(c, fmt.Errorf("读取容器文件内容失败：%w", err))
+			fail(c, localize.Wrap("error.failed_to_read_the_container_file", 0, err))
 			return
 		}
 	}
 
 	if len(data) > maxContainerTextFileBytes {
-		response.Fail(c, response.Invalid, "文件超过 512KB，暂不支持在线编辑")
+		response.FailEvent(c, response.Invalid, "api.512_kb_more_files_are_not_supported")
 		return
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		response.Fail(c, response.Invalid, "检测到二进制文件，暂不支持在线编辑")
+		response.FailEvent(c, response.Invalid, "api.binary_files_detected_and_online_editing_not")
 		return
 	}
 	response.OK(c, gin.H{
@@ -504,11 +506,11 @@ func (m *Module) writeContainerFileContent(c *gin.Context) {
 	}
 	filePath, err := sanitizeContainerPath(in.Path)
 	if err != nil || filePath == "/" {
-		response.Fail(c, response.Invalid, "请指定有效的文件路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_a_valid_file_path")
 		return
 	}
 	if len(in.Content) > maxContainerTextFileBytes {
-		response.Fail(c, response.Invalid, "文件内容超过 512KB 上限")
+		response.FailEvent(c, response.Invalid, "api.file_content_exceeding_the_512kb_limit")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -533,7 +535,7 @@ func (m *Module) mkdirContainerPath(c *gin.Context) {
 	}
 	dirPath, err := sanitizeContainerPath(in.Path)
 	if err != nil || dirPath == "/" {
-		response.Fail(c, response.Invalid, "请指定有效的目录路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_a_valid_directory_path")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -546,7 +548,8 @@ func (m *Module) mkdirContainerPath(c *gin.Context) {
 	if code != 0 {
 		msg := strings.TrimSpace(out)
 		if msg == "" {
-			msg = "创建目录失败"
+			response.FailEvent(c, response.Invalid, "docker.file.mkdir")
+			return
 		}
 		response.Fail(c, response.Invalid, response.Summary(msg))
 		return
@@ -568,11 +571,11 @@ func (m *Module) createContainerFile(c *gin.Context) {
 	}
 	filePath, err := sanitizeContainerPath(in.Path)
 	if err != nil || filePath == "/" {
-		response.Fail(c, response.Invalid, "请指定有效的文件路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_a_valid_file_path")
 		return
 	}
 	if len(in.Content) > maxContainerTextFileBytes {
-		response.Fail(c, response.Invalid, "文件内容超过 512KB 上限")
+		response.FailEvent(c, response.Invalid, "api.file_content_exceeding_the_512kb_limit")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -598,12 +601,12 @@ func (m *Module) renameContainerPath(c *gin.Context) {
 	}
 	oldPath, err := sanitizeContainerPath(in.OldPath)
 	if err != nil || oldPath == "/" {
-		response.Fail(c, response.Invalid, "源路径无效")
+		response.FailEvent(c, response.Invalid, "api.source_path_invalid")
 		return
 	}
 	newPath, err := sanitizeContainerPath(in.NewPath)
 	if err != nil || newPath == "/" {
-		response.Fail(c, response.Invalid, "目标路径无效")
+		response.FailEvent(c, response.Invalid, "api.target_path_invalid")
 		return
 	}
 	if oldPath == newPath {
@@ -620,7 +623,8 @@ func (m *Module) renameContainerPath(c *gin.Context) {
 	if code != 0 {
 		msg := strings.TrimSpace(out)
 		if msg == "" {
-			msg = "重命名失败"
+			response.FailEvent(c, response.Invalid, "docker.file.rename")
+			return
 		}
 		response.Fail(c, response.Invalid, response.Summary(msg))
 		return
@@ -640,18 +644,18 @@ func (m *Module) deleteContainerPaths(c *gin.Context) {
 		return
 	}
 	if len(in.Paths) == 0 {
-		response.Fail(c, response.Invalid, "请指定要删除的路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_the_path_to_delete")
 		return
 	}
 	cleaned := make([]string, 0, len(in.Paths))
 	for _, raw := range in.Paths {
 		p, err := sanitizeContainerPath(raw)
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		if p == "/" {
-			response.Fail(c, response.Invalid, "禁止删除根目录 /")
+			response.FailEvent(c, response.Invalid, "api.disables_the_deletion_of_root")
 			return
 		}
 		cleaned = append(cleaned, p)
@@ -667,7 +671,8 @@ func (m *Module) deleteContainerPaths(c *gin.Context) {
 	if code != 0 {
 		msg := strings.TrimSpace(out)
 		if msg == "" {
-			msg = "删除失败"
+			response.FailEvent(c, response.Invalid, "docker.file.delete")
+			return
 		}
 		response.Fail(c, response.Invalid, response.Summary(msg))
 		return
@@ -689,12 +694,12 @@ func (m *Module) chmodContainerPath(c *gin.Context) {
 	}
 	targetPath, err := sanitizeContainerPath(in.Path)
 	if err != nil || targetPath == "/" {
-		response.Fail(c, response.Invalid, "请指定有效的文件或目录路径")
+		response.FailEvent(c, response.Invalid, "api.please_specify_a_valid_file_or_directory")
 		return
 	}
 	mode := strings.TrimSpace(in.Mode)
 	if !containerChmodRe.MatchString(mode) {
-		response.Fail(c, response.Invalid, "权限模式须为 3-4 位八进制数字（如 644 或 0755）")
+		response.FailEvent(c, response.Invalid, "api.permission_mode_must_be_3_4_bit")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -707,7 +712,8 @@ func (m *Module) chmodContainerPath(c *gin.Context) {
 	if code != 0 {
 		msg := strings.TrimSpace(out)
 		if msg == "" {
-			msg = "修改权限失败"
+			response.FailEvent(c, response.Invalid, "docker.file.chmod")
+			return
 		}
 		response.Fail(c, response.Invalid, response.Summary(msg))
 		return
@@ -720,30 +726,39 @@ func (m *Module) uploadContainerFile(c *gin.Context) {
 	if !ok {
 		return
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<30)
+	form, err := c.MultipartForm()
+	if err != nil {
+		response.FailEvent(c, response.Invalid, "api.parameter_error")
+		return
+	}
+	defer form.RemoveAll()
 	dirPath, err := sanitizeContainerPath(c.PostForm("dir"))
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
-		response.Fail(c, response.Invalid, "请选择要上传的文件")
+		response.FailEvent(c, response.Invalid, "api.please_select_the_file_to_upload")
 		return
 	}
 	filename := path.Base(strings.ReplaceAll(strings.TrimSpace(fileHeader.Filename), "\\", "/"))
 	if filename == "" || filename == "." || filename == ".." || filename == "/" || strings.ContainsAny(filename, "\x00\r\n") {
-		response.Fail(c, response.Invalid, "上传文件名无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_upload_file_name")
 		return
 	}
 	src, err := fileHeader.Open()
 	if err != nil {
-		fail(c, fmt.Errorf("读取上传文件失败：%w", err))
+		fail(c, localize.Wrap("error.failed_to_read_the_uploaded_file", 0, err))
 		return
 	}
-	defer src.Close()
 
 	pr, pw := io.Pipe()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer src.Close()
 		tw := tar.NewWriter(pw)
 		hdr := &tar.Header{
 			Name:     filename,
@@ -766,7 +781,10 @@ func (m *Module) uploadContainerFile(c *gin.Context) {
 		}
 		_ = pw.Close()
 	}()
-	defer pr.Close()
+	defer func() {
+		_ = pr.Close()
+		<-done
+	}()
 
 	if err := m.copyTarToContainer(c.Request.Context(), id, dirPath, pr); err != nil {
 		fail(c, err)

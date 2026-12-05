@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -35,12 +36,18 @@ import { formatTime } from '../utils/format';
 import TaskDrawer from './TaskDrawer';
 
 const orderStates = {
-  creating: { label: '准备验证', color: 'processing' },
-  pending: { label: '等待验证', color: 'warning' },
-  issuing: { label: '正在签发', color: 'processing' },
-  valid: { label: '已签发', color: 'success' },
-  failed: { label: '失败', color: 'error' },
-  cancelled: { label: '已取消', color: 'default' },
+  creating: {
+    label: translate('ui.prepare_for_validation'),
+    color: 'processing',
+  },
+  pending: {
+    label: translate('ui.waiting_for_authentication'),
+    color: 'warning',
+  },
+  issuing: { label: translate('ui.issued_2'), color: 'processing' },
+  valid: { label: translate('ui.issued'), color: 'success' },
+  failed: { label: translate('ui.failed'), color: 'error' },
+  cancelled: { label: translate('ui.canceled'), color: 'default' },
 };
 type Values = {
   domains: string[];
@@ -63,17 +70,20 @@ export default function CertificateRequest({
   siteId?: string;
   autoTempSite?: boolean;
   renewal?: Certificate;
-  onDeploy: (id: string) => Promise<void | false>;
+  onDeploy?: (id: string) => Promise<void | false>;
 }) {
   const { message } = App.useApp();
   const client = useQueryClient();
   const [form] = Form.useForm<Values>();
-  const method = Form.useWatch('method', form) ?? 'http-01';
+  const importing = renewal?.source === 'import';
+  const defaultMethod =
+    renewal?.validationMethod || (importing ? 'dns-01' : 'http-01');
+  const method = Form.useWatch('method', form) ?? defaultMethod;
   const domains = Form.useWatch('domains', form) ?? [];
   const [requestOpen, setRequestOpen] = useState(false);
   const domainOptions = [
     ...new Set(
-      [...(renewal?.domains ?? []), ...(defaultDomains ?? [])]
+      (renewal?.domains ?? defaultDomains ?? [])
         .map((domain) => domain.replace(/:\d+$/, '').trim().toLowerCase())
         .filter(Boolean),
     ),
@@ -136,7 +146,9 @@ export default function CertificateRequest({
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败');
+      setError(
+        e instanceof Error ? e.message : translate('ui.operation_failed'),
+      );
     } finally {
       setBusy('');
     }
@@ -182,16 +194,18 @@ export default function CertificateRequest({
         await refresh();
         return;
       }
-      if ((await onDeploy(order.certificateId)) === false) return;
-      void message.success('证书已部署');
+      if (!onDeploy || (await onDeploy(order.certificateId)) === false) return;
+      void message.success(translate('ui.certificate_deployed'));
     });
   const activeOrder = detail.data;
   const requestForm = (
     <Form
       form={form}
       layout="horizontal"
-      labelCol={{ sm: { span: 5 } }}
-      wrapperCol={{ sm: { span: 19 } }}
+      labelCol={renewal ? { flex: LAYOUT.formLabelWidth } : { sm: { span: 5 } }}
+      wrapperCol={renewal ? { flex: 1 } : { sm: { span: 19 } }}
+      labelWrap
+      colon={!renewal}
       labelAlign="left"
       initialValues={{
         domains: [
@@ -202,16 +216,16 @@ export default function CertificateRequest({
           ),
         ],
         algorithm: renewal?.algorithm ?? 'rsa2048',
-        method: renewal?.validationMethod || 'http-01',
-        dnsProvider: renewal ? inheritDNSProvider : undefined,
+        method: defaultMethod,
+        dnsProvider: renewal && !importing ? inheritDNSProvider : undefined,
         acceptTerms: false,
       }}
       onFinish={(values) => void submit(values)}
     >
-      <Form.Item label="证书品牌">
+      <Form.Item label={translate('ui.certificate_brand')}>
         <Radio checked>Let's Encrypt</Radio>
       </Form.Item>
-      <Form.Item label="证书算法" name="algorithm">
+      <Form.Item label={translate('ui.certificate_algorithm')} name="algorithm">
         <Radio.Group
           disabled={!!renewal}
           options={[
@@ -222,31 +236,39 @@ export default function CertificateRequest({
           ]}
         />
       </Form.Item>
-      <Form.Item label="验证方式" name="method">
+      <Form.Item label={translate('ui.authentication_method')} name="method">
         <Radio.Group
           options={[
-            { value: 'http-01', label: 'HTTP 文件验证' },
-            { value: 'dns-01', label: 'DNS 验证' },
+            { value: 'http-01', label: translate('ui.http_file_validation') },
+            { value: 'dns-01', label: translate('ui.dns_authentication') },
           ]}
         />
       </Form.Item>
-      {method === 'dns-01' && (renewal || dnsProviders.length > 0) && (
-        <Form.Item label="DNS 渠道" name="dnsProvider">
-          <Select
-            allowClear
-            options={
-              renewal
-                ? [
-                    { value: inheritDNSProvider, label: '沿用原验证渠道' },
-                    ...dnsProviders,
-                  ]
-                : dnsProviders
-            }
-            placeholder="留空时手动添加 TXT 记录"
-          />
-        </Form.Item>
-      )}
-      <Form.Item label="申请域名" required>
+      {method === 'dns-01' &&
+        ((renewal && !importing) || dnsProviders.length > 0) && (
+          <Form.Item label={translate('ui.dns_channel')} name="dnsProvider">
+            <Select
+              allowClear
+              options={
+                renewal && !importing
+                  ? [
+                      {
+                        value: inheritDNSProvider,
+                        label: translate(
+                          'ui.continue_the_original_authentication_channel',
+                        ),
+                      },
+                      ...dnsProviders,
+                    ]
+                  : dnsProviders
+              }
+              placeholder={translate(
+                'ui.manually_add_txt_records_while_leaving_space',
+              )}
+            />
+          </Form.Item>
+        )}
+      <Form.Item label={translate('ui.application_for_domain_name')} required>
         {domainOptions.length > 0 && (
           <Checkbox
             checked={domains.length === domainOptions.length}
@@ -261,7 +283,7 @@ export default function CertificateRequest({
             }
             style={{ marginBottom: SPACING.sm }}
           >
-            全选
+            {translate('ui.select_all')}
           </Checkbox>
         )}
         <Form.Item
@@ -272,7 +294,7 @@ export default function CertificateRequest({
               required: true,
               type: 'array',
               min: 1,
-              message: '请选择申请域名',
+              message: translate('ui.please_select_an_application_domain_name'),
             },
           ]}
         >
@@ -289,33 +311,40 @@ export default function CertificateRequest({
             <Select
               mode="tags"
               tokenSeparators={[',', ' ', '\n']}
-              placeholder="输入域名后按回车"
+              placeholder={translate('ui.press_back_when_entering_domain_name')}
             />
           )}
         </Form.Item>
       </Form.Item>
       {!siteId && !autoTempSite && method === 'http-01' && (
         <Form.Item
-          label="验证网站"
+          label={translate('ui.validation_of_website')}
           name="siteId"
           rules={[
-            { required: true, message: '请选择绑定这些域名的 80 端口网站' },
+            {
+              required: true,
+              message: translate('ui.select_the_80_port_site_to_bind_these'),
+            },
             {
               validator: (_, value) =>
                 !value || eligibleSites?.some((site) => site.id === value)
                   ? Promise.resolve()
                   : Promise.reject(
-                      new Error('所选网站未启用或未在 80 端口绑定全部域名'),
+                      new Error(
+                        translate(
+                          'ui.the_selected_site_is_disabled_or_some_domains',
+                        ),
+                      ),
                     ),
             },
           ]}
-          extra="仅显示已启用且在 80 端口绑定全部申请域名的网站。"
+          extra={translate('ui.displays_only_those_sites_that_are_enabled_and')}
         >
           <Select
             showSearch
             optionFilterProp="label"
             loading={sites.isFetching}
-            placeholder="选择验证网站"
+            placeholder={translate('ui.select_a_site_to_verify')}
             options={eligibleSites?.map((site) => ({
               value: site.id,
               label: `${site.name} · ${site.domains.join('、')}`,
@@ -327,42 +356,51 @@ export default function CertificateRequest({
         <Alert
           type="error"
           message={sites.error.message}
-          action={<Button onClick={() => void sites.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void sites.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       )}
       <Form.Item
         name="acceptTerms"
-        wrapperCol={{ sm: { offset: 5, span: 19 } }}
+        label={renewal ? ' ' : undefined}
+        wrapperCol={renewal ? undefined : { sm: { offset: 5, span: 19 } }}
         valuePropName="checked"
         rules={[
           {
             validator: (_, value) =>
               value
                 ? Promise.resolve()
-                : Promise.reject(new Error('请先同意服务条款')),
+                : Promise.reject(
+                    new Error(
+                      translate('ui.accept_the_terms_of_service_to_continue'),
+                    ),
+                  ),
           },
         ]}
       >
         <Checkbox>
-          同意{' '}
+          {translate('ui.agreed')}{' '}
           <Typography.Link
             href="https://letsencrypt.org/repository/"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Let's Encrypt 服务条款
+            {translate('ui.let_s_encrypt_service_terms')}
           </Typography.Link>
         </Checkbox>
       </Form.Item>
       {renewal && (
-        <Form.Item wrapperCol={{ sm: { offset: 5, span: 19 } }}>
+        <Form.Item label=" ">
           <Button
             type="primary"
             htmlType="submit"
             loading={busy === 'submit'}
             disabled={!!busy}
           >
-            申请续签
+            {translate('ui.request_for_renewal')}
           </Button>
         </Form.Item>
       )}
@@ -380,22 +418,14 @@ export default function CertificateRequest({
         />
       )}
       {renewal ? (
-        <Flex vertical gap={SPACING.lg}>
-          <Alert
-            type="info"
-            showIcon
-            message="Let's Encrypt 免费证书"
-            description="HTTP 验证需要域名指向本机且公网可访问 80 端口；手动 DNS 验证支持泛域名，每次申请或续签都需要添加新的 TXT 记录。"
-          />
-          {requestForm}
-        </Flex>
+        requestForm
       ) : (
         <Modal
-          title="申请免费证书"
+          title={translate('ui.applying_for_a_free_certificate')}
           open={requestOpen}
           destroyOnHidden
           width={LAYOUT.databaseModalWidth}
-          okText="申请证书"
+          okText={translate('ui.request_certificate')}
           confirmLoading={busy === 'submit'}
           okButtonProps={{ disabled: !!busy }}
           onOk={() => form.submit()}
@@ -410,8 +440,10 @@ export default function CertificateRequest({
             <Alert
               type="info"
               showIcon
-              message="Let's Encrypt 免费证书"
-              description="HTTP 验证需要域名指向本机且公网可访问 80 端口；手动 DNS 验证支持泛域名，每次申请或续签都需要添加新的 TXT 记录。"
+              message={translate('ui.let_s_encrypt_free_certificate')}
+              description={translate(
+                'ui.http_authentication_requires_domain_name_pointing_to_the',
+              )}
             />
             {error && (
               <Alert
@@ -427,7 +459,9 @@ export default function CertificateRequest({
         </Modal>
       )}
       <Flex justify="space-between" align="center">
-        <Typography.Text strong>申请记录</Typography.Text>
+        <Typography.Text strong>
+          {translate('ui.record_of_applications')}
+        </Typography.Text>
         <Space>
           {!renewal && (
             <Button
@@ -438,14 +472,14 @@ export default function CertificateRequest({
                 setRequestOpen(true);
               }}
             >
-              申请证书
+              {translate('ui.request_certificate')}
             </Button>
           )}
           <Button
             loading={orders.isFetching}
             onClick={() => void orders.refetch()}
           >
-            刷新
+            {translate('ui.refresh_2')}
           </Button>
         </Space>
       </Flex>
@@ -459,31 +493,37 @@ export default function CertificateRequest({
         pagination={{ pageSize: 5, hideOnSinglePage: true }}
         columns={[
           {
-            title: '域名',
+            title: translate('ui.domain_name'),
             dataIndex: 'domains',
             render: (items: string[]) => items.join('、'),
           },
-          { title: '算法', dataIndex: 'algorithm' },
+          { title: translate('ui.altitude'), dataIndex: 'algorithm' },
           {
-            title: '验证方式',
+            title: translate('ui.authentication_method'),
             dataIndex: 'method',
             render: (value: string) =>
-              value === 'dns-01' ? '手动 DNS' : 'HTTP 文件',
+              value === 'dns-01'
+                ? translate('ui.manual_dns')
+                : translate('ui.http_file'),
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             dataIndex: 'status',
             render: (value: CertificateOrder['status'], row) => (
               <Tag color={orderStates[value].color}>
                 {value === 'failed' && row.certificateId
-                  ? '部署失败'
+                  ? translate('ui.deployment_failed')
                   : orderStates[value].label}
               </Tag>
             ),
           },
-          { title: '申请时间', dataIndex: 'createdAt', render: formatTime },
           {
-            title: '操作',
+            title: translate('ui.timing_of_application'),
+            dataIndex: 'createdAt',
+            render: formatTime,
+          },
+          {
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -491,19 +531,14 @@ export default function CertificateRequest({
                   size="small"
                   onClick={() => setOrderId(row.id)}
                 >
-                  {row.status === 'pending' ? '配置 DNS' : '详情'}
+                  {row.status === 'pending'
+                    ? translate('ui.configure_dns')
+                    : translate('ui.details_2')}
                 </Button>
-                {row.taskId && (
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => showTask(row.taskId)}
-                  >
-                    任务
-                  </Button>
-                )}
                 {row.certificateId &&
-                  (row.status === 'valid' || row.status === 'failed') && (
+                  ((onDeploy &&
+                    (row.status === 'valid' || row.status === 'failed')) ||
+                    (row.autoDeploy && row.status === 'failed')) && (
                     <Button
                       type="link"
                       size="small"
@@ -511,7 +546,9 @@ export default function CertificateRequest({
                       loading={busy === `deploy-${row.id}`}
                       onClick={() => void deployOrder(row)}
                     >
-                      {row.status === 'failed' ? '重试部署' : '部署'}
+                      {row.status === 'failed'
+                        ? translate('ui.retry_deployment')
+                        : translate('ui.deployment')}
                     </Button>
                   )}
               </Space>
@@ -521,7 +558,7 @@ export default function CertificateRequest({
       />
       <Modal
         open={!!orderId}
-        title="证书申请详情"
+        title={translate('ui.details_of_certificate_application')}
         loading={detail.isPending && !!orderId}
         width={LAYOUT.databaseModalWidth}
         onCancel={() => setOrderId(undefined)}
@@ -530,7 +567,7 @@ export default function CertificateRequest({
             loading={detail.isFetching}
             onClick={() => void detail.refetch()}
           >
-            刷新状态
+            {translate('ui.refresh_status')}
           </Button>
         }
       >
@@ -552,29 +589,29 @@ export default function CertificateRequest({
               items={[
                 {
                   key: 'domains',
-                  label: '域名',
+                  label: translate('ui.domain_name'),
                   children: activeOrder.domains.join('、'),
                 },
                 {
                   key: 'algorithm',
-                  label: '证书算法',
+                  label: translate('ui.certificate_algorithm'),
                   children: activeOrder.algorithm,
                 },
                 {
                   key: 'deploy',
-                  label: '部署方式',
+                  label: translate('ui.deployment_pattern'),
                   children: activeOrder.autoDeploy
-                    ? '签发后自动部署'
-                    : '手动部署',
+                    ? translate('ui.auto_deployment_upon_issuance')
+                    : translate('ui.manual_deployment'),
                 },
                 {
                   key: 'status',
-                  label: '状态',
+                  label: translate('ui.status_3'),
                   children: (
                     <Tag color={orderStates[activeOrder.status].color}>
                       {activeOrder.status === 'failed' &&
                       activeOrder.certificateId
-                        ? '部署失败'
+                        ? translate('ui.deployment_failed')
                         : orderStates[activeOrder.status].label}
                     </Tag>
                   ),
@@ -590,8 +627,12 @@ export default function CertificateRequest({
                   <Alert
                     type="warning"
                     showIcon
-                    message="请在域名服务商添加以下 TXT 记录"
-                    description="同一个记录名可能有多个值，请全部保留。确认 DNS 已生效后再继续验证。"
+                    message={translate(
+                      'ui.please_add_the_following_txt_records_to_the',
+                    )}
+                    description={translate(
+                      'ui.there_may_be_multiple_values_for_the_same',
+                    )}
                   />
                   {activeOrder.challenges.map((challenge, index) => (
                     <Descriptions
@@ -602,13 +643,17 @@ export default function CertificateRequest({
                       items={[
                         {
                           key: 'domain',
-                          label: '域名',
+                          label: translate('ui.domain_name'),
                           children: challenge.domain,
                         },
-                        { key: 'type', label: '类型', children: 'TXT' },
+                        {
+                          key: 'type',
+                          label: translate('ui.type'),
+                          children: 'TXT',
+                        },
                         {
                           key: 'name',
-                          label: '记录名称',
+                          label: translate('ui.record_name'),
                           children: (
                             <Typography.Text
                               copyable
@@ -620,7 +665,7 @@ export default function CertificateRequest({
                         },
                         {
                           key: 'value',
-                          label: '记录值',
+                          label: translate('ui.record_value'),
                           children: (
                             <Typography.Text
                               copyable
@@ -647,11 +692,15 @@ export default function CertificateRequest({
                       })
                     }
                   >
-                    已添加 TXT，继续验证
+                    {translate('ui.added_txt_continue_validation')}
                   </Button>
                   <Popconfirm
-                    title="取消这条等待验证的申请？"
-                    description="面板将保留取消记录，你可以重新发起申请。"
+                    title={translate(
+                      'ui.cancel_this_application_pending_certification',
+                    )}
+                    description={translate(
+                      'ui.the_panel_will_keep_the_cancellation_record_and',
+                    )}
                     onConfirm={() =>
                       run('cancel', async () => {
                         await cancelCertificateOrder(activeOrder.id);
@@ -664,7 +713,7 @@ export default function CertificateRequest({
                       loading={busy === 'cancel'}
                       disabled={!!busy}
                     >
-                      取消申请
+                      {translate('ui.cancel_applications')}
                     </Button>
                   </Popconfirm>
                 </>
@@ -675,35 +724,42 @@ export default function CertificateRequest({
                 showIcon
                 message={
                   activeOrder.autoDeploy
-                    ? '证书已签发并自动部署'
-                    : '证书已保存到本地证书夹'
+                    ? translate(
+                        'ui.certificate_issued_and_automatically_deployed',
+                      )
+                    : translate(
+                        'ui.certificate_saved_to_local_certificate_folder',
+                      )
                 }
                 action={
+                  onDeploy &&
                   activeOrder.certificateId && (
                     <Button
                       disabled={!!busy}
                       loading={busy === `deploy-${activeOrder.id}`}
                       onClick={() => void deployOrder(activeOrder)}
                     >
-                      部署证书
+                      {translate('ui.deploy_certificate')}
                     </Button>
                   )
                 }
               />
             )}
-            {activeOrder.status === 'failed' && activeOrder.certificateId && (
-              <Button
-                type="primary"
-                disabled={!!busy}
-                loading={busy === `deploy-${activeOrder.id}`}
-                onClick={() => void deployOrder(activeOrder)}
-              >
-                重试部署
-              </Button>
-            )}
+            {(onDeploy || activeOrder.autoDeploy) &&
+              activeOrder.status === 'failed' &&
+              activeOrder.certificateId && (
+                <Button
+                  type="primary"
+                  disabled={!!busy}
+                  loading={busy === `deploy-${activeOrder.id}`}
+                  onClick={() => void deployOrder(activeOrder)}
+                >
+                  {translate('ui.retry_deployment')}
+                </Button>
+              )}
             {activeOrder.taskId && (
               <Button onClick={() => showTask(activeOrder.taskId)}>
-                查看任务日志
+                {translate('ui.view_task_log')}
               </Button>
             )}
           </Flex>
@@ -711,7 +767,7 @@ export default function CertificateRequest({
       </Modal>
       <TaskDrawer
         taskId={taskId}
-        title="申请证书"
+        title={translate('ui.request_certificate')}
         open={taskOpen}
         onClose={() => {
           setTaskOpen(false);

@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
+	"ezpanel/internal/store"
 	"fmt"
 	"html"
 	"io"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type FileShare struct {
@@ -34,12 +37,18 @@ type FileShare struct {
 	Identity      string     `json:"-"`
 	Code          string     `gorm:"size:32" json:"-"`
 	CodeHash      string     `json:"-"`
+	CodeEnc       string     `json:"-"`
 	HasCode       bool       `gorm:"-" json:"hasCode"`
 	NeedsRecreate bool       `gorm:"-" json:"needsRecreate,omitempty"`
 	ExpiresAt     *time.Time `json:"expiresAt"`
 	MaxDownloads  int        `json:"maxDownloads"`
 	DownloadCount int        `json:"downloadCount"`
 	CreatedAt     time.Time  `json:"createdAt"`
+}
+
+type fileShareDetail struct {
+	FileShare
+	Code string `json:"code,omitempty"`
 }
 
 func (s FileShare) displayName() string {
@@ -58,7 +67,7 @@ func (m *Module) RegisterPublicRoutes(r *gin.Engine) {
 
 func (m *Module) ensureShareTable() error {
 	if m.db == nil {
-		return errors.New("数据库未初始化")
+		return localize.Error("error.database_not_initialized")
 	}
 	return m.db.AutoMigrate(&FileShare{})
 }
@@ -73,9 +82,10 @@ func generateShareToken() (string, error) {
 
 func (m *Module) listShares(c *gin.Context) {
 	if err := m.ensureShareTable(); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	shares := []FileShare{}
 	query := m.db.WithContext(c.Request.Context()).Model(&FileShare{})
 	if input := c.Query("path"); input != "" {
@@ -86,6 +96,9 @@ func (m *Module) listShares(c *gin.Context) {
 		}
 		query = query.Where("file_path = ?", path)
 	}
+	if c.Query("active") == "true" {
+		query = query.Where("expires_at IS NULL OR expires_at > ?", time.Now().UTC())
+	}
 	var total int64
 	if response.PageRequested(c) {
 		page, size, ok := response.Page(c, 100, 8)
@@ -93,13 +106,13 @@ func (m *Module) listShares(c *gin.Context) {
 			return
 		}
 		if query.Count(&total).Error != nil {
-			response.Fail(c, response.System, "获取分享列表失败")
+			response.FailEvent(c, response.System, "api.failed_to_get_share_list")
 			return
 		}
 		query = query.Offset((page - 1) * size).Limit(size)
 	}
 	if err := query.Order("created_at DESC, token DESC").Find(&shares).Error; err != nil {
-		response.Fail(c, response.System, "获取分享列表失败")
+		response.FailEvent(c, response.System, "api.failed_to_get_share_list")
 		return
 	}
 	for i := range shares {
@@ -110,6 +123,32 @@ func (m *Module) listShares(c *gin.Context) {
 		}
 	}
 	response.OK(c, gin.H{"list": shares, "total": max(total, int64(len(shares)))})
+}
+
+func (m *Module) shareDetail(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var share FileShare
+	err := m.db.WithContext(c.Request.Context()).First(&share, "token = ?", c.Param("token")).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.FailEvent(c, response.NotFound, "api.share_link_does_not_exist")
+		return
+	}
+	if err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_get_share_list")
+		return
+	}
+	share.HasCode = share.CodeHash != ""
+	share.NeedsRecreate = share.Identity == "" || share.Identity == "-"
+	share.Name = share.displayName()
+	detail := fileShareDetail{FileShare: share}
+	if share.CodeEnc != "" {
+		detail.Code, err = store.Decrypt(m.cfg.Current().AESKey, share.CodeEnc)
+		if err != nil {
+			response.FailEvent(c, response.System, "api.failed_to_get_share_list")
+			return
+		}
+	}
+	response.OK(c, detail)
 }
 
 func (m *Module) markSharedEntries(ctx context.Context, rows []Entry) {
@@ -137,7 +176,7 @@ func (m *Module) markSharedEntries(ctx context.Context, rows []Entry) {
 
 func (m *Module) createShare(c *gin.Context) {
 	if err := m.ensureShareTable(); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	var req struct {
@@ -158,7 +197,7 @@ func (m *Module) createShare(c *gin.Context) {
 	}
 	file, info, err := m.openShareObject(path)
 	if errors.Is(err, errShareOutsideRoots) {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err != nil {
@@ -172,12 +211,12 @@ func (m *Module) createShare(c *gin.Context) {
 		name = fileName
 	}
 	if len([]rune(name)) > 255 {
-		response.Fail(c, response.Invalid, "分享名称不能超过255个字符")
+		response.FailEvent(c, response.Invalid, "api.share_name_cannot_exceed_255_characters")
 		return
 	}
 	code := strings.TrimSpace(req.Code)
 	if len(code) > 32 {
-		response.Fail(c, response.Invalid, "提取码不能超过32位")
+		response.FailEvent(c, response.Invalid, "api.the_extraction_code_cannot_exceed_32_bits")
 		return
 	}
 	if req.MaxDownloads < 0 {
@@ -185,13 +224,13 @@ func (m *Module) createShare(c *gin.Context) {
 	}
 	token, err := generateShareToken()
 	if err != nil {
-		response.Fail(c, response.System, "生成分享链接失败")
+		response.FailEvent(c, response.System, "api.failed_to_generate_shared_links")
 		return
 	}
 	var expiresAt *time.Time
 	if req.ExpireDays != nil {
 		if *req.ExpireDays < 0 {
-			response.Fail(c, response.Invalid, "有效期参数无效")
+			response.FailEvent(c, response.Invalid, "api.valid_period_parameter_invalid")
 			return
 		}
 		if *req.ExpireDays > 0 {
@@ -216,69 +255,86 @@ func (m *Module) createShare(c *gin.Context) {
 	if code != "" {
 		share.CodeHash = m.shareMAC("code", token, code)
 		share.HasCode = true
+		share.CodeEnc, err = store.Encrypt(m.cfg.Current().AESKey, code)
+		if err != nil {
+			response.FailEvent(c, response.System, "api.failed_to_save_shared_link")
+			return
+		}
 	}
 	if err := m.db.Create(&share).Error; err != nil {
-		response.Fail(c, response.System, "保存分享链接失败")
+		response.FailEvent(c, response.System, "api.failed_to_save_shared_link")
 		return
 	}
-	setAudit(c, "share-create", fmt.Sprintf("创建分享 %s (%s)", path, share.displayName()))
-	response.OK(c, struct {
-		FileShare
-		Code string `json:"code,omitempty"`
-	}{share, code})
+	setAudit(c, "share-create", "audit.file.created_share", path, share.displayName())
+	c.Header("Cache-Control", "no-store")
+	response.OK(c, fileShareDetail{FileShare: share, Code: code})
 }
 
 func (m *Module) deleteShare(c *gin.Context) {
 	if err := m.ensureShareTable(); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	token := strings.TrimSpace(c.Param("token"))
 	if token == "" {
-		response.Fail(c, response.Invalid, "无效的分享标识")
+		response.FailEvent(c, response.Invalid, "api.invalid_share_identifier")
 		return
 	}
-	res := m.db.Delete(&FileShare{}, "token = ?", token)
-	if res.Error != nil {
-		response.Fail(c, response.System, "撤销分享失败")
+	var share FileShare
+	var remaining int64
+	err := m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		result := tx.Clauses(clause.Returning{Columns: []clause.Column{{Name: "file_path"}}}).
+			Delete(&share, "token = ?", token)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Model(&FileShare{}).
+			Where("file_path = ? AND (expires_at IS NULL OR expires_at > ?)", share.FilePath, time.Now().UTC()).
+			Count(&remaining).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.FailEvent(c, response.NotFound, "api.share_link_does_not_exist")
 		return
 	}
-	if res.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "分享链接不存在")
+	if err != nil {
+		response.FailEvent(c, response.System, "api.unshare_sharing_failed")
 		return
 	}
-	setAudit(c, "share-delete", fmt.Sprintf("关闭分享 %s", token))
-	response.OK(c, nil)
+	setAudit(c, "share-delete", "audit.file.removed_share", token)
+	response.OK(c, gin.H{"filePath": share.FilePath, "shared": remaining > 0})
 }
 
 func (m *Module) findPublicShare(c *gin.Context) (*FileShare, bool) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
 	if m.db == nil {
-		renderShareMessage(c, http.StatusServiceUnavailable, "服务暂不可用", "数据库未初始化")
+		renderShareMessage(c, http.StatusServiceUnavailable, "share.service_not_available_for_the_time_being", "share.database_not_initialized")
 		return nil, false
 	}
 	token := strings.TrimSpace(c.Param("token"))
 	if token == "" {
-		renderShareMessage(c, http.StatusNotFound, "链接无效", "未找到对应的文件分享。")
+		renderShareMessage(c, http.StatusNotFound, "share.link_invalid", "share.no_corresponding_document_sharing_found")
 		return nil, false
 	}
 	var share FileShare
 	if err := m.db.First(&share, "token = ?", token).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			renderShareMessage(c, http.StatusNotFound, "分享不存在", "该分享链接不存在或已被撤销。")
+			renderShareMessage(c, http.StatusNotFound, "share.sharing_does_not_exist", "share.the_shared_link_does_not_exist_or")
 			return nil, false
 		}
-		renderShareMessage(c, http.StatusInternalServerError, "查询失败", "无法读取分享记录。")
+		renderShareMessage(c, http.StatusInternalServerError, "share.query_failed", "share.could_not_read_the_share_record")
 		return nil, false
 	}
 
 	if share.ExpiresAt != nil && time.Now().After(*share.ExpiresAt) {
-		renderShareMessage(c, http.StatusGone, "分享已过期", "该文件分享链接已超过有效期。")
+		renderShareMessage(c, http.StatusGone, "share.sharing_expired", "share.this_document_shares_links_that_have_exceeded")
 		return nil, false
 	}
 	if share.MaxDownloads > 0 && share.DownloadCount >= share.MaxDownloads {
-		renderShareMessage(c, http.StatusGone, "下载次数已满", "该文件分享链接已达到最大下载次数限制。")
+		renderShareMessage(c, http.StatusGone, "share.full_downloads", "share.this_document_has_reached_the_maximum_number")
 		return nil, false
 	}
 
@@ -292,25 +348,25 @@ func (m *Module) loadPublicShare(c *gin.Context, showCodeForm bool) (*FileShare,
 	}
 	// 旧记录只有路径，升级时无法验证它仍指向原分享对象。
 	if share.Identity == "" || share.Identity == "-" {
-		renderShareMessage(c, http.StatusGone, "分享需要重新创建", "请联系分享者获取新链接。")
+		renderShareMessage(c, http.StatusGone, "share.sharing_needs_to_be_recreated", "share.please_contact_the_sharer_for_a_new")
 		return nil, nil, nil, false
 	}
 	if share.CodeHash != "" && !m.shareUnlocked(c, share) {
 		if showCodeForm {
 			renderShareCodeForm(c, share.displayName(), share.Token, share.IsDir, "")
 		} else {
-			renderShareMessage(c, http.StatusForbidden, "分享尚未解锁", "请先打开分享首页并输入提取码。")
+			renderShareMessage(c, http.StatusForbidden, "share.sharing_is_not_unlocked", "share.please_open_the_shared_front_page_and")
 		}
 		return nil, nil, nil, false
 	}
 	file, info, err := m.openShareObject(share.FilePath)
 	if err != nil {
-		renderShareMessage(c, http.StatusNotFound, "文件不可访问", "原文件或目录已被移动、删除，或路径受保护。")
+		renderShareMessage(c, http.StatusNotFound, "share.file_is_not_accessible", "share.the_original_file_or_directory_has_been")
 		return nil, nil, nil, false
 	}
 	if share.Identity != shareIdentity(info) || share.IsDir != info.IsDir() {
 		file.Close()
-		renderShareMessage(c, http.StatusGone, "分享目标已变化", "请联系分享者重新创建链接。")
+		renderShareMessage(c, http.StatusGone, "share.sharing_objectives_changed", "share.ask_the_person_who_shared_this_item")
 		return nil, nil, nil, false
 	}
 	return share, file, info, true
@@ -337,7 +393,7 @@ func (m *Module) PublicShareHandler(c *gin.Context) {
 	}
 	files, err := m.collectSharedDirFiles(c.Request.Context(), share.FilePath, pathsafe.DirectoryTree{Root: target}, false)
 	if err != nil {
-		renderShareMessage(c, http.StatusInternalServerError, "读取目录失败", "无法读取分享目录内容。")
+		renderShareMessage(c, http.StatusInternalServerError, "share.reading_directory_failed", "share.could_not_read_the_shared_directory")
 		return
 	}
 	renderShareDirPage(c, *share, files)
@@ -357,18 +413,18 @@ func (m *Module) PublicShareDownloadHandler(c *gin.Context) {
 	}
 	rel := c.Query("file")
 	if !fs.ValidPath(rel) || rel == "." || m.checkSharePath(filepath.Join(share.FilePath, rel)) != nil {
-		renderShareMessage(c, http.StatusForbidden, "无效文件路径", "目标文件受保护或路径无效。")
+		renderShareMessage(c, http.StatusForbidden, "share.invalid_file_path", "share.target_file_is_either_protected_or_path")
 		return
 	}
 	file, err := (pathsafe.DirectoryTree{Root: target}).Open(rel)
 	if err != nil {
-		renderShareMessage(c, http.StatusNotFound, "文件不存在", "请求的文件不存在。")
+		renderShareMessage(c, http.StatusNotFound, "share.file_does_not_exist", "share.the_requested_document_does_not_exist")
 		return
 	}
 	defer file.Close()
 	finfo, err := file.Stat()
 	if err != nil || !finfo.Mode().IsRegular() {
-		renderShareMessage(c, http.StatusNotFound, "文件不存在", "请求的文件不存在。")
+		renderShareMessage(c, http.StatusNotFound, "share.file_does_not_exist", "share.the_requested_document_does_not_exist")
 		return
 	}
 	if m.consumeShareDownload(c, share.Token) {
@@ -383,14 +439,14 @@ func (m *Module) PublicShareArchiveHandler(c *gin.Context) {
 	}
 	defer target.Close()
 	if !info.IsDir() {
-		renderShareMessage(c, http.StatusBadRequest, "不支持打包下载", "仅目录分享支持一键打包下载。")
+		renderShareMessage(c, http.StatusBadRequest, "share.unsupported_package_downloads", "share.only_directory_sharing_supports_one_type_of")
 		return
 	}
 
 	release := m.shareControl.beginArchive(share.Token)
 	if release == nil {
 		c.Header("Retry-After", "5")
-		renderShareMessage(c, http.StatusTooManyRequests, "打包繁忙", "请稍后再试，或单独下载文件。")
+		renderShareMessage(c, http.StatusTooManyRequests, "share.packing_up", "share.please_try_again_at_a_later_stage")
 		return
 	}
 	defer release()
@@ -398,11 +454,11 @@ func (m *Module) PublicShareArchiveHandler(c *gin.Context) {
 	root := pathsafe.DirectoryTree{Root: target}
 	items, err := m.collectSharedDirFiles(c.Request.Context(), share.FilePath, root, true)
 	if errors.Is(err, errShareArchiveLimit) {
-		renderShareMessage(c, http.StatusRequestEntityTooLarge, "目录超出打包限制", "一键打包最多支持 1000 个文件、压缩前合计 500 MiB。请单独下载文件或拆分目录。")
+		renderShareMessage(c, http.StatusRequestEntityTooLarge, "share.the_directory_exceeded_the_packing_limit", "share.a_single_click_package_supports_up_to")
 		return
 	}
 	if err != nil {
-		renderShareMessage(c, http.StatusInternalServerError, "读取目录失败", "无法读取分享目录内容。")
+		renderShareMessage(c, http.StatusInternalServerError, "share.reading_directory_failed", "share.could_not_read_the_shared_directory")
 		return
 	}
 
@@ -456,7 +512,7 @@ const (
 	shareMaxFiles        = 1000
 )
 
-var errShareArchiveLimit = errors.New("分享目录超出打包限制")
+var errShareArchiveLimit = localize.Error("error.share_directory_exceeding_packing_limit")
 
 type sharedFileItem struct {
 	RelPath string
@@ -543,35 +599,37 @@ func formatShareSize(size int64) string {
 
 func renderShareDirPage(c *gin.Context, share FileShare, files []sharedFileItem) {
 	displayName := share.displayName()
-	expiryText := "永久有效"
+	locale := localize.FromRequest(c.Request)
+	expiryText := locale.Render(localize.New("panel.never_expires"))
 	if share.ExpiresAt != nil {
-		expiryText = "有效期至 " + share.ExpiresAt.Local().Format("2006-01-02 15:04")
+		expiryText = locale.Render(localize.New("panel.expires_on", fmt.Sprintf("%s", share.ExpiresAt.Local().Format("2006-01-02 15:04"))))
 	}
 	archiveHref := fmt.Sprintf("/share/%s/archive", url.PathEscape(share.Token))
 
 	var rows strings.Builder
 	if len(files) == 0 {
-		rows.WriteString(`<tr><td colspan="4" class="empty">该目录暂无可下载的文件</td></tr>`)
+		rows.WriteString(`<tr><td colspan="4" class="empty">` + html.EscapeString(locale.Render(localize.New("panel.this_directory_has_no_files_available_for"))) + `</td></tr>`)
 	} else {
 		for _, item := range files {
 			dlHref := fmt.Sprintf("/share/%s/download?file=%s", url.PathEscape(share.Token), url.QueryEscape(item.RelPath))
 			rows.WriteString(fmt.Sprintf(
-				`<tr><td class="name" title="%s">%s</td><td class="size">%s</td><td class="time">%s</td><td class="op"><a class="btn-dl" href="%s">下载</a></td></tr>`,
+				`<tr><td class="name" title="%s">%s</td><td class="size">%s</td><td class="time">%s</td><td class="op"><a class="btn-dl" href="%s">%s</a></td></tr>`,
 				html.EscapeString(item.RelPath),
 				html.EscapeString(item.RelPath),
 				html.EscapeString(formatShareSize(item.Size)),
 				html.EscapeString(item.ModTime.Local().Format("2006-01-02 15:04")),
 				html.EscapeString(dlHref),
+				html.EscapeString(locale.Render(localize.New("panel.download"))),
 			))
 		}
 	}
 
 	body := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="%s">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>%s - 文件分享</title>
+<title>%s - %s</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;padding:24px 16px;background:#f5f7fa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1f2937}
@@ -600,36 +658,45 @@ td.op,th.op{white-space:nowrap;width:90px;text-align:right}
 <div class="header">
 <div>
 <h1 class="title">%s</h1>
-<div class="meta">%s · 共 %d 个文件</div>
+<div class="meta">%s · %s</div>
 </div>
-<a class="btn-primary" href="%s">一键打包下载</a>
+<a class="btn-primary" href="%s">%s</a>
 </div>
 <div class="table-wrap">
 <table>
-<thead><tr><th>文件名</th><th class="size">大小</th><th class="time">修改时间</th><th class="op">操作</th></tr></thead>
+<thead><tr><th>%s</th><th class="size">%s</th><th class="time">%s</th><th class="op">%s</th></tr></thead>
 <tbody>%s</tbody>
 </table>
 </div>
 </div>
 </body>
 </html>`,
+		string(locale),
 		html.EscapeString(displayName),
+		html.EscapeString(locale.Render(localize.New("panel.file_share"))),
 		html.EscapeString(displayName),
 		html.EscapeString(expiryText),
-		len(files),
+		html.EscapeString(locale.Render(localize.New("panel.files", fmt.Sprintf("%d", len(files))))),
 		html.EscapeString(archiveHref),
+		html.EscapeString(locale.Render(localize.New("panel.download_zip"))),
+		html.EscapeString(locale.Render(localize.New("panel.file_name"))),
+		html.EscapeString(locale.Render(localize.New("panel.size"))),
+		html.EscapeString(locale.Render(localize.New("panel.modified"))),
+		html.EscapeString(locale.Render(localize.New("panel.actions"))),
 		rows.String(),
 	)
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(body))
 }
 
 func renderShareMessage(c *gin.Context, status int, title, desc string) {
+	locale := localize.FromRequest(c.Request)
+	title, desc = locale.Render(localize.New(title)), locale.Render(localize.New(desc))
 	body := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="%s">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>%s - 文件分享</title>
+<title>%s - %s</title>
 <style>
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f5f7fa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1f2937}
 .card{background:#fff;border-radius:12px;padding:32px;max-width:400px;width:90%%;box-shadow:0 8px 24px rgba(15,23,42,.08);text-align:center}
@@ -638,25 +705,28 @@ p{margin:0;color:#6b7280;font-size:14px;line-height:1.6}
 </style>
 </head>
 <body><div class="card"><h1>%s</h1><p>%s</p></div></body>
-</html>`, html.EscapeString(title), html.EscapeString(title), html.EscapeString(desc))
+</html>`, string(locale), html.EscapeString(title), html.EscapeString(locale.Render(localize.New("panel.file_share"))), html.EscapeString(title), html.EscapeString(desc))
 	c.Data(status, "text/html; charset=utf-8", []byte(body))
 }
 
 func renderShareCodeForm(c *gin.Context, displayName, token string, isDir bool, errMsg string) {
+	// 允许浏览器为同源 POST 表单发送真实 Origin，跨站仍不发送 Referer。
+	c.Header("Referrer-Policy", "same-origin")
+	locale := localize.FromRequest(c.Request)
 	errBlock := ""
 	if errMsg != "" {
-		errBlock = fmt.Sprintf(`<div class="err">%s</div>`, html.EscapeString(errMsg))
+		errBlock = fmt.Sprintf(`<div class="err">%s</div>`, html.EscapeString(locale.Render(localize.New(errMsg))))
 	}
-	btnText := "下载文件"
+	btnText := "share.download_file"
 	if isDir {
-		btnText = "查看文件"
+		btnText = "share.view_files"
 	}
 	body := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="%s">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>提取文件 - %s</title>
+<title>%s - %s</title>
 <style>
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f5f7fa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1f2937}
 .card{background:#fff;border-radius:12px;padding:32px;max-width:420px;width:90%%;box-shadow:0 8px 24px rgba(15,23,42,.08)}
@@ -672,15 +742,18 @@ button:hover{background:#4096ff}
 </head>
 <body>
 <div class="card">
-<h1>请输入提取码</h1>
-<p class="file">分享：%s</p>
+<h1>%s</h1>
+<p class="file">%s: %s</p>
 <form method="POST" action="/share/%s/unlock">
-<input type="text" name="code" placeholder="输入提取码" autofocus required />
+<input type="text" name="code" placeholder="%s" autofocus required />
 <button type="submit">%s</button>
 </form>
 %s
 </div>
 </body>
-</html>`, html.EscapeString(displayName), html.EscapeString(displayName), html.EscapeString(url.PathEscape(token)), btnText, errBlock)
+</html>`, string(locale), html.EscapeString(locale.Render(localize.New("panel.access_shared_files"))), html.EscapeString(displayName),
+		html.EscapeString(locale.Render(localize.New("panel.enter_the_access_code"))), html.EscapeString(locale.Render(localize.New("panel.shared_file"))),
+		html.EscapeString(displayName), html.EscapeString(url.PathEscape(token)),
+		html.EscapeString(locale.Render(localize.New("panel.access_code"))), html.EscapeString(locale.Render(localize.New(btnText))), errBlock)
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(body))
 }

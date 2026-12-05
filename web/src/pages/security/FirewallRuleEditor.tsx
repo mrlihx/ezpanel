@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { firewallRuleNames } from './firewallLabels';
 import {
   DatePicker,
@@ -42,7 +43,7 @@ export default function FirewallRuleEditor({
   return (
     <Modal
       open={!!editing}
-      title={`${editing === 'new' ? '添加' : '修改'}${firewallRuleNames[kind]}`}
+      title={`${editing === 'new' ? translate('ui.add_2') : translate('ui.edit_2')}${firewallRuleNames[kind]}`}
       width={LAYOUT.shellWidth}
       maskClosable={false}
       confirmLoading={working}
@@ -82,7 +83,7 @@ export default function FirewallRuleEditor({
           );
           setEditing(undefined);
           await query.refetch();
-          message.success('规则已保存');
+          message.success(translate('ui.rules_saved'));
         } finally {
           setWorking(false);
         }
@@ -99,7 +100,7 @@ export default function FirewallRuleEditor({
           <>
             <Form.Item
               name="protocol"
-              label="协议"
+              label={translate('ui.agreements')}
               rules={[{ required: true }]}
             >
               <Select
@@ -112,12 +113,18 @@ export default function FirewallRuleEditor({
             </Form.Item>
             <Form.Item
               name="ports"
-              label={kind === 'forward' ? '源端口' : '端口'}
+              label={
+                kind === 'forward'
+                  ? translate('ui.source_port')
+                  : translate('ui.port')
+              }
               rules={[{ required: true }]}
             >
               <Input
                 placeholder={
-                  kind === 'forward' ? '如8080' : '如80、80,443、8000-8100'
+                  kind === 'forward'
+                    ? translate('ui.like_8080')
+                    : translate('ui.for_example_80_80_443_8000_8100')
                 }
               />
             </Form.Item>
@@ -125,12 +132,16 @@ export default function FirewallRuleEditor({
         )}
         {kind === 'forward' && (
           <>
-            <Form.Item name="targetIP" label="目标IP">
-              <Input placeholder="留空则转发到本机127.0.0.1" />
+            <Form.Item name="targetIP" label={translate('ui.target_ip')}>
+              <Input
+                placeholder={translate(
+                  'ui.leave_a_blank_and_forward_it_to_this',
+                )}
+              />
             </Form.Item>
             <Form.Item
               name="targetPort"
-              label="目标端口"
+              label={translate('ui.destination_port')}
               rules={[{ required: true }]}
             >
               <InputNumber min={1} max={65535} style={{ width: '100%' }} />
@@ -141,44 +152,60 @@ export default function FirewallRuleEditor({
           <>
             <Form.Item
               name="countries"
-              label="国家/地区"
-              rules={[{ required: true, message: '请选择国家或地区' }]}
+              label={translate('ui.country_area')}
+              rules={[
+                {
+                  required: true,
+                  message: translate('ui.please_select_a_country_or_area'),
+                },
+              ]}
             >
               <Select
                 mode="multiple"
                 showSearch
                 optionFilterProp="label"
                 options={countryOptions}
-                placeholder="可选择多个国家或地区"
+                placeholder={translate(
+                  'ui.several_countries_or_areas_are_selected',
+                )}
                 maxTagCount="responsive"
               />
             </Form.Item>
-            <Form.Item name="portMode" label="端口">
+            <Form.Item name="portMode" label={translate('ui.port')}>
               <Select
                 options={[
-                  { value: 'all', label: '全部端口' },
-                  { value: 'specified', label: '指定端口' },
+                  { value: 'all', label: translate('ui.all_ports') },
+                  { value: 'specified', label: translate('ui.specify_port') },
                 ]}
               />
             </Form.Item>
             {portMode === 'specified' && (
               <Form.Item
                 name="ports"
-                label="指定端口"
-                rules={[{ required: true, message: '请输入端口' }]}
+                label={translate('ui.specify_port')}
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_port'),
+                  },
+                ]}
               >
-                <Input placeholder="如80,443、8000-8100，匹配TCP/UDP" />
+                <Input
+                  placeholder={translate(
+                    'ui.for_example_80_443_8000_8100_matching_tcp',
+                  )}
+                />
               </Form.Item>
             )}
           </>
         ) : (
           <>
             {kind !== 'ip' && (
-              <Form.Item name="peerMode" label="来源">
+              <Form.Item name="peerMode" label={translate('ui.source')}>
                 <Select
                   options={[
-                    { value: 'all', label: '所有IP' },
-                    { value: 'specified', label: '指定IP' },
+                    { value: 'all', label: translate('ui.all_ips') },
+                    { value: 'specified', label: translate('ui.assign_ip') },
                   ]}
                 />
               </Form.Item>
@@ -186,9 +213,18 @@ export default function FirewallRuleEditor({
             {(kind === 'ip' || peerMode === 'specified') && (
               <Form.Item
                 name="peer"
-                label={kind === 'ip' ? 'IP地址/网段' : '指定IP'}
-                rules={[{ required: true, message: '请输入IP或网段' }]}
-                extra="每行一个IP或CIDR网段，可填写多个。"
+                label={
+                  kind === 'ip'
+                    ? translate('ui.ip_address_web')
+                    : translate('ui.assign_ip')
+                }
+                rules={[
+                  {
+                    required: true,
+                    message: translate('ui.please_enter_an_ip_or_web_section'),
+                  },
+                ]}
+                extra={translate('ui.one_ip_or_cidr_section_per_line_which')}
               >
                 <Input.TextArea
                   rows={5}
@@ -200,41 +236,49 @@ export default function FirewallRuleEditor({
         )}
         {kind !== 'forward' && (
           <>
-            <Form.Item name="policy" label="策略" rules={[{ required: true }]}>
+            <Form.Item
+              name="policy"
+              label={translate('ui.policy')}
+              rules={[{ required: true }]}
+            >
               <Select
                 options={[
-                  { label: '放行', value: 'allow' },
-                  { label: '拒绝', value: 'deny' },
+                  { label: translate('ui.let_go'), value: 'allow' },
+                  { label: translate('ui.reject'), value: 'deny' },
                 ]}
               />
             </Form.Item>
             {kind !== 'region' && (
               <Form.Item
                 name="direction"
-                label="方向"
+                label={translate('ui.direction')}
                 rules={[{ required: true }]}
               >
                 <Select
                   options={[
-                    { label: '入站', value: 'in' },
-                    { label: '出站', value: 'out' },
+                    { label: translate('ui.inbound'), value: 'in' },
+                    { label: translate('ui.outbound'), value: 'out' },
                   ]}
                 />
               </Form.Item>
             )}
           </>
         )}
-        <Form.Item name="enabled" label="启用规则" valuePropName="checked">
+        <Form.Item
+          name="enabled"
+          label={translate('ui.enable_rules')}
+          valuePropName="checked"
+        >
           <Switch />
         </Form.Item>
-        <Form.Item name="remark" label="备注">
+        <Form.Item name="remark" label={translate('ui.notes')}>
           <Input maxLength={150} />
         </Form.Item>
         {kind === 'ip' && (
-          <Form.Item name="expiresAt" label="过期时间">
+          <Form.Item name="expiresAt" label={translate('ui.expiry_time')}>
             <DatePicker
               showTime
-              placeholder="留空为永久"
+              placeholder={translate('ui.leave_blank_for_no_expiration')}
               style={{ width: '100%' }}
             />
           </Form.Item>

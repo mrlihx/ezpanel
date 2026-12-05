@@ -1,5 +1,7 @@
 # EzPanel演示插件（ezpanel-demo-plugin）
 
+简体中文 · [English](README.en.md)
+
 - **插件 ID**：`ezpanel-demo-plugin`
 - **当前版本**：`0.2.1`
 - **作者**：EzPanel

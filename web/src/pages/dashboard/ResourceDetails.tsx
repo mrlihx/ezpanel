@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -72,10 +73,14 @@ function TopProcesses({ sort, live }: { sort: 'cpu' | 'mem'; live: boolean }) {
   return (
     <>
       <Typography.Text strong>
-        {sort === 'cpu' ? 'CPU' : '内存'}占用率前 5 的进程
+        {sort === 'cpu' ? 'CPU' : translate('ui.memory')}
+        {translate('ui.process_before_occupancy_rate_5')}
       </Typography.Text>
       {list.isLoadingError ? (
-        <Alert type="error" message="进程信息读取失败" />
+        <Alert
+          type="error"
+          message={translate('ui.process_information_reading_failed')}
+        />
       ) : (
         <ContentSizedTable<Process>
           fillColumn="name"
@@ -85,11 +90,15 @@ function TopProcesses({ sort, live }: { sort: 'cpu' | 'mem'; live: boolean }) {
           loading={list.isPending}
           dataSource={list.data}
           columns={[
-            { title: '进程', dataIndex: 'name', ellipsis: true },
+            {
+              title: translate('ui.process'),
+              dataIndex: 'name',
+              ellipsis: true,
+            },
             ...(sort === 'mem'
               ? [
                   {
-                    title: '内存',
+                    title: translate('ui.memory'),
                     width: 78,
                     render: (_: unknown, process: Process) =>
                       bytes(process.memoryBytes),
@@ -97,14 +106,14 @@ function TopProcesses({ sort, live }: { sort: 'cpu' | 'mem'; live: boolean }) {
                 ]
               : []),
             {
-              title: '占比',
+              title: translate('ui.percentage'),
               width: 64,
               render: (_, process) => number(process[sort], '%'),
             },
             ...(isAdmin
               ? [
                   {
-                    title: '操作',
+                    title: translate('ui.actions_2'),
                     width: 52,
                     render: (_: unknown, process: Process) =>
                       terminateButton(process),
@@ -135,14 +144,14 @@ function ResourceDetails({
     case 'load':
       content = (
         <>
-          {fields('平均负载', [
-            ['最近 1 分钟', number(load?.l1)],
-            ['最近 5 分钟', number(load?.l5)],
-            ['最近 15 分钟', number(load?.l15)],
+          {fields(translate('ui.average_load'), [
+            [translate('ui.recent_1_minute'), number(load?.l1)],
+            [translate('ui.recent_5_minutes'), number(load?.l5)],
+            [translate('ui.recent_15_minutes'), number(load?.l15)],
           ])}
           <div style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
             <Typography.Text type="secondary">
-              活动进程 / 总进程：
+              {translate('ui.activity_process_overall_process')}
             </Typography.Text>
             <Typography.Text>
               {load && (load.procsTotal ?? 0) > 0
@@ -155,27 +164,27 @@ function ResourceDetails({
       break;
     case 'cpu': {
       const breakdown: [string, string][] = [
-        ['用户态', 'user'],
-        ['内核态', 'system'],
+        [translate('ui.user_state'), 'user'],
+        [translate('ui.kernel_state'), 'system'],
         ['Nice', 'nice'],
-        ['空闲', 'idle'],
-        ['I/O 等待', 'iowait'],
-        ['硬中断', 'irq'],
-        ['软中断', 'softirq'],
+        [translate('ui.free'), 'idle'],
+        [translate('ui.i_o_waiting'), 'iowait'],
+        [translate('ui.hard_interrupt'), 'irq'],
+        [translate('ui.soft_break'), 'softirq'],
       ];
       content = (
         <>
           {fields(cpu.model || 'CPU', [
-            ['物理核心', cpu.physicalCores],
-            ['逻辑核心', cpu.cores],
+            [translate('ui.physical_core'), cpu.physicalCores],
+            [translate('ui.logical_core'), cpu.cores],
             [
-              'CPU 频率',
+              translate('ui.cpu_frequency'),
               cpu.frequencyMHz > 0 ? number(cpu.frequencyMHz, ' MHz') : '—',
             ],
           ])}
           {cpu.perCore?.length
             ? fields(
-                '核心使用率',
+                translate('ui.core_usage'),
                 cpu.perCore.map((core) => [
                   core.name.toUpperCase(),
                   number(core.usage, '%'),
@@ -184,7 +193,7 @@ function ResourceDetails({
             : null}
           {cpu.breakdown
             ? fields(
-                'CPU 占用',
+                translate('ui.cpu_occupation'),
                 breakdown.map(([label, key]) => [
                   label,
                   number(cpu.breakdown?.[key], '%'),
@@ -196,40 +205,42 @@ function ResourceDetails({
       break;
     }
     case 'memory':
-      content = fields('系统内存', [
-        ['总量', bytes(mem?.total)],
-        ['已用', bytes(mem?.used)],
-        ['空闲', bytes(mem?.free)],
-        ['可用', bytes(mem?.available)],
-        ['共享', bytes(mem?.shared)],
-        ['缓存', bytes(mem?.cached)],
-        ['使用率', number(mem?.usedPercent, '%')],
+      content = fields(translate('ui.system_storage'), [
+        [translate('ui.total_4'), bytes(mem?.total)],
+        [translate('ui.used'), bytes(mem?.used)],
+        [translate('ui.free'), bytes(mem?.free)],
+        [translate('ui.available'), bytes(mem?.available)],
+        [translate('ui.share'), bytes(mem?.shared)],
+        [translate('ui.cache'), bytes(mem?.cached)],
+        [translate('ui.usage'), number(mem?.usedPercent, '%')],
       ]);
       break;
     case 'disk':
       content = root ? (
         <>
           {fields('', [
-            ['挂载点', root.mount],
-            ['类型', root.fstype],
-            ['文件系统', root.device || '—'],
+            [translate('ui.mount_point'), root.mount],
+            [translate('ui.type'), root.fstype],
+            [translate('ui.file_system'), root.device || '—'],
           ])}
           {root.inodesTotal > 0 &&
             fields('Inode', [
-              ['总数', root.inodesTotal.toLocaleString()],
-              ['已用', root.inodesUsed.toLocaleString()],
-              ['空闲', root.inodesFree.toLocaleString()],
-              ['使用率', number(root.inodesUsedPercent, '%')],
+              [translate('ui.total_2'), root.inodesTotal.toLocaleString()],
+              [translate('ui.used'), root.inodesUsed.toLocaleString()],
+              [translate('ui.free'), root.inodesFree.toLocaleString()],
+              [translate('ui.usage'), number(root.inodesUsedPercent, '%')],
             ])}
-          {fields('磁盘容量', [
-            ['总量', bytes(root.total)],
-            ['已用', bytes(root.used)],
-            ['空闲', bytes(root.free)],
-            ['使用率', number(root.usedPercent, '%')],
+          {fields(translate('ui.disk_capacity'), [
+            [translate('ui.total_4'), bytes(root.total)],
+            [translate('ui.used'), bytes(root.used)],
+            [translate('ui.free'), bytes(root.free)],
+            [translate('ui.usage'), number(root.usedPercent, '%')],
           ])}
         </>
       ) : (
-        <Typography.Text type="secondary">暂未取得根磁盘信息</Typography.Text>
+        <Typography.Text type="secondary">
+          {translate('ui.no_root_disk_information_yet_obtained')}
+        </Typography.Text>
       );
       break;
   }
@@ -282,7 +293,7 @@ export default function ResourcePopover({
     >
       <div
         role="group"
-        aria-label={`${title}详情`}
+        aria-label={translate('ui.details', title)}
         tabIndex={0}
         className="overview-resource-trigger"
       >

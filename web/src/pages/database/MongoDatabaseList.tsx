@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { confirmations } from '../../i18n';
 import { useDatabaseRowSelection } from './useDatabaseRowSelection';
 import { useState } from 'react';
 import ResourceActions, {
@@ -115,10 +117,10 @@ export default function MongoDatabaseList({
         id: result.taskId,
         title:
           selectedAction === 'password'
-            ? '修改MongoDB密码'
+            ? translate('ui.modify_mongodb_password')
             : selectedAction === 'backup'
-              ? '备份MongoDB数据库'
-              : '删除MongoDB数据库',
+              ? translate('ui.backup_mongodb_database')
+              : translate('ui.delete_mongodb_database'),
       });
       setOperation(undefined);
       setVerify(false);
@@ -132,13 +134,13 @@ export default function MongoDatabaseList({
     databases: MongoDatabase[],
   ) {
     if (databases.length > 100) {
-      message.info('每批最多操作100个数据库');
+      message.info(translate('ui.select_up_to_100_databases_per_operation'));
       return;
     }
     const resolvedPrefix = databases[0]?._prefix || prefix;
     if (databases.some((row) => (row._prefix || prefix) !== resolvedPrefix)) {
       message.warning(
-        '批量操作仅支持同一 MongoDB 实例下的数据库，请先筛选单个实例',
+        translate('ui.batch_operation_only_supports_the_database_under_the'),
       );
       return;
     }
@@ -148,9 +150,13 @@ export default function MongoDatabaseList({
     setVerify(false);
     if (selectedAction === 'backup') {
       modal.confirm({
-        title: `备份选中的${databases.length}个数据库？`,
-        content:
-          '使用mongodump创建本地BSON压缩归档，包含集合及索引定义。备份期间有写入时不保证跨集合时间点一致。',
+        title: translate(
+          'ui.back_up_the_selected_databases_2',
+          databases.length,
+        ),
+        content: translate(
+          'ui.creates_a_local_bson_compression_archive_using_mongodump',
+        ),
         onOk: () => submit('backup', names, {}, resolvedPrefix),
       });
     } else {
@@ -195,7 +201,7 @@ export default function MongoDatabaseList({
           pageSize: size,
           showSizeChanger: true,
           pageSizeOptions: [10, 20, 50, 100],
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => translate('ui.entries', total),
           onChange: onPageChange,
         }}
         footer={() => (
@@ -207,27 +213,29 @@ export default function MongoDatabaseList({
               disabled={busy}
             />
             <Select
-              aria-label="批量操作类型"
+              aria-label={translate('ui.batch_operations_type')}
               style={{ width: 144 }}
               value={action}
               onChange={setAction}
               options={[
-                { value: 'password', label: '修改密码' },
-                { value: 'backup', label: '备份数据库' },
-                { value: 'delete', label: '删除数据库' },
+                { value: 'password', label: translate('ui.change_password') },
+                { value: 'backup', label: translate('ui.backup_database') },
+                { value: 'delete', label: translate('ui.delete_database') },
               ]}
             />
             <Button
               disabled={!selectedRows.length || busy}
               onClick={() => open(action, selectedRows)}
             >
-              批量操作（已选{selectedRows.length}项）
+              {translate('ui.batch_operations_selected')}
+              {selectedRows.length}
+              {translate('ui.item_4')}
             </Button>
           </Flex>
         )}
         columns={[
           {
-            title: '数据库名',
+            title: translate('ui.database_name'),
             dataIndex: 'name',
             minWidth: 160,
             render: (name: string, row) => (
@@ -240,19 +248,21 @@ export default function MongoDatabaseList({
             ),
           },
           {
-            title: '用户名',
+            title: translate('ui.username'),
             key: 'username',
             minWidth: 136,
             render: (_, row) => (
               <Tooltip title={row.userNotice}>
                 {row.userNotice
-                  ? '无法读取'
-                  : row.username || row.users.join('、') || '无本库用户'}
+                  ? translate('ui.unable_to_read')
+                  : row.username ||
+                    row.users.join('、') ||
+                    translate('ui.no_home_library_users')}
               </Tooltip>
             ),
           },
           {
-            title: '密码',
+            title: translate('ui.password'),
             minWidth: 120,
             render: (_, row) => (
               <MongoPassword
@@ -263,7 +273,7 @@ export default function MongoDatabaseList({
             ),
           },
           {
-            title: '备份',
+            title: translate('ui.backup_2'),
             minWidth: 102,
             render: (_, row) => (
               <Button
@@ -276,12 +286,14 @@ export default function MongoDatabaseList({
                   })
                 }
               >
-                {row.backupCount ? `${row.backupCount}份备份` : '无备份'}
+                {row.backupCount
+                  ? translate('ui.backup', row.backupCount)
+                  : translate('ui.no_backup')}
               </Button>
             ),
           },
           {
-            title: '数据库位置',
+            title: translate('ui.database_location'),
             key: 'location',
             minWidth: 132,
             width: 150,
@@ -289,7 +301,7 @@ export default function MongoDatabaseList({
             render: (_, row) => row._location || locationLabel || 'MongoDB',
           },
           {
-            title: '备注',
+            title: translate('ui.notes'),
             key: 'remark',
             minWidth: 136,
             width: 220,
@@ -297,7 +309,7 @@ export default function MongoDatabaseList({
               <InlineRemark
                 key={`${row._connectionId || connectionId}-${row.name}-${row.remark}`}
                 value={row.remark}
-                label={`编辑${row.name}备注`}
+                label={translate('ui.edit_remarks', row.name)}
                 onSave={async (remark) => {
                   await request(
                     `${row._prefix || prefix}/databases/${encodeURIComponent(row.name)}/metadata`,
@@ -309,7 +321,7 @@ export default function MongoDatabaseList({
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             minWidth: 128,
             fixed: fixedActions,
             width: 180,
@@ -322,7 +334,7 @@ export default function MongoDatabaseList({
                     onData(row.name, row._connectionId || connectionId)
                   }
                 >
-                  数据
+                  {translate('ui.data')}
                 </Button>
                 <Tooltip title={row.userNotice}>
                   <Button
@@ -335,7 +347,9 @@ export default function MongoDatabaseList({
                       ])
                     }
                   >
-                    {row.users.length ? '改密' : '补建账号'}
+                    {row.users.length
+                      ? translate('ui.change_password_2')
+                      : translate('ui.completing_account_number')}
                   </Button>
                 </Tooltip>
                 <Button
@@ -346,7 +360,7 @@ export default function MongoDatabaseList({
                     onDelete(row.name, row._connectionId || connectionId)
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
                 <ResourceActions
                   items={pluginActions(
@@ -362,14 +376,16 @@ export default function MongoDatabaseList({
       />
       {backup && (
         <BackupsModal
-          title={`[${backup.name}] 数据库备份`}
+          title={translate('ui.database_backup', backup.name)}
           scope={{
             kind: 'mongodb',
             connectionId: backup.connectionId,
             database: backup.name,
           }}
           allowCreate
-          onStarted={(id) => setTask({ id, title: '备份MongoDB数据库' })}
+          onStarted={(id) =>
+            setTask({ id, title: translate('ui.backup_mongodb_database') })
+          }
           onClose={() => setBackup(undefined)}
         />
       )}
@@ -377,10 +393,10 @@ export default function MongoDatabaseList({
         open={!!operation}
         title={
           operation?.action === 'password'
-            ? '修改MongoDB数据库密码'
+            ? translate('ui.modify_the_mongodb_database_password')
             : operation?.action === 'createAccount'
-              ? '补建 MongoDB 专属账号'
-              : '删除MongoDB数据库'
+              ? translate('ui.completing_mongodb_account')
+              : translate('ui.delete_mongodb_database')
         }
         width={LAYOUT.databaseModalWidth}
         maskClosable={false}
@@ -403,7 +419,7 @@ export default function MongoDatabaseList({
               );
               setOperation(undefined);
               onChanged();
-              message.success('专属账号已创建');
+              message.success(translate('ui.dedicated_account_created'));
             } finally {
               setBusy(false);
             }
@@ -424,14 +440,16 @@ export default function MongoDatabaseList({
           <Alert
             type="warning"
             showIcon
-            message="数据库内的所有数据将永久删除，无法恢复，请核对以上数据库。"
+            message={translate(
+              'ui.all_data_in_the_database_will_be_permanently',
+            )}
           />
         ) : (
           <Form form={form} layout="vertical">
             {operation?.action === 'createAccount' ? (
               <Form.Item
                 name="username"
-                label="专属用户名"
+                label={translate('ui.dedicated_username')}
                 rules={[{ required: true, max: 128 }]}
               >
                 <Input autoComplete="off" />
@@ -439,8 +457,15 @@ export default function MongoDatabaseList({
             ) : passwordRow ? (
               <Form.Item
                 name="username"
-                label="实际用户名"
-                rules={[{ required: true, message: '请选择此库实际用户' }]}
+                label={translate('ui.actual_username')}
+                rules={[
+                  {
+                    required: true,
+                    message: translate(
+                      'ui.please_select_the_actual_user_of_this_library',
+                    ),
+                  },
+                ]}
               >
                 <Select
                   options={passwordRow.users.map((user) => ({
@@ -453,14 +478,19 @@ export default function MongoDatabaseList({
               <Alert
                 type="info"
                 style={{ marginBottom: 16 }}
-                message="逐库修改已记录且仍存在的专属用户，或本库唯一用户；无用户或多个用户无法确定时，该项失败并保留原密码。"
+                message={translate(
+                  'ui.discrepancies_recorded_exclusive_users_that_still_exist_or',
+                )}
               />
             )}
             <Form.Item
               name="password"
-              label="新密码"
+              label={translate('ui.new_password')}
               rules={[
-                { required: true, message: '请输入新密码' },
+                {
+                  required: true,
+                  message: translate('ui.please_enter_a_new_password'),
+                },
                 { max: 1024 },
               ]}
             >
@@ -471,27 +501,37 @@ export default function MongoDatabaseList({
       </Modal>
       <Modal
         open={verify}
-        title="二次验证信息—删除数据库"
+        title={translate(
+          'ui.secondary_authentication_of_information_delete_database',
+        )}
         maskClosable={false}
         confirmLoading={busy}
         onCancel={() => setVerify(false)}
         okButtonProps={{
           danger: true,
-          disabled: confirmation !== '删除数据库',
+          disabled: confirmation !== confirmations.database.label,
         }}
         onOk={() =>
           operation &&
           submit(
             'delete',
             operation.names,
-            { confirmation },
+            {
+              confirmation:
+                confirmation === confirmations.database.label
+                  ? confirmations.database.code
+                  : '',
+            },
             operation.targetPrefix,
           )
         }
       >
         <Typography.Paragraph>
-          请输入「删除数据库」确认永久删除已选{operation?.names.length}
-          个数据库。
+          {translate(
+            'ui.type_to_permanently_delete_the_selected_databases',
+            confirmations.database.label,
+            operation?.names.length ?? 0,
+          )}
         </Typography.Paragraph>
         <Input
           value={confirmation}
@@ -500,7 +540,7 @@ export default function MongoDatabaseList({
       </Modal>
       <TaskDrawer
         taskId={task?.id ?? null}
-        title={task?.title ?? 'MongoDB任务'}
+        title={task?.title ?? translate('ui.mongodb_mission')}
         open={!!task}
         onClose={() => setTask(undefined)}
         onSettled={(finished) => {
@@ -530,8 +570,10 @@ function MongoPassword({
   const [busy, setBusy] = useState(false);
   if (!row.hasPassword)
     return (
-      <Tooltip title="只能显示面板记录的专属账号密码，MongoDB不能还原已有密码">
-        未记录
+      <Tooltip
+        title={translate('ui.only_the_unique_account_code_recorded_in_the')}
+      >
+        {translate('ui.not_recorded')}
       </Tooltip>
     );
   return (
@@ -543,7 +585,11 @@ function MongoPassword({
         type="text"
         size="small"
         loading={busy}
-        aria-label={value === undefined ? '显示密码' : '隐藏密码'}
+        aria-label={
+          value === undefined
+            ? translate('ui.show_password')
+            : translate('ui.hide_password')
+        }
         icon={
           value === undefined ? (
             <Eye size={14} strokeWidth={1.9} />

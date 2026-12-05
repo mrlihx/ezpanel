@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 const containerCatalogSource = "docker-hub"
@@ -261,7 +263,7 @@ func (m *Manager) publishedContainerReleases(ctx context.Context, id string, ref
 		err := m.refreshContainerVersions(ctx, id, rows)
 		lock.Unlock()
 		if err != nil {
-			return nil, fmt.Errorf("查询 Docker Hub 的 %s 镜像失败：%w", Name(id), err)
+			return nil, localize.Wrap("error.query_docker_hub_image_failed", 1, fmt.Sprintf("%s", Name(id)), err)
 		}
 	}
 	cache := m.containerVersionInfo(id).List

@@ -34,11 +34,17 @@ func TestOpLogClearKeepsRecordsWhenRewriteFails(t *testing.T) {
 	if _, err := ClearOpLogs(db, OpLogFilter{}, nil); err == nil {
 		t.Fatal("clearing unexpectedly succeeded")
 	}
-	rows, total := QueryOpLogs(db, OpLogFilter{Page: 1, Size: 1})
+	rows, total, err := QueryOpLogs(db, OpLogFilter{Page: 1, Size: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if total != 2 || len(rows) != 1 || rows[0].CreatedAt.Unix() != 2 {
 		t.Fatalf("logs after failed clear = %+v, total = %d", rows, total)
 	}
-	ascRows, ascTotal := QueryOpLogs(db, OpLogFilter{OrderAsc: true})
+	ascRows, ascTotal, err := QueryOpLogs(db, OpLogFilter{OrderAsc: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if ascTotal != 2 || len(ascRows) != 2 || ascRows[0].CreatedAt.Unix() != 1 || ascRows[1].CreatedAt.Unix() != 2 {
 		t.Fatalf("asc logs = %+v, total = %d", ascRows, ascTotal)
 	}

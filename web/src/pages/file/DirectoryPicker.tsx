@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -57,31 +58,31 @@ export default function DirectoryPicker({
   const parts = current.split('/').filter(Boolean);
   return (
     <Modal
-      title="选择文件夹"
+      title={translate('ui.select_folder')}
       open
       width={LAYOUT.trashModalWidth}
       onCancel={onClose}
       onOk={() => onSelect(target)}
       okButtonProps={{ disabled: query.isFetching || !!query.error }}
-      okText="确认"
+      okText={translate('ui.confirm_2')}
     >
       <div className="file-picker-toolbar">
         <Button
           icon={<ArrowUpOutlined />}
-          aria-label="上一级目录"
+          aria-label={translate('ui.upper_directory')}
           disabled={current === '/'}
           onClick={() => go(current.slice(0, current.lastIndexOf('/')) || '/')}
         />
         <Input.Search
-          aria-label="目录绝对路径"
+          aria-label={translate('ui.absolute_directory_path')}
           value={address}
           onChange={(event) => setAddress(event.target.value)}
           onSearch={go}
-          enterButton="前往"
+          enterButton={translate('ui.go')}
         />
         <Button
           icon={<ReloadOutlined />}
-          aria-label="刷新目录"
+          aria-label={translate('ui.refresh_directory')}
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         />
@@ -91,7 +92,7 @@ export default function DirectoryPicker({
           {
             title: (
               <Button type="link" size="small" onClick={() => go('/')}>
-                根目录
+                {translate('ui.root_directory')}
               </Button>
             ),
           },
@@ -114,12 +115,12 @@ export default function DirectoryPicker({
           onClick={() => {
             let name = '';
             modal.confirm({
-              title: '新建文件夹',
+              title: translate('ui.new_folder'),
               content: (
                 <Input
                   autoFocus
-                  aria-label="文件夹名称"
-                  placeholder="请输入文件夹名称"
+                  aria-label={translate('ui.folder_name_2')}
+                  placeholder={translate('ui.please_enter_a_folder_name')}
                   onChange={(event) => {
                     name = event.target.value;
                   }}
@@ -133,8 +134,10 @@ export default function DirectoryPicker({
                   name === '..' ||
                   name.includes('/')
                 ) {
-                  void message.error('请输入有效的文件夹名称');
-                  return Promise.reject(new Error('文件夹名称无效'));
+                  void message.error(translate('ui.enter_a_valid_folder_name'));
+                  return Promise.reject(
+                    new Error(translate('ui.invalid_folder_name')),
+                  );
                 }
                 const path = `${current === '/' ? '' : current}/${name}`;
                 await files('/create', {
@@ -147,11 +150,11 @@ export default function DirectoryPicker({
             });
           }}
         >
-          新建文件夹
+          {translate('ui.new_folder')}
         </Button>
         <Input.Search
           key={current}
-          placeholder="搜索文件夹"
+          placeholder={translate('ui.search_folders')}
           allowClear
           onSearch={(value) => {
             setKeyword(value);
@@ -195,7 +198,7 @@ export default function DirectoryPicker({
         }}
         columns={[
           {
-            title: '名称',
+            title: translate('ui.name'),
             dataIndex: 'name',
             render: (_, row) => (
               <Button
@@ -212,20 +215,26 @@ export default function DirectoryPicker({
             ),
           },
           {
-            title: '修改时间',
+            title: translate('ui.modified'),
             dataIndex: 'modTime',
             width: 185,
             render: formatTime,
           },
           {
-            title: '权限/所有者',
+            title: translate('ui.permission_owner'),
             width: 160,
             render: (_, row) => `${row.mode} / ${row.owner}`,
           },
         ]}
       />
-      <Typography.Text>当前选中文件夹：</Typography.Text>
-      <Input value={target} readOnly aria-label="当前选中文件夹" />
+      <Typography.Text>
+        {translate('ui.synchronising_folder_3')}
+      </Typography.Text>
+      <Input
+        value={target}
+        readOnly
+        aria-label={translate('ui.current_selected_folder')}
+      />
     </Modal>
   );
 }

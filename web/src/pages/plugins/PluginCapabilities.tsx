@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -109,20 +110,22 @@ const eventPrerequisites: Record<string, string> = {
 };
 
 const eventTitles: Record<string, string> = {
-  'site.backup.finished': '网站备份完成',
-  'certificate.renewal.finished': '证书续期完成',
-  'site.project.finished': '网站项目任务完成',
-  'compose.task.finished': 'Compose 任务完成',
-  'database.backup.finished': '数据库备份任务完成',
+  'site.backup.finished': translate('ui.website_backup_complete'),
+  'certificate.renewal.finished': translate('ui.certificate_renewal_complete'),
+  'site.project.finished': translate(
+    'ui.web_site_project_assignments_completed',
+  ),
+  'compose.task.finished': translate('ui.compose_task_accomplished'),
+  'database.backup.finished': translate('ui.database_backup_completed'),
 };
 const statuses: Record<string, string> = {
-  running: '运行中',
-  success: '成功',
-  failed: '失败',
-  interrupted: '已中断',
-  pending: '待投递',
-  sent: '已投递',
-  skipped: '已跳过',
+  running: translate('ui.running_2'),
+  success: translate('ui.success'),
+  failed: translate('ui.failed'),
+  interrupted: translate('ui.interrupted'),
+  pending: translate('ui.pending'),
+  sent: translate('ui.delivered'),
+  skipped: translate('ui.skipped'),
 };
 
 export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
@@ -177,7 +180,7 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
           queryKey: ['plugins', 'choices', plugin.id],
         }),
       ]);
-      void message.success('插件授权和计划已保存');
+      void message.success(translate('ui.plugin_authorization_and_plan_saved'));
     } catch {
       // 请求层已显示保存失败原因。
     } finally {
@@ -197,43 +200,53 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
       void query.refetch();
     } catch (error) {
       void message.error(
-        error instanceof Error ? error.message : '任务启动失败',
+        error instanceof Error
+          ? error.message
+          : translate('ui.job_launch_failed'),
       );
     } finally {
       setRunningJob(undefined);
     }
   }
   const columns: TableColumnsType<Run> = [
-    { title: '任务', dataIndex: 'target' },
+    { title: translate('ui.tasks'), dataIndex: 'target' },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       dataIndex: 'status',
       render: (status: string) => statuses[status] ?? status,
     },
-    { title: '开始时间', dataIndex: 'startedAt', render: formatTime },
     {
-      title: '操作',
+      title: translate('ui.start_time_2'),
+      dataIndex: 'startedAt',
+      render: formatTime,
+    },
+    {
+      title: translate('ui.actions_2'),
       render: (_, row) => (
         <Button type="link" onClick={() => setTaskId(row.taskId)}>
-          查看日志
+          {translate('ui.view_log')}
         </Button>
       ),
     },
   ];
   const deliveryColumns: TableColumnsType<Delivery> = [
     {
-      title: '事件',
+      title: translate('ui.events'),
       dataIndex: 'eventName',
       render: (name: string) => eventTitles[name] ?? name,
     },
     {
-      title: '状态',
+      title: translate('ui.status_3'),
       dataIndex: 'status',
       render: (status: string) => statuses[status] ?? status,
     },
-    { title: '尝试次数', dataIndex: 'attempts' },
-    { title: '最后更新', dataIndex: 'updatedAt', render: formatTime },
-    { title: '失败原因', dataIndex: 'lastError' },
+    { title: translate('ui.number_of_attempts'), dataIndex: 'attempts' },
+    {
+      title: translate('ui.last_update'),
+      dataIndex: 'updatedAt',
+      render: formatTime,
+    },
+    { title: translate('ui.reason_for_failure'), dataIndex: 'lastError' },
   ];
 
   return (
@@ -245,7 +258,11 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
         </Flex>
       )}
       {data && !hasSettings && (
-        <Empty description="此插件无需资源授权或执行计划" />
+        <Empty
+          description={translate(
+            'ui.the_plugin_does_not_require_resource_authorization_or',
+          )}
+        />
       )}
       {data && hasSettings && (
         <div className="app-settings-stack">
@@ -294,7 +311,9 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
             <div className="app-settings-stack">
               {data.scopes.length > 0 && (
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">资源授权</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.resource_authorization')}
+                  </div>
                   {data.scopes.map((scope, index) => (
                     <Form.Item
                       key={scope.kind}
@@ -302,9 +321,14 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                       name={['resources', scope.kind]}
                       extra={
                         scope.disabled
-                          ? '对应能力权限已关闭，请先在「能力」页开启'
+                          ? translate(
+                              'ui.response_permissions_are_closed_please_start_on_the',
+                            )
                           : scope.disabledPermissions?.length
-                            ? `部分能力已关闭：${scope.disabledPermissions.join('、')}`
+                            ? translate(
+                                'ui.some_of_the_capabilities_have_been_closed',
+                                scope.disabledPermissions.join('、'),
+                              )
                             : undefined
                       }
                       style={
@@ -319,7 +343,9 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                             selection?.mode === 'selected' &&
                             !selection.ids.length
                               ? Promise.reject(
-                                  new Error(`请选择${scope.label}`),
+                                  new Error(
+                                    translate('ui.select', scope.label),
+                                  ),
                                 )
                               : Promise.resolve(),
                         },
@@ -335,7 +361,7 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                 !!data.events?.length) && (
                 <div className="app-settings-section">
                   <div className="app-settings-section-title">
-                    凭据、通知与事件
+                    {translate('ui.evidence_notification_and_events')}
                   </div>
                   {data.credentialSlots?.map((slot) => (
                     <Form.Item
@@ -344,7 +370,9 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                       name={['credentials', slot.id]}
                       extra={
                         credentialsDisabled
-                          ? '「读取外部凭据」（credentials.read）权限已关闭，请先在「能力」页开启'
+                          ? translate(
+                              'ui.access_to_external_sources_read_has_been_disabled',
+                            )
                           : undefined
                       }
                     >
@@ -353,7 +381,9 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                         disabled={credentialsDisabled}
                         style={{ maxWidth: 420 }}
                         loading={credentials.isFetching}
-                        placeholder="选择面板设置中的外部凭据"
+                        placeholder={translate(
+                          'ui.select_external_credential_in_panel_settings',
+                        )}
                         options={credentials.data?.map((item) => ({
                           value: item.id,
                           label: item.name,
@@ -363,11 +393,13 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                   ))}
                   {data.notifications && (
                     <Form.Item
-                      label="通知渠道"
+                      label={translate('ui.channel_of_notification')}
                       name="channelId"
                       extra={
                         notificationsDisabled
-                          ? '「发送通知」（notifications.send）权限已关闭，请先在「能力」页开启'
+                          ? translate(
+                              'ui.send_notifications_send_permission_closed_please_start_on',
+                            )
                           : undefined
                       }
                     >
@@ -375,7 +407,9 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                         allowClear
                         disabled={notificationsDisabled}
                         style={{ maxWidth: 420 }}
-                        placeholder="选择已有的通知渠道"
+                        placeholder={translate(
+                          'ui.selection_of_existing_channels_for_notification',
+                        )}
                         options={data.channels?.map((channel) => ({
                           value: channel.id,
                           label: channel.name,
@@ -385,11 +419,13 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                   )}
                   {!!data.events?.length && (
                     <Form.Item
-                      label="事件订阅"
+                      label={translate('ui.event_subscriptions')}
                       name="events"
                       extra={
                         eventsDisabled
-                          ? '「订阅面板事件」（events.subscribe）权限已关闭，请先在「能力」页开启'
+                          ? translate(
+                              'ui.subscription_to_panel_event_events_subscribe_permission_has',
+                            )
                           : undefined
                       }
                       style={{ marginBottom: 0 }}
@@ -410,7 +446,7 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                             value: name,
                             disabled: eventsDisabled || prereqDisabled,
                             label: prereqDisabled
-                              ? `${title}（需开启 ${prereq}）`
+                              ? translate('ui.to_open', title, prereq)
                               : title,
                           };
                         })}
@@ -421,7 +457,9 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
               )}
               {!!data.jobs?.length && (
                 <div className="app-settings-section">
-                  <div className="app-settings-section-title">定时任务</div>
+                  <div className="app-settings-section-title">
+                    {translate('ui.time_job')}
+                  </div>
                   {data.jobs.map((job, index) => (
                     <Form.Item
                       key={job.id}
@@ -434,15 +472,19 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                       extra={
                         <>
                           {jobsDisabled
-                            ? '「执行插件任务」（jobs.run）权限已关闭，请先在「能力」页开启。'
-                            : '五段 Cron，使用面板时区。留空可停止调度。'}
+                            ? translate(
+                                'ui.the_permission_to_exercise_the_plug_in_jobs',
+                              )
+                            : translate(
+                                'ui.section_cron_panel_time_zone_leave_space_to',
+                              )}
                           {job.webhook && (
                             <div>
                               Webhook{' '}
                               <code>{`/plugin-webhooks/${plugin.id}/${job.id}`}</code>
                               {webhookDisabled && (
                                 <Tag style={{ marginInlineStart: 6 }}>
-                                  已关闭
+                                  {translate('ui.closed')}
                                 </Tag>
                               )}
                             </div>
@@ -460,7 +502,10 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                             disabled={jobsDisabled}
                             style={{ flex: 1 }}
                             placeholder="0 8 * * *"
-                            aria-label={`${job.title}执行计划`}
+                            aria-label={translate(
+                              'ui.implementation_plan',
+                              job.title,
+                            )}
                           />
                         </Form.Item>
                         <Button
@@ -473,7 +518,7 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                             else void run(job.id);
                           }}
                         >
-                          立即运行
+                          {translate('ui.run_now')}
                         </Button>
                       </Flex>
                     </Form.Item>
@@ -482,14 +527,16 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
               )}
               <Flex justify="flex-start">
                 <Button type="primary" htmlType="submit" loading={busy}>
-                  保存授权
+                  {translate('ui.save_permissions')}
                 </Button>
               </Flex>
             </div>
           </Form>
           {(!!data.jobs?.length || data.tasks.length > 0) && (
             <div className="app-settings-section">
-              <div className="app-settings-section-title">任务执行记录</div>
+              <div className="app-settings-section-title">
+                {translate('ui.mission_performance_records')}
+              </div>
               <Table
                 rowKey="taskId"
                 size="small"
@@ -497,13 +544,17 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                 dataSource={data.tasks}
                 pagination={{ pageSize: 5, hideOnSinglePage: true }}
                 scroll={{ x: true }}
-                locale={{ emptyText: '暂无插件任务记录' }}
+                locale={{
+                  emptyText: translate('ui.task_record_not_available'),
+                }}
               />
             </div>
           )}
           {!!data.events?.length && (
             <div className="app-settings-section">
-              <div className="app-settings-section-title">事件投递记录</div>
+              <div className="app-settings-section-title">
+                {translate('ui.event_delivery_record')}
+              </div>
               <Table
                 rowKey="id"
                 size="small"
@@ -511,7 +562,11 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
                 dataSource={data.deliveries}
                 pagination={{ pageSize: 5, hideOnSinglePage: true }}
                 scroll={{ x: true }}
-                locale={{ emptyText: '暂无事件投递记录' }}
+                locale={{
+                  emptyText: translate(
+                    'ui.there_is_no_record_of_events_delivered',
+                  ),
+                }}
               />
             </div>
           )}
@@ -547,7 +602,7 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
               </Form.Item>
             ))}
             <Button type="primary" htmlType="submit" loading={!!runningJob}>
-              运行
+              {translate('ui.run')}
             </Button>
           </Form>
         </Modal>
@@ -555,7 +610,7 @@ export default function PluginCapabilities({ plugin }: { plugin: Plugin }) {
       <TaskDrawer
         taskId={taskId}
         open={!!taskId}
-        title="插件任务"
+        title={translate('ui.plugin_task')}
         onClose={() => setTaskId(null)}
         onSettled={() => void query.refetch()}
       />
@@ -612,7 +667,7 @@ function ResourceScopeInput({
         <Radio.Group
           disabled={scope.disabled}
           optionType="button"
-          aria-label={`${scope.label}授权范围`}
+          aria-label={translate('ui.scope_of_the_mandate', scope.label)}
           value={value.mode}
           onChange={(event) => {
             if (scope.disabled) return;
@@ -627,20 +682,23 @@ function ResourceScopeInput({
             });
           }}
         >
-          <Radio.Button value="off">未授权</Radio.Button>
-          <Radio.Button value="all">全部</Radio.Button>
+          <Radio.Button value="off">
+            {translate('ui.unauthorized')}
+          </Radio.Button>
+          <Radio.Button value="all">{translate('ui.all_2')}</Radio.Button>
           <Radio.Button
             value="selected"
             onClick={() => {
               if (!scope.disabled && value.mode === 'selected') openPicker();
             }}
           >
-            指定
+            {translate('ui.assign')}
           </Radio.Button>
         </Radio.Group>
         {value.mode === 'all' && (
           <Typography.Text type="secondary">
-            包含当前及以后新增的{scope.label}
+            {translate('ui.include_current_and_future_additions')}
+            {scope.label}
           </Typography.Text>
         )}
         {value.mode === 'selected' && (
@@ -658,18 +716,21 @@ function ResourceScopeInput({
           >
             {value.ids.length
               ? scope.disabled
-                ? `已选 ${value.ids.length} 项`
-                : `已选 ${value.ids.length} 项 · 点击修改`
-              : `点击勾选${scope.label}`}
+                ? translate('ui.selected_item', value.ids.length)
+                : translate(
+                    'ui.selected_item_click_to_change',
+                    value.ids.length,
+                  )
+              : translate('ui.click_to_check', scope.label)}
           </Tag>
         )}
       </Flex>
       <Modal
         open={open}
-        title={`选择授权的${scope.label}`}
+        title={translate('ui.select_the_authorized_person', scope.label)}
         width={520}
-        okText="确定"
-        cancelText="取消"
+        okText={translate('ui.ok_2')}
+        cancelText={translate('ui.cancel_2')}
         destroyOnHidden
         onCancel={() => setOpen(false)}
         onOk={() => {
@@ -685,18 +746,23 @@ function ResourceScopeInput({
             <Alert
               type="warning"
               showIcon
-              message={`部分${scope.label}暂时无法读取，选择「全部」仍可授权大类。`}
+              message={translate(
+                'ui.part_the_choice_of_all_can_still_be',
+                scope.label,
+              )}
             />
           )}
           <Input
             allowClear
-            placeholder={`搜索${scope.label}...`}
+            placeholder={translate('ui.search_4', scope.label)}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
           />
           <Flex justify="space-between" align="center">
             <Typography.Text type="secondary">
-              已选 {draftIds.length} / {options.length} 项
+              {translate('ui.selected')}
+              {draftIds.length} / {options.length}
+              {translate('ui.item')}
             </Typography.Text>
             <Flex gap={SPACING.xs}>
               <Button
@@ -712,7 +778,7 @@ function ResourceScopeInput({
                   ])
                 }
               >
-                全选
+                {translate('ui.select_all')}
               </Button>
               <Button
                 type="link"
@@ -720,7 +786,7 @@ function ResourceScopeInput({
                 disabled={!draftIds.length}
                 onClick={() => setDraftIds([])}
               >
-                清空
+                {translate('ui.clear_3')}
               </Button>
             </Flex>
           </Flex>
@@ -735,7 +801,10 @@ function ResourceScopeInput({
             {filteredOptions.length === 0 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={`暂无可选${scope.label}`}
+                description={translate(
+                  'ui.no_choice_at_this_time',
+                  scope.label,
+                )}
                 style={{ marginBlock: SPACING.lg }}
               />
             ) : (

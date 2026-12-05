@@ -6,6 +6,7 @@ import (
 	"ezpanel/internal/catalog"
 	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,8 +18,8 @@ import (
 	"time"
 )
 
-var ErrUnsupported = errors.New("系统或软件不支持受控管理")
-var ErrBusy = errors.New("软件安装、卸载或服务操作正在运行")
+var ErrUnsupported = localize.Error("error.controlled_management_is_not_supported_by_the")
+var ErrBusy = localize.Error("error.software_installation_uninstalling_or_service_operation_running")
 
 type System struct {
 	ID      string `json:"id"`
@@ -26,6 +27,7 @@ type System struct {
 	Command string `json:"-"`
 }
 type State struct {
+	DisplayName         string   `json:"displayName,omitempty"`
 	RunningInstances    int      `json:"runningInstances,omitempty"`
 	InstanceCount       int      `json:"instanceCount"`
 	InstallDir          string   `json:"installDir,omitempty"`
@@ -42,6 +44,8 @@ type State struct {
 	Version             *string  `json:"version"`
 	InstalledVersions   []string `json:"installedVersions,omitempty"`
 	PkgManager          string   `json:"pkgManager"`
+	PkgManagerLabel     string   `json:"pkgManagerLabel,omitempty"`
+	PkgManagerCode      string   `json:"-"`
 	Manageable          bool     `json:"manageable"`
 	Category            string   `json:"category"`
 	Description         string   `json:"description"`
@@ -223,7 +227,7 @@ func (m *Manager) Status(ctx context.Context, id string) (State, error) {
 	}
 	sys, e := m.Detect()
 	if e != nil {
-		state.Reason = e.Error()
+		state.Reason = localize.StoreError(e)
 		return state, e
 	}
 	state.PkgManager = sys.Manager
@@ -238,23 +242,22 @@ func (m *Manager) Status(ctx context.Context, id string) (State, error) {
 		}
 		args := append([]string{"-W", "-f=" + format + "\n"}, aliases...)
 		r, e = m.Run(ctx, 30*time.Second, nil, "/usr/bin/dpkg-query", args...)
-	} else if hostTool {
+	} else {
 		args := append([]string{"-q", "--qf", "%{NAME} installed %{VERSION}-%{RELEASE}\n"}, aliases...)
 		r, e = m.Run(ctx, 30*time.Second, nil, "/usr/bin/rpm", args...)
-	} else {
-		r, e = m.Run(ctx, 30*time.Second, nil, "/usr/bin/rpm", "-qa", "--qf", "%{NAME}\n")
 	}
 	// 不存在的候选包可令整次查询退出1，已安装部分仍在标准输出。
-	if r.Truncated || (e != nil && ((sys.Manager != "apt-get" && !hostTool) || r.ExitCode != 1)) {
-		state.Reason = "读取系统软件包状态失败"
-		return state, errors.New(state.Reason)
+	if r.Truncated || (e != nil && r.ExitCode != 1) {
+		err := localize.Error("software.reason.failed_to_read_system_package_state")
+		state.Reason = localize.StoreError(err)
+		return state, err
 	}
 	if ctx.Err() != nil {
 		return state, ctx.Err()
 	}
 	for _, line := range strings.Split(r.Stdout, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 0 || ((sys.Manager == "apt-get" || hostTool) && (len(fields) < 2 || fields[1] != "installed")) {
+		if len(fields) < 2 || fields[1] != "installed" {
 			continue
 		}
 		name, _, _ := strings.Cut(fields[0], ":")
@@ -289,7 +292,7 @@ func (m *Manager) Status(ctx context.Context, id string) (State, error) {
 		if !hostTool {
 			r, err := m.Run(ctx, 30*time.Second, nil, path, arg)
 			if err != nil {
-				state.Reason = "无法读取程序版本，不能确认程序归属"
+				state.Reason = localize.Encode(localize.New("software.reason.could_not_read_the_program_version_could"))
 				unmanaged = true
 				state.Installed = true
 				continue
@@ -328,7 +331,7 @@ func (m *Manager) Status(ctx context.Context, id string) (State, error) {
 		}
 		if !owned {
 			unmanaged = true
-			state.Reason = "检测到非本商店可接管的程序，不支持覆盖安装或卸载"
+			state.Reason = localize.Encode(localize.New("software.reason.non_storage_take_over_program_detected_does"))
 		}
 		if !hostTool || !owned {
 			state.Installed = true
@@ -360,17 +363,17 @@ func (m *Manager) Status(ctx context.Context, id string) (State, error) {
 		}
 	}
 	if state.Installed && !unmanaged && len(a.units) > 0 && state.Unit == "" && state.Reason == "" {
-		state.Reason = "未检测到可管理的服务；可卸载仓库包后重新安装"
+		state.Reason = localize.Encode(localize.New("software.reason.undetected_administrative_services_re_installable_after_unloaded"))
 	}
 	if state.Installed && !state.Uninstallable && state.Reason == "" {
-		state.Reason = "软件不属于可管理的系统仓库包"
+		state.Reason = localize.Encode(localize.New("software.reason.software_is_not_part_of_a_manageable"))
 	}
 	if id == "rsync" && state.Manageable && state.Running != nil && !*state.Running {
 		if _, err := os.Stat(m.rsyncDetachedPath()); err == nil {
 			state.Installed, state.Manageable, state.Uninstallable, state.Updateable = false, false, false, false
 			state.Running = nil
 			state.rsyncDetached = true
-			state.Reason = "系统 Rsync 包已保留，安装将恢复接收服务"
+			state.Reason = localize.Encode(localize.New("software.reason.the_system_rsync_package_has_been_retained"))
 		}
 	}
 	return state, nil
@@ -407,7 +410,7 @@ func (m *Manager) candidate(ctx context.Context, sys System, a application) (str
 			}
 			r, e := m.Run(ctx, 30*time.Second, nil, path, "policy", pkg)
 			if e != nil {
-				return "", fmt.Errorf("读取软件源候选包失败: %w", e)
+				return "", localize.Wrap("error.failed_to_read_candidate_packages_from_the", 0, e)
 			}
 			for _, line := range strings.Split(r.Stdout, "\n") {
 				value, ok := strings.CutPrefix(strings.TrimSpace(line), "Candidate:")
@@ -425,7 +428,7 @@ func (m *Manager) candidate(ctx context.Context, sys System, a application) (str
 			return "", ctx.Err()
 		}
 	}
-	return "", errors.New("当前系统仓库没有可用安装包；不会添加第三方源")
+	return "", localize.Error("error.no_installation_packages_available_in_the_current")
 }
 func (m *Manager) Catalog(ctx context.Context) []State {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -446,7 +449,7 @@ func (m *Manager) Catalog(ctx context.Context) []State {
 			defer wg.Done()
 			state, e := m.Status(ctx, app.id)
 			if e != nil {
-				state.Reason = e.Error()
+				state.Reason = localize.StoreError(e)
 			}
 			if e == nil && detectErr == nil && !state.Installed && !UsesDocker(app.id) {
 				state.Installable = true
@@ -512,16 +515,16 @@ func (m *Manager) checkPlan(ctx context.Context, sys System, action string, pack
 		}
 	}
 	if r.Truncated {
-		return errors.New("包管理器计划输出不完整，已拒绝操作")
+		return localize.Error("error.package_manager_planned_output_incomplete_operation_rejected")
 	}
 	if sys.Manager == "apt-get" {
 		if e != nil {
-			return fmt.Errorf("包管理器预检失败: %w", e)
+			return localize.Wrap("error.package_manager_precheck_failed", 0, e)
 		}
 		removals := 0
 		for _, line := range strings.Split(output, "\n") {
 			fields := strings.Fields(line)
-			if len(fields) > 1 && fields[0] == "Remv" {
+			if len(fields) > 1 && (fields[0] == "Remv" || fields[0] == "Purg") {
 				name, _, _ := strings.Cut(fields[1], ":")
 				if !contains(allowed, name) {
 					return packageDependencyError(name)
@@ -529,8 +532,8 @@ func (m *Manager) checkPlan(ctx context.Context, sys System, action string, pack
 				removals++
 			}
 		}
-		if action == "remove" && removals == 0 {
-			return errors.New("未识别到卸载计划，已拒绝操作")
+		if (action == "remove" || action == "purge") && removals == 0 {
+			return localize.Error("error.unrecognized_uninstalled_schedule_denied_operation")
 		}
 		return nil
 	}
@@ -538,7 +541,7 @@ func (m *Manager) checkPlan(ctx context.Context, sys System, action string, pack
 		return ctx.Err()
 	}
 	if !strings.Contains(output, "Transaction Summary") || (!strings.Contains(output, "Operation aborted") && !strings.Contains(output, "Exiting on user command")) {
-		return errors.New("无法确认 RPM 事务预检，已拒绝操作")
+		return localize.Error("error.could_not_confirm_rpm_pre_check_operation")
 	}
 	summaryPattern := regexp.MustCompile(`(?m)^\s*(?:Remove|Removing|Erase)\s+(\d+)\s+Package`)
 	expectedRemovals := 0
@@ -561,7 +564,7 @@ func (m *Manager) checkPlan(ctx context.Context, sys System, action string, pack
 		}
 		fields := strings.Fields(trimmed)
 		if len(fields) < 2 {
-			return errors.New("无法解析 RPM 删除计划，已拒绝操作")
+			return localize.Error("error.could_not_parse_rpm_delete_schedule_operation")
 		}
 		if !contains(allowed, fields[0]) {
 			return packageDependencyError(fields[0])
@@ -569,10 +572,10 @@ func (m *Manager) checkPlan(ctx context.Context, sys System, action string, pack
 		removals++
 	}
 	if removals != expectedRemovals {
-		return errors.New("RPM 删除计划与事务摘要不一致，已拒绝操作")
+		return localize.Error("error.rpm_delete_schedule_inconsistent_with_transaction_summary")
 	}
 	if action == "remove" && removals == 0 {
-		return errors.New("未识别到卸载计划，已拒绝操作")
+		return localize.Error("error.unrecognized_uninstalled_schedule_denied_operation")
 	}
 	return nil
 }
@@ -585,7 +588,7 @@ func (m *Manager) Install(ctx context.Context, id string, onLine func(string)) (
 		return m.installDocker(ctx, id, "", onLine)
 	}
 	if id == "phpmyadmin" {
-		return State{}, errors.New("请选择phpMyAdmin官方版本后安装")
+		return State{}, localize.Error("error.please_select_the_phpmyadmin_official_version_to")
 	}
 	return m.installPackage(ctx, id, "", onLine)
 }
@@ -641,7 +644,7 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 			}
 			state, e = m.Status(ctx, id)
 			if e == nil && (state.Running == nil || !*state.Running) {
-				e = errors.New("ClamAV 病毒库已更新，但扫描服务未运行，请检查运行日志")
+				e = localize.Error("error.the_clamav_virus_library_has_been_updated")
 			}
 			return state, e
 		}
@@ -653,7 +656,7 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 			return state, err
 		}
 		if conflict.Installed {
-			return state, fmt.Errorf("MySQL 与 MariaDB 互斥，不能安装到已有 %s 的系统", conflict.Name)
+			return state, localize.Error("error.mysql_and_mariadb_repulsive_cannot_be_installed", fmt.Sprintf("%s", conflict.Name))
 		}
 	}
 	release, e := m.acquirePackageLock(ctx)
@@ -672,7 +675,7 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 	if sys.Manager == "apt-get" {
 		env = append(env, "DEBIAN_FRONTEND=noninteractive")
 		if _, e = m.Stream(ctx, 15*time.Minute, env, onLine, sys.Command, "update"); e != nil {
-			return state, fmt.Errorf("软件源索引更新失败，未继续安装（不修改系统源）: %w", e)
+			return state, localize.Wrap("error.software_source_index_update_failed_installation_not", 0, e)
 		}
 	}
 	var packages []string
@@ -683,7 +686,7 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 			return state, err
 		}
 		if version != "" && version != candidate {
-			return state, errors.New("系统软件源的候选版本已变化，请重新选择版本")
+			return state, localize.Error("error.the_system_software_source_s_candidate_version")
 		}
 		if sys.Manager == "apt-get" {
 			packages = []string{aliases[0] + "=" + candidate}
@@ -707,19 +710,30 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 	if sys.Manager == "apt-get" {
 		args = []string{"-y", "--no-remove", "--no-upgrade", "-o", "Dpkg::Options::=--force-confold", "install"}
 	}
+	var before []string
+	var recordErr error
+	if id != "docker" {
+		before, recordErr = m.installedPackageNames(ctx, sys)
+	}
 	_, operationErr := m.Stream(ctx, 15*time.Minute, env, onLine, sys.Command, append(args, packages...)...)
+	if id != "docker" && recordErr == nil {
+		recordErr = m.recordInstalledPackages(ctx, sys, before)
+	}
+	if recordErr != nil {
+		localize.Emit(ctx, onLine, localize.New("task.the_new_system_package_could_not_be", recordErr.Error()))
+	}
 	actual, probeErr := m.Status(ctx, id)
 	if probeErr == nil {
 		state = actual
 	}
 	if operationErr != nil {
-		return state, fmt.Errorf("软件包安装失败（保留系统锁文件，请查看日志）: %w", operationErr)
+		return state, localize.Wrap("error.package_installation_failed_saving_system_lock_files", 0, operationErr)
 	}
 	if probeErr != nil {
 		return state, probeErr
 	}
 	if !state.Installed || !state.Uninstallable {
-		return state, errors.New("安装后未检测到受控软件包，请检查任务日志")
+		return state, localize.Error("error.no_controlled_packages_detected_after_installation_check")
 	}
 	if id == "docker" {
 		docker, err := m.LookPath("docker")
@@ -727,12 +741,12 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 			err = m.ensureDockerCompose(ctx, docker, onLine)
 		}
 		if err != nil {
-			return state, fmt.Errorf("Docker 引擎已安装，补装 Compose 失败：%w", err)
+			return state, localize.Wrap("error.docker_engine_installed_complement_compore_failed", 0, err)
 		}
 	}
 	if len(a.units) > 0 {
 		if !state.Manageable {
-			return state, errors.New("安装后未检测到受控服务")
+			return state, localize.Error("error.no_controlled_services_detected_after_installation")
 		}
 		if e = m.ensureGuard(ctx, state.Unit); e != nil {
 			return state, e
@@ -785,7 +799,7 @@ func (m *Manager) installPackage(ctx context.Context, id, version string, onLine
 			return state, e
 		}
 		if state.Running == nil || !*state.Running {
-			return state, errors.New("安装完成但服务未运行，请检查任务日志")
+			return state, localize.Error("error.install_completed_but_service_not_running_check")
 		}
 	}
 	return state, nil
@@ -854,10 +868,10 @@ func (m *Manager) Uninstall(ctx context.Context, id string, onLine func(string))
 	}
 	if state.Unit != "" {
 		if _, e = m.Run(ctx, 30*time.Second, nil, "/usr/bin/systemctl", "stop", state.Unit); e != nil {
-			return state, fmt.Errorf("停止服务失败，未继续卸载: %w", e)
+			return state, localize.Wrap("error.stopped_service_failed_did_not_continue", 0, e)
 		}
 	}
-	onLine("仅移除本应用的系统仓库包；不清理配置、数据库数据和网站目录")
+	localize.Emit(ctx, onLine, localize.New("task.remove_only_system_warehouse_packages_for_this"))
 	args := []string{"-y", "--setopt=clean_requirements_on_remove=False", "--setopt=obsoletes=False", "remove"}
 	env := executor.DefaultEnv()
 	if sys.Manager == "apt-get" {
@@ -875,13 +889,13 @@ func (m *Manager) Uninstall(ctx context.Context, id string, onLine func(string))
 		return state, configErr
 	}
 	if operationErr != nil {
-		return state, fmt.Errorf("软件包卸载失败，请查看任务日志: %w", operationErr)
+		return state, localize.Wrap("error.failed_to_unload_the_package_see_the", 0, operationErr)
 	}
 	if probeErr != nil {
 		return state, probeErr
 	}
 	if state.Installed || slices.ContainsFunc(state.packages, func(pkg string) bool { return contains(packages, pkg) }) {
-		return state, errors.New("卸载后仍检测到软件或受控包，不能确认卸载完成")
+		return state, localize.Error("error.the_software_or_controlled_package_was_detected")
 	}
 	return state, nil
 }
@@ -919,10 +933,10 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 		return state, ErrUnsupported
 	}
 	if action == "reload" && (state.Running == nil || !*state.Running) {
-		return state, errors.New("请先启动服务再重载配置")
+		return state, localize.Error("error.please_start_the_service_and_reload_the")
 	}
 	if action != "stop" && m.upgradeBusy(ctx, id) {
-		return state, errors.New("隔离升级进程仍在运行，不能同时启动公开服务")
+		return state, localize.Error("error.the_segregation_upgrade_process_is_still_operational")
 	}
 	if action == "start" || action == "restart" {
 		if id == "rsync" {
@@ -941,7 +955,7 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 		}
 		result, err := m.Run(ctx, 30*time.Second, nil, bin, "-t")
 		if err != nil {
-			return state, fmt.Errorf("Nginx配置检查失败：%s", strings.TrimSpace(result.Stderr+result.Stdout))
+			return state, localize.Error("error.nginx_configuration_check_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+result.Stdout)))
 		}
 	}
 	if action == "reload" && id == "fail2ban" {
@@ -962,7 +976,7 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 		}
 		result, err := m.Run(ctx, 60*time.Second, nil, bin, "-c", path, "update")
 		if err != nil {
-			return state, fmt.Errorf("Supervisor 重载失败：%s", strings.TrimSpace(result.Stderr+" "+result.Stdout))
+			return state, localize.Error("error.could_not_reload_supervisor", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+" "+result.Stdout)))
 		}
 		return state, nil
 	}
@@ -978,13 +992,13 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 		// 同时关闭关联的激活单元，避免 socket 等在服务停止后再次拉起它。
 		triggers, err := m.Run(ctx, timeout, nil, systemctlPath, "show", state.Unit, "--property=TriggeredBy", "--value")
 		if err != nil {
-			return state, fmt.Errorf("读取服务激活单元失败：%w", err)
+			return state, localize.Wrap("error.failed_to_read_the_service_activation_unit", 0, err)
 		}
 		args = append([]string{"disable", "--now", state.Unit}, strings.Fields(triggers.Stdout)...)
 	}
 	result, e := m.Run(ctx, timeout, nil, systemctlPath, args...)
 	if e != nil {
-		return state, fmt.Errorf("服务操作失败：%s", strings.TrimSpace(result.Stderr+" "+result.Stdout))
+		return state, localize.Error("error.service_operation_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr+" "+result.Stdout)))
 	}
 	actual, e := m.Status(ctx, id)
 	if e != nil {
@@ -992,7 +1006,7 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 	}
 	expected := action != "stop"
 	if actual.Running == nil || *actual.Running != expected {
-		return actual, errors.New("服务命令已执行，但状态尚未达到预期，请刷新或检查日志")
+		return actual, localize.Error("error.the_service_order_has_been_executed_but")
 	}
 	if action == "start" {
 		if err := m.enableSystemdStartup(ctx, timeout, state.Unit); err != nil {

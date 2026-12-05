@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLogScroll } from '../../hooks/useLogScroll';
@@ -56,7 +57,11 @@ export default function WebsiteLogContent({
         <button
           type="button"
           className="panel-log-fullscreen-btn"
-          aria-label={fullscreen ? '退出日志全屏' : '全屏查看日志'}
+          aria-label={
+            fullscreen
+              ? translate('ui.exit_full_screen_of_the_log')
+              : translate('ui.full_screen_view_log')
+          }
           onClick={() => setFullscreen((v) => !v)}
         >
           {fullscreen ? (
@@ -64,13 +69,17 @@ export default function WebsiteLogContent({
           ) : (
             <Maximize2 size={14} strokeWidth={2} />
           )}
-          <span>{fullscreen ? '退出全屏' : '全屏'}</span>
+          <span>
+            {fullscreen
+              ? translate('ui.exit_full_screen')
+              : translate('ui.fullscreen')}
+          </span>
         </button>
       )}
       <div
         ref={ref}
         role="region"
-        aria-label="日志内容"
+        aria-label={translate('ui.log_contents')}
         aria-busy={loading}
         tabIndex={0}
         className="panel-scroll-box"
@@ -117,7 +126,7 @@ export default function WebsiteLogContent({
         <Alert
           type="info"
           showIcon
-          message="仅显示最近一段日志，完整内容可下载。"
+          message={translate('ui.shows_only_the_most_recent_log_and_the')}
         />
       )}
       {fullscreen && typeof document !== 'undefined'

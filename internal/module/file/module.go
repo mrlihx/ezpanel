@@ -5,11 +5,11 @@ import (
 	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
-	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"io"
@@ -34,6 +34,7 @@ type Module struct {
 	remove       func(context.Context, string) error
 	shareControl publicShareControl
 	mcpPort      func() int
+	webDAV       *webDAVRuntime
 }
 
 func (m *Module) SetMCPPort(port func() int) { m.mcpPort = port }
@@ -47,7 +48,7 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (
 		return nil, e
 	}
 	if db != nil {
-		if e = db.AutoMigrate(&FileShare{}); e != nil {
+		if e = db.AutoMigrate(&FileShare{}, &webDAVShare{}); e != nil {
 			return nil, e
 		}
 	}
@@ -61,7 +62,8 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (
 }
 func (m *Module) Name() string { return "file" }
 func (m *Module) Routes(g *gin.RouterGroup) {
-	r := g.Group("/api/files", func(c *gin.Context) { auth.RequireAdminSession(c) })
+	r := g.Group("/api/files", func(c *gin.Context) { auth.RequireFileSession(c) })
+	m.webDAVRoutes(r)
 	r.Use(m.streamSession)
 	r.GET("/list", m.list)
 	r.GET("/directories", m.list)
@@ -104,25 +106,29 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/disk-usage", m.diskUsage)
 	r.POST("/diff", m.diffFiles)
 	r.GET("/shares", m.listShares)
+	r.GET("/shares/:token", m.shareDetail)
 	r.POST("/shares", m.createShare)
 	r.DELETE("/shares/:token", m.deleteShare)
 	r.GET("/oplogs", m.listOpLogs)
 }
-func fail(c *gin.Context, e error) { code, msg := errorResult(e); response.Fail(c, code, msg) }
-func errorResult(e error) (int, string) {
-	if e != nil {
-		switch e.Error() {
-		case "路径必须为绝对路径", "每批需要1至100项", "不能同时选择父项与子项":
-			return response.Invalid, e.Error()
-		case "元数据写入失败，数据保留在回收站暂存区，需人工处理", "源删除失败，源与回收站副本可能同时存在，需人工检查":
-			return response.System, e.Error()
+func fail(c *gin.Context, e error) {
+	code, event := errorResult(e)
+	response.FailMessage(c, code, event)
+}
+func errorResult(e error) (int, localize.Event) {
+	if event, ok := localize.ErrorEvent(e); ok {
+		switch event.Code {
+		case "error.the_path_must_be_absolute", "error.1_to_100_items_per_batch", "error.you_can_t_select_a_parent_and":
+			return response.Invalid, event
+		case "error.could_not_write_metadata_the_data_is", "error.could_not_delete_the_original_check_both":
+			return response.System, event
 		}
 	}
 	switch {
 	case e == nil:
-		return 0, "ok"
+		return 0, localize.New("file.success")
 	case errors.Is(e, pathsafe.ErrProtected):
-		return response.Forbidden, "受保护路径，不能执行此操作"
+		return response.Forbidden, localize.New("file.protected_path")
 	case errors.Is(e, errArchivePassword),
 		errors.Is(e, errArchiveAlgorithm),
 		errors.Is(e, errArchiveFormat),
@@ -132,19 +138,19 @@ func errorResult(e error) (int, string) {
 		errors.Is(e, errArchiveEscape),
 		errors.Is(e, errArchiveSpecial),
 		errors.Is(e, errArchiveToolMissing):
-		return response.Invalid, e.Error()
+		return response.Invalid, localize.New("file.error_detail", e)
 	case errors.Is(e, errConflict), os.IsExist(e):
-		return response.Conflict, "目标已存在或类型冲突"
+		return response.Conflict, localize.New("file.already_exists")
 	case os.IsNotExist(e):
-		return response.NotFound, "文件不存在"
+		return response.NotFound, localize.New("file.not_found")
 	case errors.Is(e, errLimit):
-		return response.TooLarge, "超过容量或数量上限"
+		return response.TooLarge, localize.New("file.limit_exceeded")
 	case os.IsPermission(e):
-		return response.Forbidden, "文件权限不足"
+		return response.Forbidden, localize.New("file.permission_denied")
 	case errors.Is(e, context.Canceled), errors.Is(e, context.DeadlineExceeded):
-		return response.System, "操作已中断，目标可能部分改变"
+		return response.System, localize.New("file.interrupted")
 	default:
-		return response.System, "文件操作失败，请检查路径、权限或磁盘空间"
+		return response.System, localize.New("file.operation_failed")
 	}
 }
 func (m *Module) submit(c *gin.Context, action string, targets []string, op func(context.Context, string) error) {
@@ -153,11 +159,9 @@ func (m *Module) submit(c *gin.Context, action string, targets []string, op func
 	if m.auth != nil {
 		ip = m.auth.ClientIP(c)
 	}
-	auditTarget := c.GetString("panel.auditDetail")
-	if auditTarget == "" {
-		auditTarget = strings.Join(targets, ", ")
-	}
-	id, e := m.tasks.Submit(task.Meta{Module: "file", Action: action, Target: auditTarget, Username: session.User.Username, IP: ip}, func(parent context.Context, log *task.Log) (any, error) {
+	auditEvent, _ := c.Get("panel.auditEvent")
+	targetEvent, _ := auditEvent.(localize.Event)
+	id, e := m.tasks.Submit(task.Meta{Module: "file", Action: action, Target: strings.Join(targets, ", "), TargetEvent: targetEvent, Username: session.User.Username, IP: ip}, func(parent context.Context, log *task.Log) (any, error) {
 		ctx, cancel := context.WithTimeout(parent, time.Hour)
 		defer cancel()
 		result := task.BatchResult{Results: make([]task.ItemResult, 0, len(targets))}
@@ -166,14 +170,14 @@ func (m *Module) submit(c *gin.Context, action string, targets []string, op func
 			if e == nil {
 				e = op(ctx, target)
 			}
-			code, msg := errorResult(e)
-			result.Results = append(result.Results, task.ItemResult{Target: target, Code: code, Msg: msg})
+			code, event := errorResult(e)
+			result.Results = append(result.Results, task.ItemResult{Target: target, Code: code, Msg: localize.Encode(event)})
 			if e != nil {
 				result.FailedCount++
 			} else {
 				result.SuccessCount++
 			}
-			log.Line(target + ": " + msg)
+			log.Event(localize.New("file.task_result", target, event))
 		}
 		return result, nil
 	})
@@ -191,7 +195,7 @@ func (m *Module) list(c *gin.Context) {
 	}
 	key, order := c.DefaultQuery("sort", "name"), c.DefaultQuery("order", "asc")
 	if key != "name" && key != "size" && key != "mtime" || order != "asc" && order != "desc" {
-		response.Fail(c, response.Invalid, "排序参数无效")
+		response.FailEvent(c, response.Invalid, "api.sorting_parameter_invalid")
 		return
 	}
 	path, e := m.policy.List(c.Query("path"))
@@ -256,7 +260,7 @@ func (m *Module) list(c *gin.Context) {
 	for _, info := range infos[start:end] {
 		rows = append(rows, m.entry(filepath.Join(path, info.Name()), info))
 	}
-	if e := m.loadRemarks(rows); e != nil {
+	if e := m.loadRemarks(rows, localize.FromRequest(c.Request)); e != nil {
 		fail(c, e)
 		return
 	}
@@ -277,7 +281,7 @@ func (m *Module) content(c *gin.Context) {
 		return
 	}
 	if !info.Mode().IsRegular() || info.Size() > textLimit {
-		response.Fail(c, response.Forbidden, "不能编辑此文件，请下载查看")
+		response.FailEvent(c, response.Forbidden, "api.this_file_cannot_be_edited_please_download")
 		return
 	}
 	f, e := os.Open(path)
@@ -292,7 +296,7 @@ func (m *Module) content(c *gin.Context) {
 		return
 	}
 	if len(b) > textLimit || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
-		response.Fail(c, response.Forbidden, "非UTF-8文本或超过2MiB，请下载查看")
+		response.FailEvent(c, response.Forbidden, "api.for_non_utf_8_text_or_more")
 		return
 	}
 	response.OK(c, gin.H{"content": string(b)})
@@ -306,11 +310,11 @@ func (m *Module) save(c *gin.Context) {
 		return
 	}
 	if len(r.Content) > textLimit {
-		response.Fail(c, response.TooLarge, "文本不能超过2MiB")
+		response.FailEvent(c, response.TooLarge, "api.text_cannot_exceed_2mib")
 		return
 	}
 	if !utf8.ValidString(r.Content) || strings.ContainsRune(r.Content, 0) {
-		response.Fail(c, response.Invalid, "仅支持UTF-8文本")
+		response.FailEvent(c, response.Invalid, "api.only_utf_8_text_is_supported")
 		return
 	}
 	if _, e := m.policy.CheckLink(r.Path, true); e != nil {
@@ -325,7 +329,7 @@ func (m *Module) save(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	setAudit(c, "save", fmt.Sprintf("文件 %s 保存成功", r.Path))
+	setAudit(c, "save", "audit.file.saved", r.Path)
 	response.OK(c, nil)
 }
 func (m *Module) create(c *gin.Context) {
@@ -337,7 +341,7 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	if r.Type != "file" && r.Type != "dir" {
-		response.Fail(c, response.Invalid, "类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_type")
 		return
 	}
 	p, e := m.policy.CheckLink(r.Path, true)
@@ -368,9 +372,9 @@ func (m *Module) create(c *gin.Context) {
 		return
 	}
 	if r.Type == "dir" {
-		setAudit(c, "create-dir", fmt.Sprintf("创建目录 %s", p))
+		setAudit(c, "create-dir", "audit.file.created_directory", p)
 	} else {
-		setAudit(c, "create-file", fmt.Sprintf("创建文件 %s", p))
+		setAudit(c, "create-file", "audit.file.created_file", p)
 	}
 	response.OK(c, nil)
 }
@@ -383,7 +387,7 @@ func (m *Module) renameFile(c *gin.Context) {
 		return
 	}
 	if !nameValid(r.NewName) {
-		response.Fail(c, response.Invalid, "名称必须是单个文件名")
+		response.FailEvent(c, response.Invalid, "api.the_name_must_be_a_single_file")
 		return
 	}
 	p, e := m.policy.CheckLink(r.Path, true)
@@ -405,10 +409,10 @@ func (m *Module) renameFile(c *gin.Context) {
 		return
 	}
 	if e = m.moveRemarks(p, dst); e != nil {
-		response.Fail(c, response.System, "文件已重命名，但备注更新失败，请刷新后重新设置")
+		response.FailEvent(c, response.System, "api.the_file_has_been_renamed_but_the")
 		return
 	}
-	setAudit(c, "rename", fmt.Sprintf("重命名 %s 为 %s", p, dst))
+	setAudit(c, "rename", "audit.file.renamed", p, dst)
 	response.OK(c, nil)
 }
 func (m *Module) search(c *gin.Context) {
@@ -419,7 +423,7 @@ func (m *Module) search(c *gin.Context) {
 	}
 	keyword := c.Query("keyword")
 	if keyword == "" {
-		response.Fail(c, response.Invalid, "请输入文件名")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_filename")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
@@ -457,7 +461,7 @@ func (m *Module) search(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	if e := m.loadRemarks(rows); e != nil {
+	if e := m.loadRemarks(rows, localize.FromRequest(c.Request)); e != nil {
 		fail(c, e)
 		return
 	}
@@ -487,7 +491,7 @@ func (m *Module) permissions(c *gin.Context) {
 	chmod := strings.HasSuffix(c.FullPath(), "chmod")
 	if chmod {
 		if len(r.Mode) != 4 || r.Mode[0] != '0' {
-			response.Fail(c, response.Invalid, "权限必须为0000至0777")
+			response.FailEvent(c, response.Invalid, "api.permissions_must_range_from_10_000_to")
 			return
 		}
 		mode, e = strconv.ParseUint(r.Mode, 8, 9)
@@ -506,7 +510,7 @@ func (m *Module) permissions(c *gin.Context) {
 		}
 	}
 	if e != nil {
-		response.Fail(c, response.Invalid, "权限或用户/组无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_permission_or_user_group")
 		return
 	}
 	if r.Recursive {
@@ -517,6 +521,7 @@ func (m *Module) permissions(c *gin.Context) {
 			}
 		}
 	}
+	locale := localize.FromRequest(c.Request)
 	result := task.BatchResult{Results: []task.ItemResult{}}
 	for _, p := range paths {
 		e = filepath.Walk(p, func(path string, info os.FileInfo, e error) error {
@@ -539,8 +544,8 @@ func (m *Module) permissions(c *gin.Context) {
 			}
 			return e
 		})
-		code, msg := errorResult(e)
-		result.Results = append(result.Results, task.ItemResult{Target: p, Code: code, Msg: msg})
+		code, event := errorResult(e)
+		result.Results = append(result.Results, task.ItemResult{Target: p, Code: code, Msg: locale.Render(event)})
 		if e == nil {
 			result.SuccessCount++
 		} else {
@@ -548,9 +553,9 @@ func (m *Module) permissions(c *gin.Context) {
 		}
 	}
 	if chmod {
-		setAudit(c, "chmod", fmt.Sprintf("修改权限 %s (%s)", summarizePaths(paths), r.Mode))
+		setAudit(c, "chmod", "audit.file.changed_permissions", summarizePaths(paths), r.Mode)
 	} else {
-		setAudit(c, "chown", fmt.Sprintf("修改所有者 %s (%s:%s)", summarizePaths(paths), r.Owner, r.Group))
+		setAudit(c, "chown", "audit.file.changed_owner", summarizePaths(paths), r.Owner, r.Group)
 	}
 	response.OK(c, result)
 }
@@ -581,7 +586,7 @@ func (m *Module) transfer(c *gin.Context) {
 		return
 	}
 	if !info.IsDir() {
-		response.Fail(c, response.Invalid, "目标必须为目录")
+		response.FailEvent(c, response.Invalid, "api.target_must_be_catalogued")
 		return
 	}
 	preview := strings.HasSuffix(c.FullPath(), "/preview")
@@ -597,7 +602,7 @@ func (m *Module) transfer(c *gin.Context) {
 			}
 		}
 		if !selected || !nameValid(name) {
-			response.Fail(c, response.Invalid, "重命名必须使用所选文件和单个文件名")
+			response.FailEvent(c, response.Invalid, "api.rename_must_use_the_selected_file_and")
 			return
 		}
 	}
@@ -615,7 +620,7 @@ func (m *Module) transfer(c *gin.Context) {
 		}
 		dst := filepath.Join(dest, name)
 		if reserved[dst] {
-			response.Fail(c, response.Invalid, "多个文件的目标名称重复，请修改名称或分批粘贴")
+			response.FailEvent(c, response.Invalid, "api.multiple_files_have_duplicated_the_target_name")
 			return
 		}
 		reserved[dst] = true
@@ -624,7 +629,7 @@ func (m *Module) transfer(c *gin.Context) {
 
 		for _, source := range paths {
 			if pathsafe.Contains(source, dst) && !(preview && source == p && p == dst) {
-				response.Fail(c, response.Invalid, "目标不能是所选文件或其后代")
+				response.FailEvent(c, response.Invalid, "api.the_target_cannot_be_the_chosen_document")
 				return
 			}
 		}
@@ -706,9 +711,9 @@ func (m *Module) transfer(c *gin.Context) {
 	action := "copy"
 	if move {
 		action = "move"
-		setAudit(c, action, fmt.Sprintf("移动文件 %s 到 %s", summarizePaths(paths), dest))
+		setAudit(c, action, "audit.file.moved", summarizePaths(paths), dest)
 	} else {
-		setAudit(c, action, fmt.Sprintf("复制文件 %s 到 %s", summarizePaths(paths), dest))
+		setAudit(c, action, "audit.file.copied", summarizePaths(paths), dest)
 	}
 	m.submit(c, action, paths, func(ctx context.Context, p string) error {
 		if e := m.policy.CheckTree(p); e != nil {

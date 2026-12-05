@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { monitorLabel } from '../../i18n/monitor';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -54,7 +56,7 @@ export default function Clients() {
     tooltip: { trigger: 'item' },
     title: {
       text: String(data?.total ?? 0),
-      subtext: '总请求数',
+      subtext: translate('ui.total_requests'),
       left: 'center',
       top: '38%',
       textStyle: { fontSize: 18, fontWeight: 700, color: token.colorText },
@@ -67,7 +69,7 @@ export default function Clients() {
         label: { formatter: '{b}\n{d}%', fontSize: 11 },
         data: clientTypes
           .filter((ct) => (totals[ct] ?? 0) > 0)
-          .map((ct) => ({ name: ct, value: totals[ct] ?? 0 })),
+          .map((ct) => ({ name: monitorLabel(ct), value: totals[ct] ?? 0 })),
       },
     ],
   };
@@ -82,7 +84,7 @@ export default function Clients() {
     xAxis: { type: 'category', data: data?.dates ?? [] },
     yAxis: { type: 'value', minInterval: 1 },
     series: clientTypes.map((ct) => ({
-      name: ct,
+      name: monitorLabel(ct),
       type: 'line',
       smooth: true,
       showSymbol: false,
@@ -129,11 +131,22 @@ export default function Clients() {
           dataSource={data?.rows ?? []}
           pagination={false}
           scroll={{ x: 1100 }}
-          locale={{ emptyText: <Empty description="暂无客户端统计数据" /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                description={translate('ui.no_client_statistics_available')}
+              />
+            ),
+          }}
           columns={[
-            { title: '日期', dataIndex: 'date', width: 115, fixed: 'left' },
+            {
+              title: translate('ui.date'),
+              dataIndex: 'date',
+              width: 115,
+              fixed: 'left',
+            },
             ...clientTypes.map((ct) => ({
-              title: ct,
+              title: monitorLabel(ct),
               dataIndex: ct,
               width: 68,
             })),

@@ -21,7 +21,7 @@ func (m *Module) databaseCatalog(c *gin.Context) {
 	}
 	engine := c.Param("engine")
 	if engine != "mysql" && engine != "postgresql" && engine != "mongodb" {
-		response.Fail(c, response.Invalid, "不支持的数据库类型")
+		response.FailEvent(c, response.Invalid, "api.unsupported_database_type")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)

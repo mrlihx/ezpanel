@@ -1,13 +1,38 @@
-.ant-form-horizontal .settings-geoip-source > .ant-form-item-row {
-  flex-flow: row nowrap;
-  align-items: flex-start;
+.panel-settings-address {
+  overflow-wrap: anywhere;
 }
 
-.ant-form-horizontal .settings-geoip-source .ant-form-item-label {
-  padding-bottom: 0;
-}
+@media (width > 767px) {
+  .panel-settings-form > .ant-form-item > .ant-form-item-row {
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    align-items: start;
+  }
 
-.ant-form-horizontal .settings-geoip-source .ant-form-item-control {
-  flex: 1 1 0 !important;
-  min-width: 0;
+  .panel-settings-form:lang(en) > .ant-form-item > .ant-form-item-row {
+    grid-template-columns: clamp(10rem, 21vw, 13rem) minmax(0, 1fr);
+  }
+
+  .panel-settings-form
+    > .ant-form-item
+    > .ant-form-item-row
+    > .ant-form-item-label,
+  .panel-settings-form
+    > .ant-form-item
+    > .ant-form-item-row
+    > .ant-form-item-control {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .panel-settings-form
+    > .ant-form-item
+    > .ant-form-item-row
+    > .ant-form-item-label
+    > label {
+    height: auto;
+    min-height: var(--ant-control-height, 36px);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/module/certificate"
 )
 
@@ -38,7 +39,7 @@ func (m *Module) ApplyRenewedCertificate(ctx context.Context, id string) error {
 		return err
 	}
 	if time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
-		return errors.New("续签证书尚未生效或已过期")
+		return localize.Error("error.the_renewal_of_visas_has_not_yet")
 	}
 	origin, err := url.Parse(old.PublicURL)
 	if err != nil {

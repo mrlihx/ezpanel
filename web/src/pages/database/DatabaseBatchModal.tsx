@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { confirmations } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -17,9 +19,9 @@ import { formatSize } from '../../utils/format';
 
 export type DatabaseBatchAction = 'access' | 'password' | 'delete';
 const titles = {
-  access: '设置权限',
-  password: '修改密码',
-  delete: '删除数据库',
+  access: translate('ui.set_permissions'),
+  password: translate('ui.change_password'),
+  delete: translate('ui.delete_database'),
 };
 
 export default function DatabaseBatchModal({
@@ -66,7 +68,13 @@ export default function DatabaseBatchModal({
                 }
               : action === 'password'
                 ? { password: values.password }
-                : { permanent: removePermanently, confirmation }),
+                : {
+                    permanent: removePermanently,
+                    confirmation:
+                      confirmation === confirmations.database.label
+                        ? confirmations.database.code
+                        : '',
+                  }),
           },
         },
       );
@@ -80,7 +88,7 @@ export default function DatabaseBatchModal({
     <>
       <Modal
         open
-        title={`批量${titles[action]}`}
+        title={translate('ui.batch', titles[action])}
         width={
           action === 'delete'
             ? LAYOUT.trashModalWidth
@@ -99,7 +107,9 @@ export default function DatabaseBatchModal({
       >
         <Space direction="vertical" size="large" style={{ width: '100%' }}>
           <Typography.Paragraph>
-            已选 {databases.length} 个数据库：
+            {translate('ui.selected')}
+            {databases.length}
+            {translate('ui.databases')}
             {databases.map((database) => database.name).join('、')}
           </Typography.Paragraph>
           {action === 'delete' ? (
@@ -109,8 +119,10 @@ export default function DatabaseBatchModal({
                 showIcon
                 message={
                   removePermanently
-                    ? '删除后不可恢复，请确认已保留需要的数据。'
-                    : '逐库备份至回收站后删除，某个库备份失败则保留该库。数据库账号及授权保留。'
+                    ? translate(
+                        'ui.this_deletion_cannot_be_undone_make_sure_you',
+                      )
+                    : translate('ui.each_database_is_backed_up_to_the_trash')
                 }
               />
               <ContentSizedTable
@@ -121,16 +133,18 @@ export default function DatabaseBatchModal({
                 scroll={{ y: 240 }}
                 dataSource={databases}
                 columns={[
-                  { title: '数据库名称', dataIndex: 'name' },
+                  { title: translate('ui.database_name_2'), dataIndex: 'name' },
                   {
-                    title: '数据库大小',
+                    title: translate('ui.database_size'),
                     dataIndex: 'size',
                     render: (size: number) => formatSize(size),
                   },
                   {
-                    title: '删除结果',
+                    title: translate('ui.delete_result'),
                     render: () =>
-                      removePermanently ? '彻底删除' : '移至回收站',
+                      removePermanently
+                        ? translate('ui.delete_permanently')
+                        : translate('ui.move_to_trash'),
                   },
                 ]}
               />
@@ -139,7 +153,7 @@ export default function DatabaseBatchModal({
                   checked={permanent}
                   onChange={(event) => setPermanent(event.target.checked)}
                 >
-                  永久删除，不放入回收站
+                  {translate('ui.permanently_delete_this_item')}
                 </Checkbox>
               )}
             </>
@@ -157,27 +171,36 @@ export default function DatabaseBatchModal({
                 <>
                   <Form.Item
                     name="access"
-                    label="访问权限"
-                    extra="本地服务器与指定IP均默认允许宿主机及同机容器连接。"
+                    label={translate('ui.access_rights')}
+                    extra={translate(
+                      'ui.local_servers_and_specified_ips_allow_host_and',
+                    )}
                   >
                     <Select
                       options={[
-                        { value: 'local', label: '本地服务器' },
-                        { value: 'all', label: '所有人' },
-                        { value: 'ip', label: '指定IP' },
+                        {
+                          value: 'local',
+                          label: translate('ui.local_servers'),
+                        },
+                        { value: 'all', label: translate('ui.all_of_them') },
+                        { value: 'ip', label: translate('ui.assign_ip') },
                       ]}
                     />
                   </Form.Item>
                   {access === 'ip' && (
                     <Form.Item
                       name="ip"
-                      label="指定IP"
-                      extra="每行一个，支持 IPv4、IPv6 和 IPv4 网段。"
+                      label={translate('ui.assign_ip')}
+                      extra={translate(
+                        'ui.one_in_each_row_supports_ipv4_ipv6_and',
+                      )}
                       rules={[
                         {
                           required: true,
                           whitespace: true,
-                          message: '请输入允许访问的IP地址或网段',
+                          message: translate(
+                            'ui.please_enter_an_ip_address_or_web_section',
+                          ),
                         },
                       ]}
                     >
@@ -191,10 +214,18 @@ export default function DatabaseBatchModal({
               ) : (
                 <Form.Item
                   name="password"
-                  label="新密码"
+                  label={translate('ui.new_password')}
                   rules={[
-                    { required: true, message: '请输入新密码' },
-                    { max: 1024, message: '密码不能超过1024个字符' },
+                    {
+                      required: true,
+                      message: translate('ui.please_enter_a_new_password'),
+                    },
+                    {
+                      max: 1024,
+                      message: translate(
+                        'ui.the_password_cannot_exceed_1024_characters',
+                      ),
+                    },
                   ]}
                 >
                   <Input.Password autoComplete="new-password" />
@@ -207,27 +238,37 @@ export default function DatabaseBatchModal({
       {action === 'delete' && (
         <Modal
           open={verify}
-          title="二次验证信息—批量删除数据库"
+          title={translate(
+            'ui.secondary_authentication_information_batch_deletion_database',
+          )}
           width={LAYOUT.shellWidth}
           confirmLoading={busy}
           onCancel={() => setVerify(false)}
           okButtonProps={{
             danger: true,
-            disabled: confirmation !== '删除数据库',
+            disabled: confirmation !== confirmations.database.label,
           }}
           onOk={() => void submit().catch(() => {})}
         >
           <Alert
             type="warning"
-            message={`即将${removePermanently ? '彻底删除' : '移至回收站'} ${databases.length} 个数据库`}
+            message={translate(
+              'ui.upcoming_databases',
+              removePermanently
+                ? translate('ui.delete_permanently')
+                : translate('ui.move_to_trash'),
+              databases.length,
+            )}
           />
           <Typography.Paragraph style={{ marginTop: 16 }}>
-            请手动输入「删除数据库」完成验证
+            {translate('ui.type_to_confirm', confirmations.database.label)}
           </Typography.Paragraph>
           <Input
             autoFocus
             value={confirmation}
-            aria-label="输入删除数据库完成二次确认"
+            aria-label={translate(
+              'ui.enter_to_delete_database_for_second_confirmation',
+            )}
             onChange={(event) => setConfirmation(event.target.value)}
           />
         </Modal>

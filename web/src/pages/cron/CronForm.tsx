@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -37,12 +39,12 @@ import './cron.css';
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const allDatabasesValue = ':all';
 const projectLabels: Record<Website['projectType'], string> = {
-  python: 'Python项目',
-  go: 'Go项目',
-  nodejs: 'Node.js项目',
-  java: 'Java项目',
-  php: 'PHP项目',
-  proxy: '反向代理',
+  python: translate('ui.python_projects'),
+  go: translate('ui.go_projects'),
+  nodejs: translate('ui.node_js_projects'),
+  java: translate('ui.java_projects'),
+  php: translate('ui.php_projects'),
+  proxy: translate('ui.reverse_proxy'),
 };
 
 function scheduleFields(expression?: string) {
@@ -403,7 +405,7 @@ export default function CronForm({
           : {
               type: project ? 'restart_project' : isAdmin ? 'shell' : 'url',
               name: project
-                ? `重启项目[${project.name}]`.slice(0, 64)
+                ? t('ui.restart_project', project.name).slice(0, 64)
                 : undefined,
               targetId: project?.id,
               keepCount: 3,
@@ -425,7 +427,11 @@ export default function CronForm({
       <div
         style={{ overflowY: 'auto', minHeight: 0, paddingRight: SPACING.xs }}
       >
-        <Form.Item name="type" label="任务类型" rules={[{ required: true }]}>
+        <Form.Item
+          name="type"
+          label={translate('ui.task_type')}
+          rules={[{ required: true }]}
+        >
           <Select
             style={{ width: LAYOUT.cronTypeWidth, maxWidth: '100%' }}
             disabled={!!project}
@@ -464,12 +470,15 @@ export default function CronForm({
         </Form.Item>
         <Form.Item
           name="name"
-          label="任务名称"
+          label={translate('ui.task_name')}
           rules={[{ required: true, max: 64 }]}
         >
-          <Input placeholder="请输入任务名称" maxLength={64} />
+          <Input
+            placeholder={translate('ui.please_enter_the_name_of_the_task')}
+            maxLength={64}
+          />
         </Form.Item>
-        <Form.Item label="执行周期">
+        <Form.Item label={translate('ui.implementation_cycle')}>
           <Flex
             vertical
             gap={SPACING.sm}
@@ -478,18 +487,21 @@ export default function CronForm({
             <Flex gap={SPACING.sm} wrap align="center">
               <Select
                 value={cycle}
-                aria-label="执行周期"
+                aria-label={translate('ui.implementation_cycle')}
                 className="cron-cycle-select"
                 options={[
-                  { value: 'every_minute', label: '每分钟' },
-                  { value: 'hourly', label: '每小时' },
-                  { value: 'daily', label: '每天' },
-                  { value: 'weekly', label: '每周' },
-                  { value: 'monthly', label: '每月' },
-                  { value: 'minutes', label: 'N 分钟' },
-                  { value: 'hours', label: 'N 小时' },
-                  { value: 'days', label: 'N 天' },
-                  { value: 'custom', label: '自定义' },
+                  {
+                    value: 'every_minute',
+                    label: translate('ui.every_minute'),
+                  },
+                  { value: 'hourly', label: translate('ui.hourly') },
+                  { value: 'daily', label: translate('ui.chile_2') },
+                  { value: 'weekly', label: translate('ui.weekly') },
+                  { value: 'monthly', label: translate('ui.monthly') },
+                  { value: 'minutes', label: translate('ui.n_minutes') },
+                  { value: 'hours', label: translate('ui.n_hours') },
+                  { value: 'days', label: translate('ui.n_days') },
+                  { value: 'custom', label: translate('ui.custom') },
                 ]}
                 onChange={(value) => {
                   setCycle(value);
@@ -500,55 +512,55 @@ export default function CronForm({
               />
               {cycle === 'days' && (
                 <InputNumber
-                  aria-label="间隔天数"
+                  aria-label={translate('ui.number_of_days_between')}
                   className="cron-cycle-number"
                   min={1}
                   max={31}
                   precision={0}
                   value={step}
                   onChange={(value) => setStep(value ?? 1)}
-                  suffix="天"
+                  suffix={translate('ui.days_3')}
                 />
               )}
               {cycle === 'hours' && (
                 <InputNumber
-                  aria-label="间隔小时"
+                  aria-label={translate('ui.interval_hours')}
                   className="cron-cycle-number"
                   min={1}
                   max={23}
                   precision={0}
                   value={step}
                   onChange={(value) => setStep(value ?? 1)}
-                  suffix="时"
+                  suffix={translate('ui.time')}
                 />
               )}
               {cycle === 'minutes' && (
                 <InputNumber
-                  aria-label="间隔分钟"
+                  aria-label={translate('ui.interval_minutes')}
                   className="cron-cycle-number"
                   min={1}
                   max={59}
                   precision={0}
                   value={step}
                   onChange={(value) => setStep(value ?? 1)}
-                  suffix="分"
+                  suffix={translate('ui.min_3')}
                 />
               )}
               {cycle === 'weekly' && (
                 <Select
                   value={week}
-                  aria-label="星期"
+                  aria-label={translate('ui.weeks')}
                   className="cron-cycle-number"
                   options={[0, 1, 2, 3, 4, 5, 6].map((value) => ({
                     value,
                     label: [
-                      '周日',
-                      '周一',
-                      '周二',
-                      '周三',
-                      '周四',
-                      '周五',
-                      '周六',
+                      translate('ui.sunday'),
+                      translate('ui.monday'),
+                      translate('ui.tuesday'),
+                      translate('ui.wednesday'),
+                      translate('ui.thursday'),
+                      translate('ui.friday'),
+                      translate('ui.saturday'),
                     ][value],
                   }))}
                   onChange={setWeek}
@@ -556,49 +568,49 @@ export default function CronForm({
               )}
               {cycle === 'monthly' && (
                 <InputNumber
-                  aria-label="每月日期"
+                  aria-label={translate('ui.monthly_date')}
                   className="cron-cycle-number"
                   min={1}
                   max={31}
                   precision={0}
                   value={day}
                   onChange={(value) => setDay(value ?? 1)}
-                  suffix="日"
+                  suffix={translate('ui.day')}
                 />
               )}
               {['daily', 'days', 'weekly', 'monthly'].includes(cycle) && (
                 <InputNumber
-                  aria-label="小时"
+                  aria-label={translate('ui.hours_2')}
                   className="cron-cycle-number"
                   min={0}
                   max={23}
                   precision={0}
                   value={hour}
                   onChange={(value) => setHour(value ?? 0)}
-                  suffix="时"
+                  suffix={translate('ui.time')}
                 />
               )}
               {cycle !== 'custom' &&
                 cycle !== 'minutes' &&
                 cycle !== 'every_minute' && (
                   <InputNumber
-                    aria-label="分钟"
+                    aria-label={translate('ui.min_4')}
                     className="cron-cycle-number"
                     min={0}
                     max={59}
                     precision={0}
                     value={minute}
                     onChange={(value) => setMinute(value ?? 0)}
-                    suffix="分"
+                    suffix={translate('ui.min_3')}
                   />
                 )}
               {cycle === 'custom' && (
                 <Input
-                  aria-label="Cron 表达式"
+                  aria-label={translate('ui.cron_expression')}
                   value={custom}
                   style={{ width: 240, maxWidth: '100%' }}
                   onChange={(e) => setCustom(e.target.value)}
-                  placeholder="分 时 日 月 周"
+                  placeholder={translate('ui.day_and_week')}
                 />
               )}
             </Flex>
@@ -612,12 +624,14 @@ export default function CronForm({
               }}
             >
               <Space size={6} wrap style={{ marginBottom: 4 }}>
-                <Typography.Text type="secondary">表达式：</Typography.Text>
+                <Typography.Text type="secondary">
+                  {translate('ui.expression')}
+                </Typography.Text>
                 <Tag color="blue" style={{ margin: 0 }}>
                   {expression}
                 </Tag>
                 <Typography.Text type="secondary">
-                  未来 5 次执行时间：
+                  {translate('ui.future_5_implementations')}
                 </Typography.Text>
               </Space>
               {nextRuns && nextRuns.length > 0 ? (
@@ -630,27 +644,31 @@ export default function CronForm({
                 </Flex>
               ) : (
                 <Typography.Text type="danger">
-                  Cron 表达式格式无效，请检查（5 位：分 时 日 月 周）
+                  {translate(
+                    'ui.the_cron_expression_format_is_not_valid_check',
+                  )}
                 </Typography.Text>
               )}
             </div>
             {cycle === 'monthly' && day >= 29 && (
               <Alert
                 type="warning"
-                message="29至31日在没有该日期的月份不会执行。"
+                message={translate(
+                  'ui.it_will_not_be_implemented_in_the_months',
+                )}
               />
             )}
             {cycle === 'custom' && (
               <Alert
                 type="info"
-                message="日与周同时限制时，满足任一条件即可执行；保存时按服务器时区校验。"
+                message={translate('ui.when_the_number_of_days_and_weeks_is')}
               />
             )}
           </Flex>
         </Form.Item>
         {type === 'shell' && (
           <>
-            <Form.Item label="Shell 脚本">
+            <Form.Item label={translate('ui.shell_script')}>
               <div
                 className="cron-script-editor"
                 style={{
@@ -669,7 +687,10 @@ export default function CronForm({
                 </Suspense>
               </div>
             </Form.Item>
-            <Form.Item name="timeoutSec" label="超时秒数">
+            <Form.Item
+              name="timeoutSec"
+              label={translate('ui.timeout_seconds_2')}
+            >
               <InputNumber min={1} max={86400} />
             </Form.Item>
           </>
@@ -678,14 +699,16 @@ export default function CronForm({
           <>
             <Form.Item
               name="targetId"
-              label="静态网站"
+              label={translate('ui.static_website')}
               rules={[{ required: true }]}
             >
               <Select
-                placeholder="请选择要备份的网站"
+                placeholder={translate(
+                  'ui.please_select_the_website_to_be_backed_up',
+                )}
                 loading={sites.isFetching}
                 options={[
-                  { value: 'all', label: '所有静态网站' },
+                  { value: 'all', label: translate('ui.all_static_websites') },
                   ...(sites.data ?? []).map((site) => ({
                     value: site.id,
                     label: site.name,
@@ -694,24 +717,36 @@ export default function CronForm({
                 onChange={(value) =>
                   form.setFieldValue(
                     'name',
-                    `备份网站[${value === 'all' ? '所有静态网站' : (sites.data?.find((s) => s.id === value)?.name ?? value)}]`,
+                    t(
+                      'ui.back_up_website',
+                      value === 'all'
+                        ? t('ui.all_static_websites')
+                        : (sites.data?.find((s) => s.id === value)?.name ??
+                            value),
+                    ),
                   )
                 }
               />
             </Form.Item>
             <Form.Item
               name="skipDisabledSite"
-              label="停用处理"
+              label={translate('ui.disable_processing')}
               valuePropName="checked"
             >
-              <Checkbox>网站停用时停止备份</Checkbox>
+              <Checkbox>
+                {translate('ui.stop_backup_when_website_is_disabled')}
+              </Checkbox>
             </Form.Item>
           </>
         )}
         {type === 'restart_project' && (
-          <Form.Item name="targetId" label="项目" rules={[{ required: true }]}>
+          <Form.Item
+            name="targetId"
+            label={translate('ui.item_3')}
+            rules={[{ required: true }]}
+          >
             <Select
-              placeholder="请选择要重启的项目"
+              placeholder={translate('ui.please_select_the_item_to_restart')}
               disabled={!!project}
               loading={sites.isFetching}
               options={(project ? [project] : (sites.data ?? [])).map(
@@ -727,11 +762,11 @@ export default function CronForm({
           <>
             <Form.Item
               name="targetId"
-              label="数据库服务器"
+              label={translate('ui.database_server')}
               rules={[{ required: true }]}
             >
               <Select
-                placeholder="请选择数据库服务器"
+                placeholder={translate('ui.please_select_a_database_server')}
                 loading={dbServers.isFetching}
                 options={dbServers.data?.map((s) => ({
                   value: s.id,
@@ -746,15 +781,22 @@ export default function CronForm({
             </Form.Item>
             <Form.Item
               name="targetName"
-              label="数据库"
+              label={translate('ui.databases_2')}
               rules={[{ required: true }]}
             >
               <Select
-                placeholder={target ? '请选择数据库' : '请先选择数据库服务器'}
+                placeholder={
+                  target
+                    ? translate('ui.please_select_a_database')
+                    : translate('ui.please_select_a_database_server_first')
+                }
                 disabled={!target}
                 loading={dbs.isFetching}
                 options={[
-                  { value: allDatabasesValue, label: '所有业务数据库' },
+                  {
+                    value: allDatabasesValue,
+                    label: translate('ui.all_application_databases'),
+                  },
                   ...(dbs.data ?? [])
                     .filter((database) => !database.system)
                     .map((database) => ({ value: database.name })),
@@ -762,7 +804,12 @@ export default function CronForm({
                 onChange={(value) =>
                   form.setFieldValue(
                     'name',
-                    `备份数据库[${value === allDatabasesValue ? '所有业务数据库' : value}]`,
+                    t(
+                      'ui.back_up_database',
+                      value === allDatabasesValue
+                        ? t('ui.all_application_databases')
+                        : value,
+                    ),
                   )
                 }
               />
@@ -775,27 +822,42 @@ export default function CronForm({
           <Form.Item label=" ">
             <Alert
               type="error"
-              message="目标列表读取失败，请重新打开表单重试。"
+              message={translate(
+                'ui.could_not_load_the_target_list_reopen_the',
+              )}
             />
           </Form.Item>
         )}
         {type === 'backup_directory' && (
-          <Form.Item label="备份目录" required htmlFor="directoryPath">
+          <Form.Item
+            label={translate('ui.backup_directory')}
+            required
+            htmlFor="directoryPath"
+          >
             <Space.Compact block>
               <Form.Item
                 name="directoryPath"
                 noStyle
-                rules={[{ required: true, message: '请选择要备份的目录' }]}
+                rules={[
+                  {
+                    required: true,
+                    message: translate(
+                      'ui.please_select_the_directory_to_back_up',
+                    ),
+                  },
+                ]}
               >
                 <Input
                   readOnly
-                  placeholder="请选择要备份的目录"
+                  placeholder={translate(
+                    'ui.please_select_the_directory_to_back_up',
+                  )}
                   onClick={() => setChoosingDirectory('directoryPath')}
                 />
               </Form.Item>
               <Button
                 icon={<FolderOpenOutlined />}
-                aria-label="选择备份目录"
+                aria-label={translate('ui.select_backup_directory')}
                 onClick={() => setChoosingDirectory('directoryPath')}
               />
             </Space.Compact>
@@ -804,8 +866,13 @@ export default function CronForm({
         {isBackup && (
           <Form.Item
             name="backupStorageId"
-            label="备份位置"
-            rules={[{ required: true, message: '请选择备份位置' }]}
+            label={translate('ui.backup_location')}
+            rules={[
+              {
+                required: true,
+                message: translate('ui.please_select_the_backup_position'),
+              },
+            ]}
             validateStatus={storages.isError ? 'error' : undefined}
             help={storages.error?.message}
           >
@@ -815,18 +882,28 @@ export default function CronForm({
                 storages.data?.map((storage) => ({
                   value: storage.id,
                   label: storage.name,
-                })) ?? [{ value: 'local', label: '本地磁盘' }]
+                })) ?? [{ value: 'local', label: translate('ui.local_disk') }]
               }
             />
           </Form.Item>
         )}
         {isBackup && storage !== 'local' && (
-          <Form.Item label="备份设置" name="keepLocal" valuePropName="checked">
-            <Checkbox>同时保留本地备份（与远程保留份数一致）</Checkbox>
+          <Form.Item
+            label={translate('ui.backup_settings')}
+            name="keepLocal"
+            valuePropName="checked"
+          >
+            <Checkbox>
+              {translate('ui.keep_local_backups_at_the_same_time_similar')}
+            </Checkbox>
           </Form.Item>
         )}
         {isBackup && showLocalBackup && (
-          <Form.Item label="本地备份" required htmlFor="backupDirectory">
+          <Form.Item
+            label={translate('ui.local_backup')}
+            required
+            htmlFor="backupDirectory"
+          >
             <Space.Compact block>
               <Form.Item
                 name="backupDirectory"
@@ -835,7 +912,9 @@ export default function CronForm({
                   {
                     required: true,
                     whitespace: true,
-                    message: '请选择本地备份目录',
+                    message: translate(
+                      'ui.please_select_a_local_backup_directory',
+                    ),
                   },
                 ]}
               >
@@ -844,37 +923,46 @@ export default function CronForm({
                   onClick={() => setChoosingDirectory('backupDirectory')}
                   placeholder={
                     settings.isFetching
-                      ? '正在读取默认备份路径'
-                      : '请选择本地备份目录'
+                      ? translate('ui.reading_default_backup_path')
+                      : translate('ui.please_select_a_local_backup_directory')
                   }
                 />
               </Form.Item>
               <Button
                 icon={<FolderOpenOutlined />}
-                aria-label="选择本地备份目录"
+                aria-label={translate('ui.select_local_backup_directory')}
                 onClick={() => setChoosingDirectory('backupDirectory')}
               />
             </Space.Compact>
           </Form.Item>
         )}
         {(type === 'backup_site' || type === 'backup_directory') && (
-          <Form.Item name="excludeRules" label="排除规则">
+          <Form.Item
+            name="excludeRules"
+            label={translate('ui.exclusion_rules')}
+          >
             <Input.TextArea
               rows={4}
               maxLength={8192}
-              placeholder={
-                '每行一条相对路径或通配符，目录末尾不加斜杠\ndata/config.php\nstatic/upload\n*.log'
-              }
+              placeholder={translate(
+                'ui.a_relative_path_or_wildcard_for_each_line',
+              )}
             />
           </Form.Item>
         )}
         {isBackup && (
           <>
-            <Form.Item name="retentionMode" label="保留策略">
+            <Form.Item
+              name="retentionMode"
+              label={translate('ui.retain_policy')}
+            >
               <Radio.Group
                 options={[
-                  { label: '按份数保留', value: 'count' },
-                  { label: 'GFS 轮转保留', value: 'gfs' },
+                  {
+                    label: translate('ui.retainable_in_number_of_copies'),
+                    value: 'count',
+                  },
+                  { label: translate('ui.gfs_rotation_reserve'), value: 'gfs' },
                 ]}
                 optionType="button"
                 buttonStyle="solid"
@@ -884,57 +972,112 @@ export default function CronForm({
               <>
                 <Form.Item
                   name="keepDaily"
-                  label="每日保留"
-                  extra="按自然日保留最近 N 天的最新备份"
-                  rules={[{ required: true, message: '请输入每日保留份数' }]}
+                  label={translate('ui.keep_daily')}
+                  extra={translate(
+                    'ui.keep_the_latest_n_day_backup_on_natural',
+                  )}
+                  rules={[
+                    {
+                      required: true,
+                      message: translate(
+                        'ui.please_enter_the_number_of_copies_to_be_2',
+                      ),
+                    },
+                  ]}
                 >
-                  <InputNumber min={0} max={365} precision={0} suffix="天" />
+                  <InputNumber
+                    min={0}
+                    max={365}
+                    precision={0}
+                    suffix={translate('ui.days_3')}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="keepWeekly"
-                  label="每周保留"
-                  extra="按自然周保留最近 N 周的最新备份"
-                  rules={[{ required: true, message: '请输入每周保留份数' }]}
+                  label={translate('ui.weekly_2')}
+                  extra={translate('ui.keep_the_latest_backup_of_the_latest_n')}
+                  rules={[
+                    {
+                      required: true,
+                      message: translate(
+                        'ui.please_enter_the_number_of_copies_to_be',
+                      ),
+                    },
+                  ]}
                 >
-                  <InputNumber min={0} max={104} precision={0} suffix="周" />
+                  <InputNumber
+                    min={0}
+                    max={104}
+                    precision={0}
+                    suffix={translate('ui.week')}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="keepMonthly"
-                  label="每月保留"
-                  extra="按自然月保留最近 N 月的最新备份"
-                  rules={[{ required: true, message: '请输入每月保留份数' }]}
+                  label={translate('ui.monthly_reserve')}
+                  extra={translate(
+                    'ui.keep_the_latest_n_month_backup_in_natural',
+                  )}
+                  rules={[
+                    {
+                      required: true,
+                      message: translate(
+                        'ui.please_enter_the_number_of_copies_to_be_3',
+                      ),
+                    },
+                  ]}
                 >
-                  <InputNumber min={0} max={60} precision={0} suffix="月" />
+                  <InputNumber
+                    min={0}
+                    max={60}
+                    precision={0}
+                    suffix={translate('ui.month')}
+                  />
                 </Form.Item>
               </>
             ) : (
               <Form.Item
                 name="keepCount"
-                label="保留份数"
-                extra="仅保留本计划、本目标最新备份份数"
-                rules={[{ required: true, message: '请输入保留份数' }]}
+                label={translate('ui.number_of_copies_retained')}
+                extra={translate('ui.keep_only_the_latest_copies_of_this_plan')}
+                rules={[
+                  {
+                    required: true,
+                    message: translate(
+                      'ui.please_enter_the_number_of_copies_to_keep',
+                    ),
+                  },
+                ]}
               >
-                <InputNumber min={1} max={100} precision={0} suffix="份" />
+                <InputNumber
+                  min={1}
+                  max={100}
+                  precision={0}
+                  suffix={translate('ui.grandpa_2')}
+                />
               </Form.Item>
             )}
           </>
         )}
         <Form.Item
-          label="失败告警"
-          extra="任务执行失败后可发送告警通知并自动重试（0 表示不重试，最多 5 次）"
+          label={translate('ui.failure_to_report')}
+          extra={translate('ui.you_can_send_a_warning_and_try_again')}
         >
           <Flex align="center" gap={SPACING.lg} wrap="nowrap">
             <Form.Item name="alertOnFailure" valuePropName="checked" noStyle>
-              <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+              <Switch
+                checkedChildren={translate('ui.open_2')}
+                unCheckedChildren={translate('ui.close_2')}
+              />
             </Form.Item>
             <Space size={8} align="center">
-              <span>失败重试</span>
+              <span>{translate('ui.failed_to_try_again')}</span>
               <Form.Item name="retryCount" noStyle>
                 <InputNumber
                   min={0}
                   max={5}
                   precision={0}
-                  suffix="次"
+                  suffix={translate('ui.numbers_2')}
                   style={{ width: 96 }}
                 />
               </Form.Item>
@@ -945,7 +1088,9 @@ export default function CronForm({
           <Form.Item label=" ">
             <Alert
               type="info"
-              message="数据库单事务备份不保证非事务表或备份期间DDL的一致性；不包含账号权限、存储过程与事件。"
+              message={translate(
+                'ui.the_backup_of_database_sheet_services_does_not',
+              )}
             />
           </Form.Item>
         )}
@@ -953,14 +1098,14 @@ export default function CronForm({
         {type === 'renew_certificate' && (
           <Form.Item
             name="renewBeforeDays"
-            label="提前续签"
+            label={translate('ui.extensions_early')}
             rules={[
               {
                 required: true,
                 type: 'number',
                 min: 1,
                 max: 90,
-                message: '请输入1至90天',
+                message: translate('ui.enter_1_to_90_days'),
               },
             ]}
           >
@@ -968,7 +1113,7 @@ export default function CronForm({
               min={1}
               max={90}
               precision={0}
-              suffix="天"
+              suffix={translate('ui.days_3')}
               style={{ width: LAYOUT.cronTypeWidth, maxWidth: '100%' }}
             />
           </Form.Item>
@@ -977,7 +1122,9 @@ export default function CronForm({
           <Form.Item label=" ">
             <Alert
               type="warning"
-              message="执行 sync 并清理 PageCache、dentries 和 inodes 缓存，仅清理可回收缓存，不保证提高性能或降低进程内存，不建议默认周期执行。"
+              message={translate(
+                'ui.execute_sync_and_clean_the_pagecache_dentries_and',
+              )}
             />
           </Form.Item>
         )}
@@ -1009,10 +1156,12 @@ export default function CronForm({
         }}
       >
         <Button onClick={onCancel} disabled={busy}>
-          取消
+          {translate('ui.cancel_2')}
         </Button>
         <Button type="primary" htmlType="submit" loading={busy}>
-          {initial?.id ? '保存修改' : '添加任务'}
+          {initial?.id
+            ? translate('ui.save_changes')
+            : translate('ui.add_task')}
         </Button>
       </Flex>
     </Form>

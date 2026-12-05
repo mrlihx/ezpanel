@@ -2,9 +2,9 @@ package file
 
 import (
 	"errors"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
-	"fmt"
 	"github.com/gin-gonic/gin"
 	"io"
 	"mime"
@@ -18,13 +18,14 @@ func (m *Module) upload(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<30)
 	reader, e := c.Request.MultipartReader()
 	if e != nil {
-		response.Fail(c, response.Invalid, "上传格式无效")
+		response.FailEvent(c, response.Invalid, "api.upload_format_invalid")
 		return
 	}
 	dir := ""
 	overwrite := false
 	count := 0
 	uploaded := []string{}
+	locale := localize.FromRequest(c.Request)
 	result := task.BatchResult{Results: []task.ItemResult{}}
 	for {
 		part, e := reader.NextPart()
@@ -36,20 +37,20 @@ func (m *Module) upload(c *gin.Context) {
 			if errors.As(e, &max) {
 				fail(c, errLimit)
 			} else {
-				response.Fail(c, response.Invalid, "上传中断或格式无效")
+				response.FailEvent(c, response.Invalid, "api.upload_aborted_or_format_invalid")
 			}
 			return
 		}
 		field := part.FormName()
 		if field == "dir" || field == "overwrite" {
 			if count > 0 {
-				response.Fail(c, response.Invalid, "上传参数必须位于文件之前")
+				response.FailEvent(c, response.Invalid, "api.upload_parameters_must_be_in_front_of")
 				return
 			}
 			b, e := io.ReadAll(io.LimitReader(part, 8193))
 			part.Close()
 			if e != nil || len(b) > 8192 {
-				response.Fail(c, response.Invalid, "上传参数无效")
+				response.FailEvent(c, response.Invalid, "api.invalid_upload_parameter")
 				return
 			}
 			if field == "dir" {
@@ -60,7 +61,7 @@ func (m *Module) upload(c *gin.Context) {
 				}
 			} else {
 				if string(b) != "true" && string(b) != "false" {
-					response.Fail(c, response.Invalid, "覆盖参数无效")
+					response.FailEvent(c, response.Invalid, "api.overwrite_parameters_invalid")
 					return
 				}
 				overwrite = string(b) == "true"
@@ -68,7 +69,7 @@ func (m *Module) upload(c *gin.Context) {
 			continue
 		}
 		if (field != "files[]" && field != "dirs[]") || dir == "" {
-			response.Fail(c, response.Invalid, "请先提供上传目录与文件")
+			response.FailEvent(c, response.Invalid, "api.please_provide_upload_directories_and_files_first")
 			return
 		}
 		count++
@@ -87,7 +88,7 @@ func (m *Module) upload(c *gin.Context) {
 		}
 		parts := uploadPathParts(name)
 		if e != nil || parts == nil {
-			response.Fail(c, response.Invalid, "文件相对路径无效")
+			response.FailEvent(c, response.Invalid, "api.file_is_invalid_relative_path")
 			return
 		}
 		dst, e := m.policy.CheckLink(filepath.Join(dir, name), true)
@@ -104,8 +105,8 @@ func (m *Module) upload(c *gin.Context) {
 			e = m.atomic(c.Request.Context(), dst, part, overwrite, 2<<30, 0755)
 		}
 		part.Close()
-		code, msg := errorResult(e)
-		result.Results = append(result.Results, task.ItemResult{Target: name, Code: code, Msg: msg})
+		code, event := errorResult(e)
+		result.Results = append(result.Results, task.ItemResult{Target: name, Code: code, Msg: locale.Render(event)})
 		if e != nil {
 			result.FailedCount++
 			var max *http.MaxBytesError
@@ -119,13 +120,13 @@ func (m *Module) upload(c *gin.Context) {
 		}
 	}
 	if count == 0 {
-		response.Fail(c, response.Invalid, "请选择上传文件")
+		response.FailEvent(c, response.Invalid, "api.select_file_uploading")
 		return
 	}
 	if len(uploaded) > 0 {
-		setAudit(c, "upload", fmt.Sprintf("上传文件 %s", summarizePaths(uploaded)))
+		setAudit(c, "upload", "audit.file.uploaded_file", summarizePaths(uploaded))
 	} else {
-		setAudit(c, "upload", fmt.Sprintf("上传文件到 %s", dir))
+		setAudit(c, "upload", "audit.file.uploaded_to", dir)
 	}
 	response.OK(c, result)
 }
@@ -154,7 +155,7 @@ func makeUploadDirectories(dir string, parts []string) error {
 			info, err := os.Lstat(dir)
 			e = err
 			if e == nil && !info.IsDir() {
-				e = errors.New("上传目录已存在同名文件或链接")
+				e = localize.Error("error.upload_directory_already_exists_with_the_same")
 			}
 		}
 		if e != nil {

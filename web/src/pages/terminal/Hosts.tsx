@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import {
   Button,
   Card,
@@ -37,7 +38,7 @@ export function HostList({
     <Card>
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <Button type="primary" icon={<Plus size={16} />} onClick={onAdd}>
-          新建连接
+          {translate('ui.new_connection')}
         </Button>
         <ContentSizedTable
           rowKey="id"
@@ -45,11 +46,11 @@ export function HostList({
           loading={loading}
           dataSource={hosts}
           pagination={false}
-          locale={{ emptyText: '暂无主机' }}
+          locale={{ emptyText: translate('ui.host_not_available') }}
           columns={[
-            { title: '名称', dataIndex: 'name' },
+            { title: translate('ui.name'), dataIndex: 'name' },
             {
-              title: '主机地址',
+              title: translate('ui.host_address'),
               dataIndex: 'address',
               render: (_, host) =>
                 (host.address.includes(':')
@@ -58,45 +59,47 @@ export function HostList({
                 ':' +
                 host.port,
             },
-            { title: '用户名', dataIndex: 'username' },
+            { title: translate('ui.username'), dataIndex: 'username' },
             {
-              title: '认证方式',
+              title: translate('ui.method_of_authentication'),
               dataIndex: 'authType',
               render: (value: TerminalHost['authType']) =>
-                value === 'password' ? '密码' : '私钥',
+                value === 'password'
+                  ? translate('ui.password')
+                  : translate('ui.private_key'),
             },
             {
-              title: '主机指纹',
+              title: translate('ui.host_fingerprint'),
               render: (_, host) =>
                 host.fingerprint ? (
                   <Tooltip title={host.fingerprint}>
-                    <span>已记录</span>
+                    <span>{translate('ui.recorded')}</span>
                   </Tooltip>
                 ) : (
                   <Typography.Text type="secondary">
-                    首次连接时确认
+                    {translate('ui.confirm_on_first_connection')}
                   </Typography.Text>
                 ),
             },
             {
-              title: '操作',
+              title: translate('ui.actions_2'),
               render: (_, host) => (
                 <Space>
                   <Button type="link" onClick={() => onConnect(host)}>
-                    连接
+                    {translate('ui.connection')}
                   </Button>
                   <Button type="link" onClick={() => onEdit(host)}>
-                    编辑
+                    {translate('ui.edit_3')}
                   </Button>
                   <Popconfirm
-                    title="删除 SSH 主机？"
+                    title={translate('ui.remove_ssh_host')}
                     description={host.name}
-                    okText="删除"
-                    cancelText="取消"
+                    okText={translate('ui.delete_3')}
+                    cancelText={translate('ui.cancel_2')}
                     onConfirm={() => onDelete(host.id)}
                   >
                     <Button type="link" danger disabled={pending}>
-                      删除
+                      {translate('ui.delete_3')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -130,7 +133,7 @@ export function HostForm({
   return (
     <Modal
       open
-      title={host ? '编辑主机' : '新建连接'}
+      title={host ? translate('ui.edit_host') : translate('ui.new_connection')}
       getContainer={getContainer}
       confirmLoading={saving}
       closable={!saving}
@@ -138,8 +141,8 @@ export function HostForm({
       maskClosable={false}
       onCancel={onClose}
       onOk={() => form.submit()}
-      okText="保存"
-      cancelText="取消"
+      okText={translate('ui.save_2')}
+      cancelText={translate('ui.cancel_2')}
     >
       <Form
         form={form}
@@ -157,65 +160,72 @@ export function HostForm({
         disabled={saving}
       >
         <Form.Item
-          label="名称"
+          label={translate('ui.name')}
           name="name"
           rules={[{ required: true, whitespace: true }]}
         >
-          <Input placeholder="用于识别主机" maxLength={128} />
+          <Input
+            placeholder={translate('ui.used_to_identify_host')}
+            maxLength={128}
+          />
         </Form.Item>
         <Form.Item
-          label="主机地址"
+          label={translate('ui.host_address')}
           name="address"
           rules={[{ required: true, whitespace: true }]}
         >
           <Input
-            placeholder="IP 地址或域名"
+            placeholder={translate('ui.ip_address_or_domain_name')}
             maxLength={253}
             autoCapitalize="off"
           />
         </Form.Item>
         <Form.Item
-          label="SSH 端口"
+          label={translate('ui.ssh_port')}
           name="port"
           rules={[{ required: true, type: 'integer', min: 1, max: 65535 }]}
         >
           <InputNumber min={1} max={65535} precision={0} />
         </Form.Item>
         <Form.Item
-          label="用户名"
+          label={translate('ui.username')}
           name="username"
           rules={[{ required: true, whitespace: true }]}
         >
           <Input maxLength={256} autoCapitalize="off" />
         </Form.Item>
         <Form.Item
-          label="认证方式"
+          label={translate('ui.method_of_authentication')}
           name="authType"
           rules={[{ required: true }]}
         >
           <Select
             options={[
-              { value: 'password', label: '密码' },
-              { value: 'privateKey', label: '私钥' },
+              { value: 'password', label: translate('ui.password') },
+              { value: 'privateKey', label: translate('ui.private_key') },
             ]}
           />
         </Form.Item>
         {authType === 'password' ? (
           <Form.Item
-            label="SSH 密码"
+            label={translate('ui.ssh_password')}
             name="password"
             preserve={false}
             rules={[{ required: requireCredential }]}
           >
             <Input.Password
               autoComplete="new-password"
-              placeholder={requireCredential ? undefined : '留空保留原密码'}
+              placeholder={
+                requireCredential
+                  ? undefined
+                  : translate('ui.leave_empty_for_original_password')
+              }
             />
           </Form.Item>
         ) : (
           <>
             <Form.Item
-              label="SSH 私钥"
+              label={translate('ui.ssh_private_key')}
               name="privateKey"
               preserve={false}
               rules={[{ required: requireCredential, whitespace: true }]}
@@ -223,13 +233,19 @@ export function HostForm({
               <Input.TextArea
                 rows={3}
                 placeholder={
-                  requireCredential ? '粘贴私钥内容' : '留空保留原私钥'
+                  requireCredential
+                    ? translate('ui.paste_private_key_contents')
+                    : translate('ui.leave_empty_original_private_key')
                 }
                 spellCheck={false}
                 autoComplete="off"
               />
             </Form.Item>
-            <Form.Item label="私钥口令" name="passphrase" preserve={false}>
+            <Form.Item
+              label={translate('ui.private_key_password')}
+              name="passphrase"
+              preserve={false}
+            >
               <Input.Password autoComplete="new-password" />
             </Form.Item>
           </>

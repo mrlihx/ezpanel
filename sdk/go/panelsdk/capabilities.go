@@ -252,11 +252,7 @@ func (h *HostClient) Credential(ctx context.Context, slot string) (string, error
 }
 
 func (h *HostClient) CreateSiteBackup(ctx context.Context, siteID string) (string, error) {
-	var out struct {
-		TaskID string `json:"taskId"`
-	}
-	err := h.call(ctx, http.MethodPost, "/sites/"+url.PathEscape(siteID)+"/backup", nil, &out)
-	return out.TaskID, err
+	return h.submitTask(ctx, http.MethodPost, "/sites/"+url.PathEscape(siteID)+"/backup", nil)
 }
 
 type SiteBackupPage struct {

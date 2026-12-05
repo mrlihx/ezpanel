@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -47,7 +48,7 @@ export default function TOTPModal({
   const setupError = setupQuery.error
     ? setupQuery.error instanceof Error
       ? setupQuery.error.message
-      : '无法生成动态口令密钥'
+      : translate('ui.could_not_generate_dynamic_password_key')
     : '';
 
   const handleResetSecret = async () => {
@@ -56,7 +57,7 @@ export default function TOTPModal({
       const next = await setupTOTP(true);
       setOverrideSetup(next);
       form.resetFields();
-      message.success('已生成新密钥，请重新扫码绑定');
+      message.success(translate('ui.new_key_generated_re_scanning'));
     } finally {
       setResetting(false);
     }
@@ -67,7 +68,7 @@ export default function TOTPModal({
     setSubmitting(true);
     try {
       await enableTOTP({ secret: setup.secret ?? '', code: values.code });
-      message.success('动态口令认证已开启');
+      message.success(translate('ui.two_factor_authentication_enabled'));
       await onSuccess();
       onClose();
     } finally {
@@ -79,7 +80,7 @@ export default function TOTPModal({
     setSubmitting(true);
     try {
       await disableTOTP(values.code);
-      message.success('动态口令认证已关闭');
+      message.success(translate('ui.two_factor_authentication_disabled'));
       await onSuccess();
       onClose();
     } finally {
@@ -90,9 +91,17 @@ export default function TOTPModal({
   return (
     <Modal
       open
-      title={mode === 'enable' ? '开启动态口令认证' : '关闭动态口令认证'}
+      title={
+        mode === 'enable'
+          ? translate('ui.enable_dynamic_password_authentication')
+          : translate('ui.close_dynamic_password_authentication')
+      }
       width={460}
-      okText={mode === 'enable' ? '验证并开启' : '确认关闭'}
+      okText={
+        mode === 'enable'
+          ? translate('ui.verify_and_open')
+          : translate('ui.confirm_close')
+      }
       okButtonProps={{
         danger: mode === 'disable',
         disabled: mode === 'enable' && !setup,
@@ -114,21 +123,23 @@ export default function TOTPModal({
                 <Alert
                   type="info"
                   showIcon
-                  message="输入验证器当前的验证码即可使用已保存的密钥重新开启。"
+                  message={translate(
+                    'ui.enter_the_current_authentication_code_of_the_certifier_2',
+                  )}
                 />
                 <Button
                   size="small"
                   loading={resetting}
                   onClick={() => void handleResetSecret()}
                 >
-                  更换绑定密钥
+                  {translate('ui.change_key_binding')}
                 </Button>
               </Flex>
             ) : (
               setup.otpauthUrl && (
                 <Flex vertical align="center" gap={SPACING.sm}>
                   <Typography.Text type="secondary">
-                    请用动态口令验证器扫描二维码，或录入密钥。
+                    {translate('ui.use_a_dynamic_password_to_scan_the_two')}
                   </Typography.Text>
                   <div
                     style={{
@@ -156,7 +167,9 @@ export default function TOTPModal({
         <Alert
           type="warning"
           showIcon
-          message="输入验证器当前的验证码以关闭认证。原有绑定可用于再次开启。"
+          message={translate(
+            'ui.enter_the_current_authentication_code_of_the_certifier',
+          )}
         />
       )}
       {(mode === 'disable' || setup) && (
@@ -171,13 +184,20 @@ export default function TOTPModal({
           }
         >
           <Form.Item
-            label="动态口令验证码"
+            label={translate('ui.two_factor_code')}
             name="code"
             rules={[
-              { required: true, message: '请输入 6 位动态验证码' },
+              {
+                required: true,
+                message: translate(
+                  'ui.enter_6_bit_dynamic_authentication_code',
+                ),
+              },
               {
                 pattern: /^\d{6}$/,
-                message: '请输入 6 位数字验证码',
+                message: translate(
+                  'ui.please_enter_a_6_bit_digital_authentication_code',
+                ),
               },
             ]}
             style={{ marginBottom: 0 }}
@@ -187,7 +207,9 @@ export default function TOTPModal({
               maxLength={6}
               inputMode="numeric"
               autoComplete="one-time-code"
-              placeholder="请输入验证器显示的 6 位数字"
+              placeholder={translate(
+                'ui.enter_the_6_bit_number_displayed_by_the',
+              )}
             />
           </Form.Item>
         </Form>

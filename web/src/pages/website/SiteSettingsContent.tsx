@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import {
   Alert,
@@ -26,7 +27,8 @@ import ProjectDependencies from './ProjectDependencies';
 import ProjectLoad from './ProjectLoad';
 import ProjectService from './ProjectService';
 import SiteLogs from './SiteLogs';
-const errorText = (e: unknown) => (e instanceof Error ? e.message : '请求失败');
+const errorText = (e: unknown) =>
+  e instanceof Error ? e.message : translate('ui.request_failed');
 const SiteDomainsPanel = lazy(() => import('./SiteDomainsPanel'));
 const SiteDirectoryPanel = lazy(() => import('./SiteDirectoryPanel'));
 const SitePhpPanel = lazy(() => import('./SitePhpPanel'));
@@ -163,7 +165,7 @@ function useSiteSettingsContent({
     setError('');
     try {
       await saveWebsite(id, values);
-      void message.success('站点配置已保存');
+      void message.success(translate('ui.site_configuration_saved'));
       await finish();
       return true;
     } catch (e) {
@@ -179,7 +181,7 @@ function useSiteSettingsContent({
     try {
       await action();
       await finish();
-      void message.success('配置已保存');
+      void message.success(translate('ui.configure_saved'));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -266,7 +268,7 @@ export default function SiteSettingsContent(
     ? [
         {
           key: 'domains',
-          label: '域名',
+          label: translate('ui.domain_name'),
           children: (
             <Suspense fallback={<Spin />}>
               <SiteDomainsPanel
@@ -284,7 +286,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'directory',
-          label: '目录',
+          label: translate('ui.contents_2'),
           children: (
             <Suspense fallback={<Spin />}>
               <SiteDirectoryPanel
@@ -317,7 +319,7 @@ export default function SiteSettingsContent(
           ? [
               {
                 key: 'runtime',
-                label: '运行设置',
+                label: translate('ui.run_settings'),
                 children: (
                   <Suspense fallback={<Spin />}>
                     <SiteRuntimePanel
@@ -335,7 +337,7 @@ export default function SiteSettingsContent(
               },
               {
                 key: 'runtime-logs',
-                label: '运行日志',
+                label: translate('ui.runtime_logs'),
                 children: (
                   <Suspense fallback={<Spin />}>
                     <SiteRuntimeLogsPanel projectLogs={projectLogs} tab={tab} />
@@ -346,7 +348,7 @@ export default function SiteSettingsContent(
           : [
               {
                 key: 'proxy',
-                label: '反向代理',
+                label: translate('ui.reverse_proxy'),
                 children: (
                   <Suspense fallback={<Spin />}>
                     <SiteProxyPanel
@@ -377,7 +379,7 @@ export default function SiteSettingsContent(
           ? [
               {
                 key: 'dependencies',
-                label: '环境管理',
+                label: translate('ui.environmental_management_2'),
                 children: (
                   <ProjectDependencies
                     key={loadedSite.runtimeEnvironment}
@@ -391,13 +393,13 @@ export default function SiteSettingsContent(
           ? [
               {
                 key: 'runtime-load',
-                label: '负载状态',
+                label: translate('ui.load_status'),
                 children:
                   tab === 'runtime-load' ? <ProjectLoad id={id} /> : null,
               },
               {
                 key: 'runtime-service',
-                label: '服务状态',
+                label: translate('ui.service_status'),
                 children:
                   tab === 'runtime-service' ? (
                     <ProjectService
@@ -428,7 +430,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'rewrite',
-          label: '伪静态',
+          label: translate('ui.hypocrisy'),
           children: (
             <Suspense fallback={<Spin />}>
               <SiteRewritePanel
@@ -448,7 +450,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'redirect',
-          label: '重定向',
+          label: translate('ui.redirect'),
           children: (
             <Suspense fallback={<Spin />}>
               <SiteRedirectPanel
@@ -463,7 +465,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'logs',
-          label: '日志',
+          label: translate('ui.logs'),
           children:
             tab === 'logs' ? (
               <SiteLogs id={id} directory={loadedSite?.logDirectory} />
@@ -471,7 +473,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'config',
-          label: '配置文件',
+          label: translate('ui.profile'),
           children: (
             <Suspense fallback={<Spin />}>
               <SiteConfigPanel config={config} id={id} />
@@ -480,7 +482,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'snapshots',
-          label: '配置快照',
+          label: translate('ui.configure_snapshot'),
           children:
             tab === 'snapshots' ? (
               <Suspense fallback={<Spin />}>
@@ -496,7 +498,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'extras',
-          label: '维护/性能',
+          label: translate('ui.maintenance_performance'),
           children:
             tab === 'extras' ? (
               <Suspense fallback={<Spin />}>
@@ -512,7 +514,7 @@ export default function SiteSettingsContent(
         },
         {
           key: 'clone',
-          label: '克隆',
+          label: translate('ui.cloning'),
           children:
             tab === 'clone' ? (
               <Suspense fallback={<Spin />}>
@@ -558,7 +560,7 @@ export default function SiteSettingsContent(
         <Alert
           type="error"
           showIcon
-          message="保存失败"
+          message={translate('ui.save_failed')}
           description={
             <pre
               style={{
@@ -577,7 +579,9 @@ export default function SiteSettingsContent(
       {site.isError && site.data && (
         <Alert
           type="warning"
-          message="站点详情刷新失败，正在显示上次结果"
+          message={translate(
+            'ui.post_details_refreshed_failed_to_display_last_result',
+          )}
           description={errorText(site.error)}
           style={{ marginBottom: SPACING.lg }}
         />
@@ -585,7 +589,9 @@ export default function SiteSettingsContent(
       {tab === 'config' && config.isError && config.data && (
         <Alert
           type="warning"
-          message="配置刷新失败，正在显示上次结果"
+          message={translate(
+            'ui.profile_refreshing_failed_showing_last_result',
+          )}
           description={errorText(config.error)}
           style={{ marginBottom: SPACING.lg }}
         />
@@ -596,7 +602,11 @@ export default function SiteSettingsContent(
         <Alert
           type="error"
           message={errorText(site.error)}
-          action={<Button onClick={() => void site.refetch()}>重试</Button>}
+          action={
+            <Button onClick={() => void site.refetch()}>
+              {translate('ui.retry')}
+            </Button>
+          }
         />
       ) : (
         site.data && (
@@ -608,11 +618,17 @@ export default function SiteSettingsContent(
                 message={
                   site.data.enabled
                     ? runtime
-                      ? '项目或 OpenResty 未运行，可查看运行日志'
-                      : '站点已启用，OpenResty 服务当前未运行'
+                      ? translate(
+                          'ui.the_project_or_openresty_is_not_running_so',
+                        )
+                      : translate(
+                          'ui.site_enabled_openresty_service_is_currently_not_running',
+                        )
                     : runtime
-                      ? '项目已停止，可在网站列表启动'
-                      : '站点配置已停用'
+                      ? translate(
+                          'ui.project_stopped_and_can_be_started_on_the',
+                        )
+                      : translate('ui.site_configuration_disabled')
                 }
                 style={{ marginBottom: SPACING.lg }}
               />
@@ -656,12 +672,14 @@ export default function SiteSettingsContent(
                       ...tabs,
                       {
                         key: tab,
-                        label: '页面不存在',
+                        label: translate('ui.page_does_not_exist'),
                         children: (
                           <Alert
                             showIcon
                             type="warning"
-                            message="此项目没有该设置页面。"
+                            message={translate(
+                              'ui.this_item_does_not_have_a_page_to',
+                            )}
                           />
                         ),
                       },

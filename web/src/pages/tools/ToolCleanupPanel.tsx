@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { language } from '../../i18n';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -63,25 +65,25 @@ function formatTime(iso?: string): string {
   if (!iso) return '--';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('zh-CN', { hour12: false });
+  return d.toLocaleString(language, { hour12: false });
 }
 
 const WEEKDAY_OPTIONS = [
-  { value: -1, label: '每天' },
-  { value: 0, label: '每周日' },
-  { value: 1, label: '每周一' },
-  { value: 2, label: '每周二' },
-  { value: 3, label: '每周三' },
-  { value: 4, label: '每周四' },
-  { value: 5, label: '每周五' },
-  { value: 6, label: '每周六' },
-  { value: 101, label: '每月 1 日' },
+  { value: -1, label: translate('ui.chile_2') },
+  { value: 0, label: translate('ui.weekly_3') },
+  { value: 1, label: translate('ui.monday_2') },
+  { value: 2, label: translate('ui.every_tuesday') },
+  { value: 3, label: translate('ui.every_wednesday') },
+  { value: 4, label: translate('ui.every_thursday') },
+  { value: 5, label: translate('ui.every_friday') },
+  { value: 6, label: translate('ui.every_saturday') },
+  { value: 101, label: translate('ui.1_day_per_month') },
 ];
 
 const RETENTION_OPTIONS = [
-  { value: 7, label: '保留最近 7 天' },
-  { value: 14, label: '保留最近 14 天' },
-  { value: 30, label: '保留最近 30 天' },
+  { value: 7, label: translate('ui.keep_the_latest_7_days') },
+  { value: 14, label: translate('ui.keep_the_last_14_days') },
+  { value: 30, label: translate('ui.keep_the_latest_30_days') },
 ];
 
 const QUICK_DIRS = ['/', '/www', '/var', '/opt'];
@@ -209,7 +211,7 @@ export default function ToolCleanupPanel({
     setSavingSchedule(true);
     try {
       await saveCleanupSchedule(values);
-      message.success('定时清理策略已保存');
+      message.success(translate('ui.timed_cleanup_policy_saved'));
       setScheduleOpen(false);
       await cleanup.refetch();
     } finally {
@@ -235,12 +237,12 @@ export default function ToolCleanupPanel({
 
   function renderRiskTag(risk: CleanupItem['risk']) {
     if (risk === 'safe') {
-      return <Tag color="success">安全</Tag>;
+      return <Tag color="success">{translate('ui.security')}</Tag>;
     }
     if (risk === 'high') {
-      return <Tag color="error">高风险</Tag>;
+      return <Tag color="error">{translate('ui.high_risk')}</Tag>;
     }
-    return <Tag color="warning">注意</Tag>;
+    return <Tag color="warning">{translate('ui.attention')}</Tag>;
   }
 
   function renderCleanupRow(item: CleanupItem) {
@@ -266,10 +268,11 @@ export default function ToolCleanupPanel({
               <Flex align="center" gap={8} wrap="wrap">
                 <Typography.Text strong>{item.title}</Typography.Text>
                 {renderRiskTag(item.risk)}
-                {!item.available && <Tag>未检测到</Tag>}
+                {!item.available && <Tag>{translate('ui.not_detected')}</Tag>}
                 {item.itemCount > 0 && (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {item.itemCount} 项
+                    {item.itemCount}
+                    {translate('ui.item')}
                   </Typography.Text>
                 )}
               </Flex>
@@ -306,7 +309,7 @@ export default function ToolCleanupPanel({
               disabled={!item.paths?.length}
               onClick={() => setInspectItem(item)}
             >
-              查看路径
+              {translate('ui.view_path')}
             </Button>
           </Flex>
         </Flex>
@@ -316,7 +319,7 @@ export default function ToolCleanupPanel({
 
   const largeColumns: ColumnsType<LargeFileItem> = [
     {
-      title: '文件路径',
+      title: translate('ui.file_path'),
       dataIndex: 'path',
       key: 'path',
       render: (value: string, record) => (
@@ -339,7 +342,7 @@ export default function ToolCleanupPanel({
       ),
     },
     {
-      title: '大小',
+      title: translate('ui.size'),
       dataIndex: 'sizeBytes',
       key: 'sizeBytes',
       width: 120,
@@ -351,7 +354,7 @@ export default function ToolCleanupPanel({
       ),
     },
     {
-      title: '修改时间',
+      title: translate('ui.modified'),
       dataIndex: 'modTime',
       key: 'modTime',
       width: 175,
@@ -362,7 +365,7 @@ export default function ToolCleanupPanel({
       ),
     },
     {
-      title: '操作',
+      title: translate('ui.actions_2'),
       key: 'action',
       width: 110,
       align: 'right',
@@ -375,7 +378,7 @@ export default function ToolCleanupPanel({
             navigate(`/files?path=${encodeURIComponent(record.dir)}`)
           }
         >
-          前往目录
+          {translate('ui.go_to_directory')}
         </Button>
       ),
     },
@@ -408,14 +411,17 @@ export default function ToolCleanupPanel({
               >
                 <Flex align="center" gap={6}>
                   <HardDrive size={15} />
-                  <Typography.Text strong>根磁盘 /</Typography.Text>
+                  <Typography.Text strong>
+                    {translate('ui.root_disk')}
+                  </Typography.Text>
                 </Flex>
                 <Typography.Text
                   type="secondary"
                   style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}
                 >
                   {formatBytes(data?.disk.used ?? 0)} /{' '}
-                  {formatBytes(data?.disk.total ?? 0)}（可用{' '}
+                  {formatBytes(data?.disk.total ?? 0)}
+                  {translate('ui.available_2')}{' '}
                   {formatBytes(data?.disk.available ?? 0)}）
                 </Typography.Text>
               </Flex>
@@ -433,7 +439,7 @@ export default function ToolCleanupPanel({
               }}
             >
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                预计可释放空间
+                {translate('ui.projected_releaseable_space')}
               </Typography.Text>
               <div>
                 <Typography.Text
@@ -448,7 +454,9 @@ export default function ToolCleanupPanel({
                 </Typography.Text>
               </div>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                已选 {selectedItems.length} 项 · 预计释放{' '}
+                {translate('ui.selected')}
+                {selectedItems.length}
+                {translate('ui.item_expected_release')}{' '}
                 {formatBytes(selectedBytes)}
               </Typography.Text>
             </div>
@@ -459,7 +467,9 @@ export default function ToolCleanupPanel({
               <Badge
                 status={data?.schedule.enabled ? 'success' : 'default'}
                 text={
-                  data?.schedule.enabled ? '定时清理（已开启）' : '定时清理'
+                  data?.schedule.enabled
+                    ? translate('ui.timed_clean_up_opened')
+                    : translate('ui.timed_cleanup')
                 }
               />
             </Button>
@@ -468,7 +478,7 @@ export default function ToolCleanupPanel({
               loading={cleanup.isFetching}
               onClick={() => void cleanup.refetch()}
             >
-              重新扫描
+              {translate('ui.rescan')}
             </Button>
             <Button
               type="primary"
@@ -476,7 +486,7 @@ export default function ToolCleanupPanel({
               disabled={selectedItems.length === 0 || viewMode !== 'cleanup'}
               onClick={() => setConfirmOpen(true)}
             >
-              清理已选
+              {translate('ui.cleanup_selected')}
             </Button>
           </Space>
         </Flex>
@@ -488,8 +498,8 @@ export default function ToolCleanupPanel({
           value={viewMode}
           onChange={(val) => setViewMode(val as 'cleanup' | 'large')}
           options={[
-            { label: '磁盘清理', value: 'cleanup' },
-            { label: '大文件排查', value: 'large' },
+            { label: translate('ui.disk_cleanup'), value: 'cleanup' },
+            { label: translate('ui.big_file_check'), value: 'large' },
           ]}
         />
         {viewMode === 'cleanup' && (
@@ -502,10 +512,10 @@ export default function ToolCleanupPanel({
               style={{ width: 140 }}
             />
             <Button size="small" onClick={selectAllSafe}>
-              全选安全项
+              {translate('ui.select_all_safety_items')}
             </Button>
             <Button size="small" onClick={clearSelection}>
-              清空选择
+              {translate('ui.empty_selection')}
             </Button>
           </Space>
         )}
@@ -520,9 +530,14 @@ export default function ToolCleanupPanel({
             title={
               <Flex align="center" gap={8}>
                 <ShieldCheck size={16} color={token.colorSuccess} />
-                <span>安全清理项（推荐，默认勾选）</span>
+                <span>
+                  {translate(
+                    'ui.safety_cleaning_item_recommended_default_check',
+                  )}
+                </span>
                 <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                  可释放 {formatBytes(data?.safeReclaimable ?? 0)}
+                  {translate('ui.releaseable')}
+                  {formatBytes(data?.safeReclaimable ?? 0)}
                 </Typography.Text>
               </Flex>
             }
@@ -537,7 +552,11 @@ export default function ToolCleanupPanel({
             title={
               <Flex align="center" gap={8}>
                 <ShieldAlert size={16} color={token.colorWarning} />
-                <span>空间大户（按需勾选，默认不选）</span>
+                <span>
+                  {translate(
+                    'ui.large_space_households_tick_on_demand_default_not',
+                  )}
+                </span>
               </Flex>
             }
           >
@@ -562,7 +581,7 @@ export default function ToolCleanupPanel({
                 <Input
                   value={largeRoot}
                   onChange={(e) => setLargeRoot(e.target.value)}
-                  placeholder="扫描目录，如 / 或 /www"
+                  placeholder={translate('ui.scan_directory_e_g_or_www')}
                   style={{ width: 240, fontFamily: MONO_FONT }}
                   onPressEnter={() => void handleScanLargeFiles()}
                 />
@@ -583,12 +602,12 @@ export default function ToolCleanupPanel({
                   loading={largeLoading}
                   onClick={() => void handleScanLargeFiles()}
                 >
-                  开始扫描
+                  {translate('ui.start_scanning')}
                 </Button>
               </Space>
               <Space size={4} wrap>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  快捷目录：
+                  {translate('ui.shortcut_directory')}
                 </Typography.Text>
                 {QUICK_DIRS.map((dir) => (
                   <Tag
@@ -607,7 +626,9 @@ export default function ToolCleanupPanel({
               <Alert
                 type="info"
                 showIcon
-                message="扫描达到 20 秒保护上限，以下展示当前已发现体积最大的前 50 个文件。建议缩小扫描目录以获得更精确结果。"
+                message={translate(
+                  'ui.scans_reach_the_20_second_protection_limit_the',
+                )}
               />
             )}
 
@@ -620,8 +641,14 @@ export default function ToolCleanupPanel({
               pagination={{ pageSize: 20, showSizeChanger: false }}
               locale={{
                 emptyText: largeScanned
-                  ? `在 ${largeRoot} 下未发现大于 ${minSizeMB} MB 的文件`
-                  : '选择目录与大小阈值后点击「开始扫描」，仅做只读排查，不会自动删除文件',
+                  ? translate(
+                      'ui.yes_not_found_below_mb_files',
+                      largeRoot,
+                      minSizeMB,
+                    )
+                  : translate(
+                      'ui.click_start_scanning_after_choosing_the_directory_and',
+                    ),
               }}
             />
           </Space>
@@ -631,8 +658,16 @@ export default function ToolCleanupPanel({
       {/* 路径详情预览弹窗 */}
       <Modal
         open={!!inspectItem}
-        title={inspectItem ? `${inspectItem.title} — 涉及路径与操作` : ''}
-        footer={<Button onClick={() => setInspectItem(null)}>关闭</Button>}
+        title={
+          inspectItem
+            ? translate('ui.involving_paths_and_operations', inspectItem.title)
+            : ''
+        }
+        footer={
+          <Button onClick={() => setInspectItem(null)}>
+            {translate('ui.close_2')}
+          </Button>
+        }
         onCancel={() => setInspectItem(null)}
       >
         {inspectItem && (
@@ -665,7 +700,9 @@ export default function ToolCleanupPanel({
               <Alert
                 type="info"
                 showIcon
-                message="活跃日志文件采用安全截断（Truncate）方式释放空间，不会删除正在写入的文件句柄，无需重启站点或服务。"
+                message={translate(
+                  'ui.active_log_files_release_space_using_the_truncate',
+                )}
               />
             )}
           </Space>
@@ -675,13 +712,13 @@ export default function ToolCleanupPanel({
       {/* 二次确认清理弹窗 */}
       <Modal
         open={confirmOpen}
-        title="确认执行磁盘清理"
-        okText="开始清理"
+        title={translate('ui.confirm_disk_cleanup')}
+        okText={translate('ui.start_cleaning_up')}
         okButtonProps={{
           danger: hasHighRiskSelected,
           loading: submitting,
         }}
-        cancelText="取消"
+        cancelText={translate('ui.cancel_2')}
         onOk={() => void handleConfirmCleanup()}
         onCancel={() => setConfirmOpen(false)}
       >
@@ -690,13 +727,15 @@ export default function ToolCleanupPanel({
             <Alert
               type="error"
               showIcon
-              message="已勾选高风险清理项（如 Docker 未使用数据卷），清理后数据不可恢复，请务必确认！"
+              message={translate(
+                'ui.high_risk_clean_up_items_have_been_selected',
+              )}
             />
           )}
           <Typography.Text>
-            即将清理以下{' '}
+            {translate('ui.the_following_is_about_to_be_cleared')}{' '}
             <Typography.Text strong>{selectedItems.length}</Typography.Text>{' '}
-            项内容，预计可释放空间{' '}
+            {translate('ui.item_space_expected_to_be_released')}{' '}
             <Typography.Text strong>
               {formatBytes(selectedBytes)}
             </Typography.Text>
@@ -729,8 +768,8 @@ export default function ToolCleanupPanel({
       {/* 定时清理配置弹窗 */}
       <Modal
         open={scheduleOpen}
-        title="定时自动清理设置"
-        okText="保存策略"
+        title={translate('ui.time_cleanup_settings')}
+        okText={translate('ui.save_policy')}
         confirmLoading={savingSchedule}
         onOk={() => void handleSaveSchedule()}
         onCancel={() => setScheduleOpen(false)}
@@ -739,12 +778,14 @@ export default function ToolCleanupPanel({
           <Alert
             type="info"
             showIcon
-            message="为保障生产数据安全，定时自动清理仅允许勾选「安全清理项」，不会自动清理 Docker 数据卷或业务日志。"
+            message={translate(
+              'ui.to_secure_production_data_regular_automatic_clean_up',
+            )}
           />
           <Form form={scheduleForm} layout="vertical">
             <Form.Item
               name="enabled"
-              label="启用定时自动清理"
+              label={translate('ui.enable_timed_automatic_cleanup')}
               valuePropName="checked"
             >
               <Switch />
@@ -752,7 +793,7 @@ export default function ToolCleanupPanel({
             <Flex gap={SPACING.md}>
               <Form.Item
                 name="weekday"
-                label="执行周期"
+                label={translate('ui.implementation_cycle')}
                 style={{ flex: 1 }}
                 rules={[{ required: true }]}
               >
@@ -760,7 +801,7 @@ export default function ToolCleanupPanel({
               </Form.Item>
               <Form.Item
                 name="hour"
-                label="时 (0-23)"
+                label={translate('ui.hours_0_23')}
                 style={{ width: 96 }}
                 rules={[{ required: true }]}
               >
@@ -768,7 +809,7 @@ export default function ToolCleanupPanel({
               </Form.Item>
               <Form.Item
                 name="minute"
-                label="分 (0-59)"
+                label={translate('ui.minutes_0_59')}
                 style={{ width: 96 }}
                 rules={[{ required: true }]}
               >
@@ -777,12 +818,19 @@ export default function ToolCleanupPanel({
             </Flex>
             <Form.Item
               name="retentionDays"
-              label="系统日志保留天数"
+              label={translate('ui.number_of_days_for_the_system_log_to')}
               rules={[{ required: true }]}
             >
-              <InputNumber min={1} max={365} addonAfter="天" />
+              <InputNumber
+                min={1}
+                max={365}
+                addonAfter={translate('ui.days_3')}
+              />
             </Form.Item>
-            <Form.Item name="itemIds" label="自动清理项（仅限安全项）">
+            <Form.Item
+              name="itemIds"
+              label={translate('ui.automatic_cleanup_item_security_only')}
+            >
               <Checkbox.Group
                 style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
                 options={safeItems.map((item) => ({
@@ -794,7 +842,9 @@ export default function ToolCleanupPanel({
           </Form>
           {data?.schedule.lastRunAt && (
             <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-              上次自动清理：{formatTime(data.schedule.lastRunAt)}（释放约{' '}
+              {translate('ui.last_autocleaning')}
+              {formatTime(data.schedule.lastRunAt)}
+              {translate('ui.release_protocol')}{' '}
               {formatBytes(data.schedule.lastFreedBytes ?? 0)}）
             </Typography.Text>
           )}

@@ -17,6 +17,8 @@ func (b unavailableDirectoryBackend) Sync(policies []DirectoryPolicy) error {
 
 type kernelDirectoryBackend struct{ guard *dirguard.Guard }
 
+func (b kernelDirectoryBackend) Close() error { return b.guard.Close() }
+
 func (b kernelDirectoryBackend) Supported() (bool, string) { return b.guard.Supported() }
 func (b kernelDirectoryBackend) Sync(policies []DirectoryPolicy) error {
 	entries := make([]dirguard.Policy, len(policies))

@@ -1,22 +1,26 @@
+import { t as translate } from '../../i18n';
 export const firewallRuleNames = {
-  port: '端口规则',
-  ip: 'IP规则',
-  forward: '端口转发',
-  region: '地区规则',
+  port: translate('ui.port_rules'),
+  ip: translate('ui.ip_rules'),
+  forward: translate('ui.port_forward'),
+  region: translate('ui.regional_rules'),
 };
 
 export const firewallRuleOrigins: Record<string, string> = {
-  builtin: '面板内置',
-  system: '系统默认',
-  website: '建站自动放行',
-  mcp: 'MCP 自动放行',
-  manual: '手动添加',
-  imported: '规则导入',
-  external: '系统其他规则',
+  builtin: translate('ui.panel_internal'),
+  system: translate('ui.system_default'),
+  panel: translate('ui.panel_port'),
+  website: translate('ui.build_station_automatically_release'),
+  mcp: translate('ui.mcp_automatic_release'),
+  manual: translate('ui.manual_add'),
+  imported: translate('ui.rule_import'),
+  external: translate('ui.other_rules_of_the_system'),
 };
 
 export function firewallRuleOriginLabel(origin?: string) {
-  if (!origin) return '手动添加';
-  if (origin.startsWith('database:')) return '数据库远程访问';
+  if (!origin) return translate('ui.manual_add');
+  if (origin.startsWith('webdav:')) return 'WebDAV';
+  if (origin.startsWith('database:'))
+    return translate('ui.database_remote_access');
   return firewallRuleOrigins[origin] ?? origin;
 }

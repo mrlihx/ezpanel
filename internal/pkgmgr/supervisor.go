@@ -6,13 +6,13 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 )
 
 //go:embed supervisorbridge/manage.py
@@ -72,10 +72,10 @@ func (m *Manager) supervisorCall(ctx context.Context, main, action string, input
 	result, err := executor.Pipe(ctx, 2*time.Minute, nil, strings.NewReader(string(data)), nil,
 		python, "-c", supervisorBridge, main, m.layout().Root(), action)
 	if err != nil {
-		return nil, fmt.Errorf("Supervisor 操作失败：%s", strings.TrimSpace(result.Stderr))
+		return nil, localize.Error("error.supervisor_operation_failed", fmt.Sprintf("%s", strings.TrimSpace(result.Stderr)))
 	}
 	if result.Truncated || !json.Valid([]byte(result.Stdout)) {
-		return nil, errors.New("Supervisor 返回的数据过大或格式无效")
+		return nil, localize.Error("error.supervisor_returned_data_too_large_or_format")
 	}
 	return json.RawMessage(result.Stdout), nil
 }
@@ -109,7 +109,7 @@ func (m *Manager) SupervisorSnapshot(ctx context.Context) (SupervisorSnapshot, e
 func supervisorLogSources(snapshot SupervisorSnapshot) []LogSource {
 	out := []LogSource{}
 	if filepath.IsAbs(snapshot.MainLog) {
-		out = append(out, LogSource{ID: "main", Name: "Supervisor 服务日志", Path: snapshot.MainLog, Clearable: true})
+		out = append(out, LogSource{ID: "main", Name: localize.Encode(localize.New("logs.supervisor_main")), Path: snapshot.MainLog, Clearable: true})
 	}
 	for _, program := range snapshot.List {
 		for _, process := range program.Processes {

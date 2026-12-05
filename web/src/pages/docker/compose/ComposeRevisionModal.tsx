@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { DiffEditor } from '@monaco-editor/react';
 import { useState } from 'react';
 import {
@@ -72,11 +73,11 @@ export default function ComposeRevisionModal({
       open
       centered
       width={LAYOUT.toolboxWidth}
-      title={`版本历史 · ${project.name}`}
+      title={translate('ui.version_history_2', project.name)}
       onCancel={onClose}
       footer={[
         <Button key="close" onClick={onClose}>
-          关闭
+          {translate('ui.close_2')}
         </Button>,
         <Button
           key="rollback"
@@ -85,7 +86,7 @@ export default function ComposeRevisionModal({
           disabled={!revision.data || !!error || (apply && !online)}
           onClick={() => void rollback()}
         >
-          回滚到此版本
+          {translate('ui.roll_back_to_this_version')}
         </Button>,
       ]}
     >
@@ -97,7 +98,7 @@ export default function ComposeRevisionModal({
           <>
             <Flex wrap gap={12} align="center">
               <Select
-                aria-label="配置版本"
+                aria-label={translate('ui.configure_version')}
                 value={id}
                 style={{ minWidth: 200 }}
                 options={revisions.data.map((item) => ({
@@ -111,21 +112,29 @@ export default function ComposeRevisionModal({
                 disabled={!online}
                 onChange={(event) => setApply(event.target.checked)}
               >
-                回滚后立即应用
+                {translate('ui.apply_immediately_after_rolling_back')}
               </Checkbox>
             </Flex>
             <Flex wrap gap={12} align="center">
               <Segmented
-                aria-label="版本对比文件"
+                aria-label={translate('ui.version_comparison_file')}
                 value={file}
                 onChange={setFile}
                 options={[
-                  { value: 'yaml', label: '编排文件' },
-                  { value: 'env', label: '环境变量（已遮罩）' },
+                  {
+                    value: 'yaml',
+                    label: translate('ui.organization_of_documentation'),
+                  },
+                  {
+                    value: 'env',
+                    label: translate('ui.environmental_variable_covered'),
+                  },
                 ]}
               />
               <Typography.Text type="secondary">
-                对比历史版本与当前配置。回滚同时恢复编排文件和环境变量。
+                {translate(
+                  'ui.compares_the_historical_version_with_the_current_configuration',
+                )}
               </Typography.Text>
             </Flex>
             {revision.data ? (
@@ -155,7 +164,9 @@ export default function ComposeRevisionModal({
             ) : null}
           </>
         ) : !error ? (
-          <Typography.Text type="secondary">暂无历史版本</Typography.Text>
+          <Typography.Text type="secondary">
+            {translate('ui.no_historical_version_available')}
+          </Typography.Text>
         ) : null}
       </Flex>
     </Modal>

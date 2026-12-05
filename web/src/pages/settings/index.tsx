@@ -1,9 +1,10 @@
-import { useParams, useSearchParams } from 'react-router-dom';
+import { t as translate } from '../../i18n';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
 import { useEffect, useState } from 'react';
 import { useSectionRefresh } from '../../hooks/useSectionRefresh';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -22,6 +23,7 @@ import { FolderOpenOutlined } from '@ant-design/icons';
 import {
   listUsers,
   me,
+  saveLanguage,
   saveSSOConfig,
   ssoConfig,
   totpStatus,
@@ -38,6 +40,7 @@ import {
 import { pages } from '../../layouts/menuItems';
 import { useAuth, useIsAdmin } from '../../stores/auth';
 import { useTheme } from '../../stores/theme';
+import { language, t } from '../../i18n';
 import { LAYOUT } from '../../styles/tokens';
 import BackupChannels from './BackupChannels';
 import PluginCredentialSettings from './PluginCredentialSettings';
@@ -56,8 +59,14 @@ import {
 } from './SecurityModals';
 import TOTPModal from './TOTPModal';
 import UsersModal from './UsersModal';
+import OwnPasswordSetting from './OwnPasswordSetting';
 import DirectoryPicker from '../file/DirectoryPicker';
 import './settings.css';
+
+type BasicDraft = {
+  name: (typeof BASIC_FIELDS)[number];
+  value: unknown;
+}[];
 
 const BASIC_FIELDS = [
   'alias',
@@ -68,6 +77,41 @@ const BASIC_FIELDS = [
 ] as const;
 
 export default function SettingsPage() {
+  const user = useAuth((state) => state.user);
+  const { section } = useParams();
+  const canAccessSettings =
+    user?.role === 'admin' ||
+    user?.permissions === '*' ||
+    user?.permissions?.split(',').includes('settings');
+  if (canAccessSettings) return <PanelSettingsPage />;
+  if (!section) return <Navigate to="/settings/network" replace />;
+  if (section !== 'network') return <RouteNotFound />;
+  return (
+    <SectionTabs
+      activeKey="network"
+      cardContent
+      items={[
+        {
+          key: 'network',
+          label: translate('ui.security_settings'),
+          children: (
+            <Form
+              className="panel-settings-form"
+              layout="horizontal"
+              labelCol={{ flex: LAYOUT.formLabelWidth }}
+              wrapperCol={{ flex: 1 }}
+              colon={false}
+            >
+              <OwnPasswordSetting username={user?.username ?? ''} />
+            </Form>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+function PanelSettingsPage() {
   const [params] = useSearchParams();
   const { section, alertTab } = useParams();
   const currentUser = useAuth((s) => s.user);
@@ -77,7 +121,9 @@ export default function SettingsPage() {
     'settings',
     '/settings',
     section,
-    ['basic', 'network', 'backup', 'credentials', 'alerts', 'mcp'],
+    isAdmin
+      ? ['basic', 'network', 'backup', 'credentials', 'alerts', 'mcp']
+      : ['basic', 'network', 'backup', 'alerts'],
     {
       keys: section === 'alerts' ? ['tab'] : ['tab', 'alertTab'],
       tab: params.get('tab'),
@@ -90,7 +136,7 @@ export default function SettingsPage() {
     },
   );
   const query = useQuery({
-    queryKey: ['panel-settings'],
+    queryKey: ['panel-settings', currentUser?.id],
     queryFn: panelSettings,
   });
   useSectionRefresh(
@@ -128,11 +174,34 @@ export default function SettingsPage() {
   const [choosingDir, setChoosingDir] = useState<'siteRoot' | 'backupRoot'>();
   const [basicForm] = Form.useForm();
   const [networkForm] = Form.useForm();
+  const languageChange = useMutation({
+    mutationFn: saveLanguage,
+    onSuccess: () => {
+      const draft: BasicDraft = BASIC_FIELDS.filter((name) =>
+        basicForm.isFieldTouched(name),
+      ).map((name) => ({ name, value: basicForm.getFieldValue(name) }));
+      if (draft.length > 0) {
+        window.history.replaceState(
+          { ...window.history.state, panelBasicDraft: draft },
+          '',
+        );
+      }
+      window.location.reload();
+    },
+  });
   useEffect(() => {
     const data = query.data;
     if (!data) return;
     // 后台刷新仅同步未编辑的字段，保留当前输入和焦点。
     if (tab === 'basic') {
+      const { panelBasicDraft, ...historyState } = window.history.state ?? {};
+      const draft = panelBasicDraft as BasicDraft | undefined;
+      if (draft) {
+        basicForm.setFields(
+          draft.map((field) => ({ ...field, touched: true })),
+        );
+        window.history.replaceState(historyState, '');
+      }
       basicForm.setFields(
         BASIC_FIELDS.filter((name) => !basicForm.isFieldTouched(name)).map(
           (name) => ({ name, value: data[name], touched: false }),
@@ -159,7 +228,7 @@ export default function SettingsPage() {
     setBusiness(true);
     try {
       const data = await job();
-      client.setQueryData(['panel-settings'], data);
+      client.setQueryData(['panel-settings', currentUser?.id], data);
       if (tab === 'basic') {
         basicForm.setFields(
           BASIC_FIELDS.map((name) => ({
@@ -172,7 +241,7 @@ export default function SettingsPage() {
       setUser(await me());
       void client.invalidateQueries({ queryKey: ['app-versions'] });
       void client.invalidateQueries({ queryKey: ['software-catalog'] });
-      message.success('设置已保存并生效');
+      message.success(translate('ui.settings_saved_and_effective'));
     } finally {
       setBusiness(false);
     }
@@ -187,7 +256,7 @@ export default function SettingsPage() {
       }
       await query.refetch();
       setSSLOpen(false);
-      void message.success('安全设置已保存');
+      void message.success(translate('ui.security_settings_saved'));
     } finally {
       setBusiness(false);
     }
@@ -200,7 +269,11 @@ export default function SettingsPage() {
       <Alert
         type="error"
         message={query.error.message}
-        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+        action={
+          <Button onClick={() => void query.refetch()}>
+            {translate('ui.retry')}
+          </Button>
+        }
       />
     );
   const data = query.data!;
@@ -214,8 +287,10 @@ export default function SettingsPage() {
     .map((key) => menuLabelMap.get(key) ?? key)
     .join('、');
   const menuSummaryText = [
-    data.menuGroups?.length ? `已设 ${data.menuGroups.length} 个分组` : '',
-    hiddenMenuLabels ? `已隐藏：${hiddenMenuLabels}` : '',
+    data.menuGroups?.length
+      ? translate('ui.groups_configured', data.menuGroups.length)
+      : '',
+    hiddenMenuLabels ? translate('ui.hidden', hiddenMenuLabels) : '',
   ]
     .filter(Boolean)
     .join('；');
@@ -227,8 +302,8 @@ export default function SettingsPage() {
     setMenuSaving(true);
     try {
       const updated = await savePanelMenus(payload);
-      client.setQueryData(['panel-settings'], updated);
-      message.success('菜单设置已保存');
+      client.setQueryData(['panel-settings', currentUser?.id], updated);
+      message.success(translate('ui.menu_settings_saved'));
       setMenuModalOpen(false);
     } finally {
       setMenuSaving(false);
@@ -236,8 +311,8 @@ export default function SettingsPage() {
   }
   const formProps = {
     layout: 'horizontal' as const,
-    labelCol: { flex: LAYOUT.formLabelWidth },
-    wrapperCol: { flex: 1 },
+    className: 'panel-settings-form',
+    labelWrap: true,
     colon: false,
     style: { maxWidth: LAYOUT.formMaxWidth },
   };
@@ -250,7 +325,7 @@ export default function SettingsPage() {
         items={[
           {
             key: 'basic',
-            label: '基本设置',
+            label: translate('ui.general_settings'),
             children: (
               <Form
                 {...formProps}
@@ -259,33 +334,51 @@ export default function SettingsPage() {
                 onFinish={(v) => void save(() => saveBasic(v))}
               >
                 <Form.Item
-                  label="面板别名"
+                  label={translate('ui.panel_name')}
                   name="alias"
                   rules={[{ required: true, max: 32 }]}
                 >
                   <Input maxLength={32} readOnly={!isAdmin} />
                 </Form.Item>
-                <Form.Item label="面板主题">
+                <Form.Item label={translate('ui.panel_theme')}>
                   <Select
-                    aria-label="面板主题"
+                    aria-label={translate('ui.panel_theme')}
                     value={mode}
                     onChange={setMode}
                     options={[
-                      { value: 'system', label: '跟随系统' },
-                      { value: 'light', label: '浅色' },
-                      { value: 'dark', label: '深色' },
+                      { value: 'system', label: translate('ui.follow_system') },
+                      { value: 'light', label: translate('ui.light') },
+                      { value: 'dark', label: translate('ui.dark') },
+                    ]}
+                  />
+                </Form.Item>
+                <Form.Item label={translate('ui.panel_language')}>
+                  <Select
+                    aria-label={translate('ui.panel_language')}
+                    value={language}
+                    loading={languageChange.isPending}
+                    disabled={languageChange.isPending}
+                    onChange={(value) => languageChange.mutate(value)}
+                    options={[
+                      { value: 'zh-CN', label: translate('ui.message_2') },
+                      {
+                        value: 'en',
+                        label: translate('ui.panel_language_english'),
+                      },
                     ]}
                   />
                 </Form.Item>
                 <Form.Item
-                  label="超时时间"
+                  label={translate('ui.session_timeout')}
                   name="idleMinutes"
                   rules={[{ required: true }]}
                   getValueProps={(value: number) => ({ value: value / 60 })}
                   normalize={(value: number | null) =>
                     value == null ? value : Math.round(value * 60)
                   }
-                  extra="操作触发的面板请求会更新活动时间。后台刷新不会续期。支持 1–168 小时，按整小时设置。单次登录最长 30 天。"
+                  extra={translate(
+                    'ui.requests_you_initiate_keep_the_session_active_background',
+                  )}
                 >
                   <InputNumber
                     readOnly={!isAdmin}
@@ -293,25 +386,27 @@ export default function SettingsPage() {
                     max={168}
                     precision={0}
                     step={1}
-                    addonAfter="小时"
+                    addonAfter={translate('ui.hours_2')}
                   />
                 </Form.Item>
                 <Form.Item
-                  className="settings-geoip-source"
-                  label="IP 归属地库"
+                  label={translate('ui.ip_location_database')}
                   name="geoIpSource"
                   extra={
                     <>
-                      用于 IP 归属地展示和 WAF 地域规则。选择纯真后自动更新 IPv4
-                      库，IPv6 和下载期间使用原有库。数据来源为
+                      {translate(
+                        'ui.used_for_ip_location_and_waf_region_rules',
+                      )}
                       <Typography.Link
                         href="https://www.cz88.net/geo-public"
                         target="_blank"
                         rel="noreferrer"
                       >
-                        纯真 CZ88
+                        {translate('ui.cz88')}
                       </Typography.Link>
-                      ，由 GitHub 社区仓库同步。
+                      {translate(
+                        'ui.and_is_synced_from_a_community_repository_on',
+                      )}
                     </>
                   }
                 >
@@ -319,15 +414,21 @@ export default function SettingsPage() {
                     style={{ width: '100%' }}
                     disabled={!isAdmin}
                     options={[
-                      { value: 'ip2region', label: 'ip2region（默认）' },
-                      { value: 'qqwry', label: '纯真 QQWry（IPv4）' },
+                      {
+                        value: 'ip2region',
+                        label: translate('ui.ip2region_default'),
+                      },
+                      {
+                        value: 'qqwry',
+                        label: translate('ui.cz88_qqwry_ipv4'),
+                      },
                     ]}
                   />
                 </Form.Item>
                 <Form.Item
-                  label="默认建站目录"
+                  label={translate('ui.default_website_directory')}
                   required
-                  extra="用于新建网站，已有站点目录保持原位置。"
+                  extra={translate('ui.for_the_creation_of_a_new_website_the')}
                 >
                   <Space.Compact style={{ width: '100%' }}>
                     <Form.Item
@@ -340,15 +441,17 @@ export default function SettingsPage() {
                     <Button
                       icon={<FolderOpenOutlined />}
                       disabled={!isAdmin}
-                      aria-label="选择默认建站目录"
+                      aria-label={translate('ui.select_default_site_directory')}
                       onClick={() => setChoosingDir('siteRoot')}
                     />
                   </Space.Compact>
                 </Form.Item>
                 <Form.Item
-                  label="默认备份目录"
+                  label={translate('ui.default_backup_directory')}
                   required
-                  extra="新备份分别保存到 database、site、software 子目录；已有备份保持原位置。"
+                  extra={translate(
+                    'ui.new_backups_are_saved_to_the_database_site',
+                  )}
                 >
                   <Space.Compact style={{ width: '100%' }}>
                     <Form.Item
@@ -361,26 +464,32 @@ export default function SettingsPage() {
                     <Button
                       icon={<FolderOpenOutlined />}
                       disabled={!isAdmin}
-                      aria-label="选择默认备份目录"
+                      aria-label={translate(
+                        'ui.select_default_backup_directory',
+                      )}
                       onClick={() => setChoosingDir('backupRoot')}
                     />
                   </Space.Compact>
                 </Form.Item>
-                <Form.Item label="修改面板菜单">
+                <Form.Item label={translate('ui.panel_menu')}>
                   <Space.Compact style={{ width: '100%' }}>
                     <Input
                       value={menuSummaryText}
-                      placeholder="默认布局，未隐藏任何菜单"
+                      placeholder={translate(
+                        'ui.default_layout_no_menu_hidden',
+                      )}
                       readOnly
-                      aria-label="修改面板菜单"
+                      aria-label={translate('ui.panel_menu')}
                     />
-                    <Button onClick={() => setMenuModalOpen(true)}>设置</Button>
+                    <Button onClick={() => setMenuModalOpen(true)}>
+                      {translate('ui.settings_2')}
+                    </Button>
                   </Space.Compact>
                 </Form.Item>
                 {isAdmin && (
                   <Form.Item label=" ">
                     <Button type="primary" htmlType="submit" loading={business}>
-                      保存
+                      {translate('ui.save_2')}
                     </Button>
                   </Form.Item>
                 )}
@@ -389,11 +498,11 @@ export default function SettingsPage() {
           },
           {
             key: 'network',
-            label: '安全设置',
+            label: translate('ui.security_settings'),
             children: (
               <Form {...formProps} form={networkForm} initialValues={data}>
-                <Form.Item label="当前访问地址">
-                  <Typography.Text copyable>
+                <Form.Item label={translate('ui.panel_url')}>
+                  <Typography.Text copyable className="panel-settings-address">
                     {
                       new URL(
                         `/${data.entry}`,
@@ -404,54 +513,61 @@ export default function SettingsPage() {
                 </Form.Item>
                 {isAdmin && (
                   <>
-                    <Form.Item label="面板账号">
+                    <Form.Item label={translate('ui.panel_accounts_2')}>
                       <Space.Compact style={{ width: '100%' }}>
                         <Input
                           value={
                             (usersQuery.data?.length ?? 0) > 1
-                              ? `共 ${usersQuery.data!.length} 个面板账号`
+                              ? t('ui.panel_accounts', usersQuery.data!.length)
                               : (currentUser?.username ?? data.username)
                           }
                           readOnly
-                          aria-label="面板账号"
+                          aria-label={translate('ui.panel_accounts_2')}
                         />
                         <Button onClick={() => setUsersModalOpen(true)}>
-                          设置
+                          {translate('ui.settings_2')}
                         </Button>
                       </Space.Compact>
                     </Form.Item>
                   </>
                 )}
-                <Form.Item label="API 令牌">
+                {!isAdmin && (
+                  <OwnPasswordSetting
+                    username={currentUser?.username ?? data.username}
+                  />
+                )}
+                <Form.Item label={translate('ui.api_tokens')}>
                   <Space.Compact style={{ width: '100%' }}>
                     <Input
-                      value="用于 OpenAPI 自动化调用认证"
+                      value={t('ui.authenticates_automated_openapi_requests')}
                       readOnly
-                      aria-label="API 令牌"
+                      aria-label={translate('ui.api_tokens')}
                     />
                     <Button onClick={() => setTokensModalOpen(true)}>
-                      设置
+                      {translate('ui.settings_2')}
                     </Button>
                   </Space.Compact>
                 </Form.Item>
                 {isAdmin && (
                   <>
-                    <Form.Item label="动态口令认证">
+                    <Form.Item
+                      label={translate('ui.two_factor_authentication')}
+                    >
                       <Switch
                         checked={!!totpQuery.data?.enabled}
                         loading={totpQuery.isPending}
-                        aria-label="动态口令认证"
+                        aria-label={translate('ui.two_factor_authentication')}
                         onChange={(checked) =>
                           setTotpModalMode(checked ? 'enable' : 'disable')
                         }
                       />
                     </Form.Item>
-                    <Form.Item label="单点登录">
+                    <Form.Item label={translate('ui.single_sign_on')}>
                       <Flex align="center" gap={12}>
                         <Switch
                           checked={!!ssoQuery.data?.enabled}
                           loading={ssoQuery.isPending || ssoSaving}
-                          aria-label="单点登录"
+                          aria-label={translate('ui.single_sign_on')}
                           onChange={async (checked) => {
                             const sso = ssoQuery.data;
                             if (!sso) {
@@ -486,7 +602,9 @@ export default function SettingsPage() {
                                 queryKey: ['panel-branding'],
                               });
                               message.success(
-                                checked ? '单点登录已开启' : '单点登录已关闭',
+                                checked
+                                  ? translate('ui.single_sign_on_enabled')
+                                  : translate('ui.single_sign_on_disabled'),
                               );
                             } catch {
                               setSsoModal({
@@ -502,12 +620,12 @@ export default function SettingsPage() {
                           <Typography.Link
                             onClick={() => setSsoModal({ open: true })}
                           >
-                            设置
+                            {translate('ui.settings_2')}
                           </Typography.Link>
                         )}
                       </Flex>
                     </Form.Item>
-                    <Form.Item label="面板端口" required>
+                    <Form.Item label={translate('ui.panel_port')} required>
                       <Space.Compact style={{ width: '100%' }}>
                         <Form.Item
                           name="port"
@@ -535,9 +653,10 @@ export default function SettingsPage() {
                               .validateFields(['port'])
                               .then((v) => {
                                 modal.confirm({
-                                  title: '修改面板端口？',
-                                  content:
-                                    '面板将按新端口重新监听，请先确认防火墙已放行。',
+                                  title: translate('ui.change_panel_port'),
+                                  content: translate(
+                                    'ui.the_panel_will_be_re_heard_at_the',
+                                  ),
                                   onOk: () =>
                                     applyNetwork({
                                       boundDomain: data.boundDomain,
@@ -552,11 +671,11 @@ export default function SettingsPage() {
                               .catch(() => {});
                           }}
                         >
-                          设置
+                          {translate('ui.settings_2')}
                         </Button>
                       </Space.Compact>
                     </Form.Item>
-                    <Form.Item label="面板入口" required>
+                    <Form.Item label={translate('ui.login_path')} required>
                       <Space.Compact style={{ width: '100%' }}>
                         <Form.Item
                           name="entry"
@@ -565,7 +684,9 @@ export default function SettingsPage() {
                             {
                               required: true,
                               pattern: /^[a-zA-Z0-9]{5,}$/,
-                              message: '请输入至少 5 位字母或数字',
+                              message: translate(
+                                'ui.please_enter_at_least_5_bit_letters_or',
+                              ),
                             },
                           ]}
                         >
@@ -578,9 +699,10 @@ export default function SettingsPage() {
                               .validateFields(['entry'])
                               .then((v) => {
                                 modal.confirm({
-                                  title: '修改面板入口？',
-                                  content:
-                                    '修改后请使用新的安全入口路径访问面板。',
+                                  title: translate('ui.change_panel_entrance'),
+                                  content: translate(
+                                    'ui.the_modifications_should_be_accompanied_by_a_new',
+                                  ),
                                   onOk: () =>
                                     applyNetwork({
                                       boundDomain: data.boundDomain,
@@ -595,13 +717,15 @@ export default function SettingsPage() {
                               .catch(() => {});
                           }}
                         >
-                          设置
+                          {translate('ui.settings_2')}
                         </Button>
                       </Space.Compact>
                     </Form.Item>
                     <Form.Item
-                      label="绑定域名"
-                      extra="请使用面板专用的 HTTPS 域名隔离登录会话。填写域名即可，留空解除绑定。"
+                      label={translate('ui.bound_domain')}
+                      extra={translate(
+                        'ui.use_an_https_domain_name_to_separate_the',
+                      )}
                     >
                       <Space.Compact style={{ width: '100%' }}>
                         <Form.Item name="boundDomain" noStyle>
@@ -613,9 +737,12 @@ export default function SettingsPage() {
                             const nextDomain =
                               networkForm.getFieldValue('boundDomain') ?? '';
                             modal.confirm({
-                              title: '应用绑定域名设置？',
-                              content:
-                                '面板访问入口将按新域名切换，请先确认域名解析已生效。',
+                              title: translate(
+                                'ui.apply_binding_domain_name_settings',
+                              ),
+                              content: translate(
+                                'ui.the_panel_access_entrance_will_be_switched_to',
+                              ),
                               onOk: () =>
                                 applyNetwork({
                                   boundDomain: nextDomain,
@@ -628,26 +755,27 @@ export default function SettingsPage() {
                             });
                           }}
                         >
-                          设置
+                          {translate('ui.settings_2')}
                         </Button>
                       </Space.Compact>
                     </Form.Item>
                     {(!!data.boundDomain || data.sslEnabled) && (
-                      <Form.Item label="面板SSL">
+                      <Form.Item label={translate('ui.panel_tls')}>
                         <Flex align="center" gap={12}>
                           <Switch
                             checked={data.sslEnabled}
                             loading={business}
-                            aria-label="面板SSL"
+                            aria-label={translate('ui.panel_tls')}
                             onChange={(checked) => {
                               if (checked) {
                                 setSSLOpen(true);
                                 return;
                               }
                               modal.confirm({
-                                title: '关闭面板 SSL？',
-                                content:
-                                  '关闭后将使用 HTTP 访问面板，并需重新登录。',
+                                title: translate('ui.close_panel_ssl'),
+                                content: translate(
+                                  'ui.after_closing_the_panel_will_be_accessed_using',
+                                ),
                                 onOk: () =>
                                   applyNetwork({
                                     boundDomain: data.boundDomain,
@@ -662,18 +790,18 @@ export default function SettingsPage() {
                           />
                           {data.sslEnabled && (
                             <Typography.Link onClick={() => setSSLOpen(true)}>
-                              面板SSL配置
+                              {translate('ui.panel_ssl_configuration')}
                             </Typography.Link>
                           )}
                         </Flex>
                       </Form.Item>
                     )}
-                    <Form.Item label="User-Agent 限制">
+                    <Form.Item label={translate('ui.user_agent_limit')}>
                       <Flex align="center" gap={12}>
                         <Switch
                           checked={data.userAgentEnabled}
                           loading={business}
-                          aria-label="User-Agent 限制"
+                          aria-label={translate('ui.user_agent_limit')}
                           onChange={(checked) => {
                             if (
                               checked &&
@@ -695,12 +823,12 @@ export default function SettingsPage() {
                           }}
                         />
                         <Typography.Link onClick={() => setUaModalOpen(true)}>
-                          设置
+                          {translate('ui.settings_2')}
                         </Typography.Link>
                       </Flex>
                     </Form.Item>
                     <Form.Item
-                      label="未认证响应状态"
+                      label={translate('ui.uncertified_response_status')}
                       style={{ marginBottom: 0 }}
                     >
                       <Space.Compact style={{ width: '100%' }}>
@@ -710,10 +838,12 @@ export default function SettingsPage() {
                             data.unauthStatus,
                             data.unauthHtml,
                           )}
-                          aria-label="未认证响应状态"
+                          aria-label={translate(
+                            'ui.uncertified_response_status',
+                          )}
                         />
                         <Button onClick={() => setUnauthModalOpen(true)}>
-                          设置
+                          {translate('ui.settings_2')}
                         </Button>
                       </Space.Compact>
                     </Form.Item>
@@ -722,15 +852,25 @@ export default function SettingsPage() {
               </Form>
             ),
           },
-          { key: 'backup', label: '备份设置', children: <BackupChannels /> },
           {
-            key: 'credentials',
-            label: '外部凭据',
-            children: tab === 'credentials' && <PluginCredentialSettings />,
+            key: 'backup',
+            label: translate('ui.backup_settings'),
+            children: <BackupChannels />,
           },
+          ...(isAdmin
+            ? [
+                {
+                  key: 'credentials',
+                  label: translate('ui.external_evidence'),
+                  children: tab === 'credentials' && (
+                    <PluginCredentialSettings />
+                  ),
+                },
+              ]
+            : []),
           {
             key: 'alerts',
-            label: '告警通知',
+            label: translate('ui.alerts'),
             children: <AlertNotifications active={tab === 'alerts'} />,
           },
           ...(isAdmin
@@ -771,7 +911,9 @@ export default function SettingsPage() {
             '/'
           }
           onSelect={(dir) => {
-            basicForm.setFieldValue(choosingDir, dir);
+            basicForm.setFields([
+              { name: choosingDir, value: dir, touched: true },
+            ]);
             setChoosingDir(undefined);
           }}
           onClose={() => setChoosingDir(undefined)}

@@ -2,11 +2,11 @@ package certificate
 
 import (
 	"context"
-	"errors"
 	"net"
 	"slices"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
 	"gorm.io/gorm"
@@ -63,7 +63,7 @@ func (m *Module) DNSProviderInUse(id string) error {
 		return err
 	}
 	if count > 0 {
-		return errors.New("仍有 ACME 证书或申请使用该 DNS 插件")
+		return localize.Error("error.there_are_still_acme_certificates_or_applications")
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 		defer cancel()
 		for _, record := range records {
 			if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "remove", record); err != nil {
-				log.Line("无法清理 DNS 验证记录 " + record.Name)
+				log.Event(localize.New("task.could_not_clear_dns_validation_record", record.Name))
 			}
 		}
 	}
@@ -89,7 +89,7 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 	if len(records) == 0 {
 		return cleanup, nil
 	}
-	log.Line("DNS 插件已提交 TXT 记录，等待解析生效")
+	log.Event(localize.New("task.dns_plugin_has_been_submitted_to_txt"))
 	wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(5 * time.Second)
@@ -102,7 +102,7 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 			}
 			select {
 			case <-wait.Done():
-				return cleanup, errors.New("DNS 验证记录尚未生效：" + record.Name)
+				return cleanup, localize.Error("error.dns_validation_pending", record.Name)
 			case <-tick.C:
 			}
 		}

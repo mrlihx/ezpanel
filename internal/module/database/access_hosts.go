@@ -8,13 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 )
 
 func accessGrants(ctx context.Context, db *sql.DB, row store.DatabaseMetadata, host, grantName string) ([]string, error) {
 	rows, err := db.QueryContext(ctx, "SHOW GRANTS FOR ?@?", row.Username, host)
 	if err != nil {
-		return nil, errors.New("账号授权读取失败，未修改访问权限")
+		return nil, localize.Error("error.account_authorized_to_read_failed_access_rights")
 	}
 	defer rows.Close()
 	var grants []string
@@ -29,11 +30,11 @@ func accessGrants(ctx context.Context, db *sql.DB, row store.DatabaseMetadata, h
 		}
 		start, end := strings.Index(upper, " ON "), strings.LastIndex(upper, " TO ")
 		if !strings.HasPrefix(upper, "GRANT ") || start < 0 || end <= start+4 {
-			return nil, errors.New("该账号含全局权限或角色授权，请先拆分专属账号")
+			return nil, localize.Error("error.this_account_contains_global_privileges_or_role")
 		}
 		scope := strings.TrimPrefix(strings.TrimPrefix(grant[start+4:end], "PROCEDURE "), "FUNCTION ")
 		if scope != "`"+grantName+"`.*" && !strings.HasPrefix(scope, "`"+row.Name+"`.`") {
-			return nil, errors.New("该账号还持有其他库或全局权限，请先拆分专属账号")
+			return nil, localize.Error("error.this_account_also_has_other_library_or")
 		}
 		statement := grant[:end] + " TO ?@?"
 		if strings.HasSuffix(upper, " WITH GRANT OPTION") {
@@ -52,10 +53,10 @@ func checkAccessDefiners(ctx context.Context, db *sql.DB, user, host string) err
 		(SELECT COUNT(*) FROM information_schema.ROUTINES WHERE DEFINER = ?) +
 		(SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE DEFINER = ?) +
 		(SELECT COUNT(*) FROM information_schema.EVENTS WHERE DEFINER = ?)`, account, account, account, account).Scan(&count); err != nil {
-		return errors.New("无法检查账号的定义者依赖，未修改访问权限")
+		return localize.Error("error.could_not_check_account_definitionist_dependent_no")
 	}
 	if count != 0 {
-		return errors.New("该账号是视图、存储过程、触发器或事件的定义者，请先迁移定义者后修改访问权限")
+		return localize.Error("error.this_account_is_the_definitionator_of_the")
 	}
 	return nil
 }
@@ -67,7 +68,7 @@ func (m *Module) checkSingleAccountChange(ctx context.Context, sid, user string)
 		return err
 	}
 	if linked != 0 {
-		return errors.New("该账号已配置多个访问 IP，请从数据库列表修改密码或访问权限")
+		return localize.Error("error.this_account_has_multiple_access_ips_configured")
 	}
 	return nil
 }
@@ -110,7 +111,7 @@ func (m *Module) changeAccessHosts(ctx context.Context, db *sql.DB, row store.Da
 		return err
 	}
 	if shared != 0 {
-		return errors.New("该用户名关联多个数据库，请先配置专属账号")
+		return localize.Error("error.this_username_is_associated_with_multiple_databases")
 	}
 	grants, err := accessGrants(ctx, db, row, row.Host, grantName)
 	if err != nil {
@@ -131,7 +132,7 @@ func (m *Module) changeAccessHosts(ctx context.Context, db *sql.DB, row store.Da
 		// 只替换主机名，沿用源账号的认证方式和 TLS、锁定等限制。
 		var definition string
 		if err := db.QueryRowContext(ctx, "SHOW CREATE USER ?@?", row.Username, row.Host).Scan(&definition); err != nil {
-			return errors.New("无法读取原账号配置，未修改访问权限")
+			return localize.Error("error.could_not_read_original_account_configuration_access")
 		}
 		var found bool
 		for _, quote := range []string{"'", "`", `"`} {
@@ -141,7 +142,7 @@ func (m *Module) changeAccessHosts(ctx context.Context, db *sql.DB, row store.Da
 			}
 		}
 		if !found {
-			return errors.New("无法识别原账号配置，未修改访问权限")
+			return localize.Error("error.unable_to_recognize_the_original_account_configuration")
 		}
 	}
 
@@ -161,30 +162,30 @@ func (m *Module) changeAccessHosts(ctx context.Context, db *sql.DB, row store.Da
 			rollbackErr = errors.Join(rollbackErr, err)
 		}
 		if rollbackErr != nil {
-			return errors.Join(cause, errors.New("部分账号回退失败，请核对数据库账号"))
+			return errors.Join(cause, localize.Error("error.partial_logback_failed_check_database_account_numbers"))
 		}
 		return cause
 	}
 	for _, host := range added {
 		// 用户名和主机已通过账号校验，认证选项来自服务器生成的单条 DDL。
 		if _, err := db.ExecContext(ctx, "CREATE USER '"+row.Username+"'@'"+host+"'"+accountOptions); err != nil {
-			return rollback(errors.New("创建指定 IP 账号失败，请检查同名账号与认证配置"))
+			return rollback(localize.Error("error.failed_to_create_specified_ip_account_check"))
 		}
 		created = append(created, host)
 		for _, grant := range grants {
 			if _, err := db.ExecContext(ctx, grant, row.Username, host); err != nil {
-				return rollback(errors.New("指定 IP 账号授权失败"))
+				return rollback(localize.Error("error.failed_to_grant_access_to_the_account"))
 			}
 		}
 	}
 	for _, host := range retired {
 		if _, err := db.ExecContext(ctx, "RENAME USER ?@? TO ?@?", row.Username, host, temporary, host); err != nil {
-			return rollback(errors.New("撤销原 IP 访问权限失败"))
+			return rollback(localize.Error("error.undoing_ip_access_failed"))
 		}
 		staged = append(staged, host)
 	}
 	if err := record.Updates(update).Error; err != nil {
-		return rollback(errors.New("保存数据库权限记录失败"))
+		return rollback(localize.Error("error.failed_to_save_database_permissions_records"))
 	}
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -194,7 +195,7 @@ func (m *Module) changeAccessHosts(ctx context.Context, db *sql.DB, row store.Da
 		cleanupErr = errors.Join(cleanupErr, err)
 	}
 	if cleanupErr != nil {
-		return errors.New("访问权限已修改，部分临时账号清理失败")
+		return localize.Error("error.access_rights_modified_some_temporary_account_clean")
 	}
 	return nil
 }

@@ -1,10 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -46,7 +47,7 @@ func New(options Options) (*Server, error) {
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
 	if options.Auth == nil {
-		return nil, fmt.Errorf("认证服务未初始化")
+		return nil, localize.Error("error.certification_services_not_initialized")
 	}
 	router.Use(func(c *gin.Context) {
 		defer func() {
@@ -54,7 +55,7 @@ func New(options Options) (*Server, error) {
 				if recovered == http.ErrAbortHandler || c.Writer.Written() {
 					panic(http.ErrAbortHandler)
 				}
-				slog.Error("请求处理异常", "error", recovered, "method", c.Request.Method, "path", c.Request.URL.Path, "stack", string(debug.Stack()))
+				slog.Error("runtime.request_for_processing_anomalies", "error", recovered, "method", c.Request.Method, "path", c.Request.URL.Path, "stack", string(debug.Stack()))
 				response.Fail(c, 5000, "")
 			}
 		}()
@@ -81,7 +82,7 @@ func New(options Options) (*Server, error) {
 	}
 	router.NoRoute(func(c *gin.Context) {
 		requestPath := c.Request.URL.Path
-		for _, prefix := range []string{"/api", "/ws", "/plugin", "/plugin-frame", "/mcp"} {
+		for _, prefix := range []string{"/api", "/ws", "/plugin", "/plugin-frame", "/mcp", "/webdav"} {
 			if requestPath == prefix || strings.HasPrefix(requestPath, prefix+"/") {
 				c.Status(http.StatusNotFound)
 				return
@@ -93,12 +94,12 @@ func New(options Options) (*Server, error) {
 		}
 		name := strings.TrimPrefix(requestPath, "/")
 		if name != "" && name != "plugin-frame.html" && fs.ValidPath(name) {
+			if servePackedAsset(c, files, name) {
+				return
+			}
 			if file, err := fs.Stat(files, name); err == nil && !file.IsDir() {
 				if strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "shared/v1/") {
-					c.Writer.Header().Add("Vary", "Origin")
-					if auth.PluginFrameAssetRequest(c) {
-						c.Header("Access-Control-Allow-Origin", "null")
-					}
+					assetOrigin(c)
 				}
 				if name == "assets/plugin-frame.js" {
 					c.Header("Cache-Control", "no-cache")
@@ -112,7 +113,10 @@ func New(options Options) (*Server, error) {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		c.Data(http.StatusOK, "text/html; charset=utf-8", index)
+		locale := options.Auth.PageLanguage(c)
+		html := bytes.Replace(index, []byte(`<div id="root">`), []byte(`<div id="root" data-language="`+string(locale)+`">`), 1)
+		c.Header("Cache-Control", "private, no-store")
+		c.Data(http.StatusOK, "text/html; charset=utf-8", html)
 	})
 	return &Server{Engine: router, protected: protected, auth: options.Auth}, nil
 }

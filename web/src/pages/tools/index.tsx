@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
@@ -16,15 +18,15 @@ import { LAYOUT, SPACING } from '../../styles/tokens';
 import TaskDrawer from '../../components/TaskDrawer';
 import './tools.css';
 const sections = [
-  ['cleanup', '磁盘清理'],
-  ['systemd', 'Systemd 服务'],
+  ['cleanup', translate('ui.disk_cleanup')],
+  ['systemd', translate('ui.systemstemd_service')],
   ['hosts', 'hosts'],
-  ['ip', 'IP 设置'],
-  ['time', '时区设置'],
-  ['disks', '磁盘挂载'],
-  ['mirrors', '镜像源'],
-  ['audit', '命令审计'],
-  ['swap', 'Swap/虚拟内存'],
+  ['ip', translate('ui.ip_settings')],
+  ['time', translate('ui.time_zone_settings')],
+  ['disks', translate('ui.mount_disk')],
+  ['mirrors', translate('ui.mirror_source')],
+  ['audit', translate('ui.command_auditing')],
+  ['swap', translate('ui.swap_viral_memory')],
 ] as const;
 const ToolIpPanel = lazy(() => import('./ToolIpPanel'));
 const ToolSwapPanel = lazy(() => import('./ToolSwapPanel'));
@@ -60,7 +62,9 @@ function useToolboxPage() {
   const [auditPage, setAuditPage] = useState(1);
   const [cleanupRetention, setCleanupRetention] = useState(7);
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [taskTitle, setTaskTitle] = useState('安装命令审计组件');
+  const [taskTitle, setTaskTitle] = useState(
+    t('ui.install_command_audit_component'),
+  );
   const dns = useQuery({
     queryKey: ['toolbox', 'dns'],
     queryFn: () => toolboxData('dns'),
@@ -145,7 +149,7 @@ function useToolboxPage() {
     setBusy(true);
     try {
       await saveToolbox(key, data);
-      message.success('设置已保存');
+      message.success(translate('ui.settings_saved'));
       if (key === 'hosts') setHostsDraft(undefined);
       await queries[key]?.refetch();
     } finally {
@@ -294,7 +298,7 @@ export default function ToolsPage() {
         retentionDays={cleanupRetention}
         onRetentionChange={setCleanupRetention}
         onStartTask={(id) => {
-          setTaskTitle('执行磁盘清理');
+          setTaskTitle(t('ui.run_disk_cleanup'));
           setTaskId(id);
         }}
       />
@@ -336,7 +340,7 @@ export default function ToolsPage() {
         save={save}
         setAuditPage={setAuditPage}
         setTaskId={(id) => {
-          setTaskTitle('安装命令审计组件');
+          setTaskTitle(t('ui.install_command_audit_component'));
           setTaskId(id);
         }}
       />
@@ -361,7 +365,9 @@ export default function ToolsPage() {
                   type="error"
                   message={current.error.message}
                   action={
-                    <Button onClick={() => void current.refetch()}>重试</Button>
+                    <Button onClick={() => void current.refetch()}>
+                      {translate('ui.retry')}
+                    </Button>
                   }
                 />
               )}

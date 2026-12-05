@@ -25,12 +25,12 @@ func (m *Module) javaArtifacts(c *gin.Context) {
 		return
 	}
 	if row.ProjectType != "java" || row.RuntimeEnvironment == "" || row.Root == "" {
-		response.Fail(c, response.Invalid, "该站点没有 Java 项目目录")
+		response.FailEvent(c, response.Invalid, "api.there_is_no_java_project_directory_at")
 		return
 	}
 	dir, extension := c.DefaultQuery("dir", "."), c.Query("extension")
 	if !validJavaArtifactPath(dir) || (extension != ".jar" && extension != ".war") {
-		response.Fail(c, response.Invalid, "项目目录或文件类型无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_item_directory_or_file_type")
 		return
 	}
 	page, size, ok := response.Page(c, 100, 20)
@@ -40,7 +40,7 @@ func (m *Module) javaArtifacts(c *gin.Context) {
 
 	root, err := m.policy.Check(row.Root, true)
 	if err != nil || root != row.Root || m.policy.CheckTree(root) != nil {
-		response.Fail(c, response.Forbidden, "项目目录已变更或不可访问")
+		response.FailEvent(c, response.Forbidden, "api.item_directory_changed_or_not_accessible")
 		return
 	}
 	anchor := root
@@ -48,7 +48,7 @@ func (m *Module) javaArtifacts(c *gin.Context) {
 		// 网站权限可编辑项目目录，普通账号只能浏览默认建站目录下的单个项目。
 		anchor, err = m.policy.Check(m.cfg.Current().SiteRoot, true)
 		if err != nil || anchor == root || !pathsafe.Contains(anchor, root) {
-			response.Fail(c, response.Forbidden, "只能浏览默认建站目录下的 Java 项目，请手动填写项目文件的相对路径")
+			response.FailEvent(c, response.Forbidden, "api.only_java_items_under_the_default_builder")
 			return
 		}
 	}
@@ -59,13 +59,13 @@ func (m *Module) javaArtifacts(c *gin.Context) {
 	}
 	base, err := os.Open(anchor)
 	if err != nil {
-		response.Fail(c, response.Invalid, "无法打开项目目录")
+		response.FailEvent(c, response.Invalid, "api.could_not_open_project_directory")
 		return
 	}
 	defer base.Close()
 	entries, err := fs.ReadDir(pathsafe.DirectoryTree{Root: base}, filepath.ToSlash(filepath.Join(project, dir)))
 	if err != nil {
-		response.Fail(c, response.Invalid, "目录不存在或无法访问")
+		response.FailEvent(c, response.Invalid, "api.directory_does_not_exist_or_cannot_be")
 		return
 	}
 	type artifact struct {

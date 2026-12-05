@@ -16,7 +16,14 @@ export type FirewallRule = {
   createdAt: string;
   expiresAt: string | null;
   readOnly?: boolean;
-  origin?: 'builtin' | 'website' | 'manual' | 'imported' | 'external';
+  origin?:
+    | 'builtin'
+    | 'system'
+    | 'panel'
+    | 'website'
+    | 'manual'
+    | 'imported'
+    | 'external';
   detail?: string;
   listeningProcess?: string;
 };

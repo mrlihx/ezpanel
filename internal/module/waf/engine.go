@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
 	"golang.org/x/sys/unix"
@@ -197,11 +198,11 @@ func (m *Module) SyncEngine(ctx context.Context, forceReload bool) error {
 				if confMissing {
 					_ = os.Remove(confPath)
 				}
-				return fmt.Errorf("WAF 配置语法检查失败：%s", strings.TrimSpace(res.Stderr+" "+res.Stdout))
+				return localize.Error("error.waf_configuration_syntax_check_failed", fmt.Sprintf("%s", strings.TrimSpace(res.Stderr+" "+res.Stdout)))
 			}
 			if status.Running != nil && *status.Running {
 				if res, err := m.packages.OpenRestyCommand(ctx, "-s", "reload"); err != nil {
-					return fmt.Errorf("WAF 规则已保存，但重载 OpenResty 失败：%s", strings.TrimSpace(res.Stderr+" "+res.Stdout))
+					return localize.Error("error.waf_rules_saved_but_reloading_openretty_failed", fmt.Sprintf("%s", strings.TrimSpace(res.Stderr+" "+res.Stdout)))
 				}
 			}
 		}

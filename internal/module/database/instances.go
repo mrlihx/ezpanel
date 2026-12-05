@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
 	"gorm.io/gorm/clause"
@@ -24,7 +25,7 @@ func (m *Module) localInstances(ctx context.Context, engine string) map[string]p
 func (m *Module) instanceCredential(engine, id string) (string, error) {
 	password, err := m.packages.DatabaseInstancePassword(engine, id)
 	if err != nil {
-		return "", fmt.Errorf("无法读取 %s 实例的连接凭据: %w", pkgmgr.Name(engine), err)
+		return "", localize.Wrap("error.unable_to_read_instances_of_connections", 1, fmt.Sprintf("%s", pkgmgr.Name(engine)), err)
 	}
 	return store.Encrypt(m.cfg.AESKey, password)
 }

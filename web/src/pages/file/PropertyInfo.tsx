@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Descriptions, Input, Typography } from 'antd';
 import { FileText, Folder } from 'lucide-react';
 import ContentSizedTable from '../../components/ContentSizedTable';
@@ -23,51 +24,103 @@ export default function PropertyInfo({
     formatSize(file.size)
   );
   const values = [
-    { key: 'name', label: '文件名', children: file.name },
+    { key: 'name', label: translate('ui.file_name'), children: file.name },
     {
       key: 'type',
-      label: '类型',
-      children: data?.type || (file.isDir ? '文件夹' : '文件'),
+      label: translate('ui.type'),
+      children:
+        data?.type ||
+        (file.isDir ? translate('ui.folders') : translate('ui.files')),
     },
     {
       key: 'path',
-      label: '文件路径',
+      label: translate('ui.file_path'),
       children: (
         <Typography.Text copyable className="file-property-value">
           {file.path}
         </Typography.Text>
       ),
     },
-    { key: 'size', label: '大小', children: size },
+    { key: 'size', label: translate('ui.size'), children: size },
     {
       key: 'access',
-      label: '访问时间',
+      label: translate('ui.visits_2'),
       children: data?.accessTime ? formatTime(data.accessTime) : '—',
     },
-    { key: 'modified', label: '修改时间', children: formatTime(file.modTime) },
+    {
+      key: 'modified',
+      label: translate('ui.modified'),
+      children: formatTime(file.modTime),
+    },
     {
       key: 'change',
-      label: '元数据修改时间',
+      label: translate('ui.metadata_change_time'),
       children: data?.changeTime ? formatTime(data.changeTime) : '—',
     },
-    { key: 'md5', label: '文件MD5', children: data?.md5 || '—' },
-    { key: 'sha1', label: '文件SHA1', children: data?.sha1 || '—' },
-    { key: 'owner', label: '所属用户', children: file.owner },
-    { key: 'group', label: '所属组', children: file.group },
-    { key: 'mode', label: '文件权限', children: file.mode },
-    { key: 'attributes', label: '特殊权限', children: data?.attributes || '—' },
-    { key: 'uid', label: '用户id', children: data?.uid ?? '—' },
-    { key: 'gid', label: '用户组id', children: data?.gid ?? '—' },
-    { key: 'links', label: 'inode链接数', children: data?.links ?? '—' },
-    { key: 'inode', label: 'inode节点号', children: data?.inode ?? '—' },
+    {
+      key: 'md5',
+      label: translate('ui.document_md5'),
+      children: data?.md5 || '—',
+    },
+    {
+      key: 'sha1',
+      label: translate('ui.document_sha1'),
+      children: data?.sha1 || '—',
+    },
+    {
+      key: 'owner',
+      label: translate('ui.users_to_whom'),
+      children: file.owner,
+    },
+    {
+      key: 'group',
+      label: translate('ui.group_of_which'),
+      children: file.group,
+    },
+    {
+      key: 'mode',
+      label: translate('ui.file_permissions'),
+      children: file.mode,
+    },
+    {
+      key: 'attributes',
+      label: translate('ui.special_permissions'),
+      children: data?.attributes || '—',
+    },
+    { key: 'uid', label: translate('ui.userid'), children: data?.uid ?? '—' },
+    {
+      key: 'gid',
+      label: translate('ui.user_groupid'),
+      children: data?.gid ?? '—',
+    },
+    {
+      key: 'links',
+      label: translate('ui.number_of_inode_links'),
+      children: data?.links ?? '—',
+    },
+    {
+      key: 'inode',
+      label: translate('ui.inode_node'),
+      children: data?.inode ?? '—',
+    },
     {
       key: 'inode-mode',
-      label: 'inode保护模式',
+      label: translate('ui.inode_protection_mode'),
       children: data?.inodeMode ?? '—',
     },
-    { key: 'device', label: 'inode驻留设备', children: data?.device ?? '—' },
+    {
+      key: 'device',
+      label: translate('ui.inode_presence_equipment'),
+      children: data?.device ?? '—',
+    },
     ...(data?.linkTarget
-      ? [{ key: 'link', label: '链接目标', children: data.linkTarget }]
+      ? [
+          {
+            key: 'link',
+            label: translate('ui.linked_targets'),
+            children: data.linkTarget,
+          },
+        ]
       : []),
   ];
   if (details)
@@ -84,9 +137,9 @@ export default function PropertyInfo({
           value: children,
         }))}
         columns={[
-          { title: '属性', dataIndex: 'label', width: 180 },
+          { title: translate('ui.properties'), dataIndex: 'label', width: 180 },
           {
-            title: '值',
+            title: translate('ui.value_2'),
             dataIndex: 'value',
             render: (value) => (
               <span className="file-property-value">{value}</span>
@@ -114,7 +167,11 @@ export default function PropertyInfo({
             style={{ color: 'var(--ant-color-text-secondary)', flexShrink: 0 }}
           />
         )}
-        <Input value={file.name} readOnly aria-label="文件名称" />
+        <Input
+          value={file.name}
+          readOnly
+          aria-label={translate('ui.file_name_2')}
+        />
       </div>
       {[
         group(['type', 'path', 'size', 'link']),

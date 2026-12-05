@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import {
@@ -57,7 +58,7 @@ export default function RsyncVisual({
       client.setQueryData(queryKey, next);
       setGlobalOpen(false);
       setReceiver(undefined);
-      message.success('Rsync 配置已保存');
+      message.success(translate('ui.rsync_configuration_saved'));
     },
   });
   const data = config.data;
@@ -87,16 +88,18 @@ export default function RsyncVisual({
             })
           }
         >
-          创建接收任务
+          {translate('ui.create_recipient_task')}
         </Button>
-        <Button onClick={() => setGlobalOpen(true)}>全局配置</Button>
+        <Button onClick={() => setGlobalOpen(true)}>
+          {translate('ui.global_configuration')}
+        </Button>
         <Tag>
           {data.address || '0.0.0.0'}:{data.port}
         </Tag>
         <Space>
-          <span>接收服务</span>
+          <span>{translate('ui.reception_services')}</span>
           <Switch
-            aria-label="接收服务"
+            aria-label={translate('ui.reception_services')}
             checked={running}
             loading={busy}
             onChange={onToggle}
@@ -110,18 +113,19 @@ export default function RsyncVisual({
         pagination={false}
         scroll={{ x: 'max-content' }}
         columns={[
-          { title: '用户名', dataIndex: 'username' },
-          { title: '接收目录', dataIndex: 'path' },
+          { title: translate('ui.username'), dataIndex: 'username' },
+          { title: translate('ui.receiving_directory'), dataIndex: 'path' },
           {
-            title: 'IP 白名单',
+            title: translate('ui.ip_white_list'),
             dataIndex: 'allow',
-            render: (value: string) => value || '沿用全局配置',
+            render: (value: string) =>
+              value || translate('ui.use_global_settings'),
           },
           {
-            title: '接收开关',
+            title: translate('ui.receiving_switches_2'),
             render: (_, row) => (
               <Switch
-                aria-label={`${row.name} 接收开关`}
+                aria-label={translate('ui.receiving_switches', row.name)}
                 checked={row.enabled}
                 disabled={save.isPending}
                 onChange={(enabled) =>
@@ -136,7 +140,7 @@ export default function RsyncVisual({
             ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             render: (_, row) => (
               <Space>
                 <Button
@@ -144,7 +148,7 @@ export default function RsyncVisual({
                   size="small"
                   onClick={() => setReceiver(row)}
                 >
-                  编辑
+                  {translate('ui.edit_3')}
                 </Button>
                 <Button
                   type="link"
@@ -152,7 +156,7 @@ export default function RsyncVisual({
                   danger
                   onClick={() =>
                     modal.confirm({
-                      title: `删除接收任务 ${row.username}？`,
+                      title: translate('ui.delete_receiving_job', row.username),
                       onOk: () =>
                         save.mutateAsync({
                           ...data,
@@ -163,7 +167,7 @@ export default function RsyncVisual({
                     })
                   }
                 >
-                  删除
+                  {translate('ui.delete_3')}
                 </Button>
               </Space>
             ),
@@ -171,7 +175,7 @@ export default function RsyncVisual({
         ]}
       />
       <Modal
-        title="Rsync 全局配置"
+        title={translate('ui.rsync_global_configuration')}
         open={globalOpen}
         destroyOnHidden
         onCancel={() => setGlobalOpen(false)}
@@ -185,39 +189,48 @@ export default function RsyncVisual({
           initialValues={data}
           onFinish={(values) => save.mutate({ ...data, ...values })}
         >
-          <Form.Item name="address" label="监听地址">
-            <Input placeholder="留空监听所有地址" />
+          <Form.Item name="address" label={translate('ui.listening_address')}>
+            <Input
+              placeholder={translate('ui.leave_all_the_addresses_on_the_radio')}
+            />
           </Form.Item>
           <Form.Item
             name="port"
-            label="监听端口"
+            label={translate('ui.listen_port')}
             rules={[{ required: true }]}
-            extra="远程连接需要放行监听端口，修改监听地址或端口后运行中的服务会自动重启。"
+            extra={translate(
+              'ui.remote_connections_require_the_release_of_the_listening',
+            )}
           >
             <InputNumber min={1} max={65535} precision={0} />
           </Form.Item>
           <Form.Item
             name="maxConnections"
-            label="最大连接数"
+            label={translate('ui.maximum_number_of_connections')}
             rules={[{ required: true }]}
-            extra="0 表示不限制。"
+            extra={translate('ui.0_unlimited')}
           >
             <InputNumber min={0} max={10000} precision={0} />
           </Form.Item>
           <Form.Item
             name="timeout"
-            label="超时时间（秒）"
+            label={translate('ui.timeout_seconds')}
             rules={[{ required: true }]}
           >
             <InputNumber min={0} max={86400} precision={0} />
           </Form.Item>
-          <Form.Item name="dontCompress" label="不压缩的文件">
-            <Input placeholder="例如 *.gz, *.zip, *.mp4" />
+          <Form.Item
+            name="dontCompress"
+            label={translate('ui.uncompressed_files')}
+          >
+            <Input placeholder={translate('ui.for_example_gz_zip_mp4')} />
           </Form.Item>
-          <Form.Item name="allow" label="IP 白名单">
+          <Form.Item name="allow" label={translate('ui.ip_white_list')}>
             <Input.TextArea
               rows={3}
-              placeholder="每行一个 IP 地址或 CIDR 网段"
+              placeholder={translate(
+                'ui.one_ip_address_or_cidr_session_per_line',
+              )}
             />
           </Form.Item>
         </ApplicationSettingsForm>

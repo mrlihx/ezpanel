@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { Suspense, lazy } from 'react';
 import { Skeleton } from 'antd';
 import { useParams } from 'react-router-dom';
@@ -49,16 +50,16 @@ export default function SiteMonitorPage() {
         activeKey={section}
         onChange={selectTab}
         items={[
-          { key: 'overview', label: '概览' },
-          { key: 'sites', label: '网站列表' },
-          { key: 'region', label: 'IP地区' },
-          { key: 'visitors', label: '访客信息' },
-          { key: 'spiders', label: '蜘蛛管理' },
-          { key: 'clients', label: '客户端统计' },
-          { key: 'uri', label: 'URI/来源' },
-          { key: 'status', label: '状态码统计' },
-          { key: 'logs', label: '日志' },
-          { key: 'settings', label: '全局设置' },
+          { key: 'overview', label: translate('ui.overview_2') },
+          { key: 'sites', label: translate('ui.website_list') },
+          { key: 'region', label: translate('ui.ip_area') },
+          { key: 'visitors', label: translate('ui.visitors_information') },
+          { key: 'spiders', label: translate('ui.web_crawlers') },
+          { key: 'clients', label: translate('ui.client_statistics') },
+          { key: 'uri', label: translate('ui.uri_source') },
+          { key: 'status', label: translate('ui.status_code_statistics') },
+          { key: 'logs', label: translate('ui.logs') },
+          { key: 'settings', label: translate('ui.global_settings') },
         ]}
       />
       <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>

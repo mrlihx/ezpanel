@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/task"
 )
 
@@ -59,7 +60,7 @@ func detectComposeCLI(ctx context.Context) (composeCLI, error) {
 			return composeCLI{binary: binary, env: env}, nil
 		}
 	}
-	return composeCLI{}, errors.New("Docker Compose 不可用，请安装 Docker Compose 插件")
+	return composeCLI{}, localize.Error("error.docker_compose_not_available_please_install_docker")
 }
 
 func (cli composeCLI) args(project composeProjectView, command ...string) []string {
@@ -102,19 +103,19 @@ func (cli composeCLI) check(ctx context.Context, project composeProjectView, cwd
 	switch {
 	case strings.Contains(message, "yaml:") || strings.Contains(message, "while parsing"):
 		if line := composeYAMLLine.FindStringSubmatch(message); len(line) > 0 {
-			return fmt.Errorf("Compose YAML 第 %s 行语法无效", line[1])
+			return localize.Error("error.compose_yaml_the_syntax_is_invalid", fmt.Sprintf("%s", line[1]))
 		}
-		return errors.New("Compose YAML 语法无效")
+		return localize.Error("error.common_yaml_is_invalid")
 	case strings.Contains(message, "dotenv") || strings.Contains(message, "env file") || strings.Contains(message, "env_file"):
-		return errors.New("环境变量文件无效或不存在，请检查 .env 或 env_file 配置")
+		return localize.Error("error.environment_variable_file_is_invalid_or_non")
 	case strings.Contains(message, "required variable") || strings.Contains(message, "missing mandatory value"):
-		return errors.New("Compose 配置缺少必填环境变量")
+		return localize.Error("error.compose_configuration_missing_required_environmental_variables")
 	case strings.Contains(message, "undefined"):
-		return errors.New("Compose 配置引用了未定义的服务、网络、数据卷或其他资源")
+		return localize.Error("error.compose_configuration_refers_to_undefined_services_networks")
 	case strings.Contains(message, "additional property") || strings.Contains(message, "extra fields"):
-		return errors.New("Compose 配置包含当前版本不支持的字段")
+		return localize.Error("error.compose_configuration_contains_fields_that_are_not")
 	default:
-		return errors.New("Compose 配置校验失败，请检查服务、文件路径与字段类型")
+		return localize.Error("error.compose_configuration_failed_check_service_file_path")
 	}
 }
 
@@ -135,11 +136,11 @@ func (cli composeCLI) run(ctx context.Context, project composeProjectView, log *
 			log.Secrets(value)
 		}
 	}
-	log.Line("执行 Compose " + strings.Join(command, " "))
+	log.Event(localize.New("task.execute_compose", strings.Join(command, " ")))
 	result, err := executor.StreamFixed(ctx, composeActionTimeout, project.WorkDir, cli.env, log.Line, cli.binary, cli.args(project, command...)...)
 	log.ExitCode(result.ExitCode)
 	if err != nil {
-		return fmt.Errorf("Compose %s 执行失败：%w", command[0], err)
+		return localize.Wrap("error.compose_implementation_failed", 1, fmt.Sprintf("%s", command[0]), err)
 	}
 	return nil
 }

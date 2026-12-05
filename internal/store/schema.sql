@@ -3,6 +3,7 @@
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE,
+  language TEXT NOT NULL DEFAULT '',
   password_hash TEXT,
   auth_version INTEGER DEFAULT 1,
   created_at DATETIME
@@ -535,6 +536,7 @@ CREATE INDEX IF NOT EXISTS idx_db_backups_server_id_database_created_at ON db_ba
 CREATE INDEX IF NOT EXISTS idx_mongo_backups_connection_database ON mongo_backups(connection_id, "database", created_at);
 CREATE INDEX IF NOT EXISTS idx_site_backups_website_id_created_at ON site_backups("website_id", "created_at");
 CREATE INDEX IF NOT EXISTS idx_tasks_cron_job_id_started_at ON tasks("cron_job_id", "started_at");
+CREATE INDEX IF NOT EXISTS idx_tasks_docker_project_recent ON tasks(resource_id, started_at DESC, id DESC) WHERE module = 'docker';
 CREATE INDEX IF NOT EXISTS idx_tasks_module_started_at ON tasks("module", "started_at");
 CREATE INDEX IF NOT EXISTS idx_tasks_log_path ON tasks(log_path);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -542,3 +544,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_started_id ON tasks(started_at DESC, id DES
 CREATE INDEX IF NOT EXISTS idx_trash_items_deleted_at ON trash_items("deleted_at");
 CREATE INDEX IF NOT EXISTS idx_waf_custom_rules_site ON waf_custom_rules(site_id, priority);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_waf_exemptions_unique ON waf_exemptions(site_id, rule_id, uri);
+
+CREATE TABLE IF NOT EXISTS task_audit_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record TEXT NOT NULL
+);

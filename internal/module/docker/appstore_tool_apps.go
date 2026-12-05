@@ -6,7 +6,6 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -14,6 +13,8 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"ezpanel/internal/localize"
 )
 
 var kafkaClientUser = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -27,14 +28,14 @@ func prepareToolStoreCredentials(appID string, env map[string]string) error {
 		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(env[key]), bcrypt.DefaultCost)
 		if err != nil {
-			return errors.New("初始管理员密码不能超过 72 字节")
+			return localize.Error("error.the_initial_administrator_password_cannot_exceed_72")
 		}
 		env[key+"_HEX"] = hex.EncodeToString([]byte(prefix + string(hash)))
 		delete(env, key)
 	case "qbittorrent":
 		username := env["QBITTORRENT_ADMIN_USER"]
 		if strings.ContainsAny(username, ",;\"\\=") || strings.TrimSpace(username) != username {
-			return errors.New("qBittorrent 管理员账号不能包含引号、反斜线、等号、逗号、分号或首尾空格")
+			return localize.Error("error.qbittorrent_administrator_account_cannot_contain_quotation_marks")
 		}
 		var salt [16]byte
 		rand.Read(salt[:])
@@ -47,12 +48,12 @@ func prepareToolStoreCredentials(appID string, env map[string]string) error {
 	case "bark-server":
 		user, password := env["BARK_SERVER_BASIC_AUTH_USER"], env["BARK_SERVER_BASIC_AUTH_PASSWORD"]
 		if (user == "") != (password == "") || strings.Contains(user, ":") {
-			return errors.New("Bark 认证账号和密码须同时填写，账号不能包含冒号")
+			return localize.Error("error.bark_you_have_to_fill_in_the")
 		}
 	case "kafka":
 		user, password := env["KAFKA_CLIENT_USER"], env["KAFKA_CLIENT_PASSWORD"]
 		if (user == "") != (password == "") || (user != "" && !kafkaClientUser.MatchString(user)) {
-			return errors.New("Kafka 认证账号和密码须同时填写，账号只支持字母、数字、下划线和连字符")
+			return localize.Error("error.kafka_authentication_account_number_and_password_must")
 		}
 		env["KAFKA_CLIENT_PROTOCOL"] = "PLAINTEXT"
 		env["KAFKA_CLIENT_JAAS"] = "org.apache.kafka.common.security.plain.PlainLoginModule required;"
@@ -78,12 +79,12 @@ func prepareToolStoreCredentials(appID string, env map[string]string) error {
 	case "gatus":
 		user, password := env["GATUS_AUTH_USER"], env["GATUS_AUTH_PASSWORD"]
 		if (user == "") != (password == "") || strings.Contains(user, ":") {
-			return errors.New("Gatus 认证账号和密码须同时填写，账号不能包含冒号")
+			return localize.Error("error.gatus_authentication_account_numbers_and_password_must")
 		}
 		if user != "" {
 			hash, err := bcrypt.GenerateFromPassword([]byte(password), 9)
 			if err != nil {
-				return errors.New("Gatus 认证密码不能超过 72 字节")
+				return localize.Error("error.gatus_authentication_password_cannot_exceed_72_bytes")
 			}
 			env["GATUS_AUTH_USER_YAML"] = strconv.Quote(strings.ReplaceAll(user, "$", "$$"))
 			env["GATUS_AUTH_PASSWORD_HASH"] = base64.StdEncoding.EncodeToString(hash)

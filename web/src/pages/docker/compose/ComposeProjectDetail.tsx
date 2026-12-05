@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -141,22 +142,29 @@ export default function ComposeProjectDetail({
       }
 
       const label =
-        pending.kind === 'rollback' ? '已恢复历史版本' : '配置已保存';
+        pending.kind === 'rollback'
+          ? translate('ui.restored_history_version')
+          : translate('ui.configure_saved');
       setNotice(
         !saved
           ? {
               type: 'error',
               message:
-                pending.kind === 'rollback' ? '未能恢复历史版本' : '配置未保存',
+                pending.kind === 'rollback'
+                  ? translate('ui.unable_to_restore_historical_version')
+                  : translate('ui.configure_unsaved'),
               detail: task.errorMsg,
             }
           : pending.apply && !applied
             ? {
                 type: 'warning',
-                message: `${label}，应用失败`,
+                message: translate('ui.application_failed', label),
                 detail: task.errorMsg,
               }
-            : { type: 'success', message: applied ? `${label}并应用` : label },
+            : {
+                type: 'success',
+                message: applied ? translate('ui.and_apply', label) : label,
+              },
       );
       setPending(undefined);
     });
@@ -165,7 +173,7 @@ export default function ComposeProjectDetail({
   const writing = save.isPending ? save.variables : pending;
   const validateYaml = () => {
     if (yaml.trim() && !composeYamlError(yaml)) return true;
-    void message.error('请先修正 Compose YAML');
+    void message.error(translate('ui.please_fix_compose_yaml_first'));
     return false;
   };
 
@@ -179,9 +187,11 @@ export default function ComposeProjectDetail({
         env: envDirty ? env?.value : undefined,
       });
       if (result.previewOnly) {
-        void message.info('预检通过。保存时将按实际项目目录重新校验。');
+        void message.info(
+          translate('ui.pre_checked_saves_will_be_re_checked_by'),
+        );
       } else {
-        void message.success('Compose 配置校验通过');
+        void message.success(translate('ui.compose_configuration_validation'));
       }
     } catch {
       // 请求错误由统一 API 提示展示。
@@ -246,10 +256,10 @@ export default function ComposeProjectDetail({
           className="compose-save-notice"
           showIcon
           type="warning"
-          message="暂时无法读取任务状态"
+          message={translate('ui.task_status_is_temporarily_unavailable')}
           action={
             <Button size="small" onClick={() => void progress.refetch()}>
-              重试
+              {translate('ui.retry')}
             </Button>
           }
         />
@@ -271,7 +281,7 @@ export default function ComposeProjectDetail({
                 disabled={!filesEditable || !yamlDirty || !!busy || !!writing}
                 onClick={() => submit('yaml', false)}
               >
-                保存
+                {translate('ui.save_2')}
               </Button>
               <Dropdown
                 trigger={['click']}
@@ -280,15 +290,15 @@ export default function ComposeProjectDetail({
                   items: [
                     {
                       key: 'apply',
-                      label: '保存并应用',
+                      label: translate('ui.save_and_apply'),
                       disabled: !online || !filesEditable || !yamlDirty,
                     },
                     {
                       key: 'validate',
-                      label: '校验配置',
+                      label: translate('ui.verify_configuration'),
                       disabled: !filesEditable,
                     },
-                    { key: 'history', label: '版本历史' },
+                    { key: 'history', label: translate('ui.version_history') },
                   ],
                   onClick: ({ key }) => {
                     if (key === 'apply') submit('yaml', true);
@@ -298,7 +308,7 @@ export default function ComposeProjectDetail({
                 }}
               >
                 <Button
-                  aria-label="更多编排文件操作"
+                  aria-label={translate('ui.more_file_organization_operations')}
                   icon={<Ellipsis size={16} />}
                   loading={
                     busy === 'validate' ||
@@ -312,7 +322,7 @@ export default function ComposeProjectDetail({
         items={[
           {
             key: 'editor',
-            label: '编排文件',
+            label: translate('ui.organization_of_documentation'),
             children: (
               <Flex vertical gap={12}>
                 {project.fileError && (
@@ -321,7 +331,10 @@ export default function ComposeProjectDetail({
                 {!!formatFiles.length && (
                   <Alert
                     type="info"
-                    message={`同时加载覆盖文件：${formatFiles.join('、')}`}
+                    message={translate(
+                      'ui.loading_overwhelm_files_simultaneously',
+                      formatFiles.join('、'),
+                    )}
                   />
                 )}
                 {filesEditable && (
@@ -344,7 +357,7 @@ export default function ComposeProjectDetail({
           },
           {
             key: 'logs',
-            label: '项目日志',
+            label: translate('ui.project_log'),
             children: online ? (
               <ComposeLogsTab
                 name={project.name}
@@ -356,12 +369,15 @@ export default function ComposeProjectDetail({
                 active={active && tab === 'logs'}
               />
             ) : (
-              <Alert type="info" message="启动 Docker 后可查看项目日志" />
+              <Alert
+                type="info"
+                message={translate('ui.view_project_logs_after_docker_starts')}
+              />
             ),
           },
           {
             key: 'env',
-            label: '环境变量',
+            label: translate('ui.environmental_variables'),
             children: (
               <Flex vertical gap={12}>
                 {project.fileError && (
@@ -380,7 +396,9 @@ export default function ComposeProjectDetail({
                       disabled={writing?.kind === 'rollback'}
                       onClick={() => void reveal()}
                     >
-                      {showEnv ? '遮罩环境变量' : '显示明文并编辑'}
+                      {showEnv
+                        ? translate('ui.mask_environment_variables')
+                        : translate('ui.show_explicit_and_edit')}
                     </Button>
                     <ComposeEnvEditor
                       key={showEnv ? 'visible' : 'masked'}
@@ -399,14 +417,14 @@ export default function ComposeProjectDetail({
                           disabled={!envDirty || !!writing || !!busy}
                           onClick={() => submit('env', false)}
                         >
-                          保存
+                          {translate('ui.save_2')}
                         </Button>
                         <Button
                           loading={writing?.kind === 'env' && writing.apply}
                           disabled={!online || !envDirty || !!writing || !!busy}
                           onClick={() => submit('env', true)}
                         >
-                          保存并应用
+                          {translate('ui.save_and_apply')}
                         </Button>
                       </Space>
                     )}

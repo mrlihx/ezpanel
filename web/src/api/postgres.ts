@@ -60,12 +60,6 @@ export const pgInstances = (signal?: AbortSignal) =>
     signal,
   });
 
-export const pgDatabases = (instance: string, signal?: AbortSignal) =>
-  request<{ list: PGDatabase[] }>(
-    `/api/db/postgresql/${encodeURIComponent(instance)}/databases`,
-    { signal },
-  );
-
 export const pgCreateDatabase = (
   instance: string,
   data: {

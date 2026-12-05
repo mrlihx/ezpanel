@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -18,10 +19,10 @@ import { LAYOUT, MONO_FONT, SPACING, TERMINAL_COLORS } from '../styles/tokens';
 import { useLogScroll } from '../hooks/useLogScroll';
 import { formatTime } from '../utils/format';
 const states = {
-  running: { label: '执行中', color: 'processing' },
-  success: { label: '成功', color: 'success' },
-  failed: { label: '失败', color: 'error' },
-  interrupted: { label: '已中断', color: 'warning' },
+  running: { label: translate('ui.in_progress'), color: 'processing' },
+  success: { label: translate('ui.success'), color: 'success' },
+  failed: { label: translate('ui.failed'), color: 'error' },
+  interrupted: { label: translate('ui.interrupted'), color: 'warning' },
 };
 type Props = {
   taskId: string | null;
@@ -63,11 +64,11 @@ export function TaskCancelButton({
   const cancel = useMutation({ mutationFn: () => cancelTask(taskId) });
   return (
     <Popconfirm
-      title="取消当前任务？"
-      description="已完成的更改可能保留。"
-      okText="取消任务"
+      title={translate('ui.cancel_this_task')}
+      description={translate('ui.changes_already_made_may_remain_in_effect')}
+      okText={translate('ui.cancel_task')}
       okButtonProps={{ danger: true }}
-      cancelText="继续执行"
+      cancelText={translate('ui.continue_running')}
       onConfirm={() => cancel.mutate()}
     >
       <Button
@@ -77,7 +78,11 @@ export function TaskCancelButton({
         loading={cancel.isPending}
         disabled={cancel.isSuccess}
       >
-        {cancel.isSuccess ? '正在取消' : link ? '取消' : '取消任务'}
+        {cancel.isSuccess
+          ? translate('ui.canceling')
+          : link
+            ? translate('ui.cancel_2')
+            : translate('ui.cancel_task')}
       </Button>
     </Popconfirm>
   );
@@ -141,7 +146,7 @@ export function TaskContent({
             setAttempt(attempt + 1);
           }}
         >
-          重新连接
+          {translate('ui.reconnect')}
         </Button>
       }
     />
@@ -172,7 +177,11 @@ export function TaskContent({
         <button
           type="button"
           className="panel-log-fullscreen-btn"
-          aria-label={fullscreen ? '退出日志全屏' : '全屏查看日志'}
+          aria-label={
+            fullscreen
+              ? translate('ui.exit_full_screen_of_the_log')
+              : translate('ui.full_screen_view_log')
+          }
           onClick={() => setFullscreen((v) => !v)}
         >
           {fullscreen ? (
@@ -180,13 +189,17 @@ export function TaskContent({
           ) : (
             <Maximize2 size={14} strokeWidth={2} />
           )}
-          <span>{fullscreen ? '退出全屏' : '全屏'}</span>
+          <span>
+            {fullscreen
+              ? translate('ui.exit_full_screen')
+              : translate('ui.fullscreen')}
+          </span>
         </button>
       )}
       <pre
         ref={logRef}
         tabIndex={0}
-        aria-label="任务日志"
+        aria-label={translate('ui.task_log')}
         className="panel-scroll-box"
         onScroll={onScroll}
         style={{
@@ -215,7 +228,9 @@ export function TaskContent({
         }}
       >
         {logs.join('\n') ||
-          (logsOnly && !task && !error ? '正在读取日志…' : '暂无日志')}
+          (logsOnly && !task && !error
+            ? translate('ui.loading_logs')
+            : translate('ui.no_logs'))}
       </pre>
     </div>
   );
@@ -247,15 +262,17 @@ export function TaskContent({
     <Flex vertical gap={SPACING.lg}>
       <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
         <Typography.Text type="secondary">
-          关闭窗口后任务继续执行
+          {translate('ui.continue_task_after_closing_window')}
         </Typography.Text>
         {task?.cancellable && <TaskCancelButton taskId={taskId} />}
       </Flex>
       {status && <Tag color={status.color}>{status.label}</Tag>}
       {task && (
         <Typography.Text type="secondary">
-          开始时间：{formatTime(task.startedAt)}（服务器时区）
-          {task.exitCode !== null && ` · 退出码 ${task.exitCode}`}
+          {translate('ui.start_time_3')}
+          {formatTime(task.startedAt)}
+          {translate('ui.server_time_zone')}
+          {task.exitCode !== null && translate('ui.exit_code', task.exitCode)}
         </Typography.Text>
       )}
       {loadError}
@@ -265,20 +282,27 @@ export function TaskContent({
           message={task.errorMsg}
           description={
             task.status === 'interrupted'
-              ? '任务已中断，目标可能已部分改变，请检查结果后再重试。'
+              ? translate('ui.the_task_has_been_interrupted_and_the_target')
               : undefined
           }
         />
       )}{' '}
       {task?.logTruncated && (
-        <Alert type="warning" message="日志已达到上限，后续输出不再保存" />
+        <Alert
+          type="warning"
+          message={translate(
+            'ui.log_has_reached_its_maximum_and_subsequent_output',
+          )}
+        />
       )}
       {output}
       {task?.batch && (
         <>
           <Typography.Text strong>
-            操作结果：成功 {task.batch.successCount} 项，失败{' '}
-            {task.batch.failedCount} 项
+            {translate('ui.operation_result_success')}
+            {task.batch.successCount}
+            {translate('ui.item_failed')} {task.batch.failedCount}
+            {translate('ui.item')}
           </Typography.Text>
           <List
             dataSource={task.batch.results.filter((item) => item.code !== 0)}
@@ -296,7 +320,9 @@ export function TaskContent({
       )}
       {task?.metadata && (
         <>
-          <Typography.Text strong>操作结果</Typography.Text>
+          <Typography.Text strong>
+            {translate('ui.operation_results')}
+          </Typography.Text>
           <List
             dataSource={task.metadata}
             renderItem={(item) => (
@@ -309,7 +335,11 @@ export function TaskContent({
       )}
       {task &&
         (task.status === 'failed' || task.status === 'interrupted') &&
-        onRetry && <Button onClick={onRetry}>重新确认并重试</Button>}
+        onRetry && (
+          <Button onClick={onRetry}>
+            {translate('ui.reconfirm_and_try_again')}
+          </Button>
+        )}
     </Flex>
   );
 }

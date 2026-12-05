@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -84,80 +86,85 @@ func TestCleanLogDirectoryTruncatesActiveAndRemovesRotated(t *testing.T) {
 	}
 }
 
-func TestCleanupPanelTrashAndWAFDatabase(t *testing.T) {
+func TestCleanupRetainsActiveWorkAndRecentTrash(t *testing.T) {
 	installDir := t.TempDir()
 	layout := config.NewLayout(installDir)
-
-	if err := os.MkdirAll(layout.TrashDir(), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(layout.TempDir(), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(layout.WAFLogDir(), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(layout.DataDir(), 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(layout.TrashDir(), "old.tar.gz"), make([]byte, 4096), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(layout.TempDir(), "upload.tmp"), make([]byte, 2048), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(layout.WAFEventLog(), []byte(`{"id":1}`+"\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Seed a tiny waf.db with 1 old event and 1 recent event
-	wafDBPath := filepath.Join(layout.DataDir(), "waf.db")
-	wdb, err := gorm.Open(sqlite.Open(wafDBPath), &gorm.Config{Logger: logger.Discard})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := wdb.Exec(`CREATE TABLE waf_events (id INTEGER PRIMARY KEY, occurred_at INTEGER NOT NULL)`).Error; err != nil {
+	if err := db.AutoMigrate(&store.TrashItem{}); err != nil {
 		t.Fatal(err)
 	}
-	oldTS := time.Now().AddDate(0, 0, -30).Unix()
-	nowTS := time.Now().Unix()
-	if err := wdb.Exec(`INSERT INTO waf_events (occurred_at) VALUES (?), (?)`, oldTS, nowTS).Error; err != nil {
+	mod := New(db, nil, nil, installDir)
+	old := time.Now().AddDate(0, 0, -30)
+	trash := filepath.Join(layout.TrashDir(), "files")
+	files := map[string]bool{
+		filepath.Join(trash, "old"):                                         true,
+		filepath.Join(trash, "recent"):                                      false,
+		filepath.Join(layout.TempDir(), "ezpanel-webdav-expired"):           true,
+		filepath.Join(layout.TempDir(), "file-uploads", "resume"):           false,
+		filepath.Join(layout.TempDir(), "php-extension-active", "old-file"): false,
+	}
+	for path := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []store.TrashItem{
+		{ID: "old", StoragePath: filepath.Join(trash, "old"), Size: 4, DeletedAt: old},
+		{ID: "recent", StoragePath: filepath.Join(trash, "recent"), Size: 4, DeletedAt: time.Now()},
+		{ID: "invalid", StoragePath: filepath.Join(installDir, "outside"), Size: 4, DeletedAt: old},
+	}
+	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	sqlDB, _ := wdb.DB()
-	sqlDB.Close()
+	freed, err := mod.executeCleanupItem(t.Context(), "panel_trash_tmp", 7, func(string) {})
+	if freed != 8 || err == nil {
+		t.Fatalf("expected 8 bytes reclaimed and a partial failure, got %d, %v", freed, err)
+	}
+	for path, removed := range files {
+		_, err := os.Stat(path)
+		if removed && !os.IsNotExist(err) || !removed && err != nil {
+			t.Errorf("unexpected state for %s: %v", path, err)
+		}
+	}
+	var remaining []string
+	if err := db.Model(&store.TrashItem{}).Order("id").Pluck("id", &remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(remaining, []string{"invalid", "recent"}) {
+		t.Fatalf("expected failed and recent trash entries to remain, got %v", remaining)
+	}
+}
 
-	mod := New(nil, nil, nil, installDir)
-	freed, err := mod.executeCleanupItem(context.Background(), "panel_trash_tmp", 7, func(string) {})
-	if err != nil {
+func TestCleanupSkipsSystemdPrivateTree(t *testing.T) {
+	dir := t.TempDir()
+	private := filepath.Join(dir, "systemd-private-service", "tmp")
+	if err := os.MkdirAll(private, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if freed != 6144 {
-		t.Fatalf("expected 6144 bytes freed from trash+tmp, got %d", freed)
-	}
-
-	if _, err := mod.executeCleanupItem(context.Background(), "waf_logs", 7, func(string) {}); err != nil {
+	kept := filepath.Join(private, "data")
+	if err := os.WriteFile(kept, []byte("private"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(layout.WAFEventLog())
-	if err != nil || fi.Size() != 0 {
-		t.Fatalf("expected events.jsonl truncated to 0, err=%v size=%v", err, fi)
-	}
-	// Verify only recent event remains in waf.db
-	wdb2, err := gorm.Open(sqlite.Open(wafDBPath), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "orphan"), []byte("remove"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var remaining int64
-	if err := wdb2.Raw(`SELECT COUNT(*) FROM waf_events`).Scan(&remaining).Error; err != nil {
+	size, count := statDirFiles(dir, nil)
+	freed, deleted := cleanDirContents(dir, nil, false)
+	if size != 6 || count != 1 || freed != size || deleted != count {
+		t.Fatalf("scan = %d/%d, cleanup = %d/%d", size, count, freed, deleted)
+	}
+	if _, err := os.Stat(kept); err != nil {
 		t.Fatal(err)
 	}
-	if remaining != 1 {
-		t.Fatalf("expected 1 recent waf_events row remaining, got %d", remaining)
-	}
-	sqlDB2, _ := wdb2.DB()
-	sqlDB2.Close()
 }
 
 func TestScanLargeFilesOnDisk(t *testing.T) {
@@ -241,5 +248,81 @@ func TestSaveCleanupScheduleRejectsUnsafeItem(t *testing.T) {
 	}
 	if resp2.Code != 0 || !resp2.Data.Enabled || resp2.Data.RetentionDays != 14 {
 		t.Fatalf("expected safe schedule save to succeed, got %+v", resp2)
+	}
+}
+
+func TestExpiredPanelSnapshotsKeepsLatestAndRecoveryData(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, ".snapshots")
+	testTime := time.Now().Add(-time.Hour)
+	names := []string{"online-aaaaaaaa", "20261205T000001Z-123", "online-bbbbbbbb", "online-cccccccc",
+		"online-xxxxxxxx", "online-dddddddd", "rsync-receiver", "dev-refresh-20261205T000001Z-Abcd12",
+		"dev-refresh-20261205T000002Z", "dev-refresh-20261205T000003Z", "dev-refresh-20261205T000004Z"}
+	for i, name := range names {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Join(path, "data"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		files := []string{".complete", "ezpanel", "ezpanel.service"}
+		if name == "online-xxxxxxxx" {
+			files = []string{".restored"}
+		}
+		if i == 7 {
+			files = []string{"panel"}
+		}
+		if name == "online-dddddddd" {
+			if err := os.Mkdir(filepath.Join(path, "failed-20261205T000000Z-1"), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, file := range files {
+			target := filepath.Join(path, file)
+			if err := os.WriteFile(target, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ts := testTime.Add(time.Duration(i) * time.Second)
+			if err := os.Chtimes(target, ts, ts); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	expected := []string{filepath.Join(root, names[0]), filepath.Join(root, names[7])}
+	if got := expiredPanelSnapshots(dir); !slices.Equal(got, expected) {
+		t.Fatalf("unexpected rotation candidates: %v", got)
+	}
+}
+
+func TestSQLiteCleanupEstimateAndCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "website #监控.db")
+	dsn := (&url.URL{Scheme: "file", Path: path}).String()
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	for _, statement := range []string{
+		"PRAGMA journal_mode(WAL)",
+		"CREATE TABLE logs (body BLOB)",
+		"INSERT INTO logs VALUES (zeroblob(131072)), (x'01')",
+		"DELETE FROM logs WHERE length(body) > 1",
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := sqliteCleanupEstimate(t.Context(), path); got < 64*1024 {
+		t.Fatalf("expected estimate to include freed database pages, got %d", got)
+	}
+	freed, err := store.CompactSQLite(t.Context(), db, path)
+	if err != nil || freed == 0 {
+		t.Fatalf("expected to free disk space, got %d, %v", freed, err)
+	}
+	var remaining int
+	if err := db.Raw("SELECT count(*) FROM logs").Scan(&remaining).Error; err != nil || remaining != 1 {
+		t.Fatalf("expected remaining data to survive compaction, got %d, %v", remaining, err)
 	}
 }

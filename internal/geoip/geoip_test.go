@@ -2,6 +2,7 @@ package geoip
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"net/netip"
 	"os"
@@ -133,5 +134,47 @@ func TestQQWryOpenAndLookup(t *testing.T) {
 	}
 	if idx := RegionIndex(); len(idx) < 4 {
 		t.Fatalf("expected non-empty RegionIndex, got len=%d", len(idx))
+	}
+}
+
+func TestOpenKeepsActiveReaderUntilReplacementIsValid(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	enabled := func() bool { return true }
+	first, broken, replacement := t.TempDir(), t.TempDir(), t.TempDir()
+	for dir, data := range map[string][]byte{
+		first: buildTestQQWry(t), broken: []byte("invalid"), replacement: buildTestQQWry(t),
+	} {
+		managed := filepath.Join(dir, "managed")
+		if err := os.Mkdir(managed, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(managed, "qqwry.dat"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	closeFirst := Open(ctx, first, enabled)
+	defer closeFirst()
+	old := databases.qqwry
+	if old == nil {
+		t.Fatal("expected the first reader to be open")
+	}
+	closeBroken := Open(ctx, broken, enabled)
+	defer closeBroken()
+	closeFirst()
+	if databases.qqwry != old || RegionOf("8.8.8.8") != RegionOverseas {
+		t.Fatal("an invalid database or stale close interrupted active queries")
+	}
+
+	closeReplacement := Open(ctx, replacement, enabled)
+	defer closeReplacement()
+	closeBroken()
+	if databases.qqwry == nil || databases.qqwry == old || old.file != nil {
+		t.Fatal("the validated replacement must take over and close the old reader")
+	}
+	closeReplacement()
+	if databases.qqwry != nil {
+		t.Fatal("closing the active session must release its reader")
 	}
 }

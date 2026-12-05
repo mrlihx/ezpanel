@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { Button, Descriptions, Form, InputNumber, Typography } from 'antd';
 import { formatSize } from '../../utils/format';
 import type { ToolboxPageState } from './index';
@@ -17,17 +19,17 @@ export default function ToolSwapPanel({
             items={[
               {
                 key: 'total',
-                label: '总容量',
+                label: translate('ui.total_capacity'),
                 children: formatSize(swap.data.total),
               },
               {
                 key: 'used',
-                label: '已用',
+                label: translate('ui.used'),
                 children: formatSize(swap.data.used),
               },
               {
                 key: 'free',
-                label: '可用',
+                label: translate('ui.available'),
                 children: formatSize(swap.data.free),
               },
             ]}
@@ -38,28 +40,36 @@ export default function ToolSwapPanel({
             key={swap.dataUpdatedAt}
             onFinish={(v) =>
               confirm(
-                '调整面板 Swap？',
-                '仅调整面板创建的 Swap。设为0会停用并删除该文件，系统原有 Swap 保留。',
+                t('ui.change_ezpanel_swap'),
+                t('ui.set_the_ezpanel_swap_file_size_to_0'),
                 () => save('swap', v),
               )
             }
           >
             <Form.Item
-              label="Swap 容量"
+              label={translate('ui.swap_capacity')}
               name="sizeMB"
-              rules={[{ required: true, message: '请输入 Swap 容量' }]}
+              rules={[
+                {
+                  required: true,
+                  message: translate('ui.please_enter_a_swap_capacity'),
+                },
+              ]}
             >
               <InputNumber min={0} max={16384} precision={0} addonAfter="MB" />
             </Form.Item>
             <Form.Item label=" ">
               <Button htmlType="submit" type="primary" loading={busy}>
-                确定
+                {translate('ui.ok_2')}
               </Button>
             </Form.Item>
           </Form>
           <Typography.Text type="secondary">
-            保存路径：{swap.data.path}
-            。需要足够磁盘空间，停用时需要足够可用内存。
+            {translate('ui.save_path')}
+            {swap.data.path}
+            {translate(
+              'ui.sufficient_disk_space_is_required_and_sufficient_memory',
+            )}
           </Typography.Text>
           <Typography.Paragraph>
             <pre style={{ overflowX: 'auto' }}>{swap.data.entries}</pre>

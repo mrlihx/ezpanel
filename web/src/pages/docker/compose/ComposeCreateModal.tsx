@@ -1,3 +1,4 @@
+import { t as translate } from '../../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -40,9 +41,9 @@ type Values = {
 };
 
 const modes: { label: string; value: Mode }[] = [
-  { label: '在线编辑', value: 'editor' },
-  { label: '从模板创建', value: 'template' },
-  { label: '导入本地路径', value: 'external' },
+  { label: translate('ui.online_edit'), value: 'editor' },
+  { label: translate('ui.create_from_template'), value: 'template' },
+  { label: translate('ui.import_local_path'), value: 'external' },
 ];
 
 export default function ComposeCreateModal({
@@ -93,7 +94,7 @@ export default function ComposeCreateModal({
     const values = await form.validateFields().catch(() => undefined);
     if (!values || (mode === 'template' && !template.data)) return;
     if (!local && (!yaml.trim() || composeYamlError(yaml))) {
-      void message.error('请填写有效的 Compose YAML');
+      void message.error(translate('ui.please_fill_in_a_valid_compose_yaml'));
       return;
     }
     const entries = Object.entries(mode === 'template' ? variables : {}).map(
@@ -122,9 +123,13 @@ export default function ComposeCreateModal({
       if (kind === 'validate') {
         const result = await validateComposeProject(data);
         if (result.previewOnly) {
-          void message.info('预检通过。创建时将按实际项目目录重新校验。');
+          void message.info(
+            translate('ui.prechecks_pass_created_by_re_validating_the_actual'),
+          );
         } else {
-          void message.success('Compose 配置校验通过');
+          void message.success(
+            translate('ui.compose_configuration_validation'),
+          );
         }
       } else {
         const { taskId } = await createComposeProject(data);
@@ -148,13 +153,19 @@ export default function ComposeCreateModal({
         styles={{ body: { maxHeight: '72dvh', overflow: 'auto' } }}
         title={
           adopt
-            ? `纳管编排项目 · ${adopt.name}`
+            ? translate('ui.npc_project', adopt.name)
             : local
-              ? '导入编排项目'
-              : '创建编排项目'
+              ? translate('ui.import_schedule_items')
+              : translate('ui.create_item')
         }
         onCancel={onClose}
-        okText={adopt ? '确认纳管' : local ? '导入项目' : '创建项目'}
+        okText={
+          adopt
+            ? translate('ui.confirm_the_tube')
+            : local
+              ? translate('ui.import_items')
+              : translate('ui.create_item_2')
+        }
         onOk={() => void submit('submit')}
         okButtonProps={{ disabled: templateLoading || busy === 'validate' }}
         confirmLoading={busy === 'submit'}
@@ -165,7 +176,7 @@ export default function ComposeCreateModal({
               loading={busy === 'validate'}
               onClick={() => void submit('validate')}
             >
-              校验配置
+              {translate('ui.verify_configuration')}
             </Button>
             <CancelBtn />
             <OkBtn />
@@ -185,7 +196,7 @@ export default function ComposeCreateModal({
           }}
         >
           {!adopt && (
-            <Form.Item label="创建方式">
+            <Form.Item label={translate('ui.create_with')}>
               <Segmented<Mode>
                 options={modes}
                 value={mode}
@@ -198,19 +209,23 @@ export default function ComposeCreateModal({
           )}
           <Form.Item
             name="name"
-            label="项目名称"
+            label={translate('ui.project_name')}
             rules={[
-              { required: true, message: '请输入项目名称' },
+              {
+                required: true,
+                message: translate('ui.please_enter_the_name_of_the_item'),
+              },
               {
                 pattern: /^[a-z0-9][a-z0-9_-]{0,62}$/,
-                message:
-                  '以小写字母或数字开头，可使用小写字母、数字、下划线和连字符，最多 63 字符',
+                message: translate(
+                  'ui.starts_with_lowercase_letters_or_numbers_using_lowercase',
+                ),
               },
             ]}
           >
             <Input disabled={!!adopt} placeholder="my-project" />
           </Form.Item>
-          <Form.Item label="工作目录" required={local}>
+          <Form.Item label={translate('ui.working_directory')} required={local}>
             <Space.Compact block>
               <Form.Item
                 noStyle
@@ -221,7 +236,9 @@ export default function ComposeCreateModal({
                         {
                           required: true,
                           whitespace: true,
-                          message: '请选择工作目录',
+                          message: translate(
+                            'ui.please_select_a_task_directory',
+                          ),
                         },
                       ]
                     : []
@@ -230,38 +247,51 @@ export default function ComposeCreateModal({
                 <Input
                   disabled={!!adopt}
                   placeholder={
-                    local ? '/opt/my-project' : '留空使用面板默认目录'
+                    local
+                      ? '/opt/my-project'
+                      : translate('ui.empty_use_panel_default_directory')
                   }
                 />
               </Form.Item>
-              {!adopt && <Button onClick={() => setPicker(true)}>选择</Button>}
+              {!adopt && (
+                <Button onClick={() => setPicker(true)}>
+                  {translate('ui.selection')}
+                </Button>
+              )}
             </Space.Compact>
           </Form.Item>
           {local && (
             <>
-              <Form.Item name="composeFile" label="Compose 文件">
+              <Form.Item
+                name="composeFile"
+                label={translate('ui.compose_file')}
+              >
                 <Input
                   disabled={!!adopt}
-                  placeholder="留空自动识别，也可输入相对路径或绝对路径"
+                  placeholder={translate(
+                    'ui.leave_empty_automatic_recognition_and_also_enter_relative',
+                  )}
                 />
               </Form.Item>
               <Form.Item label=" ">
                 <Alert
                   type="info"
-                  message="选择已有文件的目录，面板使用原路径和原文件。"
+                  message={translate(
+                    'ui.select_the_directory_of_existing_files_using_the',
+                  )}
                 />
               </Form.Item>
             </>
           )}
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={translate('ui.notes')}>
             <Input maxLength={256} />
           </Form.Item>
           {mode === 'template' && (
             <>
-              <Form.Item label="编排模板">
+              <Form.Item label={translate('ui.organization_template')}>
                 <Select
-                  aria-label="选择编排模板"
-                  placeholder="请选择模板"
+                  aria-label={translate('ui.select_the_layout_template')}
+                  placeholder={translate('ui.please_select_a_template')}
                   value={templateId}
                   loading={templates.isFetching}
                   options={templates.data?.map(({ id, name }) => ({
@@ -298,7 +328,7 @@ export default function ComposeCreateModal({
           )}
           {!local && !templateLoading && (
             <>
-              <Form.Item label="编排文件">
+              <Form.Item label={translate('ui.organization_of_documentation')}>
                 <ComposeYaml
                   id={`compose-create-${mode}-${templateId ?? 'new'}`}
                   value={yaml}
@@ -307,13 +337,19 @@ export default function ComposeCreateModal({
                   }
                 />
               </Form.Item>
-              <Form.Item label="环境变量">
+              <Form.Item label={translate('ui.environmental_variables')}>
                 <ComposeEnvEditor value={env} onChange={setEnv} />
               </Form.Item>
             </>
           )}
-          <Form.Item label="启动项目" name="deploy" valuePropName="checked">
-            <Checkbox>创建后立即启动</Checkbox>
+          <Form.Item
+            label={translate('ui.start_project')}
+            name="deploy"
+            valuePropName="checked"
+          >
+            <Checkbox>
+              {translate('ui.start_immediately_after_creation')}
+            </Checkbox>
           </Form.Item>
           {deploy && (
             <Collapse
@@ -321,25 +357,31 @@ export default function ComposeCreateModal({
               items={[
                 {
                   key: 'deploy',
-                  label: '高级部署选项',
+                  label: translate('ui.advanced_deployment_options'),
                   children: (
                     <Space wrap>
                       <Form.Item name="pull" valuePropName="checked" noStyle>
-                        <Checkbox>先拉取镜像</Checkbox>
+                        <Checkbox>
+                          {translate('ui.pull_the_image_first')}
+                        </Checkbox>
                       </Form.Item>
                       <Form.Item
                         name="removeOrphans"
                         valuePropName="checked"
                         noStyle
                       >
-                        <Checkbox>移除孤儿容器</Checkbox>
+                        <Checkbox>
+                          {translate('ui.remove_orphan_container')}
+                        </Checkbox>
                       </Form.Item>
                       <Form.Item
                         name="forceRecreate"
                         valuePropName="checked"
                         noStyle
                       >
-                        <Checkbox>强制重建容器</Checkbox>
+                        <Checkbox>
+                          {translate('ui.force_rebuild_containers')}
+                        </Checkbox>
                       </Form.Item>
                     </Space>
                   ),

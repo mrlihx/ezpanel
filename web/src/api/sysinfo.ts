@@ -240,6 +240,7 @@ export type MonitorFrame = {
   overview?: Overview;
   top?: Record<MonitorProcessFilter['sort'], Process[]>;
   processes?: { filter: MonitorProcessFilter; list: Process[] };
+  processError?: boolean;
   network?: MonitorNetworkFeed;
 };
 

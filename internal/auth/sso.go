@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"ezpanel/internal/localize"
 	"net"
 	"net/http"
 	"net/netip"
@@ -90,7 +91,7 @@ func (s *Service) branding(c *gin.Context) {
 func (s *Service) getSSOConfig(c *gin.Context) {
 	cfg, _, err := s.ssoSettings(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, "无法读取单点登录设置")
+		response.FailEvent(c, response.System, "api.could_not_read_single_sign_on_settings")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -111,7 +112,7 @@ func (s *Service) saveSSOConfig(c *gin.Context) {
 	if cfg.ClientSecret == "" {
 		old, _, err := s.ssoSettings(c.Request.Context())
 		if err != nil {
-			response.Fail(c, response.System, "无法读取单点登录设置")
+			response.FailEvent(c, response.System, "api.could_not_read_single_sign_on_settings")
 			return
 		}
 		if old.Issuer == cfg.Issuer && old.ClientID == cfg.ClientID && old.PluginID == cfg.PluginID {
@@ -120,7 +121,7 @@ func (s *Service) saveSSOConfig(c *gin.Context) {
 	}
 	if cfg.Enabled {
 		if s.ssoPlugin == nil {
-			response.Fail(c, response.Invalid, "没有可用的单点登录插件")
+			response.FailEvent(c, response.Invalid, "api.no_single_sign_on_plugins_are_available")
 			return
 		}
 		_, available := s.ssoPlugin(cfg.PluginID)
@@ -128,7 +129,7 @@ func (s *Service) saveSSOConfig(c *gin.Context) {
 		if !available || issuer == nil || issuer.RawQuery != "" || issuer.ForceQuery || strings.HasSuffix(cfg.Issuer, "/") ||
 			validateOIDCEndpoint(cfg.Issuer, cfg.Issuer) != nil || cfg.ClientID == "" || cfg.Subject == "" || cfg.ClientSecret == "" ||
 			len(cfg.ClientID) > 256 || len(cfg.Subject) > 255 || len(cfg.ClientSecret) > 4096 || s.RequestOrigin(c).Scheme != "https" {
-			response.Fail(c, response.Invalid, "请使用 HTTPS 面板地址，选择已启用插件并填写有效的 OIDC 参数和账号 Subject")
+			response.FailEvent(c, response.Invalid, "api.please_use_https_panel_address_to_select")
 			return
 		}
 	}
@@ -141,7 +142,7 @@ func (s *Service) saveSSOConfig(c *gin.Context) {
 		err = s.db.WithContext(c.Request.Context()).Save(&store.Setting{Key: ssoSettingKey, Value: secret}).Error
 	}
 	if err != nil {
-		response.Fail(c, response.System, "无法保存单点登录设置")
+		response.FailEvent(c, response.System, "api.could_not_save_single_sign_on_settings")
 		return
 	}
 	s.audit(c, "sso-config", true, 0)
@@ -153,7 +154,7 @@ func validateOIDCEndpoint(issuer, target string) error {
 	u, err := url.Parse(target)
 	if cfgErr != nil || err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
 		!strings.EqualFold(u.Host, configured.Host) {
-		return errors.New("OIDC 端点必须与签发者使用同一 HTTPS 主机")
+		return localize.Error("error.the_oidc_peer_must_use_the_same")
 	}
 	return nil
 }
@@ -180,7 +181,7 @@ func ssoClient() *http.Client {
 					return conn, nil
 				}
 			}
-			return nil, errors.New("OIDC 服务公网地址不可访问")
+			return nil, localize.Error("error.oodc_service_public_network_address_not_accessible")
 		},
 		DisableKeepAlives: true,
 	}
@@ -281,7 +282,11 @@ func (s *Service) finishSSO(c *gin.Context) {
 	}
 	_, latest, _, ok := s.ssoRequest(c)
 	var user store.User
-	if !ok || latest != digest || s.db.First(&user, cfg.UserID).Error != nil {
+	if !ok || latest != digest || s.db.First(&user, cfg.UserID).Error != nil || user.Disabled {
+		s.ssoLanding(c, false)
+		return
+	}
+	if err := s.initializeLanguage(c.Request, &user); err != nil {
 		s.ssoLanding(c, false)
 		return
 	}
@@ -291,6 +296,7 @@ func (s *Service) finishSSO(c *gin.Context) {
 		return
 	}
 	c.Set("panel.session", Session{User: user})
+	c.Request = c.Request.WithContext(localize.WithLocale(c.Request.Context(), localize.Locale(user.Language)))
 	s.cookie(c, "panel_token", session, int(sessionLifetime/time.Second))
 	s.cookie(c, "panel_entry", "", -1)
 	s.ssoLanding(c, true)
@@ -324,5 +330,6 @@ func (s *Service) ssoLanding(c *gin.Context, success bool) {
 	}
 	s.audit(c, "login-sso", success, code)
 	c.Header("Cache-Control", "no-store")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=`+path+`"><a href="`+path+`">返回面板</a>`))
+	locale := localize.FromRequest(c.Request)
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!doctype html><html lang="`+string(locale)+`"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=`+path+`"><a href="`+path+`">`+locale.Render(localize.New("panel.return_to_panel"))+`</a></html>`))
 }

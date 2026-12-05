@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Form, Input, InputNumber, Modal, Segmented, Select } from 'antd';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
@@ -53,8 +54,10 @@ export default function RsyncSenderEditor({
     const save = () => onSave(row);
     if (row.mode === 'full')
       modal.confirm({
-        title: '保存完全同步任务？',
-        content: '执行时将删除目标端多余文件，排除文件会保留。',
+        title: translate('ui.save_full_sync_tasks'),
+        content: translate(
+          'ui.the_target_end_redundant_document_will_be_removed',
+        ),
         onOk: save,
       });
     else void save();
@@ -62,7 +65,11 @@ export default function RsyncSenderEditor({
   return (
     <Modal
       open
-      title={sender.id ? '编辑发送任务' : '创建发送任务'}
+      title={
+        sender.id
+          ? translate('ui.edit_send_job')
+          : translate('ui.create_notification_task')
+      }
       width={720}
       onCancel={onClose}
       onOk={() => form.submit()}
@@ -83,24 +90,24 @@ export default function RsyncSenderEditor({
       >
         <Form.Item
           name="name"
-          label="任务名称"
+          label={translate('ui.task_name')}
           rules={[{ required: true, whitespace: true }]}
         >
           <Input maxLength={256} />
         </Form.Item>
         <Form.Item
           name="source"
-          label="数据源目录"
+          label={translate('ui.directory_of_data_sources')}
           rules={[{ required: true }]}
         >
           <HostToolDirectory />
         </Form.Item>
-        <Form.Item label="目标类型">
+        <Form.Item label={translate('ui.target_type')}>
           <Segmented
             value={local ? 'local' : 'remote'}
             options={[
-              { value: 'remote', label: '远程 Rsync' },
-              { value: 'local', label: '本机目录' },
+              { value: 'remote', label: translate('ui.remote_rsync') },
+              { value: 'local', label: translate('ui.directory') },
             ]}
             onChange={(value) => {
               setLocal(value === 'local');
@@ -116,7 +123,7 @@ export default function RsyncSenderEditor({
         {local ? (
           <Form.Item
             name="destination"
-            label="目标目录"
+            label={translate('ui.destination_directory')}
             rules={[{ required: true }]}
             preserve={false}
           >
@@ -126,33 +133,41 @@ export default function RsyncSenderEditor({
           <>
             <Form.Item
               name="host"
-              label="IP/域名"
+              label={translate('ui.ip_domain_name')}
               rules={[{ required: true, whitespace: true }]}
               preserve={false}
             >
-              <Input placeholder="192.168.10.97 或 sync.example.com" />
+              <Input
+                placeholder={translate('ui.192_168_10_97_or_sync_example_com')}
+              />
             </Form.Item>
-            <Form.Item name="port" label="端口" rules={[{ required: true }]}>
+            <Form.Item
+              name="port"
+              label={translate('ui.port')}
+              rules={[{ required: true }]}
+            >
               <InputNumber min={1} max={65535} precision={0} />
             </Form.Item>
             <Form.Item
               name="username"
-              label="用户名"
+              label={translate('ui.username')}
               rules={[{ required: true, whitespace: true }]}
             >
               <Input autoComplete="off" />
             </Form.Item>
             <Form.Item
               name="password"
-              label="密码"
+              label={translate('ui.password')}
               rules={[{ required: !sender.id }]}
             >
               <Input.Password
                 autoComplete="new-password"
                 placeholder={
                   sender.id
-                    ? '地址和用户名未变时，留空保留原密码'
-                    : '填写接收任务的密码'
+                    ? translate(
+                        'ui.leave_empty_the_password_when_the_address_and',
+                      )
+                    : translate('ui.fill_in_the_password_for_receiving_tasks')
                 }
               />
             </Form.Item>
@@ -160,59 +175,61 @@ export default function RsyncSenderEditor({
         )}
         <Form.Item
           name="mode"
-          label="同步方式"
+          label={translate('ui.synchronisation_method')}
           rules={[{ required: true }]}
-          extra="增量保留目标端额外文件，完全同步清理目标端多余文件。"
+          extra={translate(
+            'ui.keeps_the_target_end_extra_files_incrementally_and',
+          )}
         >
           <Segmented
             options={[
-              { value: 'incremental', label: '增量' },
-              { value: 'full', label: '完全' },
+              { value: 'incremental', label: translate('ui.incremental') },
+              { value: 'full', label: translate('ui.full') },
             ]}
           />
         </Form.Item>
         <Form.Item
           name="bandwidthKb"
-          label="限速"
+          label={translate('ui.speed_limit')}
           rules={[{ required: true }]}
-          extra="0 表示不限速。"
+          extra={translate('ui.represents_no_speed_limit')}
         >
           <InputNumber min={0} precision={0} addonAfter="KB/s" />
         </Form.Item>
         <Form.Item
           name="schedule"
-          label="同步周期"
+          label={translate('ui.sync_period')}
           rules={[{ required: true }]}
         >
           <Segmented
             options={[
-              { value: 'realtime', label: '实时同步' },
-              { value: 'interval', label: '定时同步' },
+              { value: 'realtime', label: translate('ui.real_time_sync') },
+              { value: 'interval', label: translate('ui.timesync') },
             ]}
           />
         </Form.Item>
         <Form.Item
           name="checkMinutes"
-          label="定时同步检查"
+          label={translate('ui.timesync_check')}
           rules={[{ required: true }]}
           extra={
             schedule === 'realtime'
-              ? '0 表示关闭定时检查，文件变化仍触发实时同步。'
-              : '0 表示关闭自动同步，可手动执行。'
+              ? translate('ui.0_indicates_that_the_time_check_is_closed')
+              : translate('ui.0_means_to_close_automatic_sync_and_can')
           }
         >
           <InputNumber
             min={0}
             max={153722867}
             precision={0}
-            addonBefore="每隔"
-            addonAfter="分钟"
+            addonBefore={translate('ui.every')}
+            addonAfter={translate('ui.min_4')}
           />
         </Form.Item>
-        <Form.Item name="ruleId" label="排除规则">
+        <Form.Item name="ruleId" label={translate('ui.exclusion_rules')}>
           <Select
             allowClear
-            placeholder="选择排除规则"
+            placeholder={translate('ui.select_exclusion_rule')}
             options={rules.map((rule) => ({
               value: rule.id,
               label: rule.name,

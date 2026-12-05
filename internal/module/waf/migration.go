@@ -13,27 +13,37 @@ import (
 
 func migrateInheritedCDN(db *gorm.DB) error {
 	const key = "waf_inherited_cdn_migrated"
+	var migration store.Setting
+	err := db.First(&migration, "key = ?", key).Error
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	var row wafConfigRow
+	if err := db.First(&row, 1).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	global := DefaultGlobalConfig()
+	if err := json.Unmarshal([]byte(row.Data), &global); err != nil || !global.RealIP.Enabled {
+		return nil
+	}
+	const action = "修改站点防护 CDN 设置"
+	logs, _, err := store.QueryOpLogs(db, store.OpLogFilter{Module: "website", Keyword: action})
+	if err != nil {
+		return err
+	}
+	configured := make(map[string]bool)
+	for _, log := range logs {
+		if log.Action == action && log.Success && log.ErrorCode == 0 {
+			configured[log.ResourceID] = true
+		}
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		var migration store.Setting
-		err := tx.First(&migration, "key = ?", key).Error
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		var row wafConfigRow
-		if err := tx.First(&row, 1).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			return err
-		}
-		global := DefaultGlobalConfig()
-		if err := json.Unmarshal([]byte(row.Data), &global); err != nil || !global.RealIP.Enabled {
-			return nil
-		}
-
 		// 只迁移已有站点的继承设置。旧版的信任任意代理选项不参与迁移。
 		cdn := global.RealIP
 		cdn.TrustAllProxies = false
@@ -45,14 +55,6 @@ func migrateInheritedCDN(db *gorm.DB) error {
 		var ids []string
 		if err := tx.Model(&store.Website{}).Pluck("id", &ids).Error; err != nil {
 			return err
-		}
-		const action = "修改站点防护 CDN 设置"
-		logs, _ := store.QueryOpLogs(db, store.OpLogFilter{Module: "website", Keyword: action})
-		configured := make(map[string]bool)
-		for _, log := range logs {
-			if log.Action == action && log.Success && log.ErrorCode == 0 {
-				configured[log.ResourceID] = true
-			}
 		}
 		for _, id := range ids {
 			if configured[id] {

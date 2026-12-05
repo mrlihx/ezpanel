@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { App, Button, Space, Tooltip, Typography } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { terminateProcess, type Process } from '../../api/sysinfo';
@@ -10,7 +11,11 @@ export default function useProcessTermination(onTerminated?: () => void) {
     mutationFn: (process: Process) =>
       terminateProcess(process.pid, process.started),
     onSuccess: () => {
-      message.success('已发送 SIGTERM 终止请求，正在刷新进程列表');
+      message.success(
+        translate(
+          'ui.sending_sigterm_to_abort_request_refreshing_process_list',
+        ),
+      );
       onTerminated?.();
       void queryClient.invalidateQueries({ queryKey: ['processes'] });
       void queryClient.invalidateQueries({ queryKey: ['process-detail'] });
@@ -18,29 +23,34 @@ export default function useProcessTermination(onTerminated?: () => void) {
   });
   const confirmTerminate = (process: Process) => {
     modal.confirm({
-      title: `终止进程 ${process.name || process.pid}？`,
+      title: translate(
+        'ui.termination_of_process',
+        process.name || process.pid,
+      ),
       content: (
         <Space direction="vertical" size={SPACING.sm}>
           <Typography.Text>
-            PID {process.pid} · 用户 {process.user || '--'}
+            PID {process.pid}
+            {translate('ui.users')}
+            {process.user || '--'}
           </Typography.Text>
           <Typography.Text>
-            将发送
-            SIGTERM，请确认相关服务可以中断。请求发送后进程可能仍在清理资源，是否退出以刷新后的列表为准。
+            {translate('ui.sigterm_will_be_sent_to_confirm_that_the')}
           </Typography.Text>
         </Space>
       ),
-      okText: '发送终止请求',
+      okText: translate('ui.send_termination_request'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: translate('ui.cancel_2'),
       onOk: () => terminate.mutateAsync(process),
     });
   };
   const terminateButton = (process: Process) => {
     const reason = process.protected
-      ? process.protectedReason || '系统或面板关键进程，禁止终止'
+      ? process.protectedReason ||
+        translate('ui.system_or_panel_key_process_no_termination')
       : process.started <= 0
-        ? '无法确认进程启动时间，禁止终止'
+        ? translate('ui.unable_to_confirm_process_start_time_no_termination')
         : '';
     return (
       <Tooltip title={reason}>
@@ -52,7 +62,7 @@ export default function useProcessTermination(onTerminated?: () => void) {
             disabled={Boolean(reason) || terminate.isPending}
             onClick={() => confirmTerminate(process)}
           >
-            终止
+            {translate('ui.termination')}
           </Button>
         </span>
       </Tooltip>

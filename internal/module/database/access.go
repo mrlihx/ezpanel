@@ -3,10 +3,10 @@ package database
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"strings"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -21,7 +21,7 @@ func (m *Module) databaseAccess(c *gin.Context) {
 	}
 	hosts, err := normalizeAccessHosts(in.Host)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
@@ -48,7 +48,7 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name st
 	}
 	grantName, err := dbGrantPattern(ctx, db, row.Name)
 	if err != nil {
-		return errors.New("无法确认库级授权匹配规则，未修改访问权限")
+		return localize.Error("error.could_not_confirm_library_level_authorization_matching")
 	}
 	if len(hosts) > 1 || row.AdditionalHosts != "" {
 		requested := append([]string{targetHost}, hosts[1:]...)
@@ -71,10 +71,10 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name st
 	}
 	var shared int64
 	if err = m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND username = ? AND host = ? AND name <> ?", row.ServerID, row.Username, row.Host, row.Name).Count(&shared).Error; err != nil {
-		return errors.New("账号关联数据库读取失败，未修改访问权限")
+		return localize.Error("error.account_related_database_read_failed_access_rights")
 	}
 	if shared != 0 {
-		return errors.New("该账号关联多个数据库，修改访问权限会影响其他库，请先拆分专属账号")
+		return localize.Error("error.this_account_is_linked_to_multiple_databases")
 	}
 	if _, err = accessGrants(ctx, db, row, row.Host, grantName); err != nil {
 		return err
@@ -90,10 +90,10 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name st
 				return err
 			}
 			if _, err = db.ExecContext(ctx, "DROP USER ?@?", row.Username, row.Host); err != nil {
-				return errors.New("原外部访问账号清理失败，请检查数据库权限")
+				return localize.Error("error.original_external_access_account_cleanup_failed_check")
 			}
 			if err = m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND name = ?", row.ServerID, row.Name).Update("host", targetHost).Error; err != nil {
-				return errors.New("账号访问权限已修改，但面板记录保存失败，请刷新确认")
+				return localize.Error("error.account_access_permissions_modified_but_panel_records")
 			}
 			return nil
 		}
@@ -102,24 +102,24 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name st
 	if isContainer && row.Host == localSubnet && companionHost == localSubnet {
 		// 从「本地服务器」切换到「指定IP」：保留原容器内网账号不动，新增指定 IP 账号并授予同库权限。
 		if plainPassword == "" {
-			return errors.New("面板未保存该账号密码，请先重设数据库密码后再修改为指定IP")
+			return localize.Error("error.panel_does_not_save_the_account_password")
 		}
 		if _, err = db.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", row.Username, targetHost, plainPassword); err != nil {
-			return errors.New("创建指定IP访问账号失败，请检查目标账号是否已存在及密码策略")
+			return localize.Error("error.failed_to_create_specified_ip_access_account")
 		}
 		if _, err = db.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", row.Username, targetHost); err != nil {
 			_, _ = db.ExecContext(ctx, "DROP USER IF EXISTS ?@?", row.Username, targetHost)
-			return errors.New("指定IP账号授权失败，未修改访问权限")
+			return localize.Error("error.could_not_grant_access_from_the_specified")
 		}
 		if err = m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND name = ?", row.ServerID, row.Name).Update("host", targetHost).Error; err != nil {
 			_, _ = db.ExecContext(ctx, "DROP USER IF EXISTS ?@?", row.Username, targetHost)
-			return errors.New("面板账号记录保存失败，数据库账号访问权限已回退")
+			return localize.Error("error.panel_account_log_failed_to_be_saved")
 		}
 		return nil
 	}
 
 	if _, err = db.ExecContext(ctx, "RENAME USER ?@? TO ?@?", row.Username, row.Host, row.Username, targetHost); err != nil {
-		return errors.New("访问权限修改失败，请检查目标账号是否已存在及数据库权限")
+		return localize.Error("error.access_to_permission_changes_failed_check_if")
 	}
 	if companionHost != "" {
 		if err = ensureCompanionUser(ctx, db, row.Username, companionHost, plainPassword, grantName); err != nil {
@@ -131,9 +131,9 @@ func (m *Module) setDatabaseAccess(ctx context.Context, db *sql.DB, sid, name st
 	}
 	if err = m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND name = ?", row.ServerID, row.Name).Update("host", targetHost).Error; err != nil {
 		if _, rollbackErr := db.ExecContext(ctx, "RENAME USER ?@? TO ?@?", row.Username, targetHost, row.Username, row.Host); rollbackErr != nil {
-			return errors.New("账号访问权限已修改，但面板记录保存及账号回退失败，请手工核对账号host")
+			return localize.Error("error.account_access_rights_modified_but_panel_record")
 		}
-		return errors.New("面板账号记录保存失败，数据库账号访问权限已回退")
+		return localize.Error("error.panel_account_log_failed_to_be_saved")
 	}
 	return nil
 }
@@ -146,7 +146,7 @@ func (m *Module) databasePassword(c *gin.Context) {
 		return
 	}
 	if in.Password == "" || len(in.Password) > 1024 || strings.ContainsRune(in.Password, 0) {
-		response.Fail(c, response.Invalid, "请输入1至1024字节的新密码")
+		response.FailEvent(c, response.Invalid, "api.please_enter_a_new_password_of_1")
 		return
 	}
 	m.withDB(c, true, func(ctx context.Context, db *sql.DB) error {
@@ -181,10 +181,10 @@ func (m *Module) setDatabasePassword(ctx context.Context, db *sql.DB, sid, name,
 		args = append(args, row.Username, host, password)
 	}
 	if _, err = db.ExecContext(ctx, "ALTER USER "+strings.Join(clauses, ", "), args...); err != nil {
-		return errors.New("改密失败，请检查关联账号、数据库权限及密码策略")
+		return localize.Error("error.decryption_failed_check_associated_account_numbers_database")
 	}
 	if err = m.db.Model(&store.DatabaseMetadata{}).Where("server_id = ? AND username = ? AND host = ?", row.ServerID, row.Username, row.Host).Update("password_enc", encrypted).Error; err != nil {
-		return errors.New("数据库账号密码已修改，但面板密码记录更新失败，请重新设置密码同步记录")
+		return localize.Error("error.database_account_password_changed_but_panel_password")
 	}
 	return nil
 }
@@ -193,20 +193,20 @@ func (m *Module) setDatabasePassword(ctx context.Context, db *sql.DB, sid, name,
 func (m *Module) boundAccount(ctx context.Context, db *sql.DB, sid, name string) (store.DatabaseMetadata, error) {
 	var row store.DatabaseMetadata
 	if !identifier.MatchString(name) || protectedDB(name) {
-		return row, errors.New("不允许修改该数据库账号")
+		return row, localize.Error("error.unable_to_modify_account_number_of_the")
 	}
 	if err := databaseExists(ctx, db, name); err != nil {
 		return row, err
 	}
 	if err := m.db.First(&row, "server_id = ? AND name = ?", sid, name).Error; err != nil {
-		return row, errors.New("未记录此库的关联账号，请先配置专属账号")
+		return row, localize.Error("error.no_associated_account_in_this_library_is")
 	}
 	server, err := m.server(row.ServerID)
 	if err != nil {
 		return row, err
 	}
 	if !account(row.Username, row.Host) || protectedUser(row.Username) || row.Username == server.Username {
-		return row, errors.New("未记录有效的专属账号，或关联账号属于服务器管理账号，禁止修改")
+		return row, localize.Error("error.unrecorded_proprietary_account_or_associated_account_which")
 	}
 	return row, nil
 }

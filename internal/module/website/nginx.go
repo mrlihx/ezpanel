@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -290,11 +291,11 @@ func snapshotFileChanges(changes map[string]fileChange) ([]string, map[string]fi
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			return nil, nil, errors.New("面板配置路径不是可读取的普通文件，需人工检查")
+			return nil, nil, localize.Error("error.panel_configuration_path_is_not_a_readable")
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, nil, errors.New("旧配置快照读取失败")
+			return nil, nil, localize.Error("error.failed_to_read_old_configuration_snapshot")
 		}
 		uid := int(info.Sys().(*syscall.Stat_t).Uid)
 		old[path] = fileChange{content: data, mode: info.Mode().Perm(), exists: true, uid: &uid}
@@ -309,6 +310,10 @@ func (m *Module) change(ctx context.Context, row store.Website, remove bool, cer
 }
 
 func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, remove bool, bindingID string, cert, key *string, commit func() error, extrasOverride ...*WebsiteExtras) error {
+	return m.changeWithCertificates(ctx, row, remove, []string{bindingID}, cert, key, commit, extrasOverride...)
+}
+
+func (m *Module) changeWithCertificates(ctx context.Context, row store.Website, remove bool, bindings []string, cert, key *string, commit func() error, extrasOverride ...*WebsiteExtras) error {
 	return m.packages.ApplicationChange("openresty", func() error {
 		state, e := m.packages.Status(ctx, "openresty")
 		if e != nil {
@@ -337,7 +342,7 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 		oldLogDir, newLogDir := filepath.Join(siteLogRoot, siteLogDirectory(previous)), filepath.Join(siteLogRoot, siteLogDirectory(row))
 		movedLogs := false
 		if err := m.ensureDefaultPages(); err != nil {
-			return errors.New("默认页面目录初始化失败")
+			return localize.Error("error.default_page_directory_initialization_failed")
 		}
 		clearDefaultSite := (remove || !row.Enabled) && row.ID == m.defaultSiteID()
 		var defaultSite *store.Website
@@ -367,29 +372,34 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderStopped(row)), mode: 0640, exists: true}
 			}
 		}
-		certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
-		if cert != nil {
-			changes[certPath] = fileChange{content: []byte(*cert), mode: 0600, exists: true}
-			changes[keyPath] = fileChange{content: []byte(*key), mode: 0600, exists: true}
-		} else if !row.SSLEnabled || remove {
-			changes[certPath] = fileChange{}
-			changes[keyPath] = fileChange{}
+		if remove || !row.SSLEnabled {
+			bindings = []string{""}
+			for _, binding := range previous.SSLBindings {
+				bindings = append(bindings, binding.ID)
+			}
+		}
+		for _, bindingID := range bindings {
+			certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
+			if strings.ContainsAny(certPath, "\"\\\r\n$") {
+				return localize.Error("error.panel_certificate_directory_contains_unsupported_characters_from")
+			}
+			if cert != nil {
+				if err := os.MkdirAll(filepath.Dir(certPath), 0700); err != nil {
+					return localize.Error("error.certificate_directory_creation_failed")
+				}
+				changes[certPath] = fileChange{content: []byte(*cert), mode: 0600, exists: true}
+				changes[keyPath] = fileChange{content: []byte(*key), mode: 0600, exists: true}
+			} else if !row.SSLEnabled || remove {
+				changes[certPath] = fileChange{}
+				changes[keyPath] = fileChange{}
+			}
 		}
 		paths, old, e := snapshotFileChanges(changes)
 		if e != nil {
 			return e
 		}
-		// 安装目录来自可信配置，但仍用 OpenResty 引号安全的路径，避免模板受配置值影响。
-		if strings.ContainsAny(certPath, "\"\\\r\n$") {
-			return errors.New("面板证书目录包含 OpenResty 不支持的字符")
-		}
-		if cert != nil {
-			if e = os.MkdirAll(filepath.Dir(certPath), 0700); e != nil {
-				return errors.New("证书目录创建失败")
-			}
-		}
 		if e = os.MkdirAll("/etc/logrotate.d", 0755); e != nil {
-			return errors.New("日志轮转目录不可写")
+			return localize.Error("error.log_rotation_directory_not_written")
 		}
 		running := state.Running != nil && *state.Running
 		restore := func(cause error) error {
@@ -412,17 +422,20 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 					failed = true
 				}
 			}
-			if !old[certPath].exists && !old[keyPath].exists {
-				_ = os.Remove(filepath.Dir(certPath))
+			for _, bindingID := range bindings {
+				certPath, keyPath := m.bindingCertPaths(row.ID, bindingID)
+				if !old[certPath].exists && !old[keyPath].exists {
+					_ = os.Remove(filepath.Dir(certPath))
+				}
 			}
 			if failed {
-				return errors.New("配置恢复失败，需人工检查；" + cause.Error())
+				return localize.Error("error.configuration_restore_failed", cause)
 			}
-			return fmt.Errorf("变更失败，已恢复旧配置：%w", cause)
+			return localize.Wrap("error.change_failed_old_configuration_restored", 0, cause)
 		}
 		if !remove && previous.Name != "" && siteLogDirectory(previous) != siteLogDirectory(row) {
 			if _, err := os.Lstat(newLogDir); err == nil {
-				return errors.New("新网站名称对应的日志目录已存在，请更换名称或先整理日志目录")
+				return localize.Error("error.the_log_directory_of_the_new_website")
 			} else if !os.IsNotExist(err) {
 				return err
 			}
@@ -436,11 +449,11 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 			}
 		}
 		if e = ensureSiteLogDir(siteLogDirectory(row)); e != nil {
-			return restore(errors.New("站点日志目录不可写"))
+			return restore(localize.Error("error.site_log_directory_not_writeable"))
 		}
 		for _, p := range paths {
 			if e = applyFile(p, changes[p]); e != nil {
-				return restore(errors.New("配置或证书写入失败，请检查权限和磁盘空间"))
+				return restore(localize.Error("error.failed_to_configure_or_certificate_writing_check"))
 			}
 		}
 		if e = m.openRestyTest(ctx); e != nil {
@@ -467,7 +480,7 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 		}
 		e = m.firewall.WithWebsitePorts(ctx, newPorts, func() error {
 			if err := commit(); err != nil {
-				return errors.New("数据库提交失败")
+				return localize.Error("error.database_submission_failed")
 			}
 			if clearDefaultSite {
 				_ = m.db.Save(&store.Setting{Key: settingDefaultSiteID, Value: ""}).Error
@@ -479,6 +492,13 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 		}
 		m.clearLegacyWebsiteAssets(row.ID)
 		if !row.SSLEnabled || remove {
+			for _, bindingID := range bindings {
+				if bindingID != "" {
+					certPath, _ := m.bindingCertPaths(row.ID, bindingID)
+					_ = os.Remove(filepath.Dir(certPath))
+				}
+			}
+			certPath, _ := m.certPaths(row.ID)
 			_ = os.Remove(filepath.Dir(certPath))
 		}
 		return nil
@@ -487,18 +507,18 @@ func (m *Module) changeWithCertificate(ctx context.Context, row store.Website, r
 func (m *Module) openRestyTest(ctx context.Context) error {
 	result, e := m.packages.OpenRestyCommand(ctx, "-t")
 	if e != nil {
-		return errors.New("OpenResty 配置检查失败：" + response.Summary(strings.TrimSpace(result.Stderr+" "+result.Stdout), m.cfg.InstallDir))
+		return localize.Error("error.openresty_validation", response.Summary(strings.TrimSpace(result.Stderr+" "+result.Stdout), m.cfg.InstallDir))
 	}
 	output := strings.ToLower(result.Stderr + " " + result.Stdout)
 	if strings.Contains(output, "conflicting server name") {
-		return errors.New("OpenResty 检测到域名配置冲突，请人工处理非面板配置")
+		return localize.Error("error.openresty_detected_a_domain_name_configuration_conflict")
 	}
 	return nil
 }
 func (m *Module) reload(ctx context.Context) error {
 	result, e := m.packages.OpenRestyCommand(ctx, "-s", "reload")
 	if e != nil {
-		return errors.New("OpenResty 重载失败：" + response.Summary(strings.TrimSpace(result.Stderr+" "+result.Stdout), m.cfg.InstallDir))
+		return localize.Error("error.openresty_reload", response.Summary(strings.TrimSpace(result.Stderr+" "+result.Stdout), m.cfg.InstallDir))
 	}
 	return nil
 }
@@ -534,7 +554,7 @@ func (m *Module) inspectConfiguration(row store.Website, remove bool, worker ...
 		seen[path] = true
 		data, e := os.ReadFile(path)
 		if e != nil {
-			return errors.New("无法读取 OpenResty 主配置或 include 文件")
+			return localize.Error("error.unable_to_read_openresty_master_configuration_or")
 		}
 		stack := append([]string{}, parents...)
 		directive := []string{}
@@ -580,7 +600,7 @@ func (m *Module) inspectConfiguration(row store.Website, remove bool, worker ...
 							port = number
 						}
 						if ssl, exists := requested[port]; exists && (!slices.Contains(stack, "http") || ssl != tls) {
-							return fmt.Errorf("端口%d在非面板OpenResty配置中的监听协议与站点不一致，请先调整绑定", port)
+							return localize.Error("error.portthe_listening_protocol_in_the_non_panretty", fmt.Sprintf("%d", port))
 						}
 					}
 				}
@@ -594,10 +614,10 @@ func (m *Module) inspectConfiguration(row store.Website, remove bool, worker ...
 					}
 					matches, e := filepath.Glob(pattern)
 					if e != nil {
-						return errors.New("OpenResty include 格式无效")
+						return localize.Error("error.openresty_include_format_invalid")
 					}
 					if len(matches) == 0 && !strings.ContainsAny(pattern, "*?[") && !strings.HasPrefix(pattern, "/usr/local/openresty/") {
-						return errors.New("OpenResty include 文件不存在")
+						return localize.Error("error.openresty_include_file_does_not_exist")
 					}
 					for _, file := range matches {
 						if e = scan(file, stack); e != nil {
@@ -616,7 +636,31 @@ func (m *Module) inspectConfiguration(row store.Website, remove bool, worker ...
 		return e
 	}
 	if !included {
-		return errors.New("OpenResty 主配置未在 http 块包含 应用目录的 conf.d/*.conf，请先人工配置")
+		return localize.Error("error.openresty_main_configuration_does_not_contain_conf")
+	}
+	return nil
+}
+
+// OpenRestyWorker 复用站点配置的 include 检查和工作进程身份。
+func (m *Module) OpenRestyWorker(ctx context.Context) (int, error) {
+	worker := "nobody"
+	if err := m.inspectConfiguration(store.Website{}, true, &worker); err != nil {
+		return 0, err
+	}
+	return m.packages.OpenRestyWorkerID(ctx, worker)
+}
+
+func (m *Module) CheckWebDAVPort(ctx context.Context, port int, tls bool) error {
+	var sites []store.Website
+	if err := m.db.WithContext(ctx).Where("enabled = ?", true).Find(&sites).Error; err != nil {
+		return err
+	}
+	for _, site := range sites {
+		for _, server := range siteServers(site) {
+			if server.Port == port && server.SSL != tls {
+				return localize.Error("api.webdav_mixed_protocol_port", port)
+			}
+		}
 	}
 	return nil
 }

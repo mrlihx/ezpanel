@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -43,10 +44,12 @@ export function DatabaseSessionsPanel({
     setKillingId(pid);
     try {
       await killDatabaseSession(serverId, pid);
-      void message.success(`已终止会话 ${pid}`);
+      void message.success(translate('ui.terminated_session', pid));
       void query.refetch();
     } catch (e) {
-      void message.error(e instanceof Error ? e.message : '终止会话失败');
+      void message.error(
+        e instanceof Error ? e.message : translate('ui.abort_session_failed'),
+      );
     } finally {
       setKillingId(undefined);
     }
@@ -57,7 +60,9 @@ export function DatabaseSessionsPanel({
       <Alert
         type="info"
         showIcon
-        message="实例当前未运行，无法查看实时会话。"
+        message={translate(
+          'ui.the_instance_is_currently_not_running_and_cannot',
+        )}
       />
     );
   }
@@ -76,14 +81,16 @@ export function DatabaseSessionsPanel({
           }}
         >
           <Typography.Text type="secondary">
-            每 5 秒自动刷新，共 {query.data?.list?.length ?? 0} 个活动会话
+            {translate('ui.automatically_refresh_every_5_seconds_all')}
+            {query.data?.list?.length ?? 0}
+            {translate('ui.an_event_session')}
           </Typography.Text>
           <Button
             icon={<RotateCw size={14} />}
             loading={query.isFetching}
             onClick={() => void query.refetch()}
           >
-            刷新
+            {translate('ui.refresh_2')}
           </Button>
         </div>
       )}
@@ -92,7 +99,9 @@ export function DatabaseSessionsPanel({
           type="error"
           showIcon
           message={
-            query.error instanceof Error ? query.error.message : '获取会话失败'
+            query.error instanceof Error
+              ? query.error.message
+              : translate('ui.failed_to_fetch_session')
           }
         />
       )}
@@ -103,7 +112,7 @@ export function DatabaseSessionsPanel({
         dataSource={query.data?.list ?? []}
         scroll={{ x: 760 }}
         pagination={{ pageSize: 12, hideOnSinglePage: true }}
-        locale={{ emptyText: '暂无活动会话' }}
+        locale={{ emptyText: translate('ui.no_active_session') }}
         columns={[
           {
             title: 'PID',
@@ -111,16 +120,21 @@ export function DatabaseSessionsPanel({
             width: 80,
             render: (v: number) => <Typography.Text code>{v}</Typography.Text>,
           },
-          { title: '用户', dataIndex: 'user', width: 100 },
-          { title: '来源', dataIndex: 'host', width: 140, ellipsis: true },
+          { title: translate('ui.user'), dataIndex: 'user', width: 100 },
           {
-            title: '数据库',
+            title: translate('ui.source'),
+            dataIndex: 'host',
+            width: 140,
+            ellipsis: true,
+          },
+          {
+            title: translate('ui.databases_2'),
             dataIndex: 'db',
             width: 110,
             render: (v: string) => v || '-',
           },
           {
-            title: '状态',
+            title: translate('ui.status_3'),
             dataIndex: 'command',
             width: 110,
             render: (v: string, row) => (
@@ -132,7 +146,7 @@ export function DatabaseSessionsPanel({
             ),
           },
           {
-            title: '耗时(秒)',
+            title: translate('ui.duration_s'),
             dataIndex: 'time',
             width: 85,
             sorter: (a, b) => a.time - b.time,
@@ -143,7 +157,7 @@ export function DatabaseSessionsPanel({
             ),
           },
           {
-            title: 'SQL 查询',
+            title: translate('ui.sql_query'),
             dataIndex: 'info',
             ellipsis: true,
             render: (v: string) =>
@@ -159,12 +173,12 @@ export function DatabaseSessionsPanel({
               ),
           },
           {
-            title: '操作',
+            title: translate('ui.actions_2'),
             width: 96,
             fixed: 'right',
             render: (_, row) => (
               <Popconfirm
-                title={`确认终止会话 ${row.id}？`}
+                title={translate('ui.confirm_terminating_session', row.id)}
                 onConfirm={() => void handleKill(row.id)}
               >
                 <Button
@@ -174,7 +188,7 @@ export function DatabaseSessionsPanel({
                   style={{ padding: 0 }}
                   loading={killingId === row.id}
                 >
-                  终止(KILL)
+                  {translate('ui.kill_sigkill')}
                 </Button>
               </Popconfirm>
             ),

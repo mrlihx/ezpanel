@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState } from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
 import { App, Button, Form, Input, Modal, Space } from 'antd';
@@ -22,12 +23,12 @@ export default function DatabasePasswordModal({
   return (
     <Modal
       open
-      title={`设置数据库[${database.name}]密码`}
+      title={translate('ui.set_up_database_s_password', database.name)}
       width={LAYOUT.databaseModalWidth}
       maskClosable={false}
       confirmLoading={busy}
-      cancelText="取消"
-      okText="确认"
+      cancelText={translate('ui.cancel_2')}
+      okText={translate('ui.confirm_2')}
       onCancel={onClose}
       onOk={async () => {
         const values = await form.validateFields();
@@ -37,7 +38,7 @@ export default function DatabasePasswordModal({
             `/api/db/servers/${serverId}/databases/${encodeURIComponent(database.name)}/password`,
             { method: 'PUT', data: { password: values.password } },
           );
-          message.success('数据库密码已修改');
+          message.success(translate('ui.database_password_changed'));
           onSaved();
           onClose();
         } finally {
@@ -52,24 +53,32 @@ export default function DatabasePasswordModal({
         wrapperCol={{ flex: 1 }}
         colon={false}
       >
-        <Form.Item label="用户名">
+        <Form.Item label={translate('ui.username')}>
           <Input value={database.username} readOnly />
         </Form.Item>
-        <Form.Item label="新密码" required>
+        <Form.Item label={translate('ui.new_password')} required>
           <Space.Compact style={{ width: '100%' }}>
             <Form.Item
               name="password"
               noStyle
               rules={[
-                { required: true, message: '请输入新密码' },
-                { max: 1024, message: '密码不能超过1024个字符' },
+                {
+                  required: true,
+                  message: translate('ui.please_enter_a_new_password'),
+                },
+                {
+                  max: 1024,
+                  message: translate(
+                    'ui.the_password_cannot_exceed_1024_characters',
+                  ),
+                },
               ]}
             >
               <Input.Password autoComplete="new-password" />
             </Form.Item>
             <Button
               icon={<ReloadOutlined />}
-              aria-label="生成随机数据库密码"
+              aria-label={translate('ui.generate_random_database_password')}
               onClick={() => {
                 const alphabet =
                   'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';

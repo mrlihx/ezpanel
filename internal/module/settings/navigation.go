@@ -19,21 +19,22 @@ var navigationTabs = map[string][]string{
 		"apps/openresty", "apps/mysql", "apps/mariadb", "apps/redis", "apps/php",
 		"apps/mongodb", "apps/postgresql", "apps/memcached", "apps/docker", "apps/ftp", "apps/rsync", "apps/clamav", "apps/fail2ban", "apps/supervisor", "apps/frp",
 	},
-	"databases":      {"mysql", "postgresql", "mongodb", "redis", "sqlite"},
-	"apps":           {"web", "database", "tools"},
-	"tools":          {"cleanup", "systemd", "hosts", "ip", "time", "disks", "mirrors", "audit", "swap"},
-	"settings":       {"basic", "network", "backup", "alerts", "credentials", "mcp"},
-	"alerts":         {"rules", "channels", "logs", "uptime"},
-	"websites":       {"php", "proxy", "go", "python", "nodejs", "java"},
-	"docker":         {"overview", "appstore", "containers", "images", "networks", "volumes", "registries", "compose", "settings"},
-	"dockerImages":   {"local", "search"},
-	"dockerCompose":  {"projects", "templates"},
-	"dockerSettings": {"basic", "full"},
-	"ssh":            {"settings", "users", "logs"},
-	"terminal":       {"sessions", "hosts", "commands"},
-	"security":       {"firewall", "ssh", "hardening"},
-	"waf":            {"overview", "sites", "lists", "events", "rules", "global"},
-	"site-monitor":   {"overview", "sites", "region", "visitors", "spiders", "clients", "uri", "status", "logs", "settings"},
+	"databases":            {"mysql", "postgresql", "mongodb", "redis", "sqlite"},
+	"apps":                 {"web", "database", "tools"},
+	"tools":                {"cleanup", "systemd", "hosts", "ip", "time", "disks", "mirrors", "audit", "swap"},
+	"settings":             {"basic", "network", "backup", "alerts", "credentials", "mcp"},
+	"alerts":               {"rules", "channels", "logs", "uptime"},
+	"websites":             {"php", "proxy", "go", "python", "nodejs", "java"},
+	"docker":               {"overview", "appstore", "containers", "images", "networks", "volumes", "registries", "compose", "settings"},
+	"dockerImages":         {"local", "search"},
+	"dockerCompose":        {"projects", "templates"},
+	"dockerSettings":       {"basic", "full"},
+	"ssh":                  {"settings", "users", "logs"},
+	"terminal":             {"sessions", "hosts", "commands"},
+	"security":             {"firewall", "ssh", "certificates", "hardening"},
+	"securityCertificates": {"folder", "request"},
+	"waf":                  {"overview", "sites", "lists", "events", "rules", "global"},
+	"site-monitor":         {"overview", "sites", "region", "visitors", "spiders", "clients", "uri", "status", "logs", "settings"},
 }
 
 const databaseInstanceSuffix = `(?:[a-z2-7]{6}|[a-z2-7]{26})`
@@ -93,7 +94,7 @@ func (m *Module) navigation(c *gin.Context) {
 		return
 	}
 	if !validNavigation(in.Section, in.Tab) {
-		response.Fail(c, response.Invalid, "页面标签无效")
+		response.FailEvent(c, response.Invalid, "api.page_tab_invalid")
 		return
 	}
 	c.Set("panel.auditRecorded", true)

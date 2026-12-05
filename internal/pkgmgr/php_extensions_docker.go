@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"ezpanel/internal/localize"
 )
 
 func dockerPHPExtensionINI(name string) string {
@@ -31,10 +33,10 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		return err
 	}
 	if !exists {
-		return errors.New("当前 PHP 容器尚未安装")
+		return localize.Error("error.current_php_container_is_not_installed")
 	}
 	if !info.State.Running {
-		return errors.New("请先启动当前 PHP 容器后再管理扩展")
+		return localize.Error("error.please_start_the_current_php_container_and")
 	}
 	rows, err := m.PHPExtensions(ctx, id)
 	if err != nil {
@@ -45,29 +47,29 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		if PHPExtensionModule(r.Name) == name {
 			loaded = true
 			if action == "uninstall" && (r.Builtin || !r.Managed) {
-				return errors.New("该扩展为内置或由其他配置加载，请在配置文件中管理")
+				return localize.Error("error.this_extension_is_built_in_or_loaded")
 			}
 		}
 	}
 	iniPath := dockerPHPExtensionINI(name)
 	hostINI := m.phpExtensionINI(id, name)
 	if action == "uninstall" {
-		log("正在从容器 " + containerName + " 移除扩展配置：" + name)
+		localize.Emit(ctx, log, localize.New("task.removing_extension_configuration_from_container", containerName, name))
 		if _, err := m.docker(ctx, 20*time.Second, "exec", containerName, "rm", "-f", iniPath); err != nil {
-			return fmt.Errorf("移除容器内扩展配置失败：%w", err)
+			return localize.Wrap("error.failed_to_remove_the_extension_configuration_in", 0, err)
 		}
 		if err := os.Remove(hostINI); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("移除宿主机扩展标记失败：%w", err)
+			return localize.Wrap("error.failed_to_remove_the_host_extension_marker", 0, err)
 		}
 		if err := m.applyPHPConfig(ctx, id, true); err != nil {
-			log("移除扩展配置成功，重载 PHP 提示：" + err.Error())
+			localize.Emit(ctx, log, localize.New("task.remove_extended_configuration_successfully_reload_php_tips", err.Error()))
 		} else {
-			log("已移除扩展加载配置并自动重载 PHP 服务")
+			localize.Emit(ctx, log, localize.New("task.removed_extended_loading_configuration_and_automatically_reloaded"))
 		}
 		return nil
 	}
 	if loaded {
-		return errors.New("当前 PHP 已加载该扩展")
+		return localize.Error("error.current_php_has_loaded_this_extension_2")
 	}
 	if name == "phalcon" {
 		psr := false
@@ -75,7 +77,7 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 			psr = psr || row.Module == "psr"
 		}
 		if !psr {
-			log("先安装 Phalcon 依赖扩展 psr")
+			localize.Emit(ctx, log, localize.New("task.first_install_phalcon_dependent_extension_psr"))
 			if err = m.changeDockerPHPExtension(ctx, id, "psr", "psr", "pecl", "", "install", log); err != nil {
 				return err
 			}
@@ -95,10 +97,10 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		aptDeps = append(aptDeps, "libfreetype6-dev", "libjpeg62-turbo-dev", "libpng-dev", "libwebp-dev")
 	}
 	if len(aptDeps) > 0 {
-		log("正在容器内安装编译依赖：" + strings.Join(aptDeps, " "))
+		localize.Emit(ctx, log, localize.New("task.installation_of_compiler_dependency_in_containers_is", strings.Join(aptDeps, " ")))
 		installDepsCmd := "export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends " + strings.Join(aptDeps, " ")
 		if _, err = m.Stream(ctx, 20*time.Minute, nil, log, dockerPath, "exec", containerName, "sh", "-c", installDepsCmd); err != nil {
-			return fmt.Errorf("安装扩展编译依赖失败：%w", err)
+			return localize.Wrap("error.installing_extension_compilation_dependence_failed", 0, err)
 		}
 	}
 
@@ -107,7 +109,7 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		directive = "zend_extension"
 	}
 	if source == "php" {
-		log("正在容器内编译安装 PHP 官方扩展：" + name)
+		localize.Emit(ctx, log, localize.New("task.php_is_being_compiled_and_installed_in", name))
 		var cmdParts []string
 		if name == "imap" {
 			cmdParts = append(cmdParts, "docker-php-ext-configure imap --with-kerberos --with-imap-ssl")
@@ -118,7 +120,7 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		}
 		cmdParts = append(cmdParts, "docker-php-ext-install -j2 "+name)
 		if _, err = m.Stream(ctx, 30*time.Minute, nil, log, dockerPath, "exec", containerName, "sh", "-c", strings.Join(cmdParts, " && ")); err != nil {
-			return fmt.Errorf("编译安装扩展 %s 失败：%w", name, err)
+			return localize.Wrap("error.compile_installation_extension_failed", 1, fmt.Sprintf("%s", name), err)
 		}
 		// 统一移交给面板管理的 ini 文件，方便后续识别与卸载
 		_, _ = m.docker(ctx, 15*time.Second, "exec", containerName, "rm", "-f", "/usr/local/etc/php/conf.d/docker-php-ext-"+name+".ini")
@@ -132,10 +134,10 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		if version != "" {
 			pkgSpec = name + "-" + version
 		}
-		log("正在容器内通过 PECL 编译安装扩展：" + pkgSpec)
+		localize.Emit(ctx, log, localize.New("task.in_the_container_through_pcl_compilation_and", pkgSpec))
 		peclCmd := fmt.Sprintf("yes '' | pecl install --force %s", pkgSpec)
 		if _, err = m.Stream(ctx, 30*time.Minute, nil, log, dockerPath, "exec", containerName, "sh", "-c", peclCmd); err != nil {
-			return fmt.Errorf("PECL 安装扩展 %s 失败：%w", pkgSpec, err)
+			return localize.Wrap("error.pecl_installation_extension_failed", 1, fmt.Sprintf("%s", pkgSpec), err)
 		}
 	}
 
@@ -143,24 +145,24 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 	if name == "opcache" {
 		moduleName = "Zend OPcache"
 	}
-	log("正在校验扩展加载状态：" + name)
+	localize.Emit(ctx, log, localize.New("task.verifying_extension_loading_state", name))
 	check, err := m.docker(ctx, 20*time.Second, "exec", containerName, "php", "-c", m.phpDirectory(id)+"/php.ini", "-d", directive+"="+name+".so", "-r", fmt.Sprintf(`exit(extension_loaded(%q)?0:1);`, moduleName))
 	if err != nil {
-		return fmt.Errorf("扩展加载检查失败：%s %s", strings.TrimSpace(check.Stdout), strings.TrimSpace(check.Stderr))
+		return localize.Error("error.extended_load_check_failed", fmt.Sprintf("%s", strings.TrimSpace(check.Stdout)), fmt.Sprintf("%s", strings.TrimSpace(check.Stderr)))
 	}
 	iniValue := directive + "=" + name + ".so"
 	writeCmd := fmt.Sprintf("printf '%%s\\n' %q > %s && chmod 644 %s", iniValue, iniPath, iniPath)
 	if _, err = m.docker(ctx, 15*time.Second, "exec", containerName, "sh", "-c", writeCmd); err != nil {
-		return fmt.Errorf("写入容器扩展配置失败：%w", err)
+		return localize.Wrap("error.writing_to_container_extension_configuration_failed", 0, err)
 	}
 	// 同时在宿主机 conf.d 目录留存标记，使 PHPExtensions() 识别 Managed=true
 	if err = os.MkdirAll(filepath.Dir(hostINI), 0755); err == nil {
 		_ = os.WriteFile(hostINI, []byte(iniValue+"\n"), 0644)
 	}
 	if err := m.applyPHPConfig(ctx, id, true); err != nil {
-		log("扩展已安装，但重载 PHP 失败，请手动重启或重载 PHP：" + err.Error())
+		localize.Emit(ctx, log, localize.New("task.extension_installed_but_reloading_of_php_failed", err.Error()))
 	} else {
-		log("扩展 " + name + " 已安装并自动重载 PHP 服务")
+		localize.Emit(ctx, log, localize.New("task.installed_extension_and_reloaded_php", name))
 	}
 	return nil
 }
@@ -168,7 +170,7 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 func (m *Manager) installDockerPHPLoader(ctx context.Context, id, containerName, name string, log func(string)) error {
 	arch := map[string]string{"amd64": "x86-64", "arm64": "aarch64"}[runtime.GOARCH]
 	if runtime.GOOS != "linux" || arch == "" {
-		return errors.New("厂商加载器仅支持 Linux amd64/arm64")
+		return localize.Error("error.the_manufacturer_s_loader_only_supports_linux")
 	}
 	address := "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_" + arch + ".tar.gz"
 	filename := "ioncube_loader_lin_" + phpBranch(id) + ".so"
@@ -181,12 +183,12 @@ func (m *Manager) installDockerPHPLoader(ctx context.Context, id, containerName,
 		filename = "ixed." + phpBranch(id) + ".lin"
 		directive, moduleName = "extension", "SourceGuardian"
 	}
-	log("从厂商官方下载加载器：" + address)
+	localize.Emit(ctx, log, localize.New("task.download_loaders_from_the_manufacturer_s_official", address))
 	data, err := m.sourceRequest(ctx, address, 128<<20, 5*time.Minute)
 	if err != nil {
 		return err
 	}
-	log(fmt.Sprintf("加载器归档 SHA256：%x", sha256.Sum256(data)))
+	localize.Emit(ctx, log, localize.New("task.loader_archive_sha256", fmt.Sprintf("%x", sha256.Sum256(data))))
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -209,7 +211,7 @@ func (m *Manager) installDockerPHPLoader(ctx context.Context, id, containerName,
 			continue
 		}
 		if header.Size < 1 || header.Size > 32<<20 {
-			return errors.New("加载器文件大小无效")
+			return localize.Error("error.loader_file_size_invalid")
 		}
 		loader, err = io.ReadAll(io.LimitReader(archive, (32<<20)+1))
 		if err != nil {
@@ -218,7 +220,7 @@ func (m *Manager) installDockerPHPLoader(ctx context.Context, id, containerName,
 		break
 	}
 	if len(loader) == 0 {
-		return fmt.Errorf("厂商包没有适配 PHP %s 的加载器，请选择厂商支持的 PHP 版本", phpBranch(id))
+		return localize.Error("error.the_manufacturer_s_package_is_not_suitable", fmt.Sprintf("%s", phpBranch(id)))
 	}
 	dir := filepath.Join(m.phpDirectory(id), "loaders")
 	if err = os.MkdirAll(dir, 0755); err != nil {
@@ -234,22 +236,22 @@ func (m *Manager) installDockerPHPLoader(ctx context.Context, id, containerName,
 	}
 	result, err := m.docker(ctx, 20*time.Second, "exec", containerName, "php", "-n", "-d", directive+"="+target, "-r", fmt.Sprintf(`exit(extension_loaded(%q)?0:1);`, moduleName))
 	if err != nil {
-		return fmt.Errorf("加载器检查失败，未启用：%s %s", strings.TrimSpace(result.Stdout), strings.TrimSpace(result.Stderr))
+		return localize.Error("error.loader_check_failed_not_enabled", fmt.Sprintf("%s", strings.TrimSpace(result.Stdout)), fmt.Sprintf("%s", strings.TrimSpace(result.Stderr)))
 	}
 	iniValue := directive + "=" + target
 	iniPath := dockerPHPExtensionINI(name)
 	writeCmd := fmt.Sprintf("printf '%%s\\n' %q > %s && chmod 644 %s", iniValue, iniPath, iniPath)
 	if _, err = m.docker(ctx, 15*time.Second, "exec", containerName, "sh", "-c", writeCmd); err != nil {
-		return fmt.Errorf("写入容器加载器配置失败：%w", err)
+		return localize.Wrap("error.writing_to_container_loader_configuration_failed", 0, err)
 	}
 	hostINI := m.phpExtensionINI(id, name)
 	if err = os.MkdirAll(filepath.Dir(hostINI), 0755); err == nil {
 		_ = os.WriteFile(hostINI, []byte(iniValue+"\n"), 0644)
 	}
 	if err := m.applyPHPConfig(ctx, id, true); err != nil {
-		log("厂商加载器已安装，请手动重载 PHP 服务：" + err.Error())
+		localize.Emit(ctx, log, localize.New("task.vendor_loader_installed_reload_php_services_manually", err.Error()))
 	} else {
-		log("厂商加载器已安装并自动重载 PHP 服务")
+		localize.Emit(ctx, log, localize.New("task.vendor_loader_installed_and_automatically_reloaded_php"))
 	}
 	return nil
 }

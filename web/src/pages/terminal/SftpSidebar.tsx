@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useRef, useState } from 'react';
 import {
   Alert,
@@ -70,10 +71,14 @@ export default function SftpSidebar({
         formData.append('paths', f.name);
       });
       await files('/upload', { method: 'POST', data: formData });
-      message.success(`已上传 ${fileList.length} 个文件到 ${path}`);
+      message.success(
+        translate('ui.uploaded_file_to_be_delivered', fileList.length, path),
+      );
       void listQuery.refetch();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '上传失败');
+      message.error(
+        err instanceof Error ? err.message : translate('ui.upload_failed'),
+      );
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -107,16 +112,16 @@ export default function SftpSidebar({
           gap: 6,
         }}
       >
-        <Typography.Text strong>SFTP 文件</Typography.Text>
+        <Typography.Text strong>{translate('ui.sftp_file')}</Typography.Text>
         <Space size={4}>
-          <Tooltip title="上传文件到当前目录">
+          <Tooltip title={translate('ui.upload_file_to_current_directory')}>
             <Button
               size="small"
               icon={<Upload size={13} />}
               loading={uploading}
               onClick={() => fileInputRef.current?.click()}
             >
-              上传
+              {translate('ui.upload_2')}
             </Button>
           </Tooltip>
           <Button
@@ -166,7 +171,7 @@ export default function SftpSidebar({
           size="small"
           loading={listQuery.isFetching}
           dataSource={entries}
-          locale={{ emptyText: '目录为空' }}
+          locale={{ emptyText: translate('ui.directory_is_empty') }}
           renderItem={(entry) => (
             <List.Item
               style={{ padding: '6px 4px' }}
@@ -174,7 +179,7 @@ export default function SftpSidebar({
                 entry.isDir || entry.linkIsDir
                   ? undefined
                   : [
-                      <Tooltip key="dl" title="下载文件">
+                      <Tooltip key="dl" title={translate('ui.download_file')}>
                         <Button
                           size="small"
                           type="text"

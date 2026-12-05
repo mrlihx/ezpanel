@@ -1,3 +1,5 @@
+import { t as translate } from '../../i18n';
+import { t } from '../../i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Card, Col, Row, Space, theme, Typography } from 'antd';
@@ -99,7 +101,13 @@ export default function ContainerMonitor({
     samples = [...samples.slice(-59), sample];
     setHistory({ id, updatedAt: stats.dataUpdatedAt, samples });
   }
-  if (!active) return <Alert type="info" message="启动容器后可查看实时监控" />;
+  if (!active)
+    return (
+      <Alert
+        type="info"
+        message={translate('ui.you_can_see_real_time_surveillance_when_you')}
+      />
+    );
   const latest = samples.at(-1);
   const rate = (key: 'read' | 'write' | 'sent' | 'received') =>
     samples.map((sample, index) => {
@@ -117,30 +125,30 @@ export default function ContainerMonitor({
     {
       title: 'CPU',
       unit: '%',
-      lines: [{ name: '使用率', data: samples.map((s) => s.cpu) }],
+      lines: [{ name: t('ui.usage'), data: samples.map((s) => s.cpu) }],
     },
     {
-      title: '内存',
+      title: translate('ui.memory'),
       unit: 'MiB',
       lines: [
-        { name: '内存', data: samples.map((s) => s.memory) },
-        { name: '缓存', data: samples.map((s) => s.cache) },
+        { name: t('ui.memory'), data: samples.map((s) => s.memory) },
+        { name: t('ui.cache'), data: samples.map((s) => s.cache) },
       ],
     },
     {
-      title: '磁盘 I/O',
+      title: translate('ui.disk_i_o'),
       unit: 'MiB/s',
       lines: [
-        { name: '读取', data: rate('read') },
-        { name: '写入', data: rate('write') },
+        { name: t('ui.read'), data: rate('read') },
+        { name: t('ui.write'), data: rate('write') },
       ],
     },
     {
-      title: '网络 I/O',
+      title: translate('ui.network_i_o'),
       unit: 'MiB/s',
       lines: [
-        { name: '上行', data: rate('sent') },
-        { name: '下行', data: rate('received') },
+        { name: t('ui.upload_3'), data: rate('sent') },
+        { name: t('ui.download_2'), data: rate('received') },
       ],
     },
   ];
@@ -150,21 +158,25 @@ export default function ContainerMonitor({
         <Alert
           type="error"
           message={stats.error.message}
-          action={<a onClick={() => void stats.refetch()}>重试</a>}
+          action={
+            <a onClick={() => void stats.refetch()}>{translate('ui.retry')}</a>
+          }
         />
       )}
       <Space wrap size="large">
         <Typography.Text>
-          内存限额{' '}
+          {translate('ui.memory_limit')}{' '}
           {stats.data?.memory_stats.limit
             ? formatSize(stats.data.memory_stats.limit)
             : '—'}
         </Typography.Text>
         <Typography.Text>
-          累计上行 {latest ? formatSize(latest.sent) : '—'}
+          {translate('ui.cumulative_topline')}
+          {latest ? formatSize(latest.sent) : '—'}
         </Typography.Text>
         <Typography.Text>
-          累计下行 {latest ? formatSize(latest.received) : '—'}
+          {translate('ui.cumulative_downline')}
+          {latest ? formatSize(latest.received) : '—'}
         </Typography.Text>
       </Space>
       <Row gutter={[12, 12]}>

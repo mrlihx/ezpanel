@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { lazy, Suspense, useState } from 'react';
 import {
   Alert,
@@ -30,31 +31,33 @@ const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const pageTabItems: { key: DefaultPageKind; label: string; desc: string }[] = [
   {
     key: 'index',
-    label: '新建网站默认页面',
-    desc: '新建静态或 PHP 网站时自动写入根目录的 index.html 默认模板。',
+    label: translate('ui.new_web_default_page'),
+    desc: translate(
+      'ui.the_default_template_that_automatically_contains_the_root',
+    ),
   },
   {
     key: '404',
-    label: '404错误页',
-    desc: '访问站点不存在的路径返回 404 时展示的默认错误页面。',
+    label: translate('ui.404_error_page'),
+    desc: translate('ui.the_default_error_page_displayed_on_the_access'),
   },
   {
     key: 'not_found',
-    label: '网站不存在页',
-    desc: '未设置默认站点时，访问未绑定域名或服务器 IP（80 端口）展示的页面。',
+    label: translate('ui.website_does_not_exist'),
+    desc: translate('ui.when_no_default_site_is_set_access_to'),
   },
   {
     key: 'stopped',
-    label: '网站停用页',
-    desc: '访问已被管理员停用的网站时展示的提示页面（HTTP 503）。',
+    label: translate('ui.website_disable_page'),
+    desc: translate('ui.the_alert_page_http_503_displayed_on_accessing'),
   },
 ];
 
 const tlsOptions = [
   { label: 'TLSv1', value: 'TLSv1' },
   { label: 'TLSv1.1', value: 'TLSv1.1' },
-  { label: 'TLSv1.2（推荐）', value: 'TLSv1.2' },
-  { label: 'TLSv1.3（推荐）', value: 'TLSv1.3' },
+  { label: translate('ui.tlsv1_2_recommended'), value: 'TLSv1.2' },
+  { label: translate('ui.tlsv1_3_recommended'), value: 'TLSv1.3' },
 ];
 
 export default function WebsiteAdvancedModal({
@@ -102,7 +105,11 @@ export default function WebsiteAdvancedModal({
       );
       setPageDrafts((prev) => ({ ...prev, [pageKind]: res.content }));
       await client.invalidateQueries({ queryKey: ['website-advanced'] });
-      void message.success(reset ? '已恢复默认页面模板' : '默认页面已保存');
+      void message.success(
+        reset
+          ? translate('ui.default_page_template_restored')
+          : translate('ui.default_page_saved'),
+      );
     } finally {
       setSaving(false);
     }
@@ -115,8 +122,10 @@ export default function WebsiteAdvancedModal({
       await client.invalidateQueries({ queryKey: ['website-advanced'] });
       void message.success(
         defaultSiteValue
-          ? '默认站点已设置并重载 OpenResty'
-          : '已取消默认站点（未绑定域名访问 443 将自动拒绝握手防窜站）',
+          ? translate('ui.default_site_set_and_reload_openretty')
+          : translate(
+              'ui.default_site_cancelled_unbound_domain_access_443_will',
+            ),
       );
     } finally {
       setSaving(false);
@@ -131,7 +140,10 @@ export default function WebsiteAdvancedModal({
       client.setQueryData(['php-cli'], next);
       const picked = next.installed.find((item) => item.id === cliValue);
       void message.success(
-        `已将系统默认 PHP CLI 切换为 ${picked ? `PHP-${picked.branch}` : cliValue}`,
+        translate(
+          'ui.the_system_default_php_cli_has_been_switched',
+          picked ? `PHP-${picked.branch}` : cliValue,
+        ),
       );
     } finally {
       setSaving(false);
@@ -142,14 +154,18 @@ export default function WebsiteAdvancedModal({
     const selected = tls ??
       advanced.data?.tlsProtocols ?? ['TLSv1.2', 'TLSv1.3'];
     if (selected.length === 0) {
-      void message.warning('请至少选择一个 TLS 协议版本');
+      void message.warning(
+        translate('ui.please_select_at_least_one_tls_protocol_version'),
+      );
       return;
     }
     setSaving(true);
     try {
       await saveWebsiteTLSProtocols(selected);
       await client.invalidateQueries({ queryKey: ['website-advanced'] });
-      void message.success('全局 TLS 协议已保存并重新加载全部 SSL 站点');
+      void message.success(
+        translate('ui.global_tls_protocol_saved_and_reloaded_all_ssl'),
+      );
     } finally {
       setSaving(false);
     }
@@ -162,7 +178,7 @@ export default function WebsiteAdvancedModal({
     <Modal
       open
       centered
-      title="高级设置"
+      title={translate('ui.advanced_settings')}
       width={960}
       styles={{
         body: {
@@ -183,7 +199,7 @@ export default function WebsiteAdvancedModal({
         items={[
           {
             key: 'pages',
-            label: '修改默认页面',
+            label: translate('ui.modify_default_page'),
             children: (
               <Space
                 direction="vertical"
@@ -228,18 +244,21 @@ export default function WebsiteAdvancedModal({
                     loading={saving}
                     onClick={() => void handleSavePage(false)}
                   >
-                    保存
+                    {translate('ui.save_2')}
                   </Button>
                   <Button
                     disabled={saving}
                     onClick={() =>
                       modal.confirm({
-                        title: `恢复「${currentPageMeta.label}」为系统默认模板？`,
+                        title: translate(
+                          'ui.restore_as_default_template_for_the_system',
+                          currentPageMeta.label,
+                        ),
                         onOk: () => handleSavePage(true),
                       })
                     }
                   >
-                    恢复默认
+                    {translate('ui.restore_default')}
                   </Button>
                 </Space>
               </Space>
@@ -247,7 +266,7 @@ export default function WebsiteAdvancedModal({
           },
           {
             key: 'default-site',
-            label: '默认站点',
+            label: translate('ui.default_site'),
             children: (
               <Space
                 direction="vertical"
@@ -257,22 +276,33 @@ export default function WebsiteAdvancedModal({
                 <Alert
                   type="info"
                   showIcon
-                  message="设置默认站点后，所有未绑定的域名和服务器 IP 都将定向到该默认站点。"
-                  description="不设置默认站点时，80 端口将展示「网站不存在页」，443 端口自动开启 ssl_reject_handshake 防窜站（拒绝未知域名 TLS 握手，防止窜到其他 HTTPS 站点）。"
+                  message={translate(
+                    'ui.all_unbound_domain_names_and_server_ips_will',
+                  )}
+                  description={translate(
+                    'ui.when_the_default_site_is_not_set_the',
+                  )}
                 />
                 <Space align="center" wrap>
-                  <Typography.Text>默认站点：</Typography.Text>
+                  <Typography.Text>
+                    {translate('ui.default_site_2')}
+                  </Typography.Text>
                   <Select
                     style={{ width: 320, maxWidth: '100%' }}
                     loading={advanced.isPending}
                     value={defaultSiteValue}
                     onChange={setDefaultSite}
                     options={[
-                      { value: '', label: '未设置默认站点（推荐，防窜站）' },
+                      {
+                        value: '',
+                        label: translate(
+                          'ui.no_default_site_set_recommended_detachment',
+                        ),
+                      },
                       ...(advanced.data?.sites ?? []).map((site) => ({
                         value: site.id,
                         disabled: !site.enabled,
-                        label: `${site.name}${!site.enabled ? '（已停用）' : site.sslEnabled ? '（含 SSL）' : ''}`,
+                        label: `${site.name}${!site.enabled ? translate('ui.disable_4') : site.sslEnabled ? translate('ui.including_ssl') : ''}`,
                       })),
                     ]}
                   />
@@ -282,14 +312,14 @@ export default function WebsiteAdvancedModal({
                   loading={saving}
                   onClick={() => void handleSaveDefaultSite()}
                 >
-                  保存
+                  {translate('ui.save_2')}
                 </Button>
               </Space>
             ),
           },
           {
             key: 'php-cli',
-            label: 'PHP命令行版本',
+            label: translate('ui.php_command_line_version'),
             children: (
               <Space
                 direction="vertical"
@@ -299,8 +329,12 @@ export default function WebsiteAdvancedModal({
                 <Alert
                   type="info"
                   showIcon
-                  message="设置宿主机系统默认 php 命令（/usr/local/bin/php）指向的 PHP 版本。"
-                  description="在终端或计划任务中运行 php 命令时，将自动以 www-data 身份在所选 PHP 容器内执行；也可直接使用各版本独立命令（如 php82、php83）。"
+                  message={translate(
+                    'ui.sets_the_version_of_php_that_the_host',
+                  )}
+                  description={translate(
+                    'ui.when_running_a_php_command_in_a_terminal',
+                  )}
                 />
                 {cli.isPending ? (
                   <Spin />
@@ -311,7 +345,7 @@ export default function WebsiteAdvancedModal({
                     message={cli.error.message}
                     action={
                       <Button onClick={() => void cli.refetch()}>
-                        重新检测
+                        {translate('ui.retest')}
                       </Button>
                     }
                   />
@@ -324,7 +358,9 @@ export default function WebsiteAdvancedModal({
                 ) : (
                   <>
                     <Space align="center" wrap>
-                      <Typography.Text>默认 CLI 版本：</Typography.Text>
+                      <Typography.Text>
+                        {translate('ui.default_cli_version')}
+                      </Typography.Text>
                       <Select
                         style={{ width: 260, maxWidth: '100%' }}
                         value={cliValue}
@@ -337,7 +373,7 @@ export default function WebsiteAdvancedModal({
                     </Space>
                     <Space size={[6, 6]} wrap>
                       <Typography.Text type="secondary">
-                        已安装独立命令：
+                        {translate('ui.independent_commands_installed')}
                       </Typography.Text>
                       {cli.data.installed.map((item) => (
                         <Tag
@@ -347,7 +383,9 @@ export default function WebsiteAdvancedModal({
                           }
                         >
                           {item.command}
-                          {item.id === cli.data.defaultId ? '（默认）' : ''}
+                          {item.id === cli.data.defaultId
+                            ? translate('ui.default_2')
+                            : ''}
                         </Tag>
                       ))}
                     </Space>
@@ -357,7 +395,7 @@ export default function WebsiteAdvancedModal({
                       disabled={!cliValue}
                       onClick={() => void handleSaveCLI()}
                     >
-                      保存
+                      {translate('ui.save_2')}
                     </Button>
                   </>
                 )}
@@ -366,7 +404,7 @@ export default function WebsiteAdvancedModal({
           },
           {
             key: 'tls',
-            label: 'TLS设置',
+            label: translate('ui.tls_settings'),
             children: (
               <Space
                 direction="vertical"
@@ -374,8 +412,9 @@ export default function WebsiteAdvancedModal({
                 style={{ width: '100%' }}
               >
                 <Typography.Text type="secondary">
-                  全局控制所有启用 SSL 的网站允许使用的 TLS
-                  协议版本，保存后自动重载 OpenResty。
+                  {translate(
+                    'ui.global_controls_all_available_tls_versions_of_the',
+                  )}
                 </Typography.Text>
                 <Checkbox.Group
                   options={tlsOptions}
@@ -386,7 +425,9 @@ export default function WebsiteAdvancedModal({
                   <Alert
                     type="warning"
                     showIcon
-                    message="TLSv1 与 TLSv1.1 已被主流浏览器废弃且存在已知安全漏洞，仅建议在兼容老旧客户端时临时启用。"
+                    message={translate(
+                      'ui.tlsv1_and_tlsv1_1_have_been_abandoned_by',
+                    )}
                   />
                 )}
                 <Button
@@ -395,7 +436,7 @@ export default function WebsiteAdvancedModal({
                   disabled={tlsValue.length === 0}
                   onClick={() => void handleSaveTLS()}
                 >
-                  保存
+                  {translate('ui.save_2')}
                 </Button>
               </Space>
             ),

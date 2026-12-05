@@ -14,6 +14,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	certificates "ezpanel/internal/module/certificate"
 	"ezpanel/internal/module/security"
 	"ezpanel/internal/pathsafe"
@@ -26,7 +27,7 @@ import (
 	"gorm.io/gorm"
 )
 
-var errStorage = errors.New("网站数据读取或保存失败")
+var errStorage = localize.Error("error.website_data_failure_to_read_or_save")
 
 type siteToggleValidationError struct{ error }
 
@@ -56,6 +57,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/websites", auditWebsiteRoute)
 	r.GET("/env", m.environment)
 	r.GET("/tomcat-runtimes", m.tomcatRuntimes)
+	r.GET("/certificate-deployments", m.certificateDeployments)
 	r.GET("/columns", m.columns)
 	r.PUT("/columns", m.columns)
 	r.GET("/:id/runtime-logs", m.runtimeLogs)
@@ -110,15 +112,15 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 func failure(c *gin.Context, e error) {
 	switch {
 	case errors.Is(e, pkgmgr.ErrUnsupported):
-		response.Fail(c, response.Forbidden, "OpenResty 未安装或不可受管；源码安装和未知服务需手工管理")
+		response.FailEvent(c, response.Forbidden, "api.openresty_is_either_not_installed_or_unmanageable")
 	case errors.Is(e, pkgmgr.ErrBusy), errors.Is(e, task.ErrBusy):
-		response.Fail(c, response.Conflict, "站点备份、安装或配置操作正在运行，请稍后重试")
+		response.FailEvent(c, response.Conflict, "api.site_backup_installation_or_configuration_operation_is")
 	case errors.Is(e, gorm.ErrRecordNotFound):
-		response.Fail(c, response.NotFound, "站点不存在")
+		response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
 	case errors.Is(e, errStorage):
 		response.Fail(c, response.Internal, "")
 	default:
-		response.Fail(c, response.System, response.Summary(e.Error()))
+		response.FailError(c, response.System, e)
 	}
 }
 func (m *Module) environment(c *gin.Context) {
@@ -139,7 +141,7 @@ func (m *Module) environment(c *gin.Context) {
 	}
 	response.OK(c, gin.H{"application": state, "installed": state.Installed, "version": state.Version, "running": state.Running, "manageable": state.Manageable, "activeTaskId": id})
 }
-func (m *Module) view(row store.Website, running bool, preloadedRoots ...[]store.Website) gin.H {
+func (m *Module) view(row store.Website, running bool, locale localize.Locale, preloadedRoots ...[]store.Website) gin.H {
 	var allRoots []store.Website
 	if len(preloadedRoots) > 0 {
 		allRoots = preloadedRoots[0]
@@ -158,7 +160,7 @@ func (m *Module) view(row store.Website, running bool, preloadedRoots ...[]store
 	if row.RuntimeLaunch == "uwsgi" || row.RuntimeLaunch == "gunicorn" || row.RuntimeLaunch == "script" || row.RuntimeLaunch == "file" || row.RuntimeLaunch == "tomcat" {
 		command = ""
 	}
-	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "sslBindings": bindingViews, "uncoveredDomains": uncoveredDomains, "canDeleteFiles": allowed, "deleteFilesDisabledReason": reason, "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
+	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "sslBindings": bindingViews, "uncoveredDomains": uncoveredDomains, "canDeleteFiles": allowed, "deleteFilesDisabledReason": locale.Label(reason, ""), "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
 }
 func (m *Module) running(ctx context.Context) bool {
 	state, e := m.packages.Status(ctx, "openresty")
@@ -172,7 +174,7 @@ func (m *Module) list(c *gin.Context) {
 	query := m.db.Model(&store.Website{})
 	if project := c.Query("projectType"); project != "" {
 		if project != "php" && project != "proxy" && !pkgmgr.IsProjectRuntime(project) {
-			response.Fail(c, response.Invalid, "项目分类无效")
+			response.FailEvent(c, response.Invalid, "api.invalid_item_classification")
 			return
 		}
 		query = query.Where("project_type = ?", project)
@@ -218,7 +220,7 @@ func (m *Module) list(c *gin.Context) {
 	items := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
 		projectRunning := projectStates[row.ID].Running
-		item := m.view(row, running && (row.RuntimeVersion == "" || projectRunning), allRoots)
+		item := m.view(row, running && (row.RuntimeVersion == "" || projectRunning), localize.FromRequest(c.Request), allRoots)
 		if row.RuntimeVersion != "" {
 			item["runtimeRunning"] = projectRunning
 		}
@@ -245,7 +247,7 @@ func (m *Module) row(c *gin.Context) (store.Website, bool) {
 func (m *Module) detail(c *gin.Context) {
 	row, ok := m.row(c)
 	if ok {
-		out := m.view(row, m.running(c.Request.Context()))
+		out := m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request))
 		out["logDirectory"] = filepath.Join(siteLogRoot, siteLogDirectory(row))
 		if row.RuntimeVersion != "" {
 			c.Header("Cache-Control", "no-store")
@@ -274,7 +276,7 @@ func (m *Module) configuration(c *gin.Context) {
 		data, e = os.ReadFile(m.confPath(row.ID, false))
 	}
 	if e != nil {
-		failure(c, errors.New("站点配置文件无法读取，请检查 OpenResty 配置目录"))
+		failure(c, localize.Error("error.site_configuration_file_cannot_be_read_check"))
 		return
 	}
 	response.OK(c, gin.H{"content": string(data)})
@@ -307,7 +309,7 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 			break
 		}
 		if !os.IsNotExist(e) {
-			return cleanup, errors.New("站点目录无法访问")
+			return cleanup, localize.Error("error.site_directory_cannot_be_accessed")
 		}
 		created = append(created, current)
 		current = filepath.Dir(current)
@@ -321,11 +323,11 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 	for i := len(created) - 1; i >= 0; i-- {
 		if e := os.Mkdir(created[i], 0755); e != nil {
 			cleanup()
-			return func() {}, errors.New("创建站点目录失败")
+			return func() {}, localize.Error("error.failed_to_create_site_directory")
 		}
 		if e := os.Chmod(created[i], 0755); e != nil {
 			cleanup()
-			return func() {}, errors.New("设置新目录权限失败")
+			return func() {}, localize.Error("error.failed_to_set_permissions_to_new_directory")
 		}
 		if row.Type == "static" {
 			_ = os.Chown(created[i], 33, 33)
@@ -341,7 +343,7 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 	}
 	if e != nil {
 		cleanup()
-		return func() {}, errors.New("默认页创建失败，请检查站点目录权限")
+		return func() {}, localize.Error("error.default_page_creation_failed_please_checkpoint_directory")
 	}
 	content := defaultPageTemplates["index"]
 	if len(defaultIndex) > 0 && defaultIndex[0] != "" {
@@ -360,7 +362,7 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 	cleanup = func() { _ = os.Remove(index); oldCleanup() }
 	if e != nil {
 		cleanup()
-		return func() {}, errors.New("默认页写入失败")
+		return func() {}, localize.Error("error.default_page_writing_failed")
 	}
 	return cleanup, nil
 }
@@ -383,7 +385,7 @@ func (m *Module) create(c *gin.Context) {
 	defer m.mu.Unlock()
 	row, e := m.validate(in, store.Website{ID: store.ID(), Enabled: true})
 	if e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	if row.RuntimeEnvironment != "" {
@@ -396,12 +398,12 @@ func (m *Module) create(c *gin.Context) {
 	}
 	c.Set("panel.auditResource", row.ID)
 	c.Set("panel.auditName", row.Name)
-	details := []string{"项目类型 " + row.ProjectType, "绑定域名 " + auditValue(strings.Join(websiteDomains(row), "、"))}
+	details := []localize.Event{localize.New("audit.website.project_type", row.ProjectType), localize.New("audit.website.domains", auditValue(strings.Join(websiteDomains(row), ", ")))}
 	if row.Root != "" {
-		details = append(details, "项目目录 "+row.Root)
+		details = append(details, localize.New("audit.website.project_directory", row.Root))
 	}
 	if row.PHPVersion != "" {
-		details = append(details, "PHP 版本 "+row.PHPVersion)
+		details = append(details, localize.New("audit.website.php_version", row.PHPVersion))
 	}
 	auditSite(c, "", details...)
 	e = m.changeProject(c.Request.Context(), &row, store.Website{}, false, func() error { return m.createSiteRecord(&row) })
@@ -410,7 +412,7 @@ func (m *Module) create(c *gin.Context) {
 		failure(c, e)
 		return
 	}
-	result := m.view(row, m.running(c.Request.Context()))
+	result := m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request))
 	ports := []int{}
 	for _, server := range siteServers(row) {
 		ports = append(ports, server.Port)
@@ -437,7 +439,7 @@ func (m *Module) update(c *gin.Context) {
 	}
 	row, e := m.validate(in, old)
 	if e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	action, details := siteChanges(old, row)
@@ -494,7 +496,7 @@ func (m *Module) update(c *gin.Context) {
 		delete(m.traffic, row.ID)
 		m.trafficMu.Unlock()
 	}
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 func (m *Module) toggle(c *gin.Context) {
 	enabled := strings.HasSuffix(c.FullPath(), "/enable")
@@ -517,13 +519,13 @@ func (m *Module) toggle(c *gin.Context) {
 	row, e := m.SetSiteEnabled(c.Request.Context(), c.Param("id"), enabled, nil)
 	if e != nil {
 		if invalid, ok := e.(siteToggleValidationError); ok {
-			response.Fail(c, response.Invalid, invalid.Error())
+			response.FailError(c, response.Invalid, invalid)
 		} else {
 			failure(c, e)
 		}
 		return
 	}
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 
 // SetSiteEnabled 由面板和插件共用。调用方先取得网站任务锁。
@@ -537,7 +539,7 @@ func (m *Module) SetSiteEnabled(ctx context.Context, id string, enabled bool, lo
 	}
 	if enabled {
 		if row.RuntimeEnvironment != "" && row.RuntimeCommand == "" {
-			return row, siteToggleValidationError{errors.New("请先在运行设置中保存启动配置")}
+			return row, siteToggleValidationError{localize.Error("error.save_startup_configuration_in_running_settings_first")}
 		}
 		if err := m.prepareProjectImage(ctx, &row, log); err != nil {
 			return row, err
@@ -578,13 +580,13 @@ func (m *Module) ssl(c *gin.Context) {
 	}
 	old := row
 	var cert, key *string
-	var auditCertificate string
+	var auditCertificate localize.Event
 	if enabled {
-		action := "开启 SSL"
+		action := "audit.website.enable_ssl"
 		if old.SSLEnabled {
-			action = "更新 SSL"
+			action = "audit.website.update_ssl"
 		}
-		auditSite(c, action, "强制 HTTPS "+auditSwitch(in.ForceHTTPS))
+		auditSite(c, action, localize.New("audit.website.force_https", auditSwitch(in.ForceHTTPS)))
 		if in.CertificateID != "" {
 			in.Cert, in.Key, e = certificates.ReadPEM(m.db, m.cfg, in.CertificateID)
 			if e != nil {
@@ -613,10 +615,10 @@ func (m *Module) ssl(c *gin.Context) {
 		}
 		leaf, err := certificate(in.Cert, in.Key, nil)
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
-		auditCertificate = "证书到期时间 " + leaf.NotAfter.UTC().Format(time.RFC3339)
+		auditCertificate = localize.New("audit.website.certificate_expires", leaf.NotAfter.UTC().Format(time.RFC3339))
 		missing := uncoveredDomains(leaf, websiteDomains(row))
 		confirmed := in.AllowDomainMismatch
 		if len(missing) > 0 && !confirmed && row.SSLAllowMismatch {
@@ -630,7 +632,7 @@ func (m *Module) ssl(c *gin.Context) {
 			confirmed = strings.TrimSpace(in.Cert) == strings.TrimSpace(string(current))
 		}
 		if len(missing) > 0 && !confirmed {
-			response.Fail(c, response.Invalid, "证书未覆盖全部站点域名，请确认提示后再部署")
+			response.FailEvent(c, response.Invalid, "api.the_certificate_does_not_cover_every_domain")
 			return
 		}
 		row.SSLAllowMismatch = len(missing) > 0
@@ -660,29 +662,29 @@ func (m *Module) ssl(c *gin.Context) {
 		row.SSLBindings = nil
 	}
 	row.SSLEnabled, row.ForceHTTPS = enabled, enabled && in.ForceHTTPS
-	details := []string{
-		"绑定域名 " + auditValue(strings.Join(websiteDomains(row), "、")),
-		"强制 HTTPS " + auditSwitch(old.ForceHTTPS) + " → " + auditSwitch(row.ForceHTTPS),
+	details := []localize.Event{
+		localize.New("audit.website.domains", auditValue(strings.Join(websiteDomains(row), ", "))),
+		localize.New("audit.website.force_https_change", auditSwitch(old.ForceHTTPS), auditSwitch(row.ForceHTTPS)),
 	}
 	if enabled {
-		details = append(details, "证书 ID "+row.CertificateID, auditCertificate)
+		details = append(details, localize.New("audit.website.certificate", row.CertificateID), auditCertificate)
 		if old.CertificateID != "" && old.CertificateID != row.CertificateID {
-			details = append(details, "原证书 ID "+old.CertificateID)
+			details = append(details, localize.New("audit.website.previous_certificate", old.CertificateID))
 		}
 		if row.SSLAllowMismatch {
-			details = append(details, "已确认继续使用域名覆盖不完整的证书")
+			details = append(details, localize.New("audit.website.accept_certificate_mismatch"))
 		}
 	}
 	auditSite(c, "", details...)
 	if e = m.validateSites(row); e != nil {
-		response.Fail(c, response.Invalid, e.Error())
+		response.FailError(c, response.Invalid, e)
 		return
 	}
 	if e = m.change(c.Request.Context(), row, false, cert, key, func() error { return m.db.Save(&row).Error }); e != nil {
 		failure(c, e)
 		return
 	}
-	response.OK(c, m.view(row, m.running(c.Request.Context())))
+	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 func (m *Module) reloadHandler(c *gin.Context) {
 	m.mu.Lock()
@@ -699,7 +701,7 @@ func (m *Module) reloadHandler(c *gin.Context) {
 			return e
 		}
 		if state.Running == nil || !*state.Running {
-			return errors.New("OpenResty 已停止，配置检查已通过；请通过服务菜单明确启动")
+			return localize.Error("error.openretty_stopped_configuration_check_passed_please_start")
 		}
 		return m.reload(c.Request.Context())
 	})
@@ -715,7 +717,7 @@ func (m *Module) delete(c *gin.Context) {
 		var e error
 		deleteFiles, e = strconv.ParseBool(value)
 		if e != nil {
-			response.Fail(c, response.Invalid, "deleteFiles 必须为布尔值")
+			response.FailEvent(c, response.Invalid, "api.deletefiles_must_have_a_boolean_value")
 			return
 		}
 	}
@@ -726,41 +728,41 @@ func (m *Module) delete(c *gin.Context) {
 		return
 	}
 	if c.Query("confirmName") != row.Name {
-		response.Fail(c, response.Invalid, "确认名称与站点名称不一致")
+		response.FailEvent(c, response.Invalid, "api.confirm_that_the_name_does_not_correspond")
 		return
 	}
 	if deleteFiles {
-		auditSite(c, "删除网站及目录", "永久删除目录 "+row.Root)
+		auditSite(c, "audit.website.delete_with_directory", localize.New("audit.website.permanent_directory_delete", row.Root))
 		allowed, reason := m.canDelete(row)
 		if !allowed {
-			response.Fail(c, response.Forbidden, reason)
+			response.FailEvent(c, response.Forbidden, reason)
 			return
 		}
 		session := auth.Current(c)
-		id, e := m.tasks.Submit(task.Meta{Module: "website", Action: "删除网站及目录", Target: row.Name + "\n永久删除目录 " + row.Root, ResourceID: row.ID, LockKey: "website:" + row.ID, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(parent context.Context, log *task.Log) (any, error) {
+		id, e := m.tasks.Submit(task.Meta{Module: "website", Action: "audit.website.delete_with_directory", TargetEvent: localize.New("task.target.delete_website_files", row.Name, row.Root), ResourceID: row.ID, LockKey: "website:" + row.ID, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(parent context.Context, log *task.Log) (any, error) {
 			ctx, cancel := context.WithTimeout(parent, time.Hour)
 			defer cancel()
 			m.mu.Lock()
 			var current store.Website
 			if e := m.db.First(&current, "id = ?", row.ID).Error; e != nil {
 				m.mu.Unlock()
-				return nil, errors.New("站点已不存在或无法读取，未删除目录")
+				return nil, localize.Error("error.site_does_not_exist_or_is_not")
 			}
 			if current.Name != row.Name || current.Root != row.Root {
 				m.mu.Unlock()
-				return nil, errors.New("站点名称或目录已变更，请重新确认")
+				return nil, localize.Error("error.site_name_or_directory_changed_please_reconfirm")
 			}
 			if allowed, reason := m.canDelete(current); !allowed {
 				m.mu.Unlock()
-				return nil, errors.New(reason)
+				return nil, localize.Error(reason)
 			}
 			if e := m.changeProject(ctx, &current, current, true, func() error { return m.deleteRecord(current) }); e != nil {
 				m.mu.Unlock()
-				log.Line(e.Error())
+				log.Error(e)
 				return nil, e
 			}
 			m.mu.Unlock()
-			log.Line("站点配置已删除并提交，开始清理授权目录")
+			log.Event(localize.New("task.site_configuration_removed_cleaning_up_authorized_directories"))
 			// WalkDir 不跟随符号链接，取消后保留真实残留，站点删除不伪回滚。
 			paths := []string{}
 			e := filepath.WalkDir(current.Root, func(path string, entry fs.DirEntry, e error) error {
@@ -786,8 +788,8 @@ func (m *Module) delete(c *gin.Context) {
 			result := gin.H{"siteDeleted": true, "directoryDeleted": e == nil}
 			if e != nil {
 				result["remainingPath"] = current.Root
-				log.Line("站点已删除，目录清理失败，残留路径：" + current.Root)
-				return result, errors.New("站点已删除，目录清理失败，请检查任务残留路径")
+				log.Event(localize.New("task.site_deleted_directory_cleanup_failed_residual_path", current.Root))
+				return result, localize.Error("error.site_deleted_directory_cleanup_failed_check_the")
 			}
 			return result, nil
 		})
@@ -803,7 +805,7 @@ func (m *Module) delete(c *gin.Context) {
 		response.OK(c, gin.H{"taskId": id})
 		return
 	}
-	auditSite(c, "", "保留网站目录")
+	auditSite(c, "", localize.New("audit.website.keep_directory"))
 	release, e := m.tasks.Acquire("website:" + row.ID)
 	if e != nil {
 		failure(c, e)
@@ -818,7 +820,7 @@ func (m *Module) delete(c *gin.Context) {
 }
 
 func (m *Module) deleteRecord(row store.Website) error {
-	return m.db.Transaction(func(tx *gorm.DB) error {
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
 		if e := store.DisableTargetJobs(tx, "backup_site", row.ID, "", "静态网站已删除"); e != nil {
 			return e
 		}
@@ -828,8 +830,21 @@ func (m *Module) deleteRecord(row store.Website) error {
 		if e := tx.Delete(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID}).Error; e != nil {
 			return e
 		}
+		if e := tx.Exec("DELETE FROM website_cdn WHERE site_id = ?", row.ID).Error; e != nil {
+			return e
+		}
+		if e := tx.Exec("DELETE FROM waf_site_policies WHERE site_id = ?", row.ID).Error; e != nil {
+			return e
+		}
 		return tx.Delete(&row).Error
-	})
+	}); err != nil {
+		return err
+	}
+	_ = os.RemoveAll(m.siteSnapshotsDir(row.ID))
+	m.trafficMu.Lock()
+	delete(m.traffic, row.ID)
+	m.trafficMu.Unlock()
+	return nil
 }
 
 // 行内备注独立写入，不触发OpenResty重载或覆盖其他站点配置。
@@ -841,7 +856,7 @@ func (m *Module) saveRemark(c *gin.Context) {
 		return
 	}
 	if !utf8.ValidString(in.Remark) || utf8.RuneCountInString(in.Remark) > 512 || strings.ContainsRune(in.Remark, 0) {
-		response.Fail(c, response.Invalid, "备注最多512字，不能包含空字符")
+		response.FailEvent(c, response.Invalid, "api.up_to_512_words_not_to_include")
 		return
 	}
 	row, ok := m.row(c)
@@ -852,7 +867,7 @@ func (m *Module) saveRemark(c *gin.Context) {
 		failure(c, errStorage)
 		return
 	}
-	auditSite(c, "", "备注 "+auditValue(row.Remark)+" → "+auditValue(in.Remark))
+	auditSite(c, "", localize.New("audit.website.note_change", auditValue(row.Remark), auditValue(in.Remark)))
 	response.OK(c, gin.H{"remark": in.Remark})
 }
 
@@ -862,12 +877,12 @@ func (m *Module) fixPermissions(c *gin.Context) {
 		return
 	}
 	if row.Root == "" {
-		response.Fail(c, response.Invalid, "该网站未配置站点目录")
+		response.FailEvent(c, response.Invalid, "api.the_site_does_not_configure_the_site")
 		return
 	}
 	realRoot, err := m.policy.Check(row.Root, true)
 	if err != nil {
-		response.Fail(c, response.Invalid, "站点目录受保护或无效")
+		response.FailEvent(c, response.Invalid, "api.site_directory_protected_or_invalid")
 		return
 	}
 	uid, gid, ownerLabel := 0, 0, "root"
@@ -888,7 +903,7 @@ func (m *Module) fixPermissions(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		response.Fail(c, response.System, "修复目录权限失败："+response.Summary(err.Error()))
+		response.FailEvent(c, response.System, "api.failed_to_repair_directory_permissions", response.Summary(err.Error()))
 		return
 	}
 	response.OK(c, gin.H{"owner": ownerLabel, "mode": "755"})

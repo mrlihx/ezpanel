@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -88,7 +91,7 @@ func normalizePermissions(raw string) (string, error) {
 	for part := range strings.SplitSeq(raw, ",") {
 		module := permissionModule(strings.TrimSpace(part))
 		if !slices.Contains(validPermissionModules, module) {
-			return "", errors.New("权限模块无效，全部权限须单独使用 *")
+			return "", localize.Error("error.permission_module_is_invalid_and_all_permissions")
 		}
 		if !slices.Contains(modules, module) {
 			modules = append(modules, module)
@@ -107,16 +110,19 @@ func (s Session) IsAdminSession() bool {
 
 func RequireAdminSession(c *gin.Context) bool {
 	if !Current(c).IsAdminSession() {
-		response.Fail(c, response.Forbidden, "请使用管理员账号登录面板后操作")
+		response.FailEvent(c, response.Forbidden, "api.please_use_the_administrator_account_login_panel")
 		return false
 	}
+	c.Set("panel.requireAdminSession", true)
 	return true
 }
+
+func RequiresAdminSession(c *gin.Context) bool { return c.GetBool("panel.requireAdminSession") }
 
 func RequireInteractiveSession(c *gin.Context) bool {
 	session := Current(c)
 	if session.Token == "" || session.User.ID == 0 || session.User.Disabled || session.IsAPIToken {
-		response.Fail(c, response.Forbidden, "请登录面板后操作")
+		response.FailEvent(c, response.Forbidden, "api.please_login_to_the_panel_before_operation")
 		return false
 	}
 	return true
@@ -147,9 +153,31 @@ func (s Session) CanAccessModule(module string) bool {
 	return true
 }
 
+func UserHasFilePermission(user store.User) bool {
+	if user.ID == 0 || user.Disabled {
+		return false
+	}
+	return effectiveRole(user) == "admin" || slices.Contains(strings.Split(effectivePermissions(user), ","), "file")
+}
+
+func (s Session) CanUseFileManager() bool {
+	return s.Token != "" && !s.IsAPIToken && UserHasFilePermission(s.User)
+}
+
+func RequireFileSession(c *gin.Context) bool {
+	if !RequireInteractiveSession(c) {
+		return false
+	}
+	if !UserHasFilePermission(Current(c).User) {
+		response.FailEvent(c, response.Forbidden, "api.no_access_to_the_module")
+		return false
+	}
+	return true
+}
+
 func RequireModule(c *gin.Context, module string) bool {
 	if !Current(c).CanAccessModule(module) {
-		response.Fail(c, response.Forbidden, "无权访问该模块")
+		response.FailEvent(c, response.Forbidden, "api.no_access_to_the_module")
 		return false
 	}
 	return true
@@ -181,7 +209,7 @@ func (s *Service) ensureSystemUser() {
 func parseUserIDParam(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		response.Fail(c, response.Invalid, "用户 ID 无效")
+		response.FailEvent(c, response.Invalid, "api.user_id_invalid")
 		return 0, false
 	}
 	return uint(id), true
@@ -213,23 +241,23 @@ func (s *Service) createUser(c *gin.Context) {
 	}
 	p.Username = strings.TrimSpace(p.Username)
 	if err := ValidateUsername(p.Username); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := ValidatePassword(p.Password); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if p.Role == "" {
 		p.Role = "user"
 	}
 	if !slices.Contains(validRoles, p.Role) {
-		response.Fail(c, response.Invalid, "角色无效")
+		response.FailEvent(c, response.Invalid, "api.role_invalid")
 		return
 	}
 	perms, err := normalizePermissions(p.Permissions)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if p.Role == "admin" {
@@ -241,7 +269,7 @@ func (s *Service) createUser(c *gin.Context) {
 		return
 	}
 	if existing > 0 {
-		response.Fail(c, response.Conflict, "用户名已存在")
+		response.FailEvent(c, response.Conflict, "api.username_already_exists")
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(p.Password), bcrypt.DefaultCost)
@@ -282,18 +310,18 @@ func (s *Service) updateUserStatus(c *gin.Context) {
 	var target store.User
 	if err := s.db.First(&target, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "用户不存在")
+			response.FailEvent(c, response.NotFound, "api.user_does_not_exist")
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
 		return
 	}
 	if target.IsSystem && !p.Enabled {
-		response.Fail(c, response.Forbidden, "不能停用系统默认账号")
+		response.FailEvent(c, response.Forbidden, "api.cannot_disable_system_default_account")
 		return
 	}
 	if target.ID == Current(c).User.ID && !p.Enabled {
-		response.Fail(c, response.Forbidden, "不能停用当前登录账号")
+		response.FailEvent(c, response.Forbidden, "api.cannot_disable_current_login_account")
 		return
 	}
 	disabled := !p.Enabled
@@ -336,20 +364,20 @@ func (s *Service) updateUserPassword(c *gin.Context) {
 	if p.Username != nil {
 		*p.Username = strings.TrimSpace(*p.Username)
 		if err := ValidateUsername(*p.Username); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
 	if p.Password != "" || p.Username == nil {
 		if err := ValidatePassword(p.Password); err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
 	var target store.User
 	if err := s.db.First(&target, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "用户不存在")
+			response.FailEvent(c, response.NotFound, "api.user_does_not_exist")
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
@@ -383,15 +411,14 @@ func (s *Service) updateUserPassword(c *gin.Context) {
 	})
 	if err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(err.Error(), "UNIQUE constraint failed: users.username") {
-			response.Fail(c, response.Conflict, "用户名已存在")
+			response.FailEvent(c, response.Conflict, "api.username_already_exists")
 			return
 		}
 		response.Fail(c, response.Internal, "")
 		return
 	}
 	if p.Username != nil {
-		c.Set("panel.auditAction", "修改面板账号")
-		s.audit(c, "修改面板账号", true, 0)
+		s.audit(c, "audit.edit_panel_user", true, 0)
 	} else {
 		s.audit(c, "user-password", true, 0)
 	}
@@ -414,23 +441,23 @@ func (s *Service) updateUserPermissions(c *gin.Context) {
 	var target store.User
 	if err := s.db.First(&target, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "用户不存在")
+			response.FailEvent(c, response.NotFound, "api.user_does_not_exist")
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
 		return
 	}
 	if target.IsSystem {
-		response.Fail(c, response.Forbidden, "不能修改系统默认账号的权限")
+		response.FailEvent(c, response.Forbidden, "api.the_default_system_account_permissions_cannot_be")
 		return
 	}
 	if !slices.Contains(validRoles, p.Role) {
-		response.Fail(c, response.Invalid, "角色无效")
+		response.FailEvent(c, response.Invalid, "api.role_invalid")
 		return
 	}
 	perms, err := normalizePermissions(p.Permissions)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if p.Role == "admin" {
@@ -458,18 +485,18 @@ func (s *Service) deleteUser(c *gin.Context) {
 	var target store.User
 	if err := s.db.First(&target, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "用户不存在")
+			response.FailEvent(c, response.NotFound, "api.user_does_not_exist")
 		} else {
 			response.Fail(c, response.Internal, "")
 		}
 		return
 	}
 	if target.IsSystem {
-		response.Fail(c, response.Forbidden, "不能删除系统默认账号")
+		response.FailEvent(c, response.Forbidden, "api.cannot_delete_system_default_account")
 		return
 	}
 	if target.ID == Current(c).User.ID {
-		response.Fail(c, response.Forbidden, "不能删除当前登录账号")
+		response.FailEvent(c, response.Forbidden, "api.cannot_delete_current_login_account")
 		return
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -477,6 +504,22 @@ func (s *Service) deleteUser(c *gin.Context) {
 			return err
 		}
 		if err := tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&store.Setting{}, "key IN ?", []string{totpUserKey(target.ID), fmt.Sprintf("auth_last_login_ip_%d", target.ID)}).Error; err != nil {
+			return err
+		}
+		// 旧版配置只能属于一个账号，删除前核对归属。
+		var legacy store.Setting
+		if err := tx.Take(&legacy, "key = ?", totpSettingKey).Error; err == nil {
+			raw, err := store.Decrypt(s.cfg.AESKey, legacy.Value)
+			var cfg totpConfig
+			if err == nil && json.Unmarshal([]byte(raw), &cfg) == nil && cfg.UserID == target.ID {
+				if err := tx.Delete(&legacy).Error; err != nil {
+					return err
+				}
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 		return tx.Delete(&target).Error

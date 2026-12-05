@@ -1,11 +1,12 @@
 package pkgmgr
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"ezpanel/internal/localize"
 )
 
 func phpExtensionDependencies(name string, apt bool) []string {
@@ -73,7 +74,7 @@ func phpExtensionConfigure(name, installDir string) ([]string, error) {
 				}
 			}
 		}
-		return nil, errors.New("请先安装Oracle Instant Client Basic和SDK到应用目录 apps/oracle/instantclient 或 /opt/oracle/instantclient 目录")
+		return nil, localize.Error("error.please_install_oracle_industrial_basic_and_sdk")
 	case "mcrypt", "imagick", "yaml", "msgpack", "xsl", "pgsql", "pdo_pgsql", "readline", "snmp", "pspell", "bz2", "gmp", "zmq", "ssh2", "smbclient":
 		return []string{"--with-" + strings.ReplaceAll(name, "_", "-")}, nil
 	case "enchant":

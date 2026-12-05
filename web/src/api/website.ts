@@ -204,6 +204,28 @@ export const deleteWebsite = (
     params: { deleteFiles, confirmName },
     silentError: true,
   });
+export type CertificateDeployment = {
+  siteId: string;
+  siteName: string;
+  bindingId: string;
+  domains: string[];
+  issuer: string;
+  expireAt?: string;
+};
+export const certificateDeployments = (
+  certificateId: string,
+  keyword: string,
+  signal?: AbortSignal,
+) =>
+  request<{ list: CertificateDeployment[] }>(
+    '/api/websites/certificate-deployments',
+    {
+      params: { certificateId, keyword },
+      signal,
+      silentError: true,
+    },
+  );
+
 export const saveSSLBinding = (
   id: string,
   data: {
@@ -212,7 +234,8 @@ export const saveSSLBinding = (
     cert?: string;
     key?: string;
     domains?: string[];
-    forceHttps: boolean;
+    forceHttps?: boolean;
+    preserveForceHttps?: boolean;
     allowDomainMismatch?: boolean;
   },
 ) =>

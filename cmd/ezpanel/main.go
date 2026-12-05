@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"ezpanel/internal/catalog"
 	"ezpanel/internal/config"
 	"ezpanel/internal/geoip"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/module/alerts"
 	backupmodule "ezpanel/internal/module/backup"
@@ -54,6 +56,7 @@ import (
 
 func main() {
 	args := os.Args[1:]
+	cliLocale = loadCLILanguage(args)
 	var err error
 	if len(args) == 0 {
 		err = runMenu()
@@ -61,7 +64,7 @@ func main() {
 		err = run(args)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, cliLocale.RenderError(err))
 		os.Exit(1)
 	}
 }
@@ -77,7 +80,7 @@ func run(args []string) error {
 	showHelp := command == "help"
 	if showHelp {
 		if len(args) != 1 {
-			return errors.New("用法：ezpanel help [命令]")
+			return localize.Error("error.usage_ezpanel_help_command")
 		}
 		if args[0] != "--help" && args[0] != "-h" {
 			command = args[0]
@@ -85,7 +88,7 @@ func run(args []string) error {
 	}
 	index := slices.IndexFunc(panelCommands, func(item panelCommand) bool { return item.name == command })
 	if index < 0 {
-		return fmt.Errorf("未知命令 %q，请运行 ezpanel help", command)
+		return localize.Error("error.unknown_command_please_run_ezpanel_help", fmt.Sprintf("%q", command))
 	}
 	if showHelp {
 		panelCommands[index].printHelp()
@@ -93,26 +96,32 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet("ezpanel "+command, flag.ContinueOnError)
 	flags.Usage = panelCommands[index].printHelp
-	install := flags.String("install-dir", "/opt/ezpanel", "安装目录")
-	dev := flags.Bool("dev", false, "开发模式，保留认证与来源校验")
-	init := flags.Bool("init", false, "交互初始化后退出")
+	install := flags.String("install-dir", "/opt/ezpanel", cliText("cli.flag.install_dir"))
+	dev := flags.Bool("dev", false, cliText("cli.flag.dev"))
+	init := flags.Bool("init", false, cliText("cli.flag.init"))
 	releaseTag := false
+	purgePreview := false
+	listenAddress := false
 	options := adminOptions{}
 	switch command {
 	case "version":
-		flags.BoolVar(&releaseTag, "tag", false, "显示完整发布标签")
+		flags.BoolVar(&releaseTag, "tag", false, cliText("cli.flag.tag"))
+	case "purge":
+		flags.BoolVar(&purgePreview, "preview", false, cliText("cli.flag.preview"))
 	case "reset-port":
-		flags.IntVar(&options.port, "port", 0, "新监听端口")
+		flags.IntVar(&options.port, "port", 0, cliText("cli.flag.port"))
 	case "external-access":
-		flags.StringVar(&options.accessMode, "mode", "", "on 开启或 off 关闭")
+		flags.StringVar(&options.accessMode, "mode", "", cliText("cli.flag.access_mode"))
 	case "reset-entry":
-		flags.StringVar(&options.entry, "entry", "", "新安全入口，留空随机生成")
+		flags.StringVar(&options.entry, "entry", "", cliText("cli.flag.entry"))
 	case "reset-username":
-		flags.StringVar(&options.username, "username", "", "新管理员用户名")
+		flags.StringVar(&options.username, "username", "", cliText("cli.flag.username"))
+	case "info":
+		flags.BoolVar(&listenAddress, "listen-address", false, cliText("cli.flag.listen_address"))
 	case "unlock-login":
-		flags.StringVar(&options.ip, "ip", "", "解锁的来源 IP")
+		flags.StringVar(&options.ip, "ip", "", cliText("cli.flag.source_ip"))
 	case "logs":
-		flags.BoolVar(&options.follow, "follow", false, "持续显示日志")
+		flags.BoolVar(&options.follow, "follow", false, cliText("cli.flag.follow"))
 	}
 	if e := flags.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
@@ -121,7 +130,7 @@ func run(args []string) error {
 		return e
 	}
 	if flags.NArg() != 0 {
-		return errors.New("存在未识别的参数，请运行 ezpanel help")
+		return localize.Error("error.there_are_unrecognized_parameters_run_ezpanel_help")
 	}
 	if command == "version" {
 		if releaseTag {
@@ -132,12 +141,12 @@ func run(args []string) error {
 		return nil
 	}
 	if !*dev && (runtime.GOOS != "linux" || os.Geteuid() != 0) {
-		return errors.New("正式模式仅支持Linux本机root")
+		return localize.Error("error.the_official_mode_supports_linux_only_root")
 	}
 	syscall.Umask(0077)
 	if *init {
 		if command != "server" {
-			return errors.New("仅server支持初始化")
+			return localize.Error("error.only_server_supports_initialization")
 		}
 		return initialize(*install, *dev)
 	}
@@ -148,12 +157,15 @@ func run(args []string) error {
 	if command == "hardening-recover" {
 		return recoverHardening(*install)
 	}
+	if command == "purge" {
+		return runPanelPurge(*install, purgePreview, bufio.NewReader(os.Stdin))
+	}
 	if command == "upgrade" || command == "uninstall" {
 		return runPanelInstaller(*install, command)
 	}
 	cfg, e := config.Load(*install)
 	if e != nil {
-		return errors.New("未初始化或配置无效，请在本机交互运行 ezpanel server --init")
+		return localize.Error("error.not_initialized_or_configured_invalid_please_interoperable")
 	}
 	cfg.Dev = *dev
 	if command == "ready" {
@@ -165,6 +177,10 @@ func run(args []string) error {
 	addr := net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port))
 	switch command {
 	case "info":
+		if listenAddress {
+			fmt.Println(addr)
+			return nil
+		}
 		return printPanelInfo(cfg)
 	case "reset-port", "reset-entry", "external-access", "clear-domain", "disable-ssl":
 		return resetPanelAccess(command, cfg, options)
@@ -180,9 +196,10 @@ func run(args []string) error {
 	store.SetOpLogPath(db, filepath.Join(cfg.Layout().LogDir(), "panel", "op_logs.jsonl"))
 	sqlDB, _ := db.DB()
 	defer sqlDB.Close()
+	defer store.CloseOpLogs(db)
 	var count int64
 	if db.Model(&store.User{}).Count(&count).Error != nil || count == 0 {
-		return errors.New("管理员未初始化，拒绝启动")
+		return localize.Error("error.administrator_is_not_initialised_no_startup")
 	}
 	runtimeLog, e := logview.StartRuntime(cfg.DataDir())
 	if e != nil {
@@ -192,6 +209,9 @@ func run(args []string) error {
 	cfg = config.Shared(cfg)
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(50)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(48 << 20)
 	}
 	a, e := auth.New(db, cfg)
 	if e != nil {
@@ -237,6 +257,9 @@ func run(args []string) error {
 	go func() { _, _ = packages.PHPCLIStatus(ctx) }()
 	go packages.Cleanup(ctx)
 	security := securitymodule.New(cfg, a)
+	if err := security.ReconcilePanelPort(ctx); err != nil {
+		slog.Warn("runtime.failed_to_sync_panel_firewall_port", "error", err)
+	}
 	if e = security.ConfigureHardening(ctx); e != nil {
 		return e
 	}
@@ -300,6 +323,14 @@ func run(args []string) error {
 		return e
 	}
 	defer wafMod.Close()
+	if _, err := os.Stat(filepath.Join(cfg.Layout().WAFDir(), "core.lua")); err == nil {
+		if err := wafMod.SyncEngine(ctx, false); err != nil {
+			slog.Warn("runtime.waf_sync_failed", "error", err)
+		}
+	}
+	if err := files.SetWebDAVRuntime(ctx, packages, security.SyncWebDAVPort, websites.OpenRestyWorker, websites.CheckWebDAVPort); err != nil {
+		slog.Warn("runtime.webdav_start_failed", "error", err)
+	}
 	router.RegisterModule(wafMod)
 	backups.SetMigrationHooks(websites.ValidateMigratedSite, wafMod.SyncEngine)
 	siteMonitorMod, e := sitemonitor.New(db, cfg, wafMod.SyncEngine)
@@ -307,6 +338,7 @@ func run(args []string) error {
 		return e
 	}
 	defer siteMonitorMod.Close()
+	siteMonitorMod.SetAuth(a)
 	go siteMonitorMod.Run(ctx)
 	router.RegisterModule(siteMonitorMod)
 	mcpMod := mcpmodule.New(db, cfg)
@@ -320,15 +352,20 @@ func run(args []string) error {
 		}
 		return ports
 	}
+	backups.SetManagementPorts(managementPorts)
 	crons.SetBlockedPorts(func() []int { return append(managementPorts(), cfg.Current().Port) })
 	alertModule := alerts.New(db, cfg, packages, managementPorts)
+	defer alertModule.StopUptime()
 	alertModule.SetNotificationProviders(plugins)
 	alertModule.SetPluginChecks(plugins)
+	certificates.SetAlertCleanup(alertModule.RemoveCertificateAlerts)
 	wafMod.SetAlertSender(alertModule)
 	a.SetAlertSender(alertModule)
 	crons.SetAlertSender(cronAlertAdapter{alerts: alertModule})
 	files.RegisterPublicRoutes(router.Engine)
 	toolboxMod.SetWAFCleanup(wafMod.CleanupHistory)
+	toolboxMod.SetMonitorCompact(siteMonitorMod.CompactLogs)
+	toolboxMod.SetDockerUsage(docker.CleanupUsage)
 	router.RegisterModule(mcpMod)
 	router.RegisterModule(alertModule)
 	router.RegisterModule(plugins)
@@ -346,7 +383,7 @@ func run(args []string) error {
 			return err
 		}
 		if err := mcpMod.SyncPanelListener(ctx, next); err != nil {
-			slog.Warn("MCP 监听未启动", "error", err)
+			slog.Warn("runtime.mcp_listening_not_started", "error", err)
 		}
 		return nil
 	}
@@ -356,7 +393,7 @@ func run(args []string) error {
 	}
 	router.RegisterModule(settings)
 	certificates.SetRenewalDeployer(func(ctx context.Context, id string) error {
-		return errors.Join(websites.ApplyRenewedCertificate(ctx, id), settings.ApplyRenewedCertificate(ctx, id))
+		return errors.Join(websites.ApplyRenewedCertificate(ctx, id), settings.ApplyRenewedCertificate(ctx, id), files.ApplyRenewedWebDAVCertificate(ctx, id))
 	})
 	crons.SetCertificateRenewer(certificates.RenewDue)
 	crons.SetProjectRestarter(websites.RestartProject)
@@ -365,7 +402,7 @@ func run(args []string) error {
 	}
 	go packages.StartDailyUpdateCheck(ctx)
 	if err := websites.UpgradeManagedSiteConfigs(ctx); err != nil {
-		slog.Warn("升级网站配置失败", "error", err)
+		slog.Warn("runtime.upgrading_of_website_configuration_failed", "error", err)
 	}
 	go websites.StartProjectsOnBoot(ctx)
 	go packages.RunDatabaseLogRotation(ctx)
@@ -374,7 +411,7 @@ func run(args []string) error {
 	go toolboxMod.RunCleanupScheduler(ctx)
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	slog.Info("面板已启动", "listen", addr, "dev", *dev)
+	slog.Info("runtime.panel_started", "listen", addr, "dev", *dev)
 	var serveErr error
 	select {
 	case serveErr = <-entrance.Errors:
@@ -385,7 +422,7 @@ func run(args []string) error {
 	defer finish()
 	_ = entrance.Close(shutdown)
 	if err := mcpMod.Close(shutdown); err != nil {
-		slog.Warn("关闭 MCP 监听或清理端口规则失败", "error", err)
+		slog.Warn("runtime.failed_to_close_mcp_listening_or_cleaning", "error", err)
 	}
 	return serveErr
 }
@@ -404,13 +441,13 @@ func randomUsername() (string, error) {
 
 func initialize(install string, dev bool) error {
 	if !terminal() {
-		return errors.New("初始化需要交互终端")
+		return localize.Error("error.initialization_requires_interactive_terminals")
 	}
 	if _, e := os.Stat(filepath.Join(install, "data", "config.yaml")); !os.IsNotExist(e) {
-		return errors.New("配置已存在，拒绝覆盖")
+		return localize.Error("error.configure_exists_denied_overwrite")
 	}
 	if _, e := os.Stat(filepath.Join(install, "data", "panel.db")); !os.IsNotExist(e) {
-		return errors.New("数据库已存在，拒绝覆盖")
+		return localize.Error("error.database_exists_denied_overwrite")
 	}
 	var cfg config.Config
 	var listener net.Listener
@@ -429,7 +466,7 @@ func initialize(install string, dev bool) error {
 		}
 	}
 	if listener == nil {
-		return errors.New("无法绑定初始化端口")
+		return localize.Error("error.could_not_bind_initialize_port")
 	}
 	defer listener.Close()
 	if !dev {
@@ -439,7 +476,7 @@ func initialize(install string, dev bool) error {
 		err := packages.EnsureDockerCompose(ctx, func(line string) { fmt.Println(line) })
 		cancel()
 		if err != nil {
-			return fmt.Errorf("准备 Docker Compose 失败：%w", err)
+			return localize.Wrap("error.failed_to_prepare_docker_compose", 0, err)
 		}
 	}
 	username, e := randomUsername()
@@ -483,14 +520,14 @@ func initialize(install string, dev bool) error {
 		defer cancel()
 		if err := securitymodule.New(cfg, nil).EnableInitialFirewall(ctx); err != nil {
 			closeErr := sqlDB.Close()
-			return errors.Join(fmt.Errorf("启用默认系统防火墙失败：%w", err), closeErr,
+			return errors.Join(localize.Wrap("error.failed_to_enable_the_default_system_firewall", 0, err), closeErr,
 				os.Remove(filepath.Join(cfg.DataDir(), "config.yaml")),
 				os.Remove(filepath.Join(cfg.DataDir(), "panel.db")))
 		}
 	}
-	fmt.Println("初始化完成")
+	fmt.Println(cliText("cli.init.complete"))
 	printPanelAddress(cfg)
-	fmt.Printf("用户名: %s\n初始密码（仅显示一次）: %s\n", username, password)
+	fmt.Print(cliAccessText("cli.init.credentials", username, password))
 	return nil
 }
 

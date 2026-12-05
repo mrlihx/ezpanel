@@ -18,6 +18,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
@@ -61,7 +62,7 @@ func containerMounts(input []containerMountInput) ([]map[string]any, error) {
 		target := path.Clean(v.Target)
 		if (v.Type != "bind" && v.Type != "volume") || !strings.HasPrefix(v.Target, "/") ||
 			v.Source == "" || (v.Type == "bind" && !strings.HasPrefix(v.Source, "/")) || targets[target] {
-			return nil, errors.New("挂载路径无效或容器路径重复")
+			return nil, localize.Error("error.mount_path_invalid_or_container_path_repeated")
 		}
 		mounts = append(mounts, v.config())
 		targets[target] = true
@@ -216,14 +217,14 @@ func (m *Module) recreateContainer(c *gin.Context) {
 		for _, entry := range *in.Env {
 			name, _, found := strings.Cut(entry, "=")
 			if !found || name == "" || strings.ContainsAny(entry, "\x00\r\n") {
-				response.Fail(c, response.Invalid, "环境变量须为 NAME=value")
+				response.FailEvent(c, response.Invalid, "api.environmental_variable_to_name_value")
 				return
 			}
 		}
 	}
 	in.Name, in.Image = strings.TrimSpace(in.Name), strings.TrimSpace(in.Image)
 	if (in.Name != "" && !resourceName.MatchString(in.Name)) || (in.Upgrade && in.Image == "") || (in.Image != "" && !validImage(in.Image)) {
-		response.Fail(c, response.Invalid, "容器名称或镜像引用无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_container_name_or_image_reference")
 		return
 	}
 	bindings := map[string][]map[string]string{}
@@ -233,7 +234,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 			_, ipErr := netip.ParseAddr(ip)
 			if port.Host < 0 || port.Host > 65535 || port.Container < 1 || port.Container > 65535 ||
 				(port.Protocol != "tcp" && port.Protocol != "udp" && port.Protocol != "sctp") || (ip != "" && ipErr != nil) {
-				response.Fail(c, response.Invalid, "端口映射或监听地址无效")
+				response.FailEvent(c, response.Invalid, "api.invalid_port_map_or_listening_address")
 				return
 			}
 			hostPort := ""
@@ -249,7 +250,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 		var err error
 		requestedMounts, err = containerMounts(*in.Mounts)
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 	}
@@ -270,10 +271,10 @@ func (m *Module) recreateContainer(c *gin.Context) {
 		var labels map[string]string
 		_ = json.Unmarshal(old.Config["Labels"], &labels)
 		if owner := containerConfigOwner(labels); owner != "" {
-			return nil, fmt.Errorf("请从%s修改配置或升级此容器", owner)
+			return nil, localize.Error("error.from_modify_or_upgrade_this_packaging", fmt.Sprintf("%s", owner))
 		}
 		if old.State.Paused || string(old.HostConfig["AutoRemove"]) == "true" {
-			return nil, errors.New("请先恢复暂停的容器。自动删除模式的容器无法保留旧容器")
+			return nil, localize.Error("error.please_restore_the_suspended_container_the_automatically")
 		}
 		name := in.Name
 		oldName := strings.TrimPrefix(old.Name, "/")
@@ -286,7 +287,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 		}
 		if in.Image != "" && in.Pull {
 			image = imagePullReference(image)
-			log.Line("拉取目标镜像 " + image)
+			log.Event(localize.New("task.pull_the_target_image", image))
 			if err := m.stream(ctx, "/images/create?fromImage="+url.QueryEscape(image), authHeader, log.Line); err != nil {
 				return nil, err
 			}
@@ -298,7 +299,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 			return nil, err
 		}
 		if in.Upgrade && !in.Force && selected.ID == old.Image {
-			log.Line("容器已使用目标镜像")
+			log.Event(localize.New("task.the_container_is_mirrored_with_target"))
 			return gin.H{"id": old.ID}, nil
 		}
 		body := map[string]any{}
@@ -356,7 +357,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 		}
 		if in.Mounts != nil {
 			if len(inherited) != 0 {
-				return nil, errors.New("容器通过 VolumesFrom 继承挂载，请修改原配置")
+				return nil, localize.Error("error.packaging_mounted_through_volumesfrom_inheritance_change_the")
 			}
 			manageContainerMounts(old, *in.Mounts, requestedMounts, mounts, binds, hostConfig)
 		} else if len(inherited) == 0 {
@@ -397,7 +398,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 			}
 			body["NetworkingConfig"] = gin.H{"EndpointsConfig": endpoints}
 		}
-		log.Line("保留旧容器与挂载数据，应用新配置")
+		log.Event(localize.New("task.keep_old_packagings_and_mounted_data_and"))
 		// 先禁用旧容器的自动重启，避免备份容器在 Docker 重启后抢占端口。
 		policy := old.HostConfig["RestartPolicy"]
 		if err := m.json(ctx, "POST", containerPath+"/update", gin.H{"RestartPolicy": gin.H{"Name": "no"}}, nil); err != nil {
@@ -423,9 +424,9 @@ func (m *Module) recreateContainer(c *gin.Context) {
 				errs = append(errs, m.json(recovery, "POST", containerPath+"/start", nil, nil))
 			}
 			if err := errors.Join(errs...); err != nil {
-				return fmt.Errorf("%w；恢复旧容器失败：%v", cause, err)
+				return localize.Wrap("error.restoring_old_containers_failed", 0, cause, err)
 			}
-			log.Line("已恢复旧容器")
+			log.Event(localize.New("task.recovered_old_container"))
 			return cause
 		}
 		if old.State.Running {
@@ -446,7 +447,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 				return nil, rollback(err)
 			}
 		}
-		log.Line("已创建新容器，旧容器保留为 " + backup)
+		log.Event(localize.New("task.new_container_created_old_container_retained_as", backup))
 		return gin.H{"id": out.ID, "name": name, "backup": backup}, nil
 	})
 	if err != nil {
@@ -471,7 +472,7 @@ func (m *Module) commitContainer(c *gin.Context) {
 	}
 	in.Image = strings.TrimSpace(in.Image)
 	if !validImage(in.Image) || strings.Contains(in.Image, "@") || strings.HasPrefix(in.Image, "-") || len(in.Author) > 256 || len(in.Comment) > 1024 {
-		response.Fail(c, response.Invalid, "镜像名称、作者或描述无效")
+		response.FailEvent(c, response.Invalid, "api.invalid_image_name_author_or_description")
 		return
 	}
 	bin, err := executor.LookPath("docker")
@@ -481,13 +482,13 @@ func (m *Module) commitContainer(c *gin.Context) {
 	}
 	session := auth.Current(c)
 	taskID, err := m.tasks.Submit(task.Meta{Module: "docker", Action: "commit", ResourceID: id, Target: in.Image, LockKey: "docker:container:" + id, Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
-		log.Line("生成镜像 " + in.Image + "，挂载数据卷不会进入镜像")
+		log.Event(localize.New("task.creating_image_mounted_volumes_are_excluded", in.Image))
 		result, err := executor.RunEnv(ctx, time.Hour, append(executor.DefaultEnv(), "DOCKER_HOST=unix:///var/run/docker.sock"), bin, "container", "commit", "--author", in.Author, "--message", in.Comment, id, in.Image)
 		if err != nil {
-			return nil, fmt.Errorf("生成镜像失败：%s", result.Stderr)
+			return nil, localize.Error("error.failed_to_build_the_image", fmt.Sprintf("%s", result.Stderr))
 		}
 		imageID := strings.TrimSpace(result.Stdout)
-		log.Line("镜像已生成 " + imageID)
+		log.Event(localize.New("task.image_generated", imageID))
 		return gin.H{"imageId": imageID, "image": in.Image, "export": in.Export}, nil
 	})
 	if err != nil {
@@ -507,7 +508,7 @@ func (m *Module) imageArchive(c *gin.Context) {
 	path := "/images/" + id + "/get"
 	if image != "" {
 		if !validImage(image) {
-			response.Fail(c, response.Invalid, "镜像引用无效")
+			response.FailEvent(c, response.Invalid, "api.image_reference_invalid")
 			return
 		}
 		path = "/images/get?names=" + url.QueryEscape(image)
