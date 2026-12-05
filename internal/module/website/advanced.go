@@ -338,7 +338,11 @@ func (m *Module) applyAllConfigs(ctx context.Context, defaultIDOverride *string,
 			}
 			changes[m.confPath(row.ID, false)] = fileChange{}
 			if row.Enabled {
-				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderWithOptions(row, row.ID == defID, extras)), mode: 0640, exists: true}
+				content, err := m.effectiveSiteConfig(row, row.ID == defID, extras)
+				if err != nil {
+					return err
+				}
+				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(content), mode: 0640, exists: true}
 			} else {
 				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderStopped(row)), mode: 0640, exists: true}
 			}

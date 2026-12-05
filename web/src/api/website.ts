@@ -76,6 +76,7 @@ export type Website = {
   sslEnabled: boolean;
   forceHttps: boolean;
   rewriteRule: string;
+  legacyPhpFallback?: boolean;
   redirectEnabled: boolean;
   redirectTarget: string;
   redirectCode: number;
@@ -249,11 +250,26 @@ export const deleteSSLBinding = (id: string, bindingId: string) =>
     `/api/websites/${encodeURIComponent(id)}/ssl/bindings/${encodeURIComponent(bindingId)}`,
     { method: 'DELETE', silentError: true },
   );
-export const siteConfig = (id: string) =>
-  request<{ content: string }>(
-    `/api/websites/${encodeURIComponent(id)}/config`,
-    { silentError: true },
-  );
+export type SiteConfiguration = {
+  content: string;
+  revision: string;
+  manual: boolean;
+  editable: boolean;
+};
+export type SiteConfigChange = { revision: string } & (
+  { content: string } | { reset: true }
+);
+export const siteConfig = (id: string, signal?: AbortSignal) =>
+  request<SiteConfiguration>(`/api/websites/${encodeURIComponent(id)}/config`, {
+    signal,
+    silentError: true,
+  });
+export const saveSiteConfig = (id: string, data: SiteConfigChange) =>
+  request<SiteConfiguration>(`/api/websites/${encodeURIComponent(id)}/config`, {
+    data,
+    method: 'PUT',
+    silentError: true,
+  });
 export const sslBindingCertificate = (
   id: string,
   bindingId: string,

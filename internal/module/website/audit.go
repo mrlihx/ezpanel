@@ -19,6 +19,7 @@ var websiteAuditActions = map[string]string{
 	"PUT /:id/remark": "audit.website.update_note", "POST /:id/enable": "audit.website.enable", "POST /:id/disable": "audit.website.disable",
 	"POST /:id/ssl": "audit.website.configure_ssl", "DELETE /:id/ssl": "audit.website.disable_ssl", "POST /:id/ssl/check": "audit.website.check_certificate_coverage",
 	"PUT /:id/rewrite": "audit.website.edit_rewrites", "PUT /:id/redirect": "audit.website.edit_redirect",
+	"PUT /:id/config":  "audit.website.edit_openresty_config",
 	"DELETE /:id/logs": "audit.website.clear_logs", "GET /:id/logs/download": "audit.website.download_logs",
 	"POST /nginx/reload":        "audit.website.reload_openresty",
 	"POST /:id/runtime-restart": "audit.website.restart_project", "PUT /:id/runtime-registry": "audit.website.change_registry",

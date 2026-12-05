@@ -56,6 +56,7 @@ export function NodeSettingsModal(props: ProjectSettingsProps) {
     { key: 'runtime-service' },
     { key: 'runtime-logs', label: translate('ui.project_log') },
     { key: 'logs', label: translate('ui.website_logs') },
+    { key: 'config' },
     { key: 'snapshots' },
     { key: 'clone' },
   ];

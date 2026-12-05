@@ -148,6 +148,7 @@ func (m *Module) saveRewrite(c *gin.Context) {
 		auditSite(c, "", localize.New("audit.website.saved_rewrites", strings.Count(in.Rule, "\n")+1))
 	}
 	row.RewriteRule = in.Rule
+	row.LegacyPHPFallback = false
 	if err := m.change(c.Request.Context(), row, false, nil, nil, func() error { return m.db.Save(&row).Error }); err != nil {
 		failure(c, err)
 		return

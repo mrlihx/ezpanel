@@ -54,6 +54,7 @@ export function executableProjectDialogs(
       { key: 'runtime-service' },
       { key: 'runtime-logs', label: translate('ui.project_log') },
       { key: 'logs', label: translate('ui.website_logs') },
+      { key: 'config' },
       { key: 'snapshots' },
       { key: 'clone' },
       ...(runtime === 'go' && !dialog.content.site.data?.runtimeVersion

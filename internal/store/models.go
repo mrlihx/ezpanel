@@ -103,6 +103,9 @@ type Website struct {
 	SSLAllowMismatch   bool         `json:"-" gorm:"column:ssl_allow_mismatch"`
 	LogDirectory       string       `json:"-" gorm:"column:log_directory"`
 	RewriteRule        string       `json:"rewriteRule" gorm:"column:rewrite_rule"`
+	LegacyPHPFallback  bool         `json:"-" gorm:"column:legacy_php_fallback"`
+	ConfigOverride     string       `json:"-" gorm:"column:config_override"`
+	ConfigBaseRevision string       `json:"-" gorm:"column:config_base_revision"`
 	RedirectEnabled    bool         `json:"redirectEnabled" gorm:"column:redirect_enabled"`
 	RedirectTarget     string       `json:"redirectTarget" gorm:"column:redirect_target"`
 	RedirectCode       int          `json:"redirectCode" gorm:"column:redirect_code;default:301"`

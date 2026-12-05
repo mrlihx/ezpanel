@@ -214,7 +214,7 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool, extras
 			if !rootProxy {
 				fmt.Fprintf(&b, "    error_page 404 /_ezpanel_404.html;\n    location = /_ezpanel_404.html {\n        internal;\n        root %s;\n        try_files /404.html =404;\n    }\n", m.pagesDir())
 				defaultRoot := "try_files $uri $uri/ =404;"
-				if row.PHPVersion != "" {
+				if row.PHPVersion != "" && row.LegacyPHPFallback {
 					defaultRoot = "try_files $uri $uri/ /index.php?$query_string;"
 				}
 				rule := row.RewriteRule
@@ -365,9 +365,18 @@ func (m *Module) changeWithCertificates(ctx context.Context, row store.Website, 
 			return e
 		}
 		if !remove {
+			if !row.Enabled && !previous.Enabled && row.ConfigOverride != "" {
+				if _, err := m.effectiveSiteConfig(row, false, extras); err != nil {
+					return err
+				}
+			}
 			if row.Enabled {
 				isDef := defaultSite != nil && defaultSite.ID == row.ID
-				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderWithOptions(row, isDef, extras)), mode: 0640, exists: true}
+				content, err := m.effectiveSiteConfig(row, isDef, extras)
+				if err != nil {
+					return err
+				}
+				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(content), mode: 0640, exists: true}
 			} else {
 				changes[m.confPath(row.ID, true)] = fileChange{content: []byte(m.renderStopped(row)), mode: 0640, exists: true}
 			}

@@ -71,6 +71,24 @@ func Open(path string) (*gorm.DB, error) {
 			return fail(e)
 		}
 	}
+	if !db.Migrator().HasColumn(&Website{}, "legacy_php_fallback") {
+		if e = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("ALTER TABLE websites ADD COLUMN legacy_php_fallback INTEGER NOT NULL DEFAULT 0").Error; err != nil {
+				return err
+			}
+			// 现有 PHP 站点继续使用原来的入口回退，直到重新保存伪静态。
+			return tx.Exec("UPDATE websites SET legacy_php_fallback = 1 WHERE type = 'static' AND php_version <> ''").Error
+		}); e != nil {
+			return fail(e)
+		}
+	}
+	for _, column := range []string{"config_override", "config_base_revision"} {
+		if !db.Migrator().HasColumn(&Website{}, column) {
+			if e = db.Exec("ALTER TABLE websites ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''").Error; e != nil {
+				return fail(e)
+			}
+		}
+	}
 	if !db.Migrator().HasColumn(&DatabaseMetadata{}, "additional_hosts") {
 		if e = db.Exec("ALTER TABLE db_metadata ADD COLUMN additional_hosts TEXT NOT NULL DEFAULT ''").Error; e != nil {
 			return fail(e)

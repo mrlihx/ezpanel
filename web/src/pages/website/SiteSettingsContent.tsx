@@ -98,7 +98,7 @@ function useSiteSettingsContent({
   });
   const config = useQuery({
     queryKey: ['website-config', id],
-    queryFn: () => siteConfig(id),
+    queryFn: ({ signal }) => siteConfig(id, signal),
     enabled: tab === 'config',
   });
   const finish = async () => {
@@ -473,10 +473,17 @@ export default function SiteSettingsContent(
         },
         {
           key: 'config',
-          label: translate('ui.profile'),
+          label: translate('ui.website_openresty_configuration'),
           children: (
             <Suspense fallback={<Spin />}>
-              <SiteConfigPanel config={config} id={id} />
+              <SiteConfigPanel
+                key={id}
+                config={config}
+                id={id}
+                manageable={manageable}
+                pending={pending}
+                setPending={setPending}
+              />
             </Suspense>
           ),
         },

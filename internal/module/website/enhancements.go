@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -324,6 +325,7 @@ func (m *Module) cloneSite(c *gin.Context) {
 		return
 	}
 	row.RewriteRule = src.RewriteRule
+	row.LegacyPHPFallback = src.LegacyPHPFallback
 	row.RedirectEnabled = src.RedirectEnabled
 	row.RedirectTarget = src.RedirectTarget
 	row.RedirectCode = src.RedirectCode
@@ -352,7 +354,12 @@ func (m *Module) cloneSite(c *gin.Context) {
 	response.OK(c, m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request)))
 }
 
+const manualSnapshotHeader = "# ezpanel: manual configuration snapshot\n"
+
 func (m *Module) readSiteConfBytes(row store.Website) ([]byte, error) {
+	if !row.Enabled && row.ConfigOverride != "" {
+		return []byte(row.ConfigOverride), nil
+	}
 	data, err := os.ReadFile(m.confPath(row.ID, true))
 	if os.IsNotExist(err) && !row.Enabled {
 		data, err = os.ReadFile(m.confPath(row.ID, false))
@@ -378,6 +385,9 @@ func (m *Module) saveSnapshotForSite(row store.Website, note string) (SiteSnapsh
 	if _, err := os.Stat(confPath); err == nil {
 		id = fmt.Sprintf("%s-%03d", id, now.Nanosecond()/1e6)
 		confPath = filepath.Join(dir, id+".conf")
+	}
+	if row.ConfigOverride != "" {
+		data = append([]byte(manualSnapshotHeader), data...)
 	}
 	if err := atomicWrite(confPath, data, 0640); err != nil {
 		return SiteSnapshot{}, localize.Error("error.writing_to_configuration_snapshot_failed")
@@ -501,6 +511,32 @@ func (m *Module) restoreSnapshot(c *gin.Context) {
 
 	if err := m.db.First(&row, "id = ?", row.ID).Error; err != nil {
 		failure(c, err)
+		return
+	}
+	candidate, manualSnapshot := strings.CutPrefix(string(snapData), manualSnapshotHeader)
+	if row.ConfigOverride != "" || manualSnapshot {
+		if !auth.RequireAdminSession(c) {
+			return
+		}
+		_, base, err := m.siteConfiguration(row, true)
+		if err != nil {
+			failure(c, err)
+			return
+		}
+		if !managedDirectivesPreserved(base, candidate) {
+			response.FailEvent(c, response.Invalid, "api.website_configuration_managed_directives")
+			return
+		}
+		if _, err := m.saveSnapshotForSite(row, "还原前自动备份"); err != nil {
+			failure(c, err)
+			return
+		}
+		if err := m.installSiteConfiguration(c.Request.Context(), row, candidate, base); err != nil {
+			failure(c, err)
+			return
+		}
+		auditSite(c, "audit.website.restore_snapshot", localize.New("audit.website.snapshot", snapID))
+		response.OK(c, gin.H{"restored": snapID})
 		return
 	}
 	targetPath := m.confPath(row.ID, true)

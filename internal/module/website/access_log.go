@@ -56,6 +56,9 @@ func (m *Module) UpgradeManagedSiteConfigs(ctx context.Context) error {
 		}
 		clear(changes)
 		for _, site := range sites {
+			if site.ConfigOverride != "" {
+				continue
+			}
 			path := m.confPath(site.ID, true)
 			cfg := old[path]
 			if !bytes.HasPrefix(cfg.content, []byte("# 由 ezpanel 管理，请通过面板修改。\n")) {

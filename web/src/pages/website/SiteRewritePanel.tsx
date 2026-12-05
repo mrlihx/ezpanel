@@ -40,6 +40,15 @@ export default function SiteRewritePanel({
               'ui.supports_complete_nginx_pseudo_static_rules_which_contain',
             )}
       </Typography.Text>
+      {site.type === 'static' && !site.rewriteRule && (
+        <Typography.Text type="secondary">
+          {translate(
+            site.legacyPhpFallback && site.phpVersion
+              ? 'ui.website_legacy_php_fallback'
+              : 'ui.website_missing_paths_return_404',
+          )}
+        </Typography.Text>
+      )}
       {site.type === 'static' && (
         <Select
           aria-label={translate('ui.false_static_template')}
@@ -81,6 +90,7 @@ export default function SiteRewritePanel({
         <Suspense fallback={<Spin />}>
           <CodeEditor
             path={`rewrite-${id}.conf`}
+            language="nginx"
             value={rewrite ?? site.rewriteRule}
             onChange={setRewrite}
             readOnly={!manageable || !canRewrite}
