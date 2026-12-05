@@ -1,0 +1,16 @@
+services:
+  adguard-home:
+    image: adguard/adguardhome:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:3000"
+      - "${DNS_PORT}:53/tcp"
+      - "${DNS_PORT}:53/udp"
+    environment:
+      ADGUARD_HOME_DEFAULT_WEB_PORT: "3000"
+    volumes:
+      - adguard_config:/opt/adguardhome/conf
+      - adguard_work:/opt/adguardhome/work
+volumes:
+  adguard_config:
+  adguard_work:

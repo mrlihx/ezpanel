@@ -1,0 +1,9 @@
+id: focalboard
+name: Focalboard
+category: DevOps
+description: 独立版看板和项目管理工具，使用内置 SQLite。
+image: mattermost/focalboard:latest
+defaultPort: 8002
+requirements: 此镜像仅提供 Linux amd64。首次访问时注册账号，部署到公网前请检查注册和访问设置。
+architectures:
+- amd64

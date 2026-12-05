@@ -1,0 +1,42 @@
+id: dify
+name: Dify
+category: AI/大模型
+description: 知识库和工作流平台。需要已启用 pgvector 的 PostgreSQL 专用库、独立插件库和面板 Redis。
+image: langgenius/dify-web:latest
+defaultPort: 8088
+envFields:
+- label: 初始化页面密码
+  key: INIT_PASSWORD
+  secret: true
+  required: true
+  maxLength: 30
+- label: 插件库名
+  key: DB_PLUGIN_DATABASE
+  defaultValue: dify_plugin
+  required: true
+- label: 应用密钥
+  key: SECRET_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 插件服务密钥
+  key: PLUGIN_DAEMON_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 内部 API 密钥
+  key: DIFY_INNER_API_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: 代码执行密钥
+  key: SANDBOX_API_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+databases:
+- postgresql
+- redis
+publicUrlKey: DIFY_PUBLIC_URL
+postgresExtensions:
+- vector

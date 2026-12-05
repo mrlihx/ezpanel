@@ -1,0 +1,18 @@
+id: rabbitmq
+name: RabbitMQ
+category: 中间件
+description: AMQP 消息代理，附带管理控制台，支持队列、交换机和消息路由。
+image: rabbitmq:management
+defaultPort: 15672
+envFields:
+- label: AMQP 端口
+  key: RABBITMQ_AMQP_PORT
+  defaultValue: '5672'
+- label: 管理员账号
+  key: RABBITMQ_DEFAULT_USER
+  defaultValue: admin
+  required: true
+- label: 管理员密码
+  key: RABBITMQ_DEFAULT_PASS
+  secret: true
+  required: true

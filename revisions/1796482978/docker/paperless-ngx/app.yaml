@@ -1,0 +1,23 @@
+id: paperless-ngx
+name: Paperless-ngx
+category: 网盘/文件
+description: 文档归档与 OCR 检索工具，使用 SQLite 和面板 Redis。
+image: ghcr.io/paperless-ngx/paperless-ngx:latest
+defaultPort: 8000
+envFields:
+- label: 初始管理员账号
+  key: PAPERLESS_ADMIN_USER
+  defaultValue: admin
+  required: true
+- label: 初始管理员密码
+  key: PAPERLESS_ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: 会话签名密钥
+  key: PAPERLESS_SECRET_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+databases:
+- redis
+publicUrlKey: PAPERLESS_URL

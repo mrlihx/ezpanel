@@ -1,0 +1,27 @@
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:latest
+    restart: unless-stopped
+    shm_size: 256m
+    ports:
+      - "{{PORT}}:80"
+      - "${SSH_PORT}:22"
+    environment:
+      GITLAB_EXTERNAL_URL: ${GITLAB_EXTERNAL_URL}
+      GITLAB_SSH_PORT: ${SSH_PORT}
+      GITLAB_ROOT_EMAIL: ${GITLAB_ROOT_EMAIL}
+      GITLAB_ROOT_PASSWORD: ${GITLAB_ROOT_PASSWORD}
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url ENV.fetch('GITLAB_EXTERNAL_URL')
+        letsencrypt['enable'] = false
+        nginx['listen_port'] = 80
+        nginx['listen_https'] = false
+        gitlab_rails['gitlab_shell_ssh_port'] = ENV.fetch('GITLAB_SSH_PORT').to_i
+    volumes:
+      - gitlab_config:/etc/gitlab
+      - gitlab_logs:/var/log/gitlab
+      - gitlab_data:/var/opt/gitlab
+volumes:
+  gitlab_config:
+  gitlab_logs:
+  gitlab_data:

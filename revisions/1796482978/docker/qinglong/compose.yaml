@@ -1,0 +1,10 @@
+services:
+  qinglong:
+    image: whyour/qinglong:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:5700"
+    volumes:
+      - qinglong_data:/ql/data
+volumes:
+  qinglong_data:

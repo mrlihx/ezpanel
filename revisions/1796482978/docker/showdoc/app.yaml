@@ -1,0 +1,10 @@
+id: showdoc
+name: ShowDoc
+category: 效率/工具
+description: 用于团队 API 文档、数据字典和知识库的协作服务。
+image: star7th/showdoc:latest
+defaultPort: 4999
+requirements: 上游初始账号为 showdoc，密码为 123456。首次登录后请修改密码。
+architectures:
+- amd64
+- arm64
