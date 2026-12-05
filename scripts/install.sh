@@ -119,6 +119,12 @@ install_text() {
     installing_docker)
       en='Installing Docker Engine...'
       zh='正在安装 Docker Engine...' ;;
+    apt_update_failed)
+      en='Could not refresh APT indexes. Check the repository errors above.'
+      zh='APT 软件索引更新失败，请检查上方的软件源错误' ;;
+    configuring_docker_apt)
+      en='Configuring the official Docker APT repository...'
+      zh='正在配置 Docker 官方 APT 软件源...' ;;
     docker_install_failed)
       en='Could not install Docker Engine. Check the distribution package repositories.'
       zh='Docker Engine 安装失败，请检查发行版软件源' ;;
@@ -690,6 +696,13 @@ detect_pkg_mgr() {
   fi
 }
 
+refresh_apt_indexes() {
+  if [[ $apt_updated == false ]]; then
+    apt-get update -qq -o APT::Update::Error-Mode=any || return 1
+    apt_updated=true
+  fi
+}
+
 install_os_packages() {
   local record=true
   if [[ ${1:-} == --keep ]]; then record=false; shift; fi
@@ -700,12 +713,8 @@ install_os_packages() {
   if [[ $record == true ]] && installed_os_packages > "$work/packages.before"; then before=true; fi
   case "$pkg_mgr" in
     apt)
-      if [[ $apt_updated == false ]]; then
-        DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get update -qq
-        apt_updated=true
-      fi
-      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${pkgs[@]}" >/dev/null 2>&1 || \
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}" || status=$?
+      refresh_apt_indexes || fail apt_update_failed
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}" || status=$?
       ;;
     dnf)
       dnf install -y -q "${pkgs[@]}" >/dev/null 2>&1 || dnf install -y "${pkgs[@]}" || status=$?
@@ -747,6 +756,9 @@ ensure_bootstrap_deps() {
 
 ensure_system_dependencies() {
   detect_pkg_mgr
+  if [[ $pkg_mgr == apt ]]; then
+    refresh_apt_indexes || fail apt_update_failed
+  fi
   local -a required_pkgs=()
   local -a check_items=(
     "curl:curl:dependency_downloads"
@@ -788,19 +800,64 @@ ensure_system_dependencies() {
   fi
 }
 
+install_docker_apt() {
+  local candidate distro suite docker_repo
+  refresh_apt_indexes || fail apt_update_failed
+  candidate=$(LC_ALL=C apt-cache policy docker.io | awk '$1 == "Candidate:" {print $2}') || fail docker_install_failed
+  if [[ -n $candidate && $candidate != '(none)' ]]; then
+    install_os_packages --keep docker.io || fail docker_install_failed
+    return
+  fi
+
+  candidate=$(LC_ALL=C apt-cache policy docker-ce | awk '$1 == "Candidate:" {print $2}') || fail docker_install_failed
+  if [[ -z $candidate || $candidate == '(none)' ]]; then
+    # 只为 Ubuntu 和 Debian 自动配置官方源，避免给衍生发行版套用错误的版本代号。
+    read -r distro suite < <(
+      . /etc/os-release
+      printf '%s %s\n' "${ID:-}" "${VERSION_CODENAME:-}"
+    ) || fail docker_install_failed
+    [[ $distro == ubuntu || $distro == debian ]] || fail docker_install_failed
+    [[ -n $suite ]] || fail docker_install_failed
+    docker_repo="https://download.docker.com/linux/$distro"
+    ui_info configuring_docker_apt
+    install_os_packages --keep ca-certificates || fail docker_install_failed
+    curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location \
+      --connect-timeout 8 --max-time 30 "$docker_repo/gpg" --output "$work/docker.asc" || fail docker_install_failed
+    install -d -m 0755 /etc/apt/keyrings
+    install -m 0644 "$work/docker.asc" /etc/apt/keyrings/ezpanel-docker.asc
+    cat > /etc/apt/sources.list.d/ezpanel-docker.sources <<EOF
+Types: deb
+URIs: $docker_repo
+Suites: $suite
+Components: stable
+Architectures: $arch
+Signed-By: /etc/apt/keyrings/ezpanel-docker.asc
+EOF
+    apt_updated=false
+    if ! refresh_apt_indexes; then
+      rm -f /etc/apt/sources.list.d/ezpanel-docker.sources
+      fail apt_update_failed
+    fi
+  fi
+  install_os_packages --keep docker-ce docker-ce-cli containerd.io docker-compose-plugin || fail docker_install_failed
+}
+
 ensure_docker() {
-  local pkg installed=false
+  local pkg
   if ! command -v dockerd >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1; then
     ui_info installing_docker
-    local -a candidates=(moby-engine docker-ce docker)
-    if [[ $pkg_mgr == apt ]]; then candidates=(docker.io docker-ce); fi
-    for pkg in "${candidates[@]}"; do
-      if install_os_packages --keep "$pkg" && command -v dockerd >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
-        installed=true
-        break
-      fi
-    done
-    [[ $installed == true ]] || fail docker_install_failed
+    if [[ $pkg_mgr == apt ]]; then
+      install_docker_apt
+    else
+      for pkg in moby-engine docker-ce docker; do
+        if install_os_packages --keep "$pkg" && command -v dockerd >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
+          break
+        fi
+      done
+    fi
+    if ! command -v dockerd >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1; then
+      fail docker_install_failed
+    fi
   fi
   systemctl enable --now docker.service >/dev/null || fail docker_start_failed
   docker info >/dev/null 2>&1 || fail docker_not_ready
@@ -1197,6 +1254,11 @@ fresh_install=false
 if [[ ! -d $install/data ]]; then fresh_install=true; fi
 ui_step "1/5" checking_environment
 if [[ -z $release_dir ]]; then ensure_bootstrap_deps; fi
+if [[ $fresh_install == true ]]; then
+  ui_info checking_dependencies
+  ensure_system_dependencies
+  ensure_docker
+fi
 ui_ok environment_ready
 
 # ── Step 2: 下载并校验发布包 ──────────────────────────────────────────────
@@ -1269,11 +1331,6 @@ if [[ $official == true ]]; then
   [[ -z $artifact_tag || $artifact_tag == "$version" ]] || fail revision_mismatch
 fi
 ui_ok binary_version_verified "$artifact_version"
-if [[ $fresh_install == true ]]; then
-  ui_info checking_dependencies
-  ensure_system_dependencies
-  ensure_docker
-fi
 
 # ── 重装分支（同版本替换程序） ────────────────────────────────────────────
 if [[ $reinstall == true ]]; then
