@@ -12,3 +12,12 @@ export const useAuth = create<{
 
 export const useIsAdmin = () =>
   useAuth((state) => state.user?.role === 'admin');
+
+export const useCanViewDocker = () =>
+  useAuth(({ user }) =>
+    Boolean(
+      user?.role === 'admin' ||
+      user?.permissions === '*' ||
+      user?.permissions?.split(',').includes('docker'),
+    ),
+  );

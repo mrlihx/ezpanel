@@ -31,6 +31,9 @@ type input struct {
 	RuntimeEntry          string `json:"runtimeEntry"`
 	RuntimeCommand        string `json:"runtimeCommand"`
 	RuntimePort           int    `json:"runtimePort"`
+	RuntimeHostPort       *int   `json:"runtimeHostPort"`
+	RuntimeExposePort     *bool  `json:"runtimeExposePort"`
+	ApplyRuntimePort      bool   `json:"applyRuntimePort"`
 	RuntimeWorkers        int    `json:"runtimeWorkers"`
 	RuntimeThreads        int    `json:"runtimeThreads"`
 	RuntimeTimeout        int    `json:"runtimeTimeout"`
@@ -137,6 +140,7 @@ func splitBinding(value string) (string, int) {
 	return host, port
 }
 func (m *Module) validate(in input, old store.Website) (store.Website, error) {
+	creating := old.Name == ""
 	if in.ProjectType == "" {
 		if old.Type == in.Type {
 			in.ProjectType = old.ProjectType
@@ -167,6 +171,18 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		}
 		if err := in.validateRuntime(old); err != nil {
 			return old, err
+		}
+		if in.RuntimeExposePort != nil {
+			old.RuntimeExposePort = *in.RuntimeExposePort
+		}
+		if in.RuntimeHostPort != nil {
+			old.RuntimeHostPort = *in.RuntimeHostPort
+		}
+		if old.RuntimeHostPort < 0 || old.RuntimeHostPort > 65535 {
+			return old, localize.Error("error.project_host_port_range")
+		}
+		if old.RuntimeExposePort && in.RuntimePort == 0 {
+			return old, localize.Error("error.project_port_needs_to_be_1_to")
 		}
 		old.RuntimeFile, old.RuntimeAutoStart = in.RuntimeFile, in.RuntimeAutoStart
 		old.RuntimePackageManager, old.RuntimeScript = in.RuntimePackageManager, in.RuntimeScript
@@ -314,7 +330,18 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 	old.PHPVersion = in.PHPVersion
 	old.LogDirectory = in.Name
 	old.Name, old.Domains, old.Type, old.Root, old.ProxyTarget, old.Remark = in.Name, string(encoded), in.Type, root, target, in.Remark
-	return old, m.validateSites(old)
+	if err := m.validateSites(old); err != nil {
+		return old, err
+	}
+	autoPort := old.ProjectType == "python" && old.RuntimeLaunch == "command" && old.RuntimePort == 0
+	if creating && managed && old.RuntimeHostPort == 0 && !autoPort {
+		port, err := pkgmgr.AllocateProjectHostPort()
+		if err != nil {
+			return old, err
+		}
+		old.RuntimeHostPort = port
+	}
+	return old, nil
 }
 
 // 比较实际监听的域名与端口，包括SSL派生的443绑定。
@@ -347,7 +374,8 @@ func (m *Module) validateSites(site store.Website) error {
 		if row.Name == site.Name {
 			return localize.Error("error.the_website_name_already_exists_please_use")
 		}
-		if site.Root != "" && row.Root != "" && (pathsafe.Contains(site.Root, row.Root) || pathsafe.Contains(row.Root, site.Root)) {
+		if site.Root != "" && row.Root != "" && site.Root != row.Root &&
+			(pathsafe.Contains(site.Root, row.Root) || pathsafe.Contains(row.Root, site.Root)) {
 			return localize.Error("error.site_root_directory_cannot_be_the_same")
 		}
 		for _, existing := range siteServers(row) {

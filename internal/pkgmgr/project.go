@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"ezpanel/internal/localize"
@@ -17,6 +18,36 @@ import (
 
 const projectStartupTimeout = 2 * time.Minute
 const projectIDLabel = "ezpanel.project-id"
+
+func CheckProjectPort(port int) error {
+	listener, err := net.Listen("tcp4", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return localize.Error("error.project_host_port_in_use", strconv.Itoa(port))
+	}
+	if err != nil {
+		return err
+	}
+	return listener.Close()
+}
+
+func AllocateProjectHostPort() (int, error) {
+	listener, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		return 0, err
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port, nil
+}
+
+func projectStartError(port int, err error) error {
+	if err != nil && port > 0 {
+		message := strings.ToLower(err.Error())
+		if strings.Contains(message, "port is already allocated") || strings.Contains(message, "address already in use") {
+			return localize.Error("error.project_host_port_in_use", strconv.Itoa(port))
+		}
+	}
+	return err
+}
 
 func (m *Manager) projectContainerName(ctx context.Context, id string) (string, error) {
 	siteID, stage, _ := strings.Cut(id, "-")
@@ -36,7 +67,12 @@ func (m *Manager) projectContainerName(ctx context.Context, id string) (string, 
 	return "ezpanel-site-" + id, nil
 }
 
-func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime RuntimeEnvironment, root, command, environment, registry string, port int) (string, error) {
+func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime RuntimeEnvironment, root, command, environment, registry string, port, hostPort int, exposePort bool) (string, error) {
+	if port > 0 && hostPort > 0 {
+		if err := CheckProjectPort(hostPort); err != nil {
+			return "", err
+		}
+	}
 	if err := m.ensureManagedNetwork(ctx); err != nil {
 		return "", err
 	}
@@ -58,13 +94,20 @@ func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime Run
 		command = tomcatProbeSetup + command
 	}
 	if port > 0 {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return "", err
+		bind := "127.0.0.1"
+		if exposePort {
+			bind = "0.0.0.0"
 		}
-		hostPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-		_ = listener.Close()
-		args = append(args, "-p", "127.0.0.1:"+hostPort+":"+strconv.Itoa(port)+"/tcp", "-e", "PORT="+strconv.Itoa(port))
+		if hostPort == 0 {
+			// 创建容器时固定随机挑选的端口，普通重启继续使用同一个映射。
+			var err error
+			hostPort, err = AllocateProjectHostPort()
+			if err != nil {
+				return "", err
+			}
+		}
+		portText := strconv.Itoa(port)
+		args = append(args, "-p", net.JoinHostPort(bind, strconv.Itoa(hostPort))+":"+portText+"/tcp", "-e", "PORT="+portText)
 		if kind == "java" {
 			// Spring Boot 默认使用项目端口，其他 Java 服务也可读取 PORT。
 			args = append(args, "-e", "SERVER_PORT="+strconv.Itoa(port))
@@ -85,9 +128,10 @@ func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime Run
 		command = activateProjectVenv + command
 	}
 	if _, err := m.docker(ctx, time.Minute, append(args, runtime.Image, "sh", "-c", command)...); err != nil {
-		return "", err
+		return "", projectStartError(hostPort, err)
 	}
 	_, err = m.docker(ctx, 30*time.Second, "start", name)
+	err = projectStartError(hostPort, err)
 	var target string
 	if err == nil {
 		target, err = m.waitProject(ctx, name, port)
@@ -107,7 +151,7 @@ func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime Run
 	return "", err
 }
 
-func (m *Manager) ResumeProject(ctx context.Context, id, action string, port int) (string, error) {
+func (m *Manager) ResumeProject(ctx context.Context, id, action string, port, hostPort int) (string, error) {
 	name, err := m.projectContainerName(ctx, id)
 	if err != nil {
 		return "", err
@@ -127,7 +171,7 @@ func (m *Manager) ResumeProject(ctx context.Context, id, action string, port int
 	}
 	_, _ = m.ProjectAction(ctx, id+"-failed", "remove")
 	if _, err := m.docker(ctx, 30*time.Second, action, name); err != nil {
-		return "", err
+		return "", projectStartError(hostPort, err)
 	}
 	target, err := m.waitProject(ctx, name, port)
 	if err != nil {
@@ -146,11 +190,42 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	timedOut := func() error {
-		if port > 0 {
-			return localize.Error("error.the_project_did_not_respond_to_http", fmt.Sprintf("%d", port))
+	probe := func(ctx context.Context, address string) bool {
+		request, err := http.NewRequestWithContext(ctx, http.MethodHead, address, nil)
+		if err != nil {
+			return false
 		}
-		return localize.Error("error.no_http_service_detected_in_120_seconds")
+		res, err := client.Do(request)
+		if err != nil {
+			return false
+		}
+		res.Body.Close()
+		return true
+	}
+	var containerIP string
+	timedOut := func() error {
+		if port == 0 {
+			return localize.Error("error.no_http_service_detected_in_120_seconds")
+		}
+		expectedPort := strconv.Itoa(port)
+		// 保留完整启动窗口，确认探测失败后再读取实际监听端口。
+		diagnostic, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		table, err := m.docker(diagnostic, 3*time.Second, "exec", name, "cat", "/proc/net/tcp", "/proc/net/tcp6")
+		if err == nil {
+			visible := listeningProjectPorts(table.Stdout, true)
+			if !slices.Contains(visible, expectedPort) {
+				if slices.Contains(listeningProjectPorts(table.Stdout, false), expectedPort) {
+					return localize.Error("error.project_port_loopback_only", expectedPort)
+				}
+				for _, actualPort := range visible {
+					if containerIP != "" && probe(diagnostic, "http://"+net.JoinHostPort(containerIP, actualPort)) {
+						return localize.Error("error.project_listening_on_different_port", expectedPort, actualPort)
+					}
+				}
+			}
+		}
+		return localize.Error("error.the_project_did_not_respond_to_http", expectedPort)
 	}
 	for {
 		info, exists, err := m.inspectContainer(ctx, name)
@@ -166,6 +241,7 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 		if !exists || !info.State.Running || info.State.Status == "restarting" {
 			return "", localize.Error("error.project_process_exited_exit_code_see_the", fmt.Sprintf("%d", info.State.ExitCode))
 		}
+		containerIP = info.managedAddress()
 		host := "127.0.0.1"
 		var ports []string
 		if port > 0 {
@@ -174,22 +250,16 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 					ports = append(ports, binding.HostPort)
 				}
 			}
-		} else if host = info.managedAddress(); host != "" {
+		} else if host = containerIP; host != "" {
 			result, _ := m.docker(ctx, 5*time.Second, "exec", name, "cat", "/proc/net/tcp", "/proc/net/tcp6")
-			ports = listeningProjectPorts(result.Stdout)
+			ports = listeningProjectPorts(result.Stdout, false)
 		}
 		var target string
 		for _, candidate := range ports {
 			address := "http://" + net.JoinHostPort(host, candidate)
-			request, err := http.NewRequestWithContext(ctx, http.MethodHead, address, nil)
-			if err != nil {
+			if !probe(ctx, address) {
 				continue
 			}
-			res, err := client.Do(request)
-			if err != nil {
-				continue
-			}
-			res.Body.Close()
 			if target != "" && target != address {
 				return "", localize.Error("error.multiple_http_services_have_been_detected_please")
 			}
@@ -214,14 +284,19 @@ func (m *Manager) waitProject(ctx context.Context, name string, port int) (strin
 	}
 }
 
-func listeningProjectPorts(table string) []string {
+func listeningProjectPorts(table string, excludeLoopback bool) []string {
 	var ports []string
 	for line := range strings.SplitSeq(table, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 4 || fields[0] == "sl" || fields[3] != "0A" {
 			continue
 		}
-		_, value, _ := strings.Cut(fields[1], ":")
+		address, value, _ := strings.Cut(fields[1], ":")
+		// Docker 的内置 DNS 也使用回环地址，不能作为项目监听端口。
+		if excludeLoopback && (address == "00000000000000000000000001000000" ||
+			(len(address) == 8 || strings.HasPrefix(address, "0000000000000000FFFF0000")) && strings.HasSuffix(address, "7F")) {
+			continue
+		}
 		if port, err := strconv.ParseUint(value, 16, 16); err == nil && port > 0 {
 			value = strconv.FormatUint(port, 10)
 			if !slices.Contains(ports, value) {

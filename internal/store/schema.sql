@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS websites (
   runtime_version TEXT NOT NULL DEFAULT '',
   runtime_command TEXT NOT NULL DEFAULT '',
   runtime_port INTEGER NOT NULL DEFAULT 0,
+  runtime_host_port INTEGER NOT NULL DEFAULT 0,
+  runtime_expose_port INTEGER NOT NULL DEFAULT 0,
   runtime_env TEXT NOT NULL DEFAULT '',
   runtime_environment TEXT NOT NULL DEFAULT '',
   proxy_routes TEXT NOT NULL DEFAULT '[]',

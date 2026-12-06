@@ -7,9 +7,104 @@ import (
 	"testing"
 
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 )
+
+func TestSiteRootCanBeShared(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sql.Close()
+	siteRoot := filepath.Join(base, "sites")
+	m, err := New(db, config.Config{InstallDir: filepath.Join(base, "panel"), SiteRoot: siteRoot}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := input{ProjectType: "go", Type: "proxy", Name: "first", Root: filepath.Join(siteRoot, "shared"), RuntimeEnvironment: "env", Domains: []string{"first.example.test"}}
+	first, err := m.validate(in, store.Website{ID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup, err := prepareRoot(&first, siteRoot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if err := db.Create(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	in.Name = "second"
+	in.Domains = []string{"second.example.test"}
+	second, err := m.validate(in, store.Website{ID: "second"})
+	if err != nil {
+		t.Fatalf("distinct Go sites should be able to reuse one root: %v", err)
+	}
+	if err := db.Create(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+	if allowed, reason := m.canDelete(first); allowed || reason != "website.delete_files.directory_referenced" {
+		t.Fatalf("shared files must be protected, got %v: %s", allowed, reason)
+	}
+	for _, tc := range []struct{ root, domain, want string }{
+		{first.Root, "first.example.test", "error.domain_name_and_port_already_used_by"},
+		{filepath.Join(first.Root, "nested"), "third.example.test", "error.site_root_directory_cannot_be_the_same"},
+		{siteRoot, "third.example.test", "error.site_root_directory_cannot_be_the_same"},
+	} {
+		in.Name, in.Root, in.Domains = "third", tc.root, []string{tc.domain}
+		_, err := m.validate(in, store.Website{ID: "third"})
+		event, _ := localize.ErrorEvent(err)
+		if event.Code != tc.want {
+			t.Errorf("validation for %s %s: want %s, got %v", tc.root, tc.domain, tc.want, err)
+		}
+	}
+}
+
+func TestRandomProjectPortUsesActualMapping(t *testing.T) {
+	row := store.Website{
+		RuntimePort: 5185, RuntimeExposePort: true,
+		Type: "proxy", ProjectType: "go", RuntimeVersion: "1.27.4",
+		Enabled: true, Domains: `["example.test"]`,
+	}
+	if port := projectFirewallPort(row); port != 0 {
+		t.Fatalf("unstarted random mapping should not open %d", port)
+	}
+	row.ProxyTarget = "http://127.0.0.1:46769"
+	if port := projectFirewallPort(row); port != 46769 {
+		t.Fatalf("firewall should use the actual host port, got %d", port)
+	}
+	row.Enabled = false
+	if port := projectFirewallPort(row); port != 0 {
+		t.Fatalf("stopped project should not keep firewall port %d open", port)
+	}
+	row.Enabled = true
+	if projectPortNeedsRemap(row) {
+		t.Fatal("a running random mapping should survive a normal restart")
+	}
+	m := &Module{}
+	if output := m.renderWithOptions(row, false, WebsiteExtras{}); !strings.Contains(output, "proxy_pass http://127.0.0.1:46769;") {
+		t.Fatalf("OpenResty did not use the mapped host port:\n%s", output)
+	}
+	row.RuntimeExposePort = false
+	if port := projectFirewallPort(row); port != 0 {
+		t.Fatalf("loopback-only mapping should not open %d", port)
+	}
+	row.RuntimePort, row.RuntimeHostPort = 0, 46769
+	row.ProxyTarget = "http://172.18.0.2:8000"
+	if projectPortNeedsRemap(row) {
+		t.Fatal("未配置项目端口时应继续使用自动识别的地址")
+	}
+}
 
 func TestPythonLaunch(t *testing.T) {
 	for _, tc := range []struct {
@@ -17,7 +112,8 @@ func TestPythonLaunch(t *testing.T) {
 		port, wantPort       int
 		wantErr              bool
 	}{
-		{mode: "command", command: "python app.py", port: 8080},
+		{mode: "command", command: "python app.py"},
+		{mode: "command", command: "python app.py", port: 8080, wantPort: 8080},
 		{mode: "uwsgi", entry: "project.wsgi:application", command: "exec pyuwsgi --ini /tmp/uwsgi.ini", port: 8080, wantPort: 8080},
 		{mode: "gunicorn", entry: "app:app", command: "exec gunicorn --config /tmp/gunicorn.conf.py", port: 8080, wantPort: 8080},
 		{mode: "gunicorn", entry: "app:app", wantErr: true},
@@ -59,16 +155,30 @@ func TestRuntimeProjectDirectoryCanBeCreatedEmpty(t *testing.T) {
 	}
 	defer sql.Close()
 	m := Module{db: db, cfg: config.Config{SiteRoot: base}, policy: policy}
-	for _, runtime := range []string{"python", "nodejs", "go"} {
+	for _, runtime := range []string{"python", "nodejs", "go", "java"} {
 		t.Run(runtime, func(t *testing.T) {
 			in := input{
 				ProjectType: runtime, Type: "proxy", Name: runtime,
 				Root:               filepath.Join(base, runtime),
 				RuntimeEnvironment: "env",
 			}
-			row, err := m.validate(in, store.Website{})
+			row, err := m.validate(in, store.Website{ID: store.ID()})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if row.RuntimeHostPort <= 0 || row.RuntimeHostPort > 65535 {
+				t.Fatalf("创建项目时应预设本机端口，实际为 %d", row.RuntimeHostPort)
+			}
+			if err := m.createSiteRecord(&row); err != nil {
+				t.Fatal(err)
+			}
+			var saved store.Website
+			if err := db.First(&saved, "id = ?", row.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			updated, err := m.validate(in, saved)
+			if err != nil || saved.RuntimeHostPort != row.RuntimeHostPort || updated.RuntimeHostPort != row.RuntimeHostPort {
+				t.Fatalf("读取并保存项目时应沿用本机端口 %d，实际为 %d / %d：%v", row.RuntimeHostPort, saved.RuntimeHostPort, updated.RuntimeHostPort, err)
 			}
 			if row.RuntimeCommand != "" || row.RuntimePort != 0 || row.RuntimeLaunch != "" {
 				t.Fatal("添加项目时应允许稍后配置启动方式")

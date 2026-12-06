@@ -17,6 +17,11 @@ func (s *Service) PageLanguage(c *gin.Context) localize.Locale {
 	return localize.FromBrowser(c.Request)
 }
 
+func (s *Service) HasBrowserSession(c *gin.Context) bool {
+	session := s.requestSession(c)
+	return session.Token != "" && !session.IsAPIToken
+}
+
 // 已有账号首次通过浏览器登录时填入偏好。并行登录沿用最先保存的值。
 func (s *Service) initializeLanguage(request *http.Request, user *store.User) error {
 	if localize.Locale(user.Language).Valid() {

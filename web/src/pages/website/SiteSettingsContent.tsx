@@ -12,7 +12,7 @@ import {
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { request } from '../../api/client';
+import { APIError, request } from '../../api/client';
 import {
   saveWebsite,
   siteConfig,
@@ -123,6 +123,8 @@ function useSiteSettingsContent({
       runtimeEntry,
       runtimeCommand,
       runtimePort,
+      runtimeHostPort,
+      runtimeExposePort,
       runtimeWorkers,
       runtimeThreads,
       runtimeTimeout,
@@ -147,6 +149,8 @@ function useSiteSettingsContent({
       runtimeEntry,
       runtimeCommand,
       runtimePort,
+      runtimeHostPort,
+      runtimeExposePort,
       runtimeWorkers,
       runtimeThreads,
       runtimeTimeout,
@@ -169,7 +173,13 @@ function useSiteSettingsContent({
       await finish();
       return true;
     } catch (e) {
-      setError(errorText(e));
+      if (e instanceof APIError && e.status === 409) {
+        void message.warning(errorText(e));
+      } else if (patch.applyRuntimePort) {
+        void message.error(errorText(e));
+      } else {
+        setError(errorText(e));
+      }
       return false;
     } finally {
       setPending(false);
@@ -434,11 +444,11 @@ export default function SiteSettingsContent(
           children: (
             <Suspense fallback={<Spin />}>
               <SiteRewritePanel
+                key={id}
                 apply={apply}
                 canRewrite={canRewrite}
                 id={id}
                 manageable={manageable}
-                modal={modal}
                 pending={pending}
                 rewrite={rewrite}
                 runtime={runtime}

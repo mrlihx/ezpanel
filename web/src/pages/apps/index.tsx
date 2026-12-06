@@ -1306,7 +1306,7 @@ export default function AppStorePage() {
                           ]
                             .filter(Boolean)
                             .join(' · ')
-                        : `${r.version} · ${r.version === operation.app.version ? translate('ui.currently_installed') : r.source}`,
+                        : r.version,
                     }))}
                   />
                 </Form.Item>

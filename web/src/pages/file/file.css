@@ -514,6 +514,17 @@
   gap: var(--file-space-sm);
 }
 
+.file-remote-import-form .ant-form-item-row {
+  display: grid;
+  grid-template-columns: clamp(88px, 32%, 132px) minmax(0, 1fr);
+}
+
+.file-remote-import-form .ant-form-item-row > .ant-form-item-label {
+  padding: 0;
+  padding-inline-end: 8px;
+  text-align: start;
+}
+
 .file-upload-failures {
   margin: 0;
   max-height: 10rem;

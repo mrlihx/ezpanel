@@ -48,7 +48,7 @@ export const PERMISSION_MODULES: { value: string; label: string }[] = [
   { value: 'certificate', label: translate('ui.ssl_certificate') },
   { value: 'database', label: translate('ui.databases_2') },
   { value: 'phpmyadmin', label: 'phpMyAdmin' },
-  { value: 'docker', label: 'Docker' },
+  { value: 'docker', label: `Docker · ${translate('ui.read_only')}` },
   { value: 'file', label: translate('ui.server_file_permission') },
   { value: 'waf', label: translate('ui.waf_firewall') },
   { value: 'sitemonitor', label: translate('ui.website_monitoring') },

@@ -20,6 +20,7 @@ export const firewallRuleOrigins: Record<string, string> = {
 export function firewallRuleOriginLabel(origin?: string) {
   if (!origin) return translate('ui.manual_add');
   if (origin.startsWith('webdav:')) return 'WebDAV';
+  if (origin.startsWith('project:')) return translate('ui.project_port');
   if (origin.startsWith('database:'))
     return translate('ui.database_remote_access');
   return firewallRuleOrigins[origin] ?? origin;

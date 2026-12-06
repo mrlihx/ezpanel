@@ -1,19 +1,6 @@
 import type en from './en.json';
-
-export type Language = 'zh-CN' | 'en';
-
-function browserLanguage(): Language {
-  const preferred = [...navigator.languages, navigator.language].find((tag) =>
-    /^(zh|en)(?:-|$)/i.test(tag),
-  );
-  return preferred?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
-}
-
-const frameLanguage = document.getElementById('root')?.dataset.language;
-export const language: Language =
-  frameLanguage === 'en' || frameLanguage === 'zh-CN'
-    ? frameLanguage
-    : browserLanguage();
+import { language } from './locale';
+export { language, type Language } from './locale';
 
 export type MessageCode = keyof typeof en;
 

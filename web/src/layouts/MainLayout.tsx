@@ -1,4 +1,5 @@
 import { t as translate } from '../i18n';
+import copy from 'copy-to-clipboard';
 import {
   Suspense,
   useEffect,
@@ -51,7 +52,7 @@ import {
 import { logout } from '../api/auth';
 import { panelSettings } from '../api/settings';
 import { panelStatus } from '../api/sysinfo';
-import { useAuth } from '../stores/auth';
+import { useAuth, useCanViewDocker } from '../stores/auth';
 import { useTheme } from '../stores/theme';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import MessageBox from '../components/MessageBox';
@@ -114,6 +115,7 @@ export default function MainLayout() {
   const messageBox = useMessageBox();
   const user = useAuth((s) => s.user);
   const isAdmin = user?.role === 'admin';
+  const canViewDocker = useCanViewDocker();
   const canUseFiles = isAdmin || user?.permissions?.split(',').includes('file');
   const canViewWebsiteTasks =
     isAdmin ||
@@ -183,10 +185,10 @@ export default function MainLayout() {
         ...(settingsQuery.data?.hiddenMenus ?? []).filter(
           (key) => !lockedMenuKeys.has(key),
         ),
-        ...(!isAdmin ? ['/docker'] : []),
+        ...(!canViewDocker ? ['/docker'] : []),
         ...(!canUseFiles ? ['/files'] : []),
       ]),
-    [settingsQuery.data?.hiddenMenus, isAdmin, canUseFiles],
+    [settingsQuery.data?.hiddenMenus, canViewDocker, canUseFiles],
   );
   const menuOrder = useMemo(
     () => settingsQuery.data?.menuOrder ?? [],
@@ -1038,15 +1040,20 @@ export default function MainLayout() {
                 <button
                   type="button"
                   className="panel-footer__ip"
-                  onClick={() => {
+                  onClick={async () => {
                     const ip = panelStatusQuery.data?.publicIp;
                     if (!ip) return;
-                    void navigator.clipboard
-                      ?.writeText(ip)
-                      .then(() =>
-                        message.success(translate('ui.public_ip_copied', ip)),
-                      )
-                      .catch(() => message.info(translate('ui.public_ip', ip)));
+                    const copied = navigator.clipboard
+                      ? await navigator.clipboard.writeText(ip).then(
+                          () => true,
+                          () => copy(ip),
+                        )
+                      : copy(ip);
+                    if (copied)
+                      void message.success(
+                        translate('ui.public_ip_copied', ip),
+                      );
+                    else void message.info(translate('ui.public_ip', ip));
                   }}
                 >
                   <span className="panel-footer__ip-label">IP</span>

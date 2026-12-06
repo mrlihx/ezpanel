@@ -45,7 +45,15 @@ export default function SiteRuntimePanel({
           site.runtimeLaunch ||
           (site.runtimeConfigured ? 'command' : defaultLaunch),
         runtimeScript: site.runtimeScript || 'start',
-        runtimePort: site.runtimePort || defaultPort,
+        runtimePort:
+          site.runtimePort ||
+          (runtime === 'python' &&
+          (site.runtimeLaunch === 'command' || !site.runtimeConfigured)
+            ? undefined
+            : defaultPort),
+        runtimeHostPort:
+          site.runtimeHostPort || site.runtimeMappedHostPort || undefined,
+        runtimeExposePort: site.runtimeExposePort ?? false,
         runtimeEntryFile: entryModule
           ? `${entryModule.replaceAll('.', '/')}.py`
           : undefined,
@@ -54,6 +62,14 @@ export default function SiteRuntimePanel({
       onFinish={({ runtimeEntryFile, runtimeCallable, ...values }) =>
         void save({
           ...values,
+          runtimePort: values.runtimePort || 0,
+          runtimeHostPort: !values.runtimePort
+            ? 0
+            : !site.runtimeHostPort &&
+                values.runtimeHostPort === site.runtimeMappedHostPort
+              ? 0
+              : values.runtimeHostPort || 0,
+          applyRuntimePort: true,
           runtimeEntry:
             runtime === 'python' && runtimeEntryFile
               ? `${runtimeEntryFile.slice(0, -3).replaceAll('/', '.')}:${runtimeCallable}`

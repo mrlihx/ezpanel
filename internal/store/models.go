@@ -86,6 +86,8 @@ type Website struct {
 	RuntimeEntry          string
 	RuntimeCommand        string
 	RuntimePort           int
+	RuntimeHostPort       int
+	RuntimeExposePort     bool
 	RuntimeWorkers        int
 	RuntimeThreads        int
 	RuntimeTimeout        int

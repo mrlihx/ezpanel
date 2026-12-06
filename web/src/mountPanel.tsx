@@ -1,12 +1,13 @@
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
+import type { User } from './api/auth';
 import dayjs from 'dayjs';
-import 'dayjs/locale/zh-cn';
 import App from './App';
 import { language } from './i18n';
+import { useAuth } from './stores/auth';
+import './styles/global.css';
 
 document.documentElement.lang = language;
-dayjs.locale(language === 'en' ? 'en' : 'zh-cn');
 
 // 修复 Ant Design rc-tabs 在横向原生滚动时，Tab 按钮获取焦点（focus 先于 click 触发）时
 // 浏览器 scrollIntoView(0) + rc-tabs 强制执行 navWrap.scrollLeft = 0 导致滚动栏瞬间弹回左侧、点击落空的 Bug
@@ -72,8 +73,22 @@ if (typeof window !== 'undefined' && typeof HTMLElement !== 'undefined') {
   }
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+export async function mountPanel(
+  element: HTMLElement,
+  root?: Root,
+  user?: User,
+) {
+  const [antdLocale] = await Promise.all([
+    language === 'en'
+      ? import('antd/locale/en_US').then((module) => module.default)
+      : import('antd/locale/zh_CN').then((module) => module.default),
+    language === 'en' ? Promise.resolve() : import('dayjs/locale/zh-cn'),
+  ]);
+  dayjs.locale(language === 'en' ? 'en' : 'zh-cn');
+  if (user) useAuth.getState().setUser(user);
+  (root ?? createRoot(element)).render(
+    <StrictMode>
+      <App antdLocale={antdLocale} />
+    </StrictMode>,
+  );
+}

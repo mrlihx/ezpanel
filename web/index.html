@@ -10,9 +10,53 @@
       href="/ezpanel-icon.png"
     />
     <title>ezpanel</title>
+    <style>
+      .panel-startup {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        gap: 8px;
+        padding: 16px;
+        background: #f5f5f7;
+        color: #44464d;
+        text-align: center;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      .panel-startup strong {
+        font-size: 20px;
+      }
+      .panel-startup a {
+        color: inherit;
+      }
+      html:lang(zh) .panel-startup [lang='en'],
+      html:lang(en) .panel-startup [lang='zh-CN'] {
+        display: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        .panel-startup {
+          background: #14161a;
+          color: #d9dce3;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="panel-startup">
+        <strong>ezpanel</strong>
+        <div id="panel-startup" role="status">
+          <span lang="zh-CN">正在打开面板…</span>
+          <span lang="en">Opening panel…</span>
+        </div>
+        <a id="panel-startup-retry" href="" hidden>
+          <span lang="zh-CN">重试</span>
+          <span lang="en">Retry</span>
+        </a>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

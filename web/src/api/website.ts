@@ -54,6 +54,9 @@ export type Website = {
   runtimeEntry?: string;
   runtimeCommand?: string;
   runtimePort?: number;
+  runtimeHostPort?: number;
+  runtimeMappedHostPort?: number;
+  runtimeExposePort?: boolean;
   runtimeWorkers?: number;
   runtimeThreads?: number;
   runtimeTimeout?: number;
@@ -105,6 +108,8 @@ export type SiteInput = Pick<
   | 'runtimeEntry'
   | 'runtimeCommand'
   | 'runtimePort'
+  | 'runtimeHostPort'
+  | 'runtimeExposePort'
   | 'runtimeWorkers'
   | 'runtimeThreads'
   | 'runtimeTimeout'
@@ -113,7 +118,7 @@ export type SiteInput = Pick<
   | 'runtimePackageManager'
   | 'runtimeScript'
   | 'runtimeEnv'
->;
+> & { applyRuntimePort?: boolean };
 export const restartRuntime = (id: string) =>
   request<{ taskId: string } | null>(
     `/api/websites/${encodeURIComponent(id)}/runtime-restart`,

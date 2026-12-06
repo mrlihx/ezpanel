@@ -29,6 +29,40 @@ func rewriteTokens(rule string) []string {
 	}
 	return out
 }
+
+func writeIndentedRewrite(b *strings.Builder, rule string, base int) {
+	tokens := configToken.FindAllStringIndex(rule, -1)
+	offset, token, depth := 0, 0, base
+	for line := range strings.SplitSeq(rule, "\n") {
+		end := offset + len(line)
+		text := strings.TrimSpace(line)
+		switch {
+		case token > 0 && tokens[token-1][1] > offset:
+			// 跨行引号内的空白属于字面值。
+			b.WriteString(line)
+		case text != "":
+			indent := depth
+			for strings.HasPrefix(text, "}") {
+				indent--
+				text = strings.TrimSpace(text[1:])
+			}
+			b.WriteString(strings.Repeat("    ", max(base, indent)))
+			b.WriteString(strings.TrimSpace(line))
+		}
+		b.WriteByte('\n')
+		for token < len(tokens) && tokens[token][0] < end {
+			span := tokens[token]
+			switch rule[span[0]:span[1]] {
+			case "{":
+				depth++
+			case "}":
+				depth = max(base, depth-1)
+			}
+			token++
+		}
+		offset = end + 1
+	}
+}
 func hasRootLocation(rule string) bool {
 	tokens := rewriteTokens(rule)
 	depth := 0

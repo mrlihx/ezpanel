@@ -87,7 +87,9 @@ func (in *input) validateRuntime(old store.Website) error {
 				(in.RuntimeEntry != "/" && !tomcatContextPath.MatchString(in.RuntimeEntry)) {
 				return localize.Error("error.tomcat_access_path_should_be_or_a")
 			}
-			in.RuntimePort = 8080
+			if in.RuntimePort == 0 {
+				in.RuntimePort = 8080
+			}
 			if in.RuntimeFile == "" && old.RuntimeCommand == "" {
 				in.RuntimeCommand = ""
 				return nil
@@ -112,7 +114,7 @@ func (in *input) validateRuntime(old store.Website) error {
 		}
 		switch in.RuntimeLaunch {
 		case "command":
-			in.RuntimePort = 0
+			// 自定义命令可指定端口，留空时继续自动探测。
 		case "":
 			// 旧项目在保存运行设置前继续使用已配置的端口。
 		case "uwsgi", "gunicorn":
@@ -130,7 +132,8 @@ func (in *input) validateRuntime(old store.Website) error {
 	if in.RuntimeLaunch != "uwsgi" && in.RuntimeLaunch != "gunicorn" && in.RuntimeLaunch != "tomcat" {
 		in.RuntimeEntry = ""
 	}
-	if !(in.ProjectType == "python" && in.RuntimeLaunch == "command") && (in.RuntimePort < 1 || in.RuntimePort > 65535) {
+	autoPort := in.ProjectType == "python" && in.RuntimeLaunch == "command" && in.RuntimePort == 0
+	if !autoPort && (in.RuntimePort < 1 || in.RuntimePort > 65535) {
 		return localize.Error("error.project_port_needs_to_be_1_to")
 	}
 	if in.RuntimeCommand == "" || len(in.RuntimeCommand) > 8192 || strings.ContainsRune(in.RuntimeCommand, 0) {
@@ -216,8 +219,31 @@ func (m *Module) runtimeEnv(row store.Website) string {
 func (m *Module) runtimeChanged(row, old store.Website) bool {
 	return row.Root != old.Root || row.RuntimeEnvironment != old.RuntimeEnvironment ||
 		row.RuntimeLaunch != old.RuntimeLaunch || row.RuntimeEntry != old.RuntimeEntry ||
-		row.RuntimePort != old.RuntimePort || row.RuntimeCommand != old.RuntimeCommand ||
+		row.RuntimePort != old.RuntimePort || row.RuntimeHostPort != old.RuntimeHostPort || row.RuntimeExposePort != old.RuntimeExposePort || row.RuntimeCommand != old.RuntimeCommand ||
 		row.RuntimeFile != old.RuntimeFile || row.RuntimeRegistry != old.RuntimeRegistry || m.runtimeEnv(row) != m.runtimeEnv(old)
+}
+
+func mappedProjectPort(row store.Website) int {
+	target, ok := strings.CutPrefix(row.ProxyTarget, "http://127.0.0.1:")
+	if !ok {
+		return 0
+	}
+	port, _ := strconv.Atoi(target)
+	return port
+}
+
+func projectPortNeedsRemap(row store.Website) bool {
+	return row.RuntimePort > 0 && row.RuntimeHostPort > 0 && row.ProxyTarget != "" && mappedProjectPort(row) != row.RuntimeHostPort
+}
+
+func projectFirewallPort(row store.Website) int {
+	if !row.RuntimeExposePort || !row.Enabled {
+		return 0
+	}
+	if row.ProxyTarget != "" {
+		return mappedProjectPort(row)
+	}
+	return row.RuntimeHostPort
 }
 
 func (m *Module) configuredProjectRuntime(row store.Website) (pkgmgr.RuntimeEnvironment, error) {
@@ -291,7 +317,12 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 	if row.ProjectType == "python" && row.Enabled && !remove {
 		row.RuntimeCommand = projectRuntimeCommand(*row)
 	}
-	changed := row.RuntimePending || m.runtimeChanged(*row, old)
+	changed := row.RuntimePending || m.runtimeChanged(*row, old) || projectPortNeedsRemap(old)
+	if !remove && !row.Enabled && !old.Enabled && row.RuntimePort > 0 && row.RuntimeHostPort > 0 {
+		if err := pkgmgr.CheckProjectPort(row.RuntimeHostPort); err != nil {
+			return err
+		}
+	}
 	if row.ProjectType == "python" && row.Enabled && !remove && existing && !old.Enabled {
 		mounted, err := m.packages.ProjectUsesPythonEnvironment(ctx, row.ID)
 		if err != nil {
@@ -347,6 +378,14 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 		if err := m.packages.RenameProject(ctx, row.ID, row.ID+"-previous"); err != nil {
 			return err
 		}
+		// 端口不变时先让原容器释放绑定，失败后恢复原容器。
+		if old.Enabled && row.RuntimeHostPort > 0 && mappedProjectPort(old) == row.RuntimeHostPort {
+			if _, err := m.packages.ProjectAction(ctx, row.ID+"-previous", "stop"); err != nil {
+				rollback()
+				return err
+			}
+			stopped = true
+		}
 	}
 	switch {
 	case row.Enabled && !remove && (!existing || replacing):
@@ -361,14 +400,14 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 			}
 			env += "\nEZPANEL_TOMCAT_WAR=" + war + ".war"
 		}
-		target, err := m.packages.StartProject(ctx, row.ID, runtimeType, runtime, row.Root, row.RuntimeCommand, env, row.RuntimeRegistry, row.RuntimePort)
+		target, err := m.packages.StartProject(ctx, row.ID, runtimeType, runtime, row.Root, row.RuntimeCommand, env, row.RuntimeRegistry, row.RuntimePort, row.RuntimeHostPort, row.RuntimeExposePort)
 		if err != nil {
 			rollback()
 			return err
 		}
 		row.ProxyTarget, created = target, true
 	case row.Enabled && existing && !old.Enabled && !remove:
-		target, err := m.packages.ResumeProject(ctx, row.ID, "start", row.RuntimePort)
+		target, err := m.packages.ResumeProject(ctx, row.ID, "start", row.RuntimePort, mappedProjectPort(old))
 		if err != nil {
 			return err
 		}
@@ -387,8 +426,21 @@ func (m *Module) changeProject(ctx context.Context, row *store.Website, old stor
 	if created || started || discard {
 		row.RuntimePending = false
 	}
+	oldFirewallPort, firewallPort := projectFirewallPort(old), 0
+	if !remove {
+		firewallPort = projectFirewallPort(*row)
+	}
+	if firewallPort != 0 || oldFirewallPort != 0 {
+		if err := m.firewall.SyncProjectPort(ctx, row.ID, firewallPort); err != nil {
+			rollback()
+			return err
+		}
+	}
 	if err := m.change(ctx, *row, remove, nil, nil, commit); err != nil {
 		rollback()
+		if firewallPort != oldFirewallPort {
+			err = errors.Join(err, m.firewall.SyncProjectPort(recovery, row.ID, oldFirewallPort))
+		}
 		return err
 	}
 	if replacing {
@@ -437,6 +489,7 @@ func (m *Module) RestartProject(ctx context.Context, id string, log func(string)
 	if row.RuntimeVersion == "" || !row.Enabled || row.ProxyTarget == "" {
 		return localize.Error("error.enable_items_first")
 	}
+	row.RuntimePending = row.RuntimePending || projectPortNeedsRemap(row)
 	if err := m.prepareProjectImage(ctx, &row, log); err != nil {
 		return err
 	}
@@ -452,7 +505,7 @@ func (m *Module) RestartProject(ctx context.Context, id string, log func(string)
 	if row.RuntimePending {
 		return m.changeProject(ctx, &row, row, false, func() error { return m.saveProjectState(&row) })
 	}
-	target, err := m.packages.ResumeProject(ctx, row.ID, "restart", row.RuntimePort)
+	target, err := m.packages.ResumeProject(ctx, row.ID, "restart", row.RuntimePort, mappedProjectPort(row))
 	if err != nil || target != row.ProxyTarget {
 		row.Enabled = err == nil
 		if err == nil {

@@ -212,7 +212,7 @@ func (m *Module) writeProxyRoute(b *strings.Builder, siteID string, route store.
 	}
 	fmt.Fprintf(b, "    location ^~ %s {\n", route.Path)
 	if rewrite != "" {
-		fmt.Fprintf(b, "        %s\n", rewrite)
+		writeIndentedRewrite(b, rewrite, 2)
 	}
 	fmt.Fprintf(b, "        proxy_pass %s;\n        proxy_http_version 1.1;\n        proxy_set_header Host %s;\n", route.Target, host)
 	tlsPolicy := ""

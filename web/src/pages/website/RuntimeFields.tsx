@@ -5,12 +5,15 @@ import {
   Alert,
   AutoComplete,
   Button,
+  Checkbox,
+  Flex,
   Form,
   Input,
   InputNumber,
   Select,
   Space,
   Switch,
+  theme,
 } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -48,6 +51,8 @@ export default function RuntimeFields({
   savedEnvironment?: string;
 }) {
   const form = Form.useFormInstance();
+  const { token } = theme.useToken();
+  const watchedRuntimePort = Form.useWatch('runtimePort', form);
   const client = useQueryClient();
   const [version, setVersion] = useState<string>();
   const [selectingEntry, setSelectingEntry] = useState(false);
@@ -686,20 +691,72 @@ export default function RuntimeFields({
               }}
             />
           )}
-          {!autoPort && !tomcat && (
-            <Form.Item
-              name="runtimePort"
-              label={translate('ui.project_port')}
-              rules={[{ required: true, type: 'number', min: 1, max: 65535 }]}
-              extra={
-                runtime === 'java'
-                  ? translate('ui.please_listen_to_0_0_0_0_0')
-                  : undefined
-              }
-            >
-              <InputNumber min={1} max={65535} precision={0} />
-            </Form.Item>
-          )}
+          <Form.Item
+            label={translate('ui.project_port')}
+            required={!autoPort}
+            htmlFor="runtimePort"
+          >
+            <Space wrap align="start">
+              <Form.Item
+                name="runtimePort"
+                style={{ marginBottom: 0 }}
+                dependencies={['runtimeExposePort']}
+                rules={[
+                  ({ getFieldValue }) => ({
+                    required: !autoPort || !!getFieldValue('runtimeExposePort'),
+                    type: 'number',
+                    min: 1,
+                    max: 65535,
+                  }),
+                ]}
+              >
+                <InputNumber
+                  min={1}
+                  max={65535}
+                  precision={0}
+                  placeholder={
+                    autoPort ? translate('ui.automatic_recognition') : undefined
+                  }
+                />
+              </Form.Item>
+              <Flex gap="small" align="start">
+                <label
+                  htmlFor="runtimeHostPort"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    height: token.controlHeight,
+                  }}
+                >
+                  {translate('ui.project_host_port')}
+                </label>
+                <Form.Item
+                  name="runtimeHostPort"
+                  style={{ marginBottom: 0 }}
+                  rules={[{ type: 'number', min: 1, max: 65535 }]}
+                >
+                  <InputNumber
+                    min={1}
+                    max={65535}
+                    precision={0}
+                    disabled={autoPort && !watchedRuntimePort}
+                    placeholder={translate('ui.project_host_port_random')}
+                  />
+                </Form.Item>
+              </Flex>
+              <Form.Item
+                name="runtimeExposePort"
+                valuePropName="checked"
+                noStyle
+              >
+                <Checkbox
+                  style={{ height: token.controlHeight, alignItems: 'center' }}
+                >
+                  {translate('ui.project_allow_port')}
+                </Checkbox>
+              </Form.Item>
+            </Space>
+          </Form.Item>
           <Form.Item
             name="runtimeEnv"
             label={translate('ui.environmental_variables')}

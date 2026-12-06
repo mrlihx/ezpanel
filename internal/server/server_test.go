@@ -132,6 +132,7 @@ func TestEmbeddedWorkerOnOriginalURL(t *testing.T) {
 	}
 	origin := cfg.PanelOrigin("").String()
 	entry := visitEntry(t, router, origin, cfg.Entry)
+	tags := make(map[string]string)
 	for _, tc := range []struct{ accept, encoding string }{
 		{"gzip", "gzip"}, {"gzip;q=0, *;q=1", ""}, {"", ""},
 	} {
@@ -143,6 +144,17 @@ func TestEmbeddedWorkerOnOriginalURL(t *testing.T) {
 		if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != tc.encoding ||
 			!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
 			t.Fatalf("worker with %q returned %d, %v", tc.accept, w.Code, w.Header())
+		}
+		tag := w.Header().Get("ETag")
+		if tag == "" || w.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
+			t.Fatalf("worker missing cache headers: %v", w.Header())
+		}
+		tags[tc.encoding] = tag
+		req.Header.Set("If-None-Match", `"other", W/`+tag)
+		cached := httptest.NewRecorder()
+		router.ServeHTTP(cached, req)
+		if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 || !strings.Contains(strings.Join(cached.Header().Values("Vary"), ","), "Accept-Encoding") {
+			t.Fatalf("worker conditional request: %d %v", cached.Code, cached.Header())
 		}
 		var body io.Reader = w.Body
 		if tc.encoding == "gzip" {
@@ -156,6 +168,51 @@ func TestEmbeddedWorkerOnOriginalURL(t *testing.T) {
 		got, err := io.ReadAll(body)
 		if err != nil || string(got) != string(expected) {
 			t.Fatalf("worker bytes with %q differ: %v", tc.accept, err)
+		}
+	}
+	if tags["gzip"] == tags[""] {
+		t.Fatal("worker encodings share the same strong ETag")
+	}
+	req := httptest.NewRequest(http.MethodGet, origin+"/ezpanel-icon.png", nil)
+	req.AddCookie(entry)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "private, no-cache" || w.Header().Get("ETag") == "" {
+		t.Fatalf("unversioned icon cache headers: %d %v", w.Code, w.Header())
+	}
+	req.Header.Set("If-None-Match", w.Header().Get("ETag"))
+	cached := httptest.NewRecorder()
+	router.ServeHTTP(cached, req)
+	if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 {
+		t.Fatalf("icon conditional request: %d %v", cached.Code, cached.Header())
+	}
+}
+
+func TestDevModeDisablesAssetBrowserCache(t *testing.T) {
+	workers, err := fs.Glob(web.Assets, "dist/assets/*.worker-*.js.gz")
+	if err != nil || len(workers) == 0 {
+		t.Fatalf("embedded workers: %v %v", workers, err)
+	}
+	workerURL := "/" + strings.TrimSuffix(strings.TrimPrefix(workers[0], "dist/"), ".gz")
+	cfg, _ := config.New(t.TempDir())
+	cfg.Dev = true
+	db, _ := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	a, _ := auth.New(db, cfg)
+	router, err := New(Options{Auth: a, Dev: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := cfg.PanelOrigin("").String()
+	entry := visitEntry(t, router, origin, cfg.Entry)
+	for _, target := range []string{workerURL, "/ezpanel-icon.png"} {
+		req := httptest.NewRequest(http.MethodGet, origin+target, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header.Set("If-None-Match", "*")
+		req.AddCookie(entry)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("ETag") != "" {
+			t.Fatalf("dev mode asset %s should disable browser cache: %d %v", target, w.Code, w.Header())
 		}
 	}
 }
@@ -302,6 +359,9 @@ func TestEntryAuthPasswordAndLogout(t *testing.T) {
 		t.Fatalf("login without entry: %d", w.Code)
 	}
 	entry := visitEntry(t, r, origin, cfg.Entry)
+	if w := do("GET", "/", "", entry); w.Code != 200 || w.Header().Get("Cache-Control") != "private, no-store" || !strings.Contains(w.Body.String(), `data-auth="0"`) {
+		t.Fatal("login bootstrap should identify entry-only visitors as anonymous")
+	}
 	for _, p := range []string{"/api/tasks", "/api/missing", "/ws/test"} {
 		if w := do("GET", p, "", entry); w.Code != 401 {
 			t.Fatalf("auth %s: %d", p, w.Code)
@@ -321,6 +381,9 @@ func TestEntryAuthPasswordAndLogout(t *testing.T) {
 	token := cookies[0]
 	if token.Secure || !token.HttpOnly || token.SameSite != http.SameSiteStrictMode {
 		t.Fatal(token)
+	}
+	if w := do("GET", "/", "", token); w.Code != 200 || w.Header().Get("Cache-Control") != "private, no-store" || !strings.Contains(w.Body.String(), `data-auth="1"`) {
+		t.Fatal("panel bootstrap should identify an authenticated browser session")
 	}
 	for _, path := range []string{"/", "/websites", "/api/auth/me"} {
 		if w := do("GET", path, "", token); w.Code != http.StatusOK {

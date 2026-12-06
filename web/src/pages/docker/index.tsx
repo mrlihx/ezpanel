@@ -1,12 +1,24 @@
 import { t as translate } from '../../i18n';
 import SectionTabs from '../../components/SectionTabs';
 import { lazy, Suspense } from 'react';
-import { Alert, Button, Modal, Skeleton, Space } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Modal,
+  Skeleton,
+  Space,
+} from 'antd';
+import { useQuery } from '@tanstack/react-query';
+import { Navigate, useParams } from 'react-router-dom';
+import { dockerOverview } from '../../api/docker';
 import TaskDrawer from '../../components/TaskDrawer';
 import ApplicationInstallGuide from '../../components/ApplicationInstallGuide';
 import { LAYOUT } from '../../styles/tokens';
 import useDockerPage from './useDockerPage';
 import RouteNotFound from '../../router/RouteNotFound';
+import { useCanViewDocker, useIsAdmin } from '../../stores/auth';
 
 const ComposeWorkspace = lazy(() => import('./compose'));
 const ContainerManager = lazy(() => import('./ContainerManager'));
@@ -37,6 +49,69 @@ const containerTabs = [
   'proxy',
 ];
 export default function DockerPage() {
+  const isAdmin = useIsAdmin();
+  const canViewDocker = useCanViewDocker();
+  const { section, view, resource, detailTab } = useParams();
+  if (isAdmin) return <DockerManagement />;
+  if (!canViewDocker) return <RouteNotFound />;
+  if ((section && section !== 'overview') || view || resource || detailTab)
+    return <Navigate to="/docker" replace />;
+  return <ReadOnlyDockerOverview />;
+}
+
+function ReadOnlyDockerOverview() {
+  const overview = useQuery({
+    queryKey: ['docker-overview'],
+    queryFn: dockerOverview,
+  });
+  const data = overview.data;
+  const status = data?.running
+    ? translate('ui.running_2')
+    : data?.installed
+      ? translate('ui.stopped')
+      : translate('ui.not_installed');
+  return (
+    <Card
+      title={`Docker · ${translate('ui.overview')}`}
+      extra={translate('ui.read_only')}
+    >
+      {overview.isPending ? (
+        <Skeleton active />
+      ) : overview.isError ? (
+        <Alert type="error" message={overview.error.message} />
+      ) : (
+        <Descriptions
+          bordered
+          column={{ xs: 1, sm: 2, md: 2, lg: 2, xl: 2, xxl: 2 }}
+          items={[
+            {
+              key: 'status',
+              label: translate('ui.status_3'),
+              children: status,
+            },
+            {
+              key: 'version',
+              label: translate('ui.docker_version'),
+              children: data?.version?.Version ?? '—',
+            },
+            {
+              key: 'containers',
+              label: translate('ui.number_of_containers'),
+              children: data?.info?.Containers ?? '—',
+            },
+            {
+              key: 'images',
+              label: translate('ui.number_of_images'),
+              children: data?.info?.Images ?? '—',
+            },
+          ]}
+        />
+      )}
+    </Card>
+  );
+}
+
+function DockerManagement() {
   const {
     action,
     actions,
@@ -148,30 +223,35 @@ export default function DockerPage() {
           style={{ marginBottom: 16 }}
         />
       )}
-      {!!tasks.data?.total && (
-        <Alert
-          type="info"
-          style={{ marginBottom: 16 }}
-          message={
-            <Space wrap>
-              {translate('ui.docker_task_in_progress')}
-              {tasks.data.list.map((row) => (
-                <Button
-                  key={row.taskId}
-                  type="link"
-                  onClick={() => setTask(row.taskId)}
-                >
-                  {row.target}
-                  {translate('ui.viewing_the_log')}
-                </Button>
-              ))}
-            </Space>
-          }
-        />
-      )}
       <SectionTabs
         cardContent
         activeKey={tab}
+        renderTabBar={(props, DefaultTabBar) => (
+          <>
+            <DefaultTabBar {...props} />
+            {!!tasks.data?.total && (
+              <Alert
+                type="info"
+                style={{ marginBottom: 16 }}
+                message={
+                  <Space wrap>
+                    {translate('ui.docker_task_in_progress')}
+                    {tasks.data.list.map((row) => (
+                      <Button
+                        key={row.taskId}
+                        type="link"
+                        onClick={() => setTask(row.taskId)}
+                      >
+                        {row.target}
+                        {translate('ui.viewing_the_log')}
+                      </Button>
+                    ))}
+                  </Space>
+                }
+              />
+            )}
+          </>
+        )}
         onChange={(key) => {
           void route.selectTab(key);
           setSelected([]);

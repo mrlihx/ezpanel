@@ -1,0 +1,337 @@
+body:has(.ezpanel-login) {
+  margin: 0;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text',
+    'PingFang SC', 'Helvetica Neue', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.01em;
+}
+
+.ezpanel-login {
+  --login-bg: #f5f5f7;
+  --login-card: #ffffff;
+  --login-card-border: rgba(128, 128, 136, 0.11);
+  --login-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(20, 20, 22, 0.04),
+    0 12px 40px rgba(20, 20, 22, 0.08);
+  --login-text: #1d1d1f;
+  --login-text-secondary: #6e6e73;
+  --login-text-tertiary: #86868b;
+  --login-primary: #0071e3;
+  --login-primary-hover: #0077ed;
+  --login-primary-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 8px rgba(0, 113, 227, 0.28);
+  --login-input-bg: rgba(118, 118, 128, 0.08);
+  --login-input-bg-hover: rgba(118, 118, 128, 0.12);
+  --login-focus-ring: rgba(0, 113, 227, 0.18);
+  --login-error: #ff3b30;
+  --login-alert-bg: #ffeceb;
+  --login-alert-text: #c91b11;
+  --login-secondary-border: rgba(128, 128, 136, 0.2);
+  --login-secondary-hover-bg: rgba(118, 118, 128, 0.06);
+
+  min-height: 100dvh;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--login-bg);
+  color: var(--login-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.panel-theme-dark .ezpanel-login {
+  --login-bg: #14161a;
+  --login-card: #1c1f24;
+  --login-card-border: rgba(255, 255, 255, 0.07);
+  --login-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.24),
+    0 12px 40px rgba(0, 0, 0, 0.36);
+  --login-text: #ededed;
+  --login-text-secondary: #98989e;
+  --login-text-tertiary: #6e6e73;
+  --login-primary: #0a84ff;
+  --login-primary-hover: #2994ff;
+  --login-focus-ring: rgba(10, 132, 255, 0.24);
+  --login-error: #ff453a;
+  --login-alert-bg: rgba(255, 69, 58, 0.16);
+  --login-alert-text: #ff6961;
+  --login-secondary-border: rgba(255, 255, 255, 0.14);
+  --login-secondary-hover-bg: rgba(255, 255, 255, 0.06);
+}
+
+.ezpanel-login *,
+.ezpanel-login *::before,
+.ezpanel-login *::after {
+  box-sizing: border-box;
+}
+
+.ezpanel-login-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 32px;
+  border-radius: 22px;
+  background: var(--login-card);
+  border: 1px solid var(--login-card-border);
+  box-shadow: var(--login-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ezpanel-login-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.ezpanel-login-logo {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #0071e3, #af52de);
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(0, 113, 227, 0.32);
+  margin-bottom: 4px;
+}
+
+.ezpanel-login-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--login-text);
+}
+
+.ezpanel-login-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--login-text-secondary);
+}
+
+.ezpanel-login-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--login-alert-bg);
+  color: var(--login-alert-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ezpanel-login-alert svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ezpanel-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ezpanel-login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ezpanel-login-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--login-text);
+}
+
+.ezpanel-login-required {
+  color: var(--login-error);
+  margin-inline-end: 4px;
+}
+
+.ezpanel-login-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: var(--login-input-bg);
+  border: 1px solid transparent;
+  transition:
+    background-color 0.16s cubic-bezier(0.32, 0.72, 0.28, 1),
+    border-color 0.16s cubic-bezier(0.32, 0.72, 0.28, 1),
+    box-shadow 0.16s cubic-bezier(0.32, 0.72, 0.28, 1);
+}
+
+.ezpanel-login-input-wrap:hover {
+  background: var(--login-input-bg-hover);
+}
+
+.ezpanel-login-input-wrap:focus-within {
+  background: var(--login-card);
+  border-color: var(--login-primary);
+  box-shadow: 0 0 0 3px var(--login-focus-ring);
+}
+
+.ezpanel-login-input-wrap.is-invalid {
+  border-color: var(--login-error);
+}
+
+.ezpanel-login-input-wrap.is-invalid:focus-within {
+  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.18);
+}
+
+.ezpanel-login-prefix {
+  display: inline-flex;
+  align-items: center;
+  color: var(--login-text-tertiary);
+  flex: none;
+}
+
+.ezpanel-login-input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--login-text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.ezpanel-login-input::placeholder {
+  color: var(--login-text-tertiary);
+}
+
+.ezpanel-login-eye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  color: var(--login-text-tertiary);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.ezpanel-login-eye:hover {
+  color: var(--login-text);
+}
+
+.ezpanel-login-field-error {
+  font-size: 12px;
+  color: var(--login-error);
+  line-height: 1.4;
+}
+
+.ezpanel-login-btn {
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s cubic-bezier(0.32, 0.72, 0.28, 1),
+    border-color 0.15s cubic-bezier(0.32, 0.72, 0.28, 1),
+    color 0.15s cubic-bezier(0.32, 0.72, 0.28, 1),
+    transform 0.15s cubic-bezier(0.32, 0.72, 0.28, 1),
+    box-shadow 0.15s cubic-bezier(0.32, 0.72, 0.28, 1);
+}
+
+.ezpanel-login-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.ezpanel-login-btn-primary {
+  margin-top: 4px;
+  border: none;
+  background: var(--login-primary);
+  color: #ffffff;
+  box-shadow: var(--login-primary-shadow);
+}
+
+.ezpanel-login-btn-primary:hover:not(:disabled) {
+  background: var(--login-primary-hover);
+}
+
+.ezpanel-login-btn-primary:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ezpanel-login-btn-secondary {
+  height: 42px;
+  border: 1px solid var(--login-secondary-border);
+  background: transparent;
+  color: var(--login-text);
+}
+
+.ezpanel-login-btn-secondary:hover {
+  background: var(--login-secondary-hover-bg);
+}
+
+.ezpanel-login-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: ezpanel-spin 0.7s linear infinite;
+}
+
+@keyframes ezpanel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ezpanel-login-result {
+  width: 100%;
+  max-width: 400px;
+  padding: 40px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.ezpanel-login-result-code {
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--login-text-secondary);
+}
+
+.ezpanel-login-result-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--login-text);
+}
+
+.ezpanel-login-result .ezpanel-login-btn-secondary {
+  width: auto;
+  min-width: 112px;
+  height: 36px;
+  font-size: 14px;
+}

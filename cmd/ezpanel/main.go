@@ -228,7 +228,7 @@ func run(args []string) error {
 	}
 	defer tasks.Close()
 	gin.SetMode(gin.ReleaseMode)
-	router, e := server.New(server.Options{Auth: a, Tasks: tasks})
+	router, e := server.New(server.Options{Auth: a, Tasks: tasks, Dev: *dev})
 	if e != nil {
 		return e
 	}

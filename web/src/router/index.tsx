@@ -14,7 +14,6 @@ import { me } from '../api/auth';
 import { APIError } from '../api/client';
 import { useAuth } from '../stores/auth';
 import MainLayout from '../layouts/MainLayout';
-import Login from '../pages/login';
 import RouteNotFound from './RouteNotFound';
 
 import { LAYOUT, SPACING } from '../styles/tokens';
@@ -33,6 +32,14 @@ const SettingsPage = lazy(() => import('../pages/settings'));
 const ToolsPage = lazy(() => import('../pages/tools'));
 const AppStorePage = lazy(() => import('../pages/apps'));
 const PluginPage = lazy(() => import('../plugins/PluginPage'));
+
+function OpenLoginPage() {
+  useEffect(() => {
+    window.location.reload();
+  }, []);
+  return <Skeleton active />;
+}
+
 function RequireAuth() {
   const { user, ready, setUser } = useAuth();
   const [error, setError] = useState('');
@@ -129,7 +136,7 @@ function RouteError() {
 export const router = createBrowserRouter(
   createRoutesFromElements(
     <Route errorElement={<RouteError />}>
-      <Route path="/login" element={<Login />} />
+      <Route path="/login" element={<OpenLoginPage />} />
       <Route element={<RequireAuth />}>
         <Route element={<MainLayout />}>
           <Route index element={<Dashboard />} />

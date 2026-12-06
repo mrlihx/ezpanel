@@ -13,6 +13,10 @@ const tomcatProbeLabel = "ezpanel.tomcat-probe"
 
 // 探针仅供容器回环地址访问。检查已注册的目标上下文，不要求业务提供首页。
 const tomcatProbeSetup = `set -e
+if [ "$PORT" != 8080 ]; then
+  sed -i 's/<Connector port="8080"/<Connector port="'"$PORT"'"/' /usr/local/tomcat/conf/server.xml
+  grep -q '<Connector port="'"$PORT"'"' /usr/local/tomcat/conf/server.xml
+fi
 probe="$EZPANEL_TOMCAT_PROBE"
 mkdir -p /usr/local/tomcat/conf/Catalina/localhost /usr/local/tomcat/ezpanel-probe
 cat > "/usr/local/tomcat/conf/Catalina/localhost/$probe.xml" <<'EZPANEL_CONTEXT'

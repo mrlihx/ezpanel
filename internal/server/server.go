@@ -24,6 +24,7 @@ type Module interface {
 type Options struct {
 	Auth  *auth.Service
 	Tasks *task.Manager
+	Dev   bool
 }
 type Server struct {
 	*gin.Engine
@@ -42,6 +43,13 @@ func New(options Options) (*Server, error) {
 	index, err := fs.ReadFile(files, "index.html")
 	if err != nil {
 		return nil, err
+	}
+	var etags map[string]string
+	if !options.Dev {
+		etags, err = buildAssetETags(files)
+		if err != nil {
+			return nil, err
+		}
 	}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
@@ -94,15 +102,21 @@ func New(options Options) (*Server, error) {
 		}
 		name := strings.TrimPrefix(requestPath, "/")
 		if name != "" && name != "plugin-frame.html" && fs.ValidPath(name) {
-			if servePackedAsset(c, files, name) {
+			if servePackedAsset(c, files, etags, name, !options.Dev) {
 				return
 			}
 			if file, err := fs.Stat(files, name); err == nil && !file.IsDir() {
 				if strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "shared/v1/") {
 					assetOrigin(c)
 				}
-				if name == "assets/plugin-frame.js" {
-					c.Header("Cache-Control", "no-cache")
+				if !options.Dev {
+					if assetNotModified(c, name, etags[name]) {
+						return
+					}
+				} else {
+					c.Header("Cache-Control", "no-store")
+					c.Request.Header.Del("If-None-Match")
+					c.Request.Header.Del("If-Modified-Since")
 				}
 				c.FileFromFS(name, http.FS(files))
 				return
@@ -114,7 +128,12 @@ func New(options Options) (*Server, error) {
 			return
 		}
 		locale := options.Auth.PageLanguage(c)
-		html := bytes.Replace(index, []byte(`<div id="root">`), []byte(`<div id="root" data-language="`+string(locale)+`">`), 1)
+		signedIn := "0"
+		if options.Auth.HasBrowserSession(c) {
+			signedIn = "1"
+		}
+		html := bytes.Replace(index, []byte(`<html lang="zh-CN">`), []byte(`<html lang="`+string(locale)+`">`), 1)
+		html = bytes.Replace(html, []byte(`<div id="root">`), []byte(`<div id="root" data-language="`+string(locale)+`" data-auth="`+signedIn+`">`), 1)
 		c.Header("Cache-Control", "private, no-store")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", html)
 	})

@@ -13,15 +13,6 @@ export const validPassword = (value: string) =>
   new TextEncoder().encode(value).length <= 72 &&
   /\p{L}/u.test(value) &&
   /\p{Nd}/u.test(value);
-export const safeRedirect = (value: string | null) =>
-  value?.startsWith('/') &&
-  !value.startsWith('//') &&
-  !value.includes('\\') &&
-  !Array.from(value).some((char) => char.charCodeAt(0) <= 32) &&
-  value.split('?')[0] !== '/login'
-    ? value
-    : '/';
-
 export const formatSize = (value: number | null) => {
   if (value === null) return '--';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];

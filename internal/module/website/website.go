@@ -111,12 +111,13 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.PUT("/:id/extras", m.saveExtras)
 }
 func failure(c *gin.Context, e error) {
+	event, _ := localize.ErrorEvent(e)
 	switch {
 	case errors.Is(e, pkgmgr.ErrUnsupported):
 		response.FailEvent(c, response.Forbidden, "api.openresty_is_either_not_installed_or_unmanageable")
 	case errors.Is(e, pkgmgr.ErrBusy), errors.Is(e, task.ErrBusy):
 		response.FailEvent(c, response.Conflict, "api.site_backup_installation_or_configuration_operation_is")
-	case errors.Is(e, errManualConfigConflict):
+	case errors.Is(e, errManualConfigConflict), event.Code == "error.project_host_port_in_use":
 		response.FailError(c, response.Conflict, e)
 	case errors.Is(e, gorm.ErrRecordNotFound):
 		response.FailEvent(c, response.NotFound, "api.site_does_not_exist")
@@ -163,7 +164,7 @@ func (m *Module) view(row store.Website, running bool, locale localize.Locale, p
 	if row.RuntimeLaunch == "uwsgi" || row.RuntimeLaunch == "gunicorn" || row.RuntimeLaunch == "script" || row.RuntimeLaunch == "file" || row.RuntimeLaunch == "tomcat" {
 		command = ""
 	}
-	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "legacyPhpFallback": row.LegacyPHPFallback, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "sslBindings": bindingViews, "uncoveredDomains": uncoveredDomains, "canDeleteFiles": allowed, "deleteFilesDisabledReason": locale.Label(reason, ""), "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
+	return gin.H{"runtimeEnvironment": row.RuntimeEnvironment, "runtimeVersion": row.RuntimeVersion, "runtimeLaunch": row.RuntimeLaunch, "runtimeEntry": row.RuntimeEntry, "runtimeCommand": command, "runtimePort": row.RuntimePort, "runtimeHostPort": row.RuntimeHostPort, "runtimeExposePort": row.RuntimeExposePort, "runtimeWorkers": row.RuntimeWorkers, "runtimeThreads": row.RuntimeThreads, "runtimeTimeout": row.RuntimeTimeout, "runtimeFile": row.RuntimeFile, "runtimeAutoStart": row.RuntimeAutoStart, "runtimePackageManager": row.RuntimePackageManager, "runtimeScript": row.RuntimeScript, "runtimeConfigured": row.RuntimeCommand != "", "projectType": row.ProjectType, "rewriteRule": row.RewriteRule, "legacyPhpFallback": row.LegacyPHPFallback, "redirectEnabled": row.RedirectEnabled, "redirectTarget": row.RedirectTarget, "redirectCode": row.RedirectCode, "redirectKeepUri": row.RedirectKeepURI, "id": row.ID, "name": row.Name, "domains": websiteDomains(row), "phpVersion": row.PHPVersion, "type": row.Type, "root": row.Root, "proxyRoutes": append([]store.ProxyRoute{}, row.ProxyRoutes...), "remark": row.Remark, "enabled": row.Enabled, "effectiveRunning": row.Enabled && running, "sslEnabled": row.SSLEnabled, "forceHttps": row.ForceHTTPS, "sslExpireAt": expires, "sslBindings": bindingViews, "uncoveredDomains": uncoveredDomains, "canDeleteFiles": allowed, "deleteFilesDisabledReason": locale.Label(reason, ""), "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
 }
 func (m *Module) running(ctx context.Context) bool {
 	state, e := m.packages.Status(ctx, "openresty")
@@ -255,6 +256,7 @@ func (m *Module) detail(c *gin.Context) {
 		if row.RuntimeVersion != "" {
 			c.Header("Cache-Control", "no-store")
 			out["runtimeEnv"] = m.runtimeEnv(row)
+			out["runtimeMappedHostPort"] = mappedProjectPort(row)
 			service, _ := m.packages.ProjectService(c.Request.Context(), row.ID)
 			out["effectiveRunning"] = out["effectiveRunning"] == true && service.Running
 			if service.ID != "" {
@@ -464,7 +466,17 @@ func (m *Module) update(c *gin.Context) {
 			row.RuntimeVersion = environment.Version
 		}
 		row.RuntimePending = old.ProxyTarget != "" && (old.RuntimePending || m.runtimeChanged(row, old))
-		if m.render(row) == m.render(old) {
+		applyPort := row.RuntimePort != old.RuntimePort || row.RuntimeHostPort != old.RuntimeHostPort || row.RuntimeExposePort != old.RuntimeExposePort ||
+			(in.ApplyRuntimePort && (projectPortNeedsRemap(old) || row.RuntimeExposePort || !row.Enabled))
+		if applyPort {
+			row.RuntimePending = row.RuntimePending || projectPortNeedsRemap(old)
+			if row.Enabled {
+				e = m.prepareProjectImage(c.Request.Context(), &row, nil)
+			}
+			if e == nil {
+				e = m.changeProject(c.Request.Context(), &row, old, false, commit)
+			}
+		} else if m.render(row) == m.render(old) {
 			e = commit()
 		} else {
 			e = m.change(c.Request.Context(), row, false, nil, nil, commit)

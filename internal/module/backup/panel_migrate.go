@@ -72,6 +72,8 @@ type panelWebsiteRecord struct {
 	RuntimeEntry          string    `json:"runtimeEntry" gorm:"column:runtime_entry"`
 	RuntimeCommand        string    `json:"runtimeCommand" gorm:"column:runtime_command"`
 	RuntimePort           int       `json:"runtimePort" gorm:"column:runtime_port"`
+	RuntimeHostPort       int       `json:"runtimeHostPort" gorm:"column:runtime_host_port"`
+	RuntimeExposePort     bool      `json:"runtimeExposePort" gorm:"column:runtime_expose_port"`
 	RuntimeWorkers        int       `json:"runtimeWorkers" gorm:"column:runtime_workers"`
 	RuntimeThreads        int       `json:"runtimeThreads" gorm:"column:runtime_threads"`
 	RuntimeTimeout        int       `json:"runtimeTimeout" gorm:"column:runtime_timeout"`

@@ -222,11 +222,14 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool, extras
 				case rule == "":
 					fmt.Fprintf(&b, "    location / {\n        %s\n    }\n", defaultRoot)
 				case hasRootLocation(rule):
-					fmt.Fprintf(&b, "    %s\n", rule)
+					writeIndentedRewrite(&b, rule, 1)
 				case hasAnyLocation(rule):
-					fmt.Fprintf(&b, "    %s\n    location / {\n        %s\n    }\n", rule, defaultRoot)
+					writeIndentedRewrite(&b, rule, 1)
+					fmt.Fprintf(&b, "    location / {\n        %s\n    }\n", defaultRoot)
 				default:
-					fmt.Fprintf(&b, "    location / {\n        %s\n    }\n", rule)
+					b.WriteString("    location / {\n")
+					writeIndentedRewrite(&b, rule, 2)
+					b.WriteString("    }\n")
 				}
 			}
 		} else if row.RuntimeVersion != "" && row.ProxyTarget != "" {

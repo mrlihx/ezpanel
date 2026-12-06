@@ -71,6 +71,16 @@ func Open(path string) (*gorm.DB, error) {
 			return fail(e)
 		}
 	}
+	if !db.Migrator().HasColumn(&Website{}, "runtime_host_port") {
+		if e = db.Exec("ALTER TABLE websites ADD COLUMN runtime_host_port INTEGER NOT NULL DEFAULT 0").Error; e != nil {
+			return fail(e)
+		}
+	}
+	if !db.Migrator().HasColumn(&Website{}, "runtime_expose_port") {
+		if e = db.Exec("ALTER TABLE websites ADD COLUMN runtime_expose_port INTEGER NOT NULL DEFAULT 0").Error; e != nil {
+			return fail(e)
+		}
+	}
 	if !db.Migrator().HasColumn(&Website{}, "legacy_php_fallback") {
 		if e = db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec("ALTER TABLE websites ADD COLUMN legacy_php_fallback INTEGER NOT NULL DEFAULT 0").Error; err != nil {

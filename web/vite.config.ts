@@ -49,6 +49,7 @@ export default defineConfig({
           if (req.headers.origin === 'null')
             res.setHeader('Access-Control-Allow-Origin', 'null');
           res.setHeader('Content-Type', 'text/javascript');
+          res.setHeader('Cache-Control', 'no-store');
           res.end(bridge(name));
         });
       },
@@ -78,7 +79,12 @@ export default defineConfig({
           groups: [
             {
               name: 'vendor-react',
-              test: /node_modules\/(react|react-dom|react-router|scheduler)\//,
+              test: /node_modules\/(react|react-dom|scheduler)\//,
+              priority: 30,
+            },
+            {
+              name: 'vendor-antd',
+              test: /node_modules\/(antd\/(?!(?:es\/|lib\/)?locale\/)|@ant-design\/|rc-|@rc-component\/)/,
               priority: 20,
             },
           ],

@@ -38,6 +38,22 @@ func TestPHPDefaultRequiresExistingPath(t *testing.T) {
 	}
 }
 
+func TestGeneratedRewriteIndentation(t *testing.T) {
+	row := store.Website{Type: "static", Root: "/www/wwwroot/site", Domains: `["example.test"]`, Enabled: true}
+	m := &Module{}
+	row.RewriteRule = "location / {\nif (!-e $request_filename) {\nrewrite ^ /index.php last;\n}\n}\nlocation ^~ /plugins {\ndeny all;\n}"
+	expected := "    location / {\n        if (!-e $request_filename) {\n            rewrite ^ /index.php last;\n        }\n    }\n    location ^~ /plugins {\n        deny all;\n    }"
+	got := m.renderWithOptions(row, false, WebsiteExtras{})
+	if strings.Count(got, "location / {") != 1 || !strings.Contains(got, expected) {
+		t.Fatalf("generated rewrite was not formatted correctly:\n%s", got)
+	}
+	row.RewriteRule = "if (!-e $request_filename) {\nrewrite ^ /index.php last;\n}"
+	got = m.renderWithOptions(row, false, WebsiteExtras{})
+	if strings.Count(got, "location / {") != 1 || !strings.Contains(got, strings.Split(expected, "\n    location ^~")[0]) {
+		t.Fatalf("old rewrite was not wrapped and indented correctly:\n%s", got)
+	}
+}
+
 func TestSiteConfigurationPreviewAndWritePermission(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
 	if err != nil {

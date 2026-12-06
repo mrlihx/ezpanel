@@ -263,7 +263,9 @@ export default function ImportModal({
       ) : (
         <Form
           form={form}
-          layout="vertical"
+          className="file-remote-import-form"
+          layout="horizontal"
+          labelWrap
           initialValues={{ name: '', branch: '' }}
         >
           <Form.Item

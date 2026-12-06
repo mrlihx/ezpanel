@@ -1097,6 +1097,10 @@ func (m *Module) SyncWebDAVPort(ctx context.Context, id string, port int) error 
 	return m.syncServicePort(ctx, "webdav:"+id, "WebDAV 服务端口", port)
 }
 
+func (m *Module) SyncProjectPort(ctx context.Context, id string, port int) error {
+	return m.syncServicePort(ctx, "project:"+id, "项目服务端口", port)
+}
+
 func (m *Module) syncServicePort(ctx context.Context, origin, remark string, port int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1122,7 +1126,9 @@ func (m *Module) syncServicePort(ctx context.Context, origin, remark string, por
 			return localize.Error("error.system_firewall_rejected_tcp_change_the_corresponding", fmt.Sprintf("%d", port))
 		}
 		// 已有放行时沿用其来源范围，避免新增更宽的规则。
-		if row.Policy == "allow" && !(strings.HasPrefix(origin, "webdav:") && strings.HasPrefix(row.Origin, "webdav:")) {
+		if row.Policy == "allow" &&
+			!(strings.HasPrefix(origin, "webdav:") && strings.HasPrefix(row.Origin, "webdav:")) &&
+			!(strings.HasPrefix(origin, "project:") && strings.HasPrefix(row.Origin, "project:")) {
 			covered = true
 		}
 	}

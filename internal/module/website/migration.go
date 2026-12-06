@@ -21,6 +21,7 @@ func (m *Module) ValidateMigratedSite(row store.Website) (store.Website, error) 
 	row.CertificateID, row.RuntimeEnv, row.RuntimeRegistry = "", "", ""
 	row.SSLBindings = nil
 	row.Enabled, row.RuntimeAutoStart, row.RootCreatedByPanel = false, false, false
+	row.RuntimeExposePort = false
 
 	return m.validate(input{
 		ProjectType: row.ProjectType, Name: row.Name, Domains: domains, Type: row.Type,
