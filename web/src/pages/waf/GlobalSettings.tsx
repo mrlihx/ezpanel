@@ -478,6 +478,7 @@ export default function GlobalSettings({
           responseStatus: cfg.vulnDefense.dirScanStatus || 444,
           dirScanWindow: cfg.vulnDefense.dirScanWindow,
           dirScanThreshold: cfg.vulnDefense.dirScanThreshold,
+          dirScanBanDuration: cfg.vulnDefense.dirScanBanDuration ?? 1800,
         });
         break;
       case 'sensitiveReplace':
@@ -568,8 +569,10 @@ export default function GlobalSettings({
           next.ccBlockSeconds = v.ccBlockSeconds;
           next.ccURLLevel = !!v.ccURLLevel;
           next.ccSingleIPEnabled = !!v.ccSingleIPEnabled;
-          next.ccDailyMaxRequests = v.ccDailyMaxRequests ?? 5000;
-          next.ccDailyMaxTrafficMB = v.ccDailyMaxTrafficMB ?? 1024;
+          next.ccDailyMaxRequests =
+            v.ccDailyMaxRequests ?? next.ccDailyMaxRequests;
+          next.ccDailyMaxTrafficMB =
+            v.ccDailyMaxTrafficMB ?? next.ccDailyMaxTrafficMB;
           next.ccVerifyMode = v.ccVerifyMode ?? 'off';
           next.ccAction = 'block';
           break;
@@ -586,10 +589,14 @@ export default function GlobalSettings({
             threshold: v.threshold,
             cooldownSeconds: v.cooldownSeconds,
             channelIds: v.channelIds ?? [],
-            digestEnabled: !!v.digestEnabled,
-            digestFrequency:
-              v.digestFrequency === 'weekly' ? 'weekly' : 'daily',
-            digestChannelIds: v.digestChannelIds ?? [],
+            ...(isSiteMode
+              ? {}
+              : {
+                  digestEnabled: !!v.digestEnabled,
+                  digestFrequency:
+                    v.digestFrequency === 'weekly' ? 'weekly' : 'daily',
+                  digestChannelIds: v.digestChannelIds ?? [],
+                }),
           };
           break;
         case 'apiProtect':
@@ -635,6 +642,7 @@ export default function GlobalSettings({
           next.vulnDefense.dirScanStatus = v.responseStatus;
           next.vulnDefense.dirScanWindow = v.dirScanWindow;
           next.vulnDefense.dirScanThreshold = v.dirScanThreshold;
+          next.vulnDefense.dirScanBanDuration = v.dirScanBanDuration ?? 1800;
           break;
         case 'forbiddenWords':
           next.forbiddenWords = {
@@ -2217,70 +2225,80 @@ export default function GlobalSettings({
                     }))}
                   />
                 </Form.Item>
-                <Divider orientation="left" plain>
-                  {translate('ui.summary_report_on_regular_attacks')}
-                </Divider>
-                <Form.Item
-                  name="digestEnabled"
-                  label={translate('ui.enable_periodic_summary')}
-                  valuePropName="checked"
-                >
-                  <Switch />
-                </Form.Item>
-                <Form.Item
-                  name="digestFrequency"
-                  label={translate('ui.sending_cycle')}
-                >
-                  <Select
-                    options={[
-                      {
-                        label: translate('ui.daily_newspaper_nearly_24_hours'),
-                        value: 'daily',
-                      },
-                      {
-                        label: translate('ui.weekly_newspaper_nearly_7_days'),
-                        value: 'weekly',
-                      },
-                    ]}
-                  />
-                </Form.Item>
-                <Form.Item
-                  name="digestChannelIds"
-                  label={translate('ui.summary_channels_of_notification')}
-                >
-                  <Select
-                    mode="multiple"
-                    allowClear
-                    loading={channelsQuery.isLoading}
-                    placeholder={translate(
-                      'ui.leave_the_blanks_and_return_to_the_top',
-                    )}
-                    options={(channelsQuery.data?.list ?? []).map((ch) => ({
-                      value: ch.id,
-                      label: `${ch.name} (${ch.kind})${ch.enabled ? '' : translate('ui.disabled')}`,
-                    }))}
-                  />
-                </Form.Item>
-                <Form.Item label={translate('ui.test_now')}>
-                  <Button
-                    onClick={async () => {
-                      try {
-                        const res = await testWAFDigest();
-                        message.success(
-                          translate('ui.test_summary_sent', res.title),
-                        );
-                      } catch (e) {
-                        message.error(
-                          e instanceof Error
-                            ? e.message
-                            : translate('ui.could_not_send_the_test_summary'),
-                        );
-                      }
-                    }}
-                  >
-                    {translate('ui.send_test_summary_immediately')}
-                  </Button>
-                </Form.Item>
+                {!isSiteMode && (
+                  <>
+                    <Divider orientation="left" plain>
+                      {translate('ui.summary_report_on_regular_attacks')}
+                    </Divider>
+                    <Form.Item
+                      name="digestEnabled"
+                      label={translate('ui.enable_periodic_summary')}
+                      valuePropName="checked"
+                    >
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item
+                      name="digestFrequency"
+                      label={translate('ui.sending_cycle')}
+                    >
+                      <Select
+                        options={[
+                          {
+                            label: translate(
+                              'ui.daily_newspaper_nearly_24_hours',
+                            ),
+                            value: 'daily',
+                          },
+                          {
+                            label: translate(
+                              'ui.weekly_newspaper_nearly_7_days',
+                            ),
+                            value: 'weekly',
+                          },
+                        ]}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      name="digestChannelIds"
+                      label={translate('ui.summary_channels_of_notification')}
+                    >
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        loading={channelsQuery.isLoading}
+                        placeholder={translate(
+                          'ui.leave_the_blanks_and_return_to_the_top',
+                        )}
+                        options={(channelsQuery.data?.list ?? []).map((ch) => ({
+                          value: ch.id,
+                          label: `${ch.name} (${ch.kind})${ch.enabled ? '' : translate('ui.disabled')}`,
+                        }))}
+                      />
+                    </Form.Item>
+                    <Form.Item label={translate('ui.test_now')}>
+                      <Button
+                        onClick={async () => {
+                          try {
+                            const res = await testWAFDigest();
+                            message.success(
+                              translate('ui.test_summary_sent', res.title),
+                            );
+                          } catch (e) {
+                            message.error(
+                              e instanceof Error
+                                ? e.message
+                                : translate(
+                                    'ui.could_not_send_the_test_summary',
+                                  ),
+                            );
+                          }
+                        }}
+                      >
+                        {translate('ui.send_test_summary_immediately')}
+                      </Button>
+                    </Form.Item>
+                  </>
+                )}
               </>
             )}
 
@@ -2301,6 +2319,7 @@ export default function GlobalSettings({
                 <Form.Item
                   name="windowSeconds"
                   label={translate('ui.limited_window')}
+                  rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
@@ -2312,6 +2331,7 @@ export default function GlobalSettings({
                 <Form.Item
                   name="maxRequests"
                   label={translate('ui.maximum_number_of_requests')}
+                  rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={1}
@@ -2320,7 +2340,11 @@ export default function GlobalSettings({
                     style={{ width: '100%' }}
                   />
                 </Form.Item>
-                <Form.Item name="maxBodyKB" label={translate('ui.max_request')}>
+                <Form.Item
+                  name="maxBodyKB"
+                  label={translate('ui.max_request')}
+                  rules={[{ required: true }]}
+                >
                   <InputNumber
                     min={1}
                     max={102400}
@@ -2430,6 +2454,7 @@ export default function GlobalSettings({
                 <Form.Item
                   name="dirScanWindow"
                   label={translate('ui.404_statistical_windows')}
+                  rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={5}
@@ -2441,11 +2466,24 @@ export default function GlobalSettings({
                 <Form.Item
                   name="dirScanThreshold"
                   label={translate('ui.404_trigger_threshold')}
+                  rules={[{ required: true }]}
                 >
                   <InputNumber
                     min={3}
                     max={10000}
                     addonAfter={translate('ui.numbers_2')}
+                    style={{ width: '100%' }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="dirScanBanDuration"
+                  label={translate('ui.ban_time')}
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber
+                    min={0}
+                    max={2592000}
+                    addonAfter={translate('ui.sec_3')}
                     style={{ width: '100%' }}
                   />
                 </Form.Item>

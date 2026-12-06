@@ -20,7 +20,7 @@ import (
 // 已有应用的宿主机权限只对面板审核过的原始模板放行。
 var trustedCompose = map[string]string{
 	"portainer":        "3b949c0800b4ba475e1283990d8d21a7e77c0e0f09d0a992764ad393b07dac05",
-	"crossdesk-server": "38f10ac262e1922db2c80eace18c52cdbbee692a3fae7e1a52c2136bec078e06",
+	"crossdesk-server": "2e70002952a42d554d23e9b16976992822a2c92ccebc7095b9de89bcdb68e0eb",
 	"jsonhero":         "7154f251b1c068156519f6d382e98d86545ddf590bb62c3cd0385035129701f9",
 	"openvpn":          "419c31575423a5a8578e4c82b929d727ff52b87ed78d769707b9a660ba210895",
 }

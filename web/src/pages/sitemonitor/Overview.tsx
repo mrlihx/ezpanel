@@ -178,7 +178,8 @@ export default function Overview() {
         compare: compareParam,
       }),
     enabled: viewMode !== 'summary',
-    refetchInterval: 15000,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
     placeholderData: (prev) => prev,
   });
 
@@ -186,7 +187,8 @@ export default function Overview() {
     queryKey: ['monitor-summary-all'],
     queryFn: getMonitorSummaryAll,
     enabled: viewMode === 'summary',
-    refetchInterval: 15000,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
     placeholderData: (prev) => prev,
   });
 

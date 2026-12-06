@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { language, t as translate } from '../../i18n';
 import { useState } from 'react';
 import { requestAddress } from '../../utils/requestAddress';
 import { removeCachedRows } from '../../utils/removeCachedRows';
@@ -37,6 +37,7 @@ import {
   type WAFEvent,
 } from '../../api/waf';
 import { LAYOUT, MONO_FONT } from '../../styles/tokens';
+import ContentSizedTable from '../../components/ContentSizedTable';
 import './waf.css';
 
 const GROUP_OPTIONS = [
@@ -73,6 +74,7 @@ type DetailPayload = {
   eventId?: number;
   occurredAt: number;
   clientIP: string;
+  location?: string;
   reportedIP?: string;
   unverifiedIP?: boolean;
   domain: string;
@@ -84,6 +86,34 @@ type DetailPayload = {
   ruleName: string;
   matchBytes?: number;
 };
+
+function formatSiteDomain(domain?: string): string {
+  const value = (domain ?? '').trim();
+  if (!value) return '-';
+  return value.replace(/:(80|443)$/, '');
+}
+
+function formatBanReason(reason?: string): string {
+  const value = (reason ?? '').trim();
+  if (!value) return '-';
+  if (language !== 'en') return value;
+  const exact: Record<string, string> = {
+    'CC 频率限制触发封锁': 'Blocked by CC rate limit',
+    目录扫描行为触发封锁: 'Blocked by directory scan defense',
+    '高频触发 WAF 防护规则自动封禁':
+      'Auto-banned by high-frequency WAF rule triggers',
+    'CC 频率限制': 'CC rate limit',
+    目录扫描行为检测: 'Directory scan detection',
+    目录扫描行为封禁: 'Directory scan block',
+    动态封禁: 'Dynamic ban',
+  };
+  if (exact[value]) return exact[value];
+  const manual = /^攻击日志手动拉黑（(.+)）$/.exec(value);
+  if (manual) return `Manual block from attack log (${manual[1]})`;
+  const subnet = /^攻击日志一键封禁 \/24 网段（(.+)）$/.exec(value);
+  if (subnet) return `One-click /24 subnet ban from attack log (${subnet[1]})`;
+  return value;
+}
 
 function formatDuration(sec?: number): string {
   if (!sec || sec <= 0) return translate('ui.permanent');
@@ -276,6 +306,7 @@ export default function Events({
       eventId: row.id,
       occurredAt: row.occurredAt,
       clientIP: row.clientIP,
+      location: row.location,
       reportedIP: row.reportedIP,
       unverifiedIP: row.unverifiedIP,
       domain: row.domain || '-',
@@ -294,13 +325,17 @@ export default function Events({
       eventId: row.eventId,
       occurredAt: row.createdAt,
       clientIP: row.ip,
+      location: row.location,
       domain: row.domain || '-',
       scheme: row.scheme,
       method: row.method || 'GET',
       uri: row.uri || '/',
       userAgent: row.userAgent || '-',
       ruleGroup: row.ruleGroup || 'ban',
-      ruleName: row.reason || row.ruleName || translate('ui.dynamic_ban'),
+      ruleName:
+        formatBanReason(row.reason) !== '-'
+          ? formatBanReason(row.reason)
+          : row.ruleName || translate('ui.dynamic_ban'),
       matchBytes: row.matchBytes,
     });
   };
@@ -441,7 +476,7 @@ export default function Events({
           {
             title: translate('ui.source_ip'),
             dataIndex: 'clientIP',
-            width: 190,
+            width: 240,
             render: (val: string, row) => (
               <Space direction="vertical" size={0}>
                 <Typography.Text style={{ fontFamily: MONO_FONT }}>
@@ -474,7 +509,9 @@ export default function Events({
             width: 220,
             render: (_, row) => (
               <Space direction="vertical" size={0}>
-                <Typography.Text strong>{row.domain || '-'}</Typography.Text>
+                <Typography.Text strong>
+                  {formatSiteDomain(row.domain)}
+                </Typography.Text>
                 <Typography.Text
                   ellipsis
                   style={{ fontFamily: MONO_FONT, maxWidth: 200 }}
@@ -623,8 +660,10 @@ export default function Events({
         </div>
       </div>
 
-      <Table
+      <ContentSizedTable
         rowKey="id"
+        fillColumn="domain"
+        growColumns={['ip', 'uri', 'reason']}
         loading={bansQuery.isLoading}
         dataSource={bansQuery.data?.list ?? []}
         pagination={{
@@ -641,7 +680,6 @@ export default function Events({
           {
             title: translate('ui.time_2'),
             dataIndex: 'createdAt',
-            width: 155,
             render: (ts: number) => (
               <span style={{ whiteSpace: 'nowrap' }}>
                 {dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss')}
@@ -651,24 +689,33 @@ export default function Events({
           {
             title: 'IP',
             dataIndex: 'ip',
-            width: 125,
-            render: (v: string) => (
-              <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                {v}
-              </Typography.Text>
+            width: 260,
+            render: (v: string, row) => (
+              <Space direction="vertical" size={0}>
+                <Typography.Text
+                  style={{ fontFamily: MONO_FONT, whiteSpace: 'nowrap' }}
+                >
+                  {v}
+                </Typography.Text>
+                {row.location ? (
+                  <Typography.Text type="secondary">
+                    {row.location}
+                  </Typography.Text>
+                ) : null}
+              </Space>
             ),
           },
           {
             title: translate('ui.domain_name'),
             dataIndex: 'domain',
-            width: 120,
+            width: 260,
             ellipsis: true,
-            render: (v: string) => v || '-',
+            render: (v: string) => formatSiteDomain(v),
           },
           {
             title: 'URL',
             dataIndex: 'uri',
-            width: 130,
+            width: 240,
             ellipsis: true,
             render: (v: string) => (
               <Typography.Text style={{ fontFamily: MONO_FONT }}>
@@ -679,18 +726,22 @@ export default function Events({
           {
             title: translate('ui.reasons_for_the_blockade'),
             dataIndex: 'reason',
+            width: 240,
             ellipsis: true,
+            render: (v: string) => formatBanReason(v),
           },
           {
             title: translate('ui.the_time_of_the_blockade'),
             dataIndex: 'duration',
-            width: 82,
-            render: (sec: number) => formatDuration(sec),
+            render: (sec: number) => (
+              <span style={{ whiteSpace: 'nowrap' }}>
+                {formatDuration(sec)}
+              </span>
+            ),
           },
           {
             title: translate('ui.status_3'),
             dataIndex: 'status',
-            width: 76,
             render: (status: string | undefined, row) => {
               const s = status || (row.active ? 'active' : 'expired');
               if (s === 'active')
@@ -701,15 +752,9 @@ export default function Events({
             },
           },
           {
-            title: translate('ui.ip_location_2'),
-            dataIndex: 'location',
-            width: 90,
-            ellipsis: true,
-            render: (v: string) => v || '-',
-          },
-          {
+            key: 'actions',
             title: translate('ui.actions_2'),
-            width: 110,
+            fixed: 'right',
             render: (_, row) => {
               const isActive =
                 row.status === 'active' || (!row.status && row.active);
@@ -819,7 +864,7 @@ export default function Events({
                           siteId: '',
                           domain: detail.domain,
                           clientIP: detail.clientIP,
-                          location: '',
+                          location: detail.location || '',
                           method: detail.method,
                           uri: detail.uri,
                           userAgent: detail.userAgent,
@@ -877,6 +922,9 @@ export default function Events({
                   {detail.reportedIP}
                 </Descriptions.Item>
               )}
+              <Descriptions.Item label={translate('ui.ip_location_2')} span={2}>
+                {detail.location || '-'}
+              </Descriptions.Item>
               <Descriptions.Item label={translate('ui.type')}>
                 {detail.method}
               </Descriptions.Item>

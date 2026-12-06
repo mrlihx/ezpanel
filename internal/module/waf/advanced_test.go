@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"ezpanel/internal/config"
@@ -98,5 +99,48 @@ func TestWAFAdvancedEndpoints(t *testing.T) {
 	r.ServeHTTP(rec4, req4)
 	if rec4.Code != http.StatusOK {
 		t.Fatalf("reset failed: %s", rec4.Body.String())
+	}
+}
+
+func TestSiteConfigDefaultsAndLuaEnforcement(t *testing.T) {
+	// 1. Partial site ConfigJSON preserves defaults instead of zero values.
+	cfg, err := unmarshalGlobalConfig(`{"enabled":true,"mode":"block"}`)
+	if err != nil {
+		t.Fatalf("unmarshal partial site config: %v", err)
+	}
+	if cfg.RetentionDays != DefaultGlobalConfig().RetentionDays || !cfg.VulnDefense.SQLiEnabled || cfg.VulnDefense.DirScanBanDuration != 1800 {
+		t.Fatalf("partial site config lost defaults: retention=%d sqli=%v dirScanBan=%d", cfg.RetentionDays, cfg.VulnDefense.SQLiEnabled, cfg.VulnDefense.DirScanBanDuration)
+	}
+
+	// 2. SingleURLCC path trailing slash is normalized.
+	cfg.SingleURLCC.Enabled = true
+	cfg.SingleURLCC.Rules = []SingleURLCCRule{{Path: "/api/login/", WindowSeconds: 60, MaxRequests: 10, Action: "block"}}
+	if err := validateGlobalConfig(&cfg); err != nil {
+		t.Fatalf("validateGlobalConfig failed: %v", err)
+	}
+	if len(cfg.SingleURLCC.Rules) != 1 || cfg.SingleURLCC.Rules[0].Path != "/api/login" {
+		t.Fatalf("expected normalized single URL path /api/login, got %+v", cfg.SingleURLCC.Rules)
+	}
+
+	// 3. Lua script enforces dirban, sensitiveResponseMask, url_type_exts, http_filter limits, static cc, and scannerExtraUAs.
+	script := luaCoreScript("/tmp/waf")
+	for _, needle := range []string{
+		`local dir_ban_key = "dirban:"`,
+		`limit_dict:set("dirban:"`,
+		`eff.vuln.sensitiveResponseMask == true`,
+		`eff.url_type_exts`,
+		`eff.http_filter.maxURILength`,
+		`eff.http_filter.maxHeaders`,
+		`eff.http_filter.maxPostParams`,
+		`eff.http_filter.decodeBase64`,
+		`eff.vuln.scannerExtraUAs`,
+		`limit_dict:incr("static:"`,
+	} {
+		if !strings.Contains(script, needle) {
+			t.Errorf("luaCoreScript missing expected enforcement %q", needle)
+		}
+	}
+	if strings.Contains(script, `local need_mask = eff.vuln and eff.vuln.sensitiveEnabled == true`) {
+		t.Error("header_filter still wrongly gates response masking on sensitiveEnabled")
 	}
 }

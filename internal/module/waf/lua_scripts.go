@@ -13,6 +13,9 @@ ffi.cdef[[
 int inet_pton(int af, const char *src, void *dst);
 const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);
 uint32_t ntohl(uint32_t netlong);
+int open(const char *pathname, int flags, unsigned int mode);
+long pwrite(int fd, const void *buf, size_t count, long offset);
+int ftruncate(int fd, long length);
 typedef struct { uint32_t start; uint8_t region; uint8_t padding[3]; } ezwaf_geo4;
 typedef struct { uint32_t a, b, c, d; uint8_t region; uint8_t padding[3]; } ezwaf_geo6;
 ]]
@@ -26,6 +29,7 @@ local _M = {
     base_dir = "` + luaDir + `",
     log_path = "` + pkgmgr.ContainerWAFEventLog() + `",
     monitor_log_path = "` + pkgmgr.ContainerWAFEventLog()[:len(pkgmgr.ContainerWAFEventLog())-len("events.jsonl")] + `site_monitor.jsonl",
+    metrics_path = "` + pkgmgr.ContainerWAFEventLog()[:len(pkgmgr.ContainerWAFEventLog())-len("events.jsonl")] + `metrics.json",
     challenge_secret = "ezwaf-default-secret",
 }
 
@@ -288,6 +292,7 @@ compile_config = function(raw)
         geo_foreign = raw.geoBlockForeign or {},
         geo_domestic = raw.geoBlockDomestic or {},
         url_type = url_type,
+        url_type_exts = compile_lower_map(url_type.extensions),
         api_protect = raw.apiProtect or {},
         spider_pool = raw.spiderPool or {},
 
@@ -624,6 +629,13 @@ function _M.open_log()
         mfile:setvbuf("no")
         _M.monitor_log = mfile
     end
+    -- 在主进程以 root 预打开 metrics.json，降权后的工作进程直接沿用 fd 写入，无需开放 ezwaf 目录写权限。
+    local mfd = ffi.C.open(_M.metrics_path, 2, 0)
+    if mfd >= 0 then
+        _M.metrics_fd = mfd
+    else
+        ngx.log(ngx.ERR, "ezwaf: cannot open metrics file: ", _M.metrics_path)
+    end
 end
 
 local function log_event(cfg, site_id, domain, ip, method, uri, ua, group, rule_id, rule_name, action, matched, status)
@@ -834,7 +846,14 @@ function _M.handle()
     local eff = (site and not site.inherit and site.full) or cfg
     ngx.ctx.ezwaf_site_cfg = eff
 
-    local headers = ngx.req.get_headers(120)
+    local hdr_cap = 120
+    if eff.http_filter and eff.http_filter.enabled == true then
+        local max_h = tonumber(eff.http_filter.maxHeaders)
+        if max_h and max_h > 0 and max_h + 5 > hdr_cap then
+            hdr_cap = max_h + 5
+        end
+    end
+    local headers = ngx.req.get_headers(hdr_cap)
     local cdn = site and site.cdn_enabled
     local ip = ngx.var.remote_addr or ""
     local ip_u32 = parse_ipv4_u32(ip)
@@ -978,6 +997,21 @@ function _M.handle()
                 if trigger("cc", "cc-limit", "CC 防御封锁期内", "close", ip) then return end
             end
         end
+        if eff.vuln and eff.vuln.dirScanEnabled == true then
+            local dir_scope = (site_id ~= "" and site_id or host)
+            local dir_ban_key = "dirban:" .. dir_scope .. ":" .. ip
+            local dir_ts = tonumber(limit_dict:get(dir_ban_key))
+            if dir_ts then
+                local unban_ts = tonumber(cfg.unbanned[ip])
+                if unban_ts and unban_ts >= dir_ts then
+                    limit_dict:delete(dir_ban_key)
+                    limit_dict:delete("dir404:" .. dir_scope .. "|" .. ip)
+                else
+                    local dir_act = eff.vuln.dirScanAction == "observe" and "observe" or (tonumber(eff.vuln.dirScanStatus) or 444)
+                    if trigger("scanner", "dir-scan-404", "目录扫描行为封禁", dir_act, ip) then return end
+                end
+            end
+        end
     end
     local ua_deny = match_substring_list(cfg.deny_uas, ua) or (eff ~= cfg and match_substring_list(eff.deny_uas, ua))
     if ua_deny then
@@ -1025,17 +1059,16 @@ function _M.handle()
     if ip_verified and (geo_foreign or geo_domestic) then
         local region = geo_region(cfg.geo_index, ip, ip_u32)
         if region == 2 and geo_foreign and not match_prefix_list(eff.geo_foreign.excludePaths, uri) then
-            if trigger("geo", "geo-foreign", "禁止国外访问", "close", ip) then return end
+            local gf_act = eff.geo_foreign.action == "observe" and "observe" or "close"
+            if trigger("geo", "geo-foreign", "禁止国外访问", gf_act, ip) then return end
         elseif region == 1 and geo_domestic and not match_prefix_list(eff.geo_domestic.excludePaths, uri) then
-            if trigger("geo", "geo-domestic", "禁止国内访问", "close", ip) then return end
+            local gd_act = eff.geo_domestic.action == "observe" and "observe" or "close"
+            if trigger("geo", "geo-domestic", "禁止国内访问", gd_act, ip) then return end
         end
     end
 
     -- 5. 蜘蛛池 & UA 白名单（UA 白名单仅豁免非浏览器/CC，不豁免漏洞检测）
     local is_allowed_bot = false
-    if match_substring_list({ "Googlebot", "Baiduspider", "Bingbot", "Sogou", "360Spider", "Bytespider", "YisouSpider", "YandexBot", "DuckDuckBot", "Applebot", "Slurp" }, ua) then
-        is_allowed_bot = true
-    end
     local is_ua_whitelisted = match_substring_list(eff.allow_uas, ua) ~= nil
     local spider_enabled = eff.spider_pool and eff.spider_pool.enabled == true
     if site and not site.inherit and not site.full then
@@ -1047,7 +1080,11 @@ function _M.handle()
             local act = eff.spider_pool.action == "observe" and "observe" or (tonumber(eff.spider_pool.responseStatus) or 403)
             if trigger("spider", "spider-block", "恶意采集蜘蛛拦截", act, bad_bot) then return end
         end
-        if eff.spider_pool.allowSearchBots and match_substring_list(eff.spider_pool.allowedBots, ua) then
+        if eff.spider_pool.allowSearchBots == true and match_substring_list(eff.spider_pool.allowedBots, ua) then
+            is_allowed_bot = true
+        end
+    else
+        if match_substring_list({ "Googlebot", "Baiduspider", "Bingbot", "Sogou", "360Spider", "Bytespider", "YisouSpider", "YandexBot", "DuckDuckBot", "Applebot", "Slurp" }, ua) then
             is_allowed_bot = true
         end
     end
@@ -1058,11 +1095,27 @@ function _M.handle()
         if eff.http_filter.blockEmptyHost and host == "" then
             if trigger("http_filter", "http-empty-host", "缺少 Host 请求头", hf_act, "empty host") then return end
         end
-        if eff.http_filter.blockIPHost and parse_ipv4_u32(host) then
+        if eff.http_filter.blockIPHost and (parse_ipv4_u32(host) or parse_ipv6(host:match("^%[(.+)%]$") or host)) then
             if trigger("http_filter", "http-ip-host", "禁止直接 IP 访问", hf_act, host) then return end
         end
         if next(eff.http_methods) ~= nil and not eff.http_methods[method] then
             if trigger("http_filter", "http-method", "不允许的 HTTP 方法", hf_act, method) then return end
+        end
+        local max_uri_len = tonumber(eff.http_filter.maxURILength) or 0
+        local raw_req_uri = ngx.var.request_uri or uri
+        if max_uri_len > 0 and #raw_req_uri > max_uri_len then
+            if trigger("http_filter", "http-uri-len", "请求 URI 长度超出限制", hf_act, tostring(#raw_req_uri)) then return end
+        end
+        local max_hdrs = tonumber(eff.http_filter.maxHeaders) or 0
+        if max_hdrs > 0 then
+            local h_cnt = 0
+            for _ in pairs(headers) do
+                h_cnt = h_cnt + 1
+                if h_cnt > max_hdrs then
+                    if trigger("http_filter", "http-hdr-count", "请求头数量超出限制", hf_act, tostring(h_cnt)) then return end
+                    break
+                end
+            end
         end
         local max_cl = tonumber(eff.http_filter.maxContentLength) or 800000
         local cl_hdr = tonumber(headers["content-length"] or 0) or 0
@@ -1096,6 +1149,17 @@ function _M.handle()
 
     if eff.url_type and eff.url_type.enabled == true then
         local ut_act = eff.url_type.action == "observe" and "observe" or (tonumber(eff.url_type.responseStatus) or 403)
+        if uri_ext ~= "" and eff.url_type_exts and eff.url_type_exts[uri_ext] then
+            if trigger("url_type", "url-ext-block", "禁止访问的文件扩展名", ut_act, "." .. uri_ext) then return end
+        end
+        if eff.url_type.blockedContentTypes and #eff.url_type.blockedContentTypes > 0 then
+            local req_ct = headers["content-type"] or ""
+            if type(req_ct) == "table" then req_ct = req_ct[1] or "" end
+            local ct_hit = match_substring_list(eff.url_type.blockedContentTypes, req_ct)
+            if ct_hit then
+                if trigger("url_type", "url-ct-block", "禁止的 Content-Type", ut_act, ct_hit) then return end
+            end
+        end
         for _, rule in ipairs(eff.url_type.rules or {}) do
             if rule.url and rule.url ~= "" then
                 local base = rule.url:gsub("/+$", "")
@@ -1115,7 +1179,7 @@ function _M.handle()
         end
     end
 
-    -- 7. 静态文件分流（防盗链 → 若开启静态防护则执行 CC → 静态资源直接放行）
+    -- 7. 静态文件分流（防盗链 → 静态资源独立频控 → 静态资源直接放行）
     local is_static_req = uri_ext ~= "" and eff.static_exts[uri_ext]
     if is_static_req then
         if eff.static_protect and eff.static_protect.enabled == true then
@@ -1142,9 +1206,18 @@ function _M.handle()
                     end
                 end
             end
-        else
-            return
+            if ip_verified and limit_dict and not is_ua_whitelisted then
+                local sw = tonumber(eff.static_protect.ccWindowSeconds) or 60
+                local sm = tonumber(eff.static_protect.ccMaxRequests) or 600
+                if sw > 0 and sm > 0 then
+                    local sc, serr = limit_dict:incr("static:" .. site_id .. ":" .. ip, 1, 0, sw)
+                    if not serr and sc and sc > sm then
+                        if trigger("static", "static-cc", "静态资源高频访问限制", "close", tostring(sc) .. "/" .. tostring(sw) .. "s") then return end
+                    end
+                end
+            end
         end
+        return
     end
 
     -- 8. 非浏览器拦截 & CC 防护层（非静态请求；静态请求仅在开启静态防护后进入 CC）
@@ -1198,13 +1271,16 @@ function _M.handle()
 
         if ip_verified and eff.single_url_cc and eff.single_url_cc.enabled == true and limit_dict and not is_ua_whitelisted then
             for _, rule in ipairs(eff.single_url_cc.rules or {}) do
-                if rule.path and rule.path ~= "" and (uri == rule.path or uri:sub(1, #rule.path + 1) == rule.path .. "/") then
-                    local w = tonumber(rule.windowSeconds) or 60
-                    local m = tonumber(rule.maxRequests) or 60
-                    local cnt, err = limit_dict:incr("surl:" .. site_id .. ":" .. rule.path .. ":" .. ip, 1, 0, w)
-                    if not err and cnt and cnt > m then
-                        local s_act = (rule.action == "observe" or rule.action == "challenge") and rule.action or "close"
-                        if trigger("cc", "single-url-cc", "单 URL CC 防御", s_act, rule.path .. " (" .. tostring(cnt) .. ")") then return end
+                if rule.path and rule.path ~= "" then
+                    local base = rule.path:gsub("/+$", "")
+                    if base == "" or uri == base or uri:sub(1, #base + 1) == base .. "/" then
+                        local w = tonumber(rule.windowSeconds) or 60
+                        local m = tonumber(rule.maxRequests) or 60
+                        local cnt, err = limit_dict:incr("surl:" .. site_id .. ":" .. rule.path .. ":" .. ip, 1, 0, w)
+                        if not err and cnt and cnt > m then
+                            local s_act = (rule.action == "observe" or rule.action == "challenge") and rule.action or "close"
+                            if trigger("cc", "single-url-cc", "单 URL CC 防御", s_act, rule.path .. " (" .. tostring(cnt) .. ")") then return end
+                        end
                     end
                 end
             end
@@ -1244,13 +1320,17 @@ function _M.handle()
     local cc_window = tonumber(eff.cc.windowSeconds) or 60
     local cc_max = tonumber(eff.cc.maxRequests) or 120
     local cc_block = tonumber(eff.cc.blockSeconds) or 7200
+    local cc_raw_act = eff.cc.action or "block"
     if site and not site.inherit and not site.full then
         cc_enabled = site.cc_enabled
         cc_window = site.cc_window
         cc_max = site.cc_max
+        if site.cc_action and site.cc_action ~= "" then
+            cc_raw_act = site.cc_action
+        end
     end
-    local skip_static_cc = is_static_req and not (eff.static_protect and eff.static_protect.enabled == true)
-    if cc_enabled and not skip_static_cc and not is_ua_whitelisted then
+    local cc_act = (cc_raw_act == "observe" or cc_raw_act == "challenge") and cc_raw_act or "close"
+    if cc_enabled and not is_ua_whitelisted then
         local vmode = eff.cc.verifyMode or "off"
         if vmode ~= "off" then
             if trigger("cc", "cc-verify", "CC 主动访问验证", vmode, vmode) then return end
@@ -1262,37 +1342,52 @@ function _M.handle()
                 local dmax_bytes = (tonumber(eff.cc.dailyMaxTrafficMB) or 1024) * 1048576
                 local dreq, derr = limit_dict:incr("dayreq:" .. day_tag .. ":" .. ip, 1, 0, 86400)
                 if not derr and dreq and dreq > dmax_req then
-                    if trigger("cc", "cc-daily-req", "单 IP 今日访问次数超限", "close", tostring(dreq) .. "/" .. tostring(dmax_req)) then return end
+                    if trigger("cc", "cc-daily-req", "单 IP 今日访问次数超限", cc_act, tostring(dreq) .. "/" .. tostring(dmax_req)) then return end
                 end
                 local dbytes = tonumber(limit_dict:get("daybytes:" .. day_tag .. ":" .. ip) or 0) or 0
                 if dbytes > dmax_bytes then
-                    if trigger("cc", "cc-daily-traffic", "单 IP 今日流量超限", "close", tostring(math.floor(dbytes / 1048576)) .. "MB") then return end
+                    if trigger("cc", "cc-daily-traffic", "单 IP 今日流量超限", cc_act, tostring(math.floor(dbytes / 1048576)) .. "MB") then return end
                 end
             end
             if cc_window > 0 and cc_max > 0 then
                 local key = eff.cc.urlLevel and (site_id .. ":" .. ip .. ":" .. uri) or (site_id .. ":" .. ip)
                 local count, err = limit_dict:incr(key, 1, 0, cc_window)
                 if not err and count and count > cc_max then
-                    limit_dict:set(ban_key, now, cc_block)
-                    if trigger("cc", "cc-limit", "CC 频率限制", "close", tostring(count) .. "/" .. tostring(cc_window) .. "s") then
+                    if mode ~= "observe" and cc_act == "close" and not is_exempt(cfg, site_id, "cc-limit", uri) then
+                        limit_dict:set(ban_key, now, cc_block)
+                    end
+                    if trigger("cc", "cc-limit", "CC 频率限制", cc_act, tostring(count) .. "/" .. tostring(cc_window) .. "s") then
                         return
                     end
                 end
             end
         end
     end
-    if is_static_req then
-        return
-    end
 
-    -- 9. 深度内容与漏洞检测层（读取请求体 → 恶意上传 → 敏感词 → 恶意扫描器 → 内置安全规则库）
+    -- 9. 深度内容与漏洞检测层（读取请求体 → POST 参数上限 → 恶意上传 → 敏感词 → 恶意扫描器 → 内置安全规则库）
     local body_str = ""
-    if (method == "POST" or method == "PUT" or method == "PATCH") and (eff.vuln.checkBody ~= false or (eff.forbidden_words and eff.forbidden_words.checkBody)) then
+    local body_ct = headers["content-type"] or ""
+    if type(body_ct) == "table" then body_ct = body_ct[1] or "" end
+    local lower_ct = string.lower(body_ct)
+    local is_multipart = string.find(lower_ct, "multipart/form-data", 1, true) ~= nil
+    local need_post_limit = eff.http_filter and eff.http_filter.enabled == true and (tonumber(eff.http_filter.maxPostParams) or 0) > 0 and string.find(lower_ct, "application/x-www-form-urlencoded", 1, true) ~= nil
+    local need_body = eff.vuln.checkBody ~= false or eff.vuln.uploadEnabled ~= false or (eff.forbidden_words and eff.forbidden_words.checkBody) or need_post_limit
+    if (method == "POST" or method == "PUT" or method == "PATCH") and need_body then
         local max_kb = tonumber(eff.vuln.maxInspectBodyKB) or 256
         local cl = tonumber(headers["content-length"] or 0) or 0
-        if cl <= max_kb * 1024 then
+        if cl <= max_kb * 1024 or (is_multipart and eff.vuln.uploadEnabled ~= false) then
             ngx.req.read_body()
             local raw_body = ngx.req.get_body_data()
+            if (not raw_body or raw_body == "") and is_multipart then
+                local bfile = ngx.req.get_body_file()
+                if bfile then
+                    local fh = io.open(bfile, "rb")
+                    if fh then
+                        raw_body = fh:read(math.min(max_kb * 1024, 65536)) or ""
+                        fh:close()
+                    end
+                end
+            end
             if raw_body and raw_body ~= "" then
                 if #raw_body > max_kb * 1024 then
                     raw_body = raw_body:sub(1, max_kb * 1024)
@@ -1302,15 +1397,27 @@ function _M.handle()
         end
     end
 
-    if eff.vuln.uploadEnabled ~= false and body_str ~= "" then
-        local ct = headers["content-type"] or ""
-        if type(ct) == "table" then ct = ct[1] or "" end
-        if string.find(string.lower(ct), "multipart/form-data", 1, true) then
-            for fname in body_str:gmatch('filename="([^"]+)"') do
-                local fext = fname:match("%.([A-Za-z0-9]+)$")
-                if fext and eff.upload_exts[string.lower(fext)] then
-                    if trigger("upload", "upload-dangerous-ext", "恶意文件上传防御", eff.vuln.uploadAction or "block", fname, eff.vuln.uploadStatus, eff.vuln.uploadHtml) then return end
+    if need_post_limit and body_str ~= "" then
+        local hf_act = eff.http_filter.action == "observe" and "observe" or (tonumber(eff.http_filter.responseStatus) or 403)
+        local max_post = tonumber(eff.http_filter.maxPostParams) or 8000
+        local post_args = ngx.req.get_post_args(max_post + 5)
+        if type(post_args) == "table" then
+            local p_cnt = 0
+            for _ in pairs(post_args) do
+                p_cnt = p_cnt + 1
+                if p_cnt > max_post then
+                    if trigger("http_filter", "http-post-params", "POST 参数数量超出限制", hf_act, tostring(p_cnt)) then return end
+                    break
                 end
+            end
+        end
+    end
+
+    if eff.vuln.uploadEnabled ~= false and body_str ~= "" and is_multipart then
+        for fname in body_str:gmatch('filename="([^"]+)"') do
+            local fext = fname:match("%.([A-Za-z0-9]+)$")
+            if fext and eff.upload_exts[string.lower(fext)] then
+                if trigger("upload", "upload-dangerous-ext", "恶意文件上传防御", eff.vuln.uploadAction or "block", fname, eff.vuln.uploadStatus, eff.vuln.uploadHtml) then return end
             end
         end
     end
@@ -1331,6 +1438,12 @@ function _M.handle()
 
     if eff.vuln.scannerEnabled ~= false then
         local sc_act = eff.vuln.scannerAction == "observe" and "observe" or (tonumber(eff.vuln.scannerStatus) or 403)
+        if eff.vuln.scannerExtraUAs and #eff.vuln.scannerExtraUAs > 0 then
+            local extra_ua = match_substring_list(eff.vuln.scannerExtraUAs, ua)
+            if extra_ua then
+                if trigger("scanner", "scanner-extra-ua", "恶意扫描器自定义 UA 拦截", sc_act, extra_ua) then return end
+            end
+        end
         if eff.vuln.scannerArgsRegex and eff.vuln.scannerArgsRegex ~= "" then
             local m = ngx.re.match(args_str, eff.vuln.scannerArgsRegex, "ijo")
             if m then
@@ -1365,6 +1478,25 @@ function _M.handle()
     if body_str ~= "" and eff.vuln.checkBody ~= false then
         inspect_args = args_str .. "\n" .. body_str
     end
+    if eff.http_filter and eff.http_filter.enabled == true and eff.http_filter.decodeBase64 == true and inspect_args ~= "" then
+        local decoded_parts = {}
+        local decoded_total = 0
+        for b64 in inspect_args:gmatch("[A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/][A-Za-z0-9+/]+=?=?") do
+            if #b64 % 4 == 0 and #b64 <= 4096 then
+                local dec = ngx.decode_base64(b64)
+                if dec and #dec >= 6 and not dec:find("[\0-\8\14-\31]") then
+                    decoded_parts[#decoded_parts + 1] = dec
+                    decoded_total = decoded_total + #dec
+                    if decoded_total >= 16384 or #decoded_parts >= 16 then
+                        break
+                    end
+                end
+            end
+        end
+        if #decoded_parts > 0 then
+            inspect_args = inspect_args .. "\n" .. table.concat(decoded_parts, "\n")
+        end
+    end
     for _, r in ipairs(cfg.builtin_rules) do
         if r.enabled and is_vuln_group_enabled(eff, r.group) and not eff.disabled_groups[r.group] and not (site and site.disabled_groups[r.group]) then
             local target = decoded_uri
@@ -1381,6 +1513,10 @@ function _M.handle()
                         cst, chtml = eff.vuln.sqliStatus, eff.vuln.sqliHtml
                     elseif r.group == "xss" then
                         cst, chtml = eff.vuln.xssStatus, eff.vuln.xssHtml
+                    elseif r.group == "scanner" then
+                        cst = eff.vuln.scannerStatus
+                    elseif r.group == "upload" then
+                        cst, chtml = eff.vuln.uploadStatus, eff.vuln.uploadHtml
                     end
                     if trigger(r.group, r.id, r.name, act, m[0], cst, chtml) then return end
                 end
@@ -1397,7 +1533,7 @@ function _M.header_filter()
     if site_mode ~= "block" and site_mode ~= "observe" then return end
     local eff = ngx.ctx.ezwaf_site_cfg or cfg
     local need_replace = eff.sensitive_replace and eff.sensitive_replace.enabled == true and #(eff.sensitive_replace.rules or {}) > 0
-    local need_mask = eff.vuln and eff.vuln.sensitiveEnabled == true
+    local need_mask = eff.vuln and eff.vuln.sensitiveResponseMask == true
     if not need_replace and not need_mask then return end
     local ct = ngx.header.content_type or ""
     if type(ct) == "string" and (ct:find("text/", 1, true) or ct:find("application/json", 1, true) or ct:find("application/javascript", 1, true)) then
@@ -1445,7 +1581,7 @@ function _M.body_filter()
             end
         end
     end
-    if eff.vuln and eff.vuln.sensitiveEnabled == true then
+    if eff.vuln and eff.vuln.sensitiveResponseMask == true then
         -- 脱敏响应体中的中国大陆手机号及数据库/PHP/后端报错敏感信息
         buf = ngx.re.gsub(buf, "(?<!\\d)(1[3-9]\\d)\\d{4}(\\d{4})(?!\\d)", "$1****$2", "jo") or buf
         buf = ngx.re.gsub(buf, "(?:You have an error in your SQL syntax[^<\\n]*|SQLSTATE\\[[0-9A-Z]+\\][^<\\n]*|ORA-\\d{5}[^<\\n]*|PostgreSQL[^<\\n]*ERROR[^<\\n]*|SQLite3::[^<\\n]*|PDOException[^<\\n]*|Fatal error:[^<\\n]*in\\s+/[^<\\n]*\\.php[^<\\n]*|Parse error:[^<\\n]*in\\s+/[^<\\n]*\\.php[^<\\n]*|Warning:[^<\\n]*in\\s+/[^<\\n]*\\.php\\s+on\\s+line\\s+\\d+|Traceback \\(most recent call last\\):[\\s\\S]{0,600})", "[敏感报错信息已由 WAF 脱敏拦截]", "ijo") or buf
@@ -1539,11 +1675,19 @@ function _M.log_phase()
     if st_code ~= 404 or ip == "" or not limit_dict then return end
     local win = tonumber(eff.vuln.dirScanWindow) or 60
     local threshold = tonumber(eff.vuln.dirScanThreshold) or 30
-    local cnt, err = limit_dict:incr("dir404:" .. (site_id ~= "" and site_id or host) .. "|" .. ip, 1, 0, win)
-    if not err and cnt and cnt == threshold then
+    local dir_scope = (site_id ~= "" and site_id or host)
+    local cnt, err = limit_dict:incr("dir404:" .. dir_scope .. "|" .. ip, 1, 0, win)
+    if not err and cnt and cnt >= threshold then
         local uri = (ngx.var.request_uri or "/"):match("^[^?]*")
         local action = mode == "observe" and "observe" or (eff.vuln.dirScanAction or "block")
-        log_event(eff, site_id, host, ip, ngx.req.get_method() or "GET", uri, ngx.var.http_user_agent or "", "scanner", "dir-scan-404", "目录扫描行为检测", action, "", 404)
+        local ban_dur = tonumber(eff.vuln.dirScanBanDuration) or 1800
+        if action ~= "observe" and ban_dur > 0 and not is_exempt(cfg, site_id, "dir-scan-404", uri) then
+            limit_dict:set("dirban:" .. dir_scope .. ":" .. ip, now, ban_dur)
+        end
+        if cnt == threshold then
+            local log_st = action == "observe" and 404 or (tonumber(eff.vuln.dirScanStatus) or 444)
+            log_event(eff, site_id, host, ip, ngx.req.get_method() or "GET", uri, ngx.var.http_user_agent or "", "scanner", "dir-scan-404", "目录扫描行为检测", action, "", log_st)
+        end
     end
 end
 
@@ -1581,12 +1725,18 @@ function _M.flush_metrics()
         statusSummary = { s2xx = s2xx, s4xx = s4xx, s444 = s444, s5xx = s5xx },
     })
     if payload then
-        local tmp = _M.base_dir .. "/metrics.json.tmp"
-        local f = io.open(tmp, "w")
-        if f then
-            f:write(payload)
-            f:close()
-            os.rename(tmp, _M.base_dir .. "/metrics.json")
+        local mfd = _M.metrics_fd
+        if mfd and mfd >= 0 then
+            ffi.C.pwrite(mfd, payload, #payload, 0)
+            ffi.C.ftruncate(mfd, #payload)
+        else
+            local tmp = _M.metrics_path .. ".tmp"
+            local f = io.open(tmp, "w")
+            if f then
+                f:write(payload)
+                f:close()
+                os.rename(tmp, _M.metrics_path)
+            end
         end
     end
 end

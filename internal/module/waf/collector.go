@@ -214,6 +214,7 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 	blockedSiteIPs := map[siteIPKey]struct{}{}
 	verifiedBlocked := map[siteIPKey]struct{}{}
 	ccBlocked := map[siteIPKey]Event{}
+	dirScanBlocked := map[siteIPKey]Event{}
 	err = m.wafDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(batch) > 0 {
 			if err := tx.CreateInBatches(batch, 100).Error; err != nil {
@@ -236,6 +237,11 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 					if ev.RuleID == "cc-limit" && !ev.UnverifiedIP {
 						if prev, ok := ccBlocked[sk]; !ok || ev.OccurredAt >= prev.OccurredAt {
 							ccBlocked[sk] = ev
+						}
+					}
+					if ev.RuleID == "dir-scan-404" && !ev.UnverifiedIP {
+						if prev, ok := dirScanBlocked[sk]; !ok || ev.OccurredAt >= prev.OccurredAt {
+							dirScanBlocked[sk] = ev
 						}
 					}
 					if ev.RuleGroup != "ban" {
@@ -274,6 +280,9 @@ func (m *Module) collectFile(ctx context.Context, path string) error {
 	if len(ccBlocked) > 0 {
 		m.syncCCBans(ctx, ccBlocked)
 	}
+	if len(dirScanBlocked) > 0 {
+		m.syncDirScanBans(ctx, dirScanBlocked)
+	}
 	if len(blockedSiteIPs) > 0 {
 		if len(verifiedBlocked) > 0 {
 			m.evaluateAutoBan(ctx, verifiedBlocked)
@@ -301,14 +310,33 @@ func (m *Module) loadEffectiveSiteConfig(ctx context.Context, siteID string, glo
 		return global
 	}
 	var p SitePolicy
-	if err := m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error; err != nil || p.InheritGlobal || p.ConfigJSON == "" {
+	if err := m.db.WithContext(ctx).First(&p, "site_id = ?", siteID).Error; err != nil {
 		return global
 	}
-	var parsed GlobalConfig
-	if json.Unmarshal([]byte(p.ConfigJSON), &parsed) != nil {
-		return global
+	cfg := global
+	if !p.InheritGlobal {
+		if p.ConfigJSON != "" {
+			if parsed, perr := unmarshalGlobalConfig(p.ConfigJSON); perr == nil {
+				cfg = parsed
+			}
+		}
+		cfg.CCEnabled = p.CCEnabled
+		if p.CCWindowSeconds > 0 {
+			cfg.CCWindowSeconds = p.CCWindowSeconds
+		}
+		if p.CCMaxRequests > 0 {
+			cfg.CCMaxRequests = p.CCMaxRequests
+		}
+		if p.CCAction != "" {
+			cfg.CCAction = p.CCAction
+		}
+		cfg.GeoBlockForeign.Enabled = p.GeoBlockForeign
+		cfg.GeoBlockDomestic.Enabled = p.GeoBlockDomestic
+		cfg.SpiderPool.Enabled = p.CrawlerProtect
 	}
-	return parsed
+	cfg.Enabled = p.protectionEnabled(global)
+	cfg.Mode = p.protectionMode(global)
+	return cfg
 }
 
 func (m *Module) maxUnbannedAt(ctx context.Context, ip, siteID string) int64 {
@@ -372,6 +400,61 @@ func (m *Module) syncCCBans(ctx context.Context, ccEvents map[siteIPKey]Event) {
 	if changed {
 		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
 			slog.Warn("runtime.cc_ban_sync_engine_failed", "error", err)
+		}
+	}
+}
+
+func (m *Module) syncDirScanBans(ctx context.Context, scanEvents map[siteIPKey]Event) {
+	globalCfg, err := m.loadGlobalConfig(ctx)
+	if err != nil {
+		return
+	}
+	now := time.Now().Unix()
+	changed := false
+	for sk, ev := range scanEvents {
+		ip := sk.ip
+		siteID := sk.siteID
+		if isLoopbackIP(ip) {
+			continue
+		}
+		if maxUnban := m.maxUnbannedAt(ctx, ip, siteID); maxUnban > 0 && ev.OccurredAt <= maxUnban {
+			continue
+		}
+		var existing Ban
+		if err := m.wafDB.WithContext(ctx).
+			Where("ip = ? AND site_id = ? AND (status = '' OR status = 'active') AND (expires_at = 0 OR expires_at > ?)", ip, siteID, now).
+			First(&existing).Error; err == nil {
+			continue
+		}
+		siteCfg := m.loadEffectiveSiteConfig(ctx, siteID, globalCfg)
+		blockSec := int64(siteCfg.VulnDefense.DirScanBanDuration)
+		if blockSec <= 0 {
+			continue
+		}
+		expiresAt := ev.OccurredAt + blockSec
+		if expiresAt <= now {
+			continue
+		}
+		ban := Ban{
+			IP:        ip,
+			SiteID:    siteID,
+			Location:  geoip.Location(ip),
+			Reason:    "目录扫描行为触发封锁",
+			Source:    "dirscan",
+			Status:    "active",
+			Duration:  blockSec,
+			ExpiresAt: expiresAt,
+			CreatedAt: ev.OccurredAt,
+		}
+		if err := m.saveBan(ctx, &ban); err != nil {
+			slog.Warn("runtime.sync_dirscan_ban_record_failed", "ip", ip, "siteId", siteID, "error", err)
+			continue
+		}
+		changed = true
+	}
+	if changed {
+		if err := m.SyncEngine(ctx, false); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
+			slog.Warn("runtime.dirscan_ban_sync_engine_failed", "error", err)
 		}
 	}
 }
@@ -529,7 +612,7 @@ func (m *Module) evaluateAutoBan(ctx context.Context, targets map[siteIPKey]stru
 	if globalDenyChanged {
 		if err := m.persistGlobalConfig(ctx, &globalCfg); err != nil {
 			slog.Warn("runtime.automatically_and_permanently_blocked_writing_to_ip", "error", err)
-		} else if m.firewall != nil {
+		} else if m.firewall != nil && globalCfg.SyncFirewall {
 			if err := m.firewall.SyncWAFDenyIPs(ctx, globalCfg.DenyIPs); err != nil {
 				slog.Warn("runtime.automatically_and_permanently_blocking_the_synchronous_system", "error", err)
 			}

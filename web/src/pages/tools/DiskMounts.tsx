@@ -73,6 +73,12 @@ export default function DiskMounts({
             render: formatSize,
           },
           {
+            title: translate('ui.used'),
+            dataIndex: 'used',
+            render: (value?: number | null) =>
+              value == null ? '—' : formatSize(value),
+          },
+          {
             title: translate('ui.file_system'),
             dataIndex: 'fstype',
             render: (value) => value || '—',

@@ -39,6 +39,7 @@ export type AlertChannel = Omit<
   id: string;
   hasPassword?: boolean;
   hasURL?: boolean;
+  webhookAddress?: string;
   hasParams?: boolean;
   hasHeaders?: boolean;
 };

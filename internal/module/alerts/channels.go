@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -78,6 +79,8 @@ type channelDTO struct {
 	HasParams     bool     `json:"hasParams,omitempty"`
 	Headers       string   `json:"headers,omitempty"`
 	HasHeaders    bool     `json:"hasHeaders,omitempty"`
+
+	WebhookAddress string `json:"webhookAddress,omitempty"`
 }
 
 func (item channel) dto(settings channelSettings) channelDTO {
@@ -265,19 +268,26 @@ func (m *Module) channelRoutes(r *gin.RouterGroup) {
 }
 
 func (m *Module) listChannels(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var items []channel
 	if err := m.db.WithContext(c.Request.Context()).Order("created_at, id").Find(&items).Error; err != nil {
 		response.FailEvent(c, response.System, "api.failed_to_read_alarm_channels")
 		return
 	}
 	list := make([]channelDTO, 0, len(items))
+	showWebhookAddress := auth.Current(c).IsAdminSession()
 	for _, item := range items {
 		settings, err := item.readSettings(m.cfg.AESKey)
 		if err != nil {
 			response.FailError(c, response.System, err)
 			return
 		}
-		list = append(list, item.dto(settings))
+		dto := item.dto(settings)
+		// Webhook 的路径或查询参数可能带令牌，只在管理员列表中显示。
+		if showWebhookAddress && item.Kind == "webhook" {
+			dto.WebhookAddress = settings.URL
+		}
+		list = append(list, dto)
 	}
 	response.OK(c, gin.H{"list": list})
 }

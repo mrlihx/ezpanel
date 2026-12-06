@@ -1,7 +1,9 @@
 package cron
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -74,6 +76,12 @@ type cronLogView struct {
 	Truncated bool   `json:"truncated"`
 	LocalPath string `json:"localPath"`
 	Running   bool   `json:"running"`
+	Cursor    string `json:"cursor,omitempty"`
+	Append    bool   `json:"append,omitempty"`
+}
+
+func logViewCursor(log string) string {
+	return fmt.Sprintf("%d.%x", len(log), sha256.Sum256([]byte(log)))
 }
 
 func (m *Module) logView(c *gin.Context) {
@@ -117,6 +125,17 @@ func (m *Module) logView(c *gin.Context) {
 	locale := localize.FromRequest(c.Request)
 	view.Log = locale.ReadLog(view.Log)
 	if !isStream {
+		view.Cursor = logViewCursor(view.Log)
+		cursor := c.Query("cursor")
+		length, _, _ := strings.Cut(cursor, ".")
+		offset, err := strconv.Atoi(length)
+		// 清空日志或截断历史后，旧游标无法匹配时返回新的完整快照。
+		if err == nil && offset >= 0 && offset <= len(view.Log) &&
+			(cursor == view.Cursor || cursor == logViewCursor(view.Log[:offset])) {
+			view.Log = view.Log[offset:]
+			view.Append = true
+		}
+		c.Header("Cache-Control", "no-store")
 		response.OK(c, view)
 		return
 	}

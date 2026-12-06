@@ -84,7 +84,12 @@ export default function CronPage() {
   const refresh = () => {
     void query.refetch();
   };
-  const action = async (id: string, kind: string, reload = true) => {
+  const action = async (
+    id: string,
+    kind: string,
+    reload = true,
+    openLogs = true,
+  ) => {
     if (kind === 'delete') {
       await request(`/api/crons/${id}`, { method: 'DELETE' });
       client.setQueryData<{ list: Cron[]; total: number }>(
@@ -103,7 +108,7 @@ export default function CronPage() {
       await request<{ runId?: string }>(`/api/crons/${id}/${kind}`, {
         method: 'POST',
       });
-      if (kind === 'run' && reload) setLogs(id);
+      if (kind === 'run' && reload && openLogs) setLogs(id);
     }
     if (reload) refresh();
   };
@@ -570,7 +575,7 @@ export default function CronPage() {
         <LogsDrawer
           key={logs}
           id={logs}
-          onRun={() => action(logs, 'run')}
+          onRun={() => action(logs, 'run', true, false)}
           onClose={() => {
             setLogs(undefined);
             refresh();

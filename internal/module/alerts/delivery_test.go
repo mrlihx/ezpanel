@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 
@@ -124,6 +125,13 @@ func TestChannelSavesEncryptedConfigurationAndLogsTest(t *testing.T) {
 	defer webhook.Close()
 	m := &Module{db: db, cfg: config.Config{AESKey: base64.StdEncoding.EncodeToString(make([]byte, 32))}}
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		role := "user"
+		if c.GetHeader("X-Test-Admin") != "" {
+			role = "admin"
+		}
+		c.Set("panel.session", auth.Session{Token: "fixture", User: store.User{ID: 1, Role: role}})
+	})
 	m.channelRoutes(router.Group(""))
 	request := func(method, path, body string, status int) json.RawMessage {
 		t.Helper()
@@ -162,6 +170,15 @@ func TestChannelSavesEncryptedConfigurationAndLogsTest(t *testing.T) {
 
 	request(http.MethodPut, "/channels/"+first.ID, `{"kind":"webhook","name":"Renamed"}`, http.StatusOK)
 	request(http.MethodGet, "/channels", "", http.StatusOK)
+	admin := httptest.NewRequest(http.MethodGet, "/channels", nil)
+	admin.Header.Set("X-Test-Admin", "1")
+	channels := httptest.NewRecorder()
+	router.ServeHTTP(channels, admin)
+	if channels.Code != http.StatusOK ||
+		!strings.Contains(channels.Body.String(), fmt.Sprintf(`"webhookAddress":%q`, webhook.URL)) ||
+		strings.Contains(channels.Body.String(), "token-fixture") {
+		t.Fatal("管理员列表应显示 Webhook 地址并隐藏自定义请求头")
+	}
 	result := request(http.MethodPost, "/channels/"+first.ID+"/test", "", http.StatusOK)
 	if string(result) != `{"success":true}` {
 		t.Fatalf("channel test failed: %s", result)

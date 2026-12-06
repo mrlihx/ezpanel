@@ -135,6 +135,7 @@ export type DiskDevice = {
   path: string;
   model: string;
   size: number;
+  used?: number | null;
   type: string;
   fstype: string;
   uuid: string;

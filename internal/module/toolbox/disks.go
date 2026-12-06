@@ -14,6 +14,7 @@ import (
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sys/unix"
 )
 
 type blockDevice struct {
@@ -21,6 +22,7 @@ type blockDevice struct {
 	Type        string        `json:"type"`
 	FSType      string        `json:"fstype"`
 	Size        uint64        `json:"size"`
+	Used        *uint64       `json:"used,omitempty"`
 	Model       string        `json:"model"`
 	UUID        string        `json:"uuid"`
 	Mountpoints []string      `json:"mountpoints"`
@@ -68,6 +70,13 @@ func (m *Module) diskInventory(ctx context.Context) ([]blockDevice, error) {
 			d.Model = model
 		}
 		d.Mountpoints = slices.DeleteFunc(d.Mountpoints, func(value string) bool { return value == "" || value == "[SWAP]" })
+		if len(d.Mountpoints) > 0 {
+			var st unix.Statfs_t
+			if err := unix.Statfs(d.Mountpoints[0], &st); err == nil && st.Blocks >= st.Bfree {
+				used := (st.Blocks - st.Bfree) * uint64(st.Bsize)
+				d.Used = &used
+			}
+		}
 		d.System = systemDisk
 		d.Mountable = !d.System && slices.Contains([]string{"ext2", "ext3", "ext4", "xfs", "btrfs", "vfat", "exfat", "ntfs", "ntfs3", "f2fs"}, d.FSType)
 		if i := slices.IndexFunc(devices, func(existing blockDevice) bool { return existing.Path == d.Path }); i >= 0 {

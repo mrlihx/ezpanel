@@ -123,7 +123,6 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		if err = m.checkShell(string(script)); err != nil {
 			return nil, err
 		}
-		log.Event(localize.New("task.executing_administrator_scripts_do_not_print_secrets"))
 		result, e := executor.Stream(ctx, time.Duration(cfg.TimeoutSec)*time.Second, nil, log.Line, "/bin/bash", cfg.ScriptPath)
 		log.ExitCode(result.ExitCode)
 		return nil, e
@@ -150,10 +149,13 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 		}
 		log.Event(localize.New("task.total_business_database_back_up_by_library", fmt.Sprintf("%d", len(names))))
 		batch := task.BatchResult{Results: []task.ItemResult{}}
-		for _, name := range names {
+		for i, name := range names {
 			if err := ctx.Err(); err != nil {
 				return batch, err
 			}
+			log.Line("")
+			log.Line(fmt.Sprintf("──────────────── [%d/%d] %s ────────────────", i+1, len(names), name))
+			started := time.Now()
 			log.Event(localize.New("task.start_backup_database", name))
 			_, err := m.backupDatabase(ctx, r, cfg, name, remoteOnly, log)
 			item := task.ItemResult{Target: name, Msg: localize.Encode(localize.New("task.backup_succeeded"))}
@@ -164,7 +166,14 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 			} else {
 				batch.SuccessCount++
 			}
+			finished := time.Now()
+			status := localize.New("cron.backup.succeeded")
+			if err != nil {
+				status = localize.New("cron.backup.failed")
+			}
 			log.Event(localize.New("file.task_result", name, localize.StoredArgument(item.Msg)))
+			log.Event(localize.New("task.in_seconds", fmt.Sprintf("%s", finished.In(m.location).Format(logTime)), status, name, fmt.Sprintf("%.2f", finished.Sub(started).Seconds())))
+			log.Line("────────────────────────────────────────────────")
 			batch.Results = append(batch.Results, item)
 		}
 		if batch.FailedCount > 0 {
@@ -191,17 +200,27 @@ func (m *Module) execute(ctx context.Context, r store.CronJob, cfg jobConfig, lo
 			return nil, nil
 		}
 		batch := task.BatchResult{Results: []task.ItemResult{}}
-		for _, site := range sites {
+		for i, site := range sites {
 			if e := ctx.Err(); e != nil {
 				return batch, e
 			}
+			if i > 0 {
+				log.Line("")
+			}
 			if cfg.SkipDisabledSite && !site.Enabled {
+				if len(sites) > 1 {
+					log.Line(fmt.Sprintf("──────────────── [%d/%d] %s ────────────────", i+1, len(sites), site.Name))
+				}
 				log.Event(localize.New("task.site_disabled_skip_backup", fmt.Sprintf("%s", site.Name)))
 				batch.Results = append(batch.Results, task.ItemResult{Target: site.Name, Msg: localize.Encode(localize.New("task.site_backup_skipped"))})
 				continue
 			}
 			started := time.Now()
-			log.Line("════════════════════════════════════════════════")
+			if len(sites) > 1 {
+				log.Line(fmt.Sprintf("════════════════ [%d/%d] %s ════════════════", i+1, len(sites), site.Name))
+			} else {
+				log.Line("════════════════════════════════════════════════")
+			}
 			log.Event(localize.New("task.start_back_up_website", fmt.Sprintf("%s", started.In(m.location).Format(logTime)), fmt.Sprintf("%s", site.Name)))
 			release := func() {}
 			var e error

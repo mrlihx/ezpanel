@@ -1,5 +1,12 @@
 import { t as translate } from '../i18n';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -366,20 +373,216 @@ export default function PanelUpdateModal({
   );
 }
 
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const pattern =
+    /(`[^`]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`')) {
+      nodes.push(
+        <code
+          key={key++}
+          style={{
+            padding: '1px 5px',
+            borderRadius: 4,
+            background: 'rgba(128, 128, 136, 0.14)',
+            fontSize: '0.92em',
+            fontFamily:
+              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          }}
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('**')) {
+      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('*')) {
+      nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
+    } else if (match[2] && match[3]) {
+      nodes.push(
+        <a key={key++} href={match[3]} target="_blank" rel="noreferrer">
+          {match[2]}
+        </a>,
+      );
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
+
+function renderMarkdownBlocks(notes: string): ReactNode[] {
+  const lines = notes.replace(/\r\n/g, '\n').split('\n');
+  const blocks: ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    if (line.trim().startsWith('```')) {
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push(
+        <pre
+          key={key++}
+          style={{
+            margin: '6px 0',
+            padding: '8px 10px',
+            borderRadius: 6,
+            background: 'rgba(128, 128, 136, 0.12)',
+            overflowX: 'auto',
+            fontSize: 12,
+            lineHeight: 1.5,
+          }}
+        >
+          <code>{codeLines.join('\n')}</code>
+        </pre>,
+      );
+      continue;
+    }
+
+    const heading = /^(#{1,4})\s+(.+)$/.exec(line.trim());
+    if (heading) {
+      const level = heading[1].length;
+      const fontSize = level <= 2 ? 14 : 13;
+      blocks.push(
+        <div
+          key={key++}
+          style={{
+            fontSize,
+            fontWeight: 600,
+            margin: blocks.length === 0 ? '0 0 6px' : '10px 0 6px',
+            lineHeight: 1.4,
+          }}
+        >
+          {renderInlineMarkdown(heading[2].trim())}
+        </div>,
+      );
+      i++;
+      continue;
+    }
+
+    if (line.trim().startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      blocks.push(
+        <blockquote
+          key={key++}
+          style={{
+            margin: '6px 0',
+            paddingLeft: 10,
+            borderLeft: '3px solid rgba(128, 128, 136, 0.35)',
+            opacity: 0.88,
+          }}
+        >
+          {quoteLines.map((q, idx) => (
+            <Fragment key={idx}>
+              {idx > 0 && <br />}
+              {renderInlineMarkdown(q)}
+            </Fragment>
+          ))}
+        </blockquote>,
+      );
+      continue;
+    }
+
+    if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
+      const ordered = /^\s*\d+\.\s+/.test(line);
+      const items: { indent: number; text: string }[] = [];
+      while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
+        const match = /^(\s*)(?:[-*+]|\d+\.)\s+(.*)$/.exec(lines[i]);
+        if (match) {
+          items.push({ indent: match[1].length, text: match[2] });
+        }
+        i++;
+      }
+      const ListTag = ordered ? 'ol' : 'ul';
+      blocks.push(
+        <ListTag
+          key={key++}
+          style={{
+            margin: '4px 0 6px',
+            paddingLeft: 18,
+          }}
+        >
+          {items.map((item, idx) => (
+            <li
+              key={idx}
+              style={{
+                marginBottom: 4,
+                marginLeft: item.indent >= 2 ? 14 : 0,
+                listStyleType:
+                  !ordered && item.indent >= 2 ? 'circle' : undefined,
+              }}
+            >
+              {renderInlineMarkdown(item.text)}
+            </li>
+          ))}
+        </ListTag>,
+      );
+      continue;
+    }
+
+    const paragraph: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*(#{1,4}\s+|```|>|([-*+]|\d+\.)\s+)/.test(lines[i])
+    ) {
+      paragraph.push(lines[i].trim());
+      i++;
+    }
+    blocks.push(
+      <p key={key++} style={{ margin: '0 0 6px' }}>
+        {paragraph.map((p, idx) => (
+          <Fragment key={idx}>
+            {idx > 0 && <br />}
+            {renderInlineMarkdown(p)}
+          </Fragment>
+        ))}
+      </p>,
+    );
+  }
+
+  return blocks;
+}
+
 function ReleaseNotes({ notes }: { notes: string }) {
   const content = (
     <div
       style={{
-        maxHeight: 160,
+        maxHeight: 240,
         overflow: 'auto',
-        padding: '10px 12px',
+        padding: '10px 14px',
         borderRadius: 8,
         background: 'rgba(128, 128, 136, 0.06)',
-        fontSize: 12,
-        whiteSpace: 'pre-wrap',
+        fontSize: 12.5,
+        lineHeight: 1.65,
       }}
     >
-      {notes}
+      {renderMarkdownBlocks(notes)}
     </div>
   );
   return language === 'en' && /\p{Script=Han}/u.test(notes) ? (

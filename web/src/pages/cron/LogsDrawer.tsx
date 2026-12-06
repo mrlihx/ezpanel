@@ -1,5 +1,5 @@
 import { t as translate } from '../../i18n';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLogScroll } from '../../hooks/useLogScroll';
 import {
@@ -22,7 +22,6 @@ import { ChevronDown, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { request } from '../../api/client';
-import { openEventStream } from '../../api/eventStream';
 import {
   LAYOUT,
   MONO_FONT,
@@ -39,6 +38,8 @@ type LogView = {
   truncated: boolean;
   localPath: string;
   running: boolean;
+  cursor: string;
+  append?: boolean;
 };
 
 export default function LogsDrawer({
@@ -55,63 +56,37 @@ export default function LogsDrawer({
   const [dates, setDates] = useState<[string, string]>();
   const client = useQueryClient();
   const [auto, setAuto] = useState(true);
-  const [streamError, setStreamError] = useState('');
-  const [reconnect, setReconnect] = useState(0);
   const [starting, setStarting] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const { md } = Grid.useBreakpoint();
   const endpoint = '/api/crons/' + id;
+  const logKey = ['cron-log-view', id];
   const rangeReady = period !== 'custom' || !!dates;
   const params =
     period === 'custom'
-      ? new URLSearchParams({ from: dates?.[0] ?? '', to: dates?.[1] ?? '' })
-      : new URLSearchParams({ days: period });
-  const filters = params.toString();
+      ? { from: dates?.[0], to: dates?.[1] }
+      : { days: period };
   const query = useQuery({
-    queryKey: ['cron-log-view', id, period, dates],
-    queryFn: ({ signal }) =>
-      request<LogView>(endpoint + '/log-view', {
-        params:
-          period === 'custom'
-            ? { from: dates?.[0], to: dates?.[1] }
-            : { days: period },
+    queryKey: [...logKey, period, params],
+    queryFn: async ({ queryKey, signal }) => {
+      const previous = client.getQueryData<LogView>(queryKey);
+      const next = await request<LogView>(endpoint + '/log-view', {
+        params: { ...params, cursor: previous?.cursor },
         signal,
         silentError: true,
-      }),
-    enabled: rangeReady && !auto,
+        timeout: 10000,
+      });
+      return previous && next.append
+        ? { ...next, log: previous.log + next.log }
+        : next;
+    },
+    enabled: rangeReady,
+    refetchInterval: ({ state }) =>
+      auto ? (state.data?.running ? 1500 : 4000) : false,
+    refetchOnWindowFocus: auto,
+    refetchOnReconnect: auto,
+    retry: false,
   });
-  useEffect(() => {
-    if (!auto || !rangeReady) return;
-    const key = ['cron-log-view', id, period, dates];
-    return openEventStream(
-      `${endpoint}/log-view/stream?${filters}`,
-      {
-        snapshot: (data) => {
-          setStreamError('');
-          client.setQueryData(key, data as LogView);
-        },
-        append: (data) => {
-          setStreamError('');
-          const next = data as LogView;
-          client.setQueryData<LogView>(key, (previous) => ({
-            ...next,
-            log: (previous?.log ?? '') + next.log,
-          }));
-        },
-      },
-      setStreamError,
-    );
-  }, [
-    auto,
-    rangeReady,
-    client,
-    id,
-    period,
-    dates,
-    endpoint,
-    filters,
-    reconnect,
-  ]);
   const data = query.data;
   const {
     ref: output,
@@ -153,10 +128,7 @@ export default function LogsDrawer({
                 icon={<RotateCw size={15} strokeWidth={1.9} />}
                 disabled={period === 'custom' && !dates}
                 loading={query.isFetching && !auto}
-                onClick={() => {
-                  if (auto) setReconnect((value) => value + 1);
-                  else void query.refetch();
-                }}
+                onClick={() => void query.refetch()}
               >
                 {translate('ui.refresh_logs')}
               </Button>
@@ -189,7 +161,8 @@ export default function LogsDrawer({
                   content: translate('ui.logs_in_progress_will_be_maintained'),
                   onOk: async () => {
                     await request(endpoint + '/logs', { method: 'DELETE' });
-                    if (rangeReady && !auto) await query.refetch();
+                    await client.cancelQueries({ queryKey: logKey });
+                    void client.invalidateQueries({ queryKey: logKey });
                   },
                 })
               }
@@ -203,9 +176,12 @@ export default function LogsDrawer({
                 setStarting(true);
                 try {
                   await onRun();
+                  const queryKey = [...logKey, '3'];
+                  await client.cancelQueries({ queryKey });
                   setPeriod('3');
                   reset();
                   setAuto(true);
+                  void client.invalidateQueries({ queryKey });
                 } finally {
                   setStarting(false);
                 }
@@ -239,10 +215,7 @@ export default function LogsDrawer({
             style={{ alignSelf: 'flex-end', maxWidth: '100%' }}
           />
         )}
-        {auto && streamError && rangeReady && (
-          <Alert type="warning" message={streamError} showIcon />
-        )}
-        {!auto && query.error && (
+        {rangeReady && query.error && (
           <Alert type="error" message={query.error.message} showIcon />
         )}
         {data?.truncated && (
@@ -257,7 +230,7 @@ export default function LogsDrawer({
             description={translate('ui.select_date_range')}
             image={Empty.PRESENTED_IMAGE_SIMPLE}
           />
-        ) : query.isPending && !(auto && streamError) ? (
+        ) : query.isPending ? (
           <Skeleton active />
         ) : (
           (() => {

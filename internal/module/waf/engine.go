@@ -228,6 +228,14 @@ func (m *Module) ensureEngineFiles() (bool, error) {
 	if err := errors.Join(logFile.Chmod(0600), logFile.Close()); err != nil {
 		return false, err
 	}
+	metricsPath := filepath.Join(logDir, "metrics.json")
+	metricsFile, err := os.OpenFile(metricsPath, os.O_CREATE|os.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	if err != nil {
+		return false, err
+	}
+	if err := errors.Join(metricsFile.Chmod(0600), metricsFile.Close()); err != nil {
+		return false, err
+	}
 	files := map[string]string{
 		filepath.Join(luaDir, "core.lua"):          luaCoreScript(luaDir),
 		filepath.Join(luaDir, "init.lua"):          luaInitScript(luaDir),
@@ -344,11 +352,13 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 		}
 		sp.CDNEnabled = p.CDNEnabled
 		if !p.InheritGlobal && p.ConfigJSON != "" {
-			var fc GlobalConfig
-			if json.Unmarshal([]byte(p.ConfigJSON), &fc) == nil {
+			if fc, err := unmarshalGlobalConfig(p.ConfigJSON); err == nil {
 				sp.FullConfig = &fc
 				if int64(fc.CCBlockSeconds) > maxSiteCCBlock {
 					maxSiteCCBlock = int64(fc.CCBlockSeconds)
+				}
+				if int64(fc.VulnDefense.DirScanBanDuration) > maxSiteCCBlock {
+					maxSiteCCBlock = int64(fc.VulnDefense.DirScanBanDuration)
 				}
 				if fc.GeoBlockForeign.Enabled || fc.GeoBlockDomestic.Enabled {
 					anySiteGeo = true
@@ -362,6 +372,9 @@ func (m *Module) buildEngineConfig(ctx context.Context) (engineConfig, error) {
 	lookback := int64(86400)
 	if int64(global.CCBlockSeconds) > lookback {
 		lookback = int64(global.CCBlockSeconds)
+	}
+	if int64(global.VulnDefense.DirScanBanDuration) > lookback {
+		lookback = int64(global.VulnDefense.DirScanBanDuration)
 	}
 	if maxSiteCCBlock > lookback {
 		lookback = maxSiteCCBlock

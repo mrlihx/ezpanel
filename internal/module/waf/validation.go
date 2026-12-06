@@ -258,6 +258,12 @@ func validateGlobalConfig(cfg *GlobalConfig) error {
 		if !strings.HasPrefix(r.Path, "/") {
 			return localize.Error("error.single_url_cc_path_must_start_with")
 		}
+		if len(r.Path) > 1 {
+			r.Path = strings.TrimRight(r.Path, "/")
+			if r.Path == "" {
+				r.Path = "/"
+			}
+		}
 		if r.WindowSeconds < 1 || r.WindowSeconds > 3600 {
 			r.WindowSeconds = 60
 		}

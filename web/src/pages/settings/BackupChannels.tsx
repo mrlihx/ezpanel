@@ -38,6 +38,8 @@ import ContentSizedTable from '../../components/ContentSizedTable';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useAuth } from '../../stores/auth';
 
+const showPanelMigration = false;
+
 const protocols = { webdav: 'WebDAV', ftp: 'FTP', sftp: 'SFTP' };
 const examples = {
   webdav: 'https://storage.example.com/backup',
@@ -57,7 +59,9 @@ const importCategoryLabels: [string, string][] = [
 ];
 
 export default function BackupChannels() {
-  const isAdmin = useAuth((state) => state.user?.role === 'admin');
+  const canMigratePanel = useAuth(
+    (state) => showPanelMigration && state.user?.role === 'admin',
+  );
   const { message, modal } = App.useApp();
   const [editing, setEditing] = useState<BackupChannel | null>();
   const [importOpen, setImportOpen] = useState(false);
@@ -170,7 +174,7 @@ export default function BackupChannels() {
     : [];
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      {isAdmin && (
+      {canMigratePanel && (
         <Card
           title={translate('ui.panel_configure_completer_backup_and_migration')}
           size="small"
@@ -494,7 +498,7 @@ export default function BackupChannels() {
       </Modal>
       <Modal
         title={translate('ui.import_panel_profile_restoration')}
-        open={importOpen}
+        open={canMigratePanel && importOpen}
         onCancel={() => setImportOpen(false)}
         okText={
           importSummary?.preview

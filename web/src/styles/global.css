@@ -412,6 +412,24 @@ textarea[readonly],
 }
 
 /* ============ 表格（Apple Clean Table & 实色吸顶列防重叠） ============ */
+.ant-card,
+.ant-card-body,
+.ant-tabs-content-holder,
+.ant-tabs-tabpane,
+.ant-table-wrapper {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ant-table-wrapper .ant-table-content {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.ant-descriptions-view {
+  overflow-x: auto;
+}
+
 .ant-table-wrapper .ant-table {
   background: transparent !important;
 }
@@ -1056,16 +1074,21 @@ textarea[readonly],
   line-height: 1.45;
 }
 
-/* 英文标签在列内换行，沿用各表单的控件起点和移动端布局。 */
-:root:lang(en) .ant-form-horizontal .ant-form-item-row > .ant-form-item-label {
+/* 英文模式全局排版适配：防止长英文文案截断与表格/列表被挤出屏幕 */
+:root:lang(en) .ant-form-horizontal .ant-form-item-row > .ant-form-item-label,
+:root:lang(en) .ant-form-vertical .ant-form-item-label {
   min-inline-size: 0;
   white-space: normal;
-  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
-:root:lang(en) .ant-form-horizontal .ant-form-item-label > label {
+:root:lang(en) .ant-form-horizontal .ant-form-item-label > label,
+:root:lang(en) .ant-form-vertical .ant-form-item-label > label {
   height: auto;
   min-height: var(--ant-control-height, 36px);
+  line-height: 1.35;
+  white-space: normal;
   text-align: inherit;
 }
 
@@ -1074,6 +1097,78 @@ textarea[readonly],
   .ant-form-item-row
   > .ant-form-item-control {
   min-inline-size: 0;
+}
+
+:root:lang(en) .ant-card > .ant-card-head > .ant-card-head-wrapper {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+:root:lang(en)
+  .ant-card
+  > .ant-card-head
+  > .ant-card-head-wrapper
+  > .ant-card-head-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+  padding-block: 4px;
+}
+
+:root:lang(en)
+  .ant-card
+  > .ant-card-head
+  > .ant-card-head-wrapper
+  > .ant-card-extra {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+
+:root:lang(en) .ant-table-wrapper .ant-table-thead > tr > th {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.35;
+}
+
+:root:lang(en) .ant-table-wrapper .ant-table-tbody > tr > td {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+:root:lang(en) .ant-descriptions-item-label,
+:root:lang(en) .ant-descriptions-item-content {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+:root:lang(en) .panel-apple-menu.ant-menu-inline .ant-menu-item {
+  height: auto;
+  min-height: 40px;
+  line-height: 1.35;
+  padding-block: 6px;
+}
+
+:root:lang(en)
+  .panel-apple-menu.ant-menu-inline
+  .ant-menu-item
+  .ant-menu-title-content {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+:root:lang(en)
+  .website-settings-tabs.ant-tabs-left
+  > .ant-tabs-nav
+  .ant-tabs-tab {
+  min-width: 156px;
+  max-width: 210px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.35;
 }
 
 /* ============ 模态框与抽屉内部多行文本框 / 日志框独立上下滚动锁定（防止移动端上下滑动带动底层网页） ============ */

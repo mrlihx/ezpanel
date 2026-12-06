@@ -2,6 +2,18 @@
   white-space: nowrap;
 }
 
+:root:lang(en) .content-sized-table th:not(.content-sized-actions) {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.35;
+}
+
+:root:lang(en) .content-sized-table .content-sized-cell {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
 .content-sized-table th.content-sized-fill {
   /* 优先由内容列吸收余宽，其余列仍按各自内容计算。 */
   width: 100%;

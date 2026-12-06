@@ -74,7 +74,8 @@ export default function Overview() {
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['waf-overview', range],
     queryFn: () => getWAFOverview(range),
-    refetchInterval: 10000,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
     placeholderData: (prev) => prev,
   });
 

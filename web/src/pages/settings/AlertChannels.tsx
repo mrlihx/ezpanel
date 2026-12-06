@@ -386,7 +386,7 @@ export default function AlertChannels() {
               </Button>
             </Flex>
             <ContentSizedTable<AlertChannel>
-              fillColumn="name"
+              fillColumn={kind === 'webhook' ? 'webhookAddress' : 'name'}
               rowKey="id"
               size="middle"
               loading={channels.isLoading}
@@ -404,21 +404,37 @@ export default function AlertChannels() {
                     </Space>
                   ),
                 },
-                kind === 'email'
-                  ? {
-                      title: translate('ui.smtp_server'),
-                      key: 'server',
-                      render: (_, row) => `${row.smtpHost}:${row.smtpPort}`,
-                    }
-                  : kind === 'webhook'
-                    ? {
-                        title: translate('ui.method_of_request_2'),
-                        dataIndex: 'method',
-                      }
-                    : {
-                        title: translate('ui.notification_of_targets'),
-                        dataIndex: 'target',
+                ...(kind === 'email'
+                  ? [
+                      {
+                        title: translate('ui.sender_address'),
+                        dataIndex: 'from',
+                        render: (value?: string) => value || '—',
                       },
+                      {
+                        title: translate('ui.recipient_address'),
+                        dataIndex: 'recipients',
+                        render: (value?: string[]) => value?.join(', ') || '—',
+                      },
+                    ]
+                  : kind === 'webhook'
+                    ? [
+                        {
+                          title: translate('ui.webhook_address'),
+                          dataIndex: 'webhookAddress',
+                          render: (value?: string) => value || '—',
+                        },
+                        {
+                          title: translate('ui.method_of_request_2'),
+                          dataIndex: 'method',
+                        },
+                      ]
+                    : [
+                        {
+                          title: translate('ui.notification_of_targets'),
+                          dataIndex: 'target',
+                        },
+                      ]),
                 {
                   title: translate('ui.status_3'),
                   dataIndex: 'enabled',

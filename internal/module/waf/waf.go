@@ -138,18 +138,10 @@ func (m *Module) PluginStatus(ctx context.Context) (bool, error) {
 	return engine.EngineMounted && engine.OpenRestyRunning, nil
 }
 
-func (m *Module) loadGlobalConfig(ctx context.Context) (GlobalConfig, error) {
+func unmarshalGlobalConfig(raw string) (GlobalConfig, error) {
 	cfg := DefaultGlobalConfig()
-	var row wafConfigRow
-	err := m.db.WithContext(ctx).First(&row, 1).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return cfg, nil
-	}
-	if err != nil {
-		return cfg, err
-	}
-	if row.Data != "" && row.Data != "{}" {
-		if err := json.Unmarshal([]byte(row.Data), &cfg); err != nil {
+	if raw != "" && raw != "{}" {
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			return cfg, err
 		}
 	}
@@ -195,6 +187,18 @@ func (m *Module) loadGlobalConfig(ctx context.Context) (GlobalConfig, error) {
 	cfg.URLKeywords.Keywords = nonNilSlice(cfg.URLKeywords.Keywords)
 	cfg.ForbiddenWords.Keywords = nonNilSlice(cfg.ForbiddenWords.Keywords)
 	return cfg, nil
+}
+
+func (m *Module) loadGlobalConfig(ctx context.Context) (GlobalConfig, error) {
+	var row wafConfigRow
+	err := m.db.WithContext(ctx).First(&row, 1).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return unmarshalGlobalConfig("")
+	}
+	if err != nil {
+		return DefaultGlobalConfig(), err
+	}
+	return unmarshalGlobalConfig(row.Data)
 }
 
 func (m *Module) mergedBuiltinRules(ctx context.Context) ([]BuiltinRule, error) {
@@ -444,7 +448,7 @@ type wafRealtimeMetrics struct {
 }
 
 func (m *Module) readRealtimeMetrics(nowUnix int64) wafRealtimeMetrics {
-	metricsPath := filepath.Join(m.wafLuaDir(), "metrics.json")
+	metricsPath := filepath.Join(m.wafLogDir(), "metrics.json")
 	var out wafRealtimeMetrics
 	if b, err := os.ReadFile(metricsPath); err == nil {
 		if json.Unmarshal(b, &out) == nil && nowUnix-out.UpdatedAt <= 30 && len(out.RealtimeQPS) > 0 {
@@ -964,7 +968,18 @@ func (m *Module) importList(c *gin.Context) {
 	}
 	for k, v := range in.Remarks {
 		if r := strings.TrimSpace(v); r != "" {
-			cfg.ListRemarks[kind][k] = r
+			key := strings.TrimSpace(k)
+			switch kind {
+			case "allow_ip", "deny_ip":
+				if norm, err := normalizeIPOrCIDRList([]string{key}, 1); err == nil && len(norm) == 1 {
+					key = norm[0]
+				}
+			case "allow_url", "deny_url":
+				if norm, err := normalizePathList([]string{key}, 1, kind == "allow_url"); err == nil && len(norm) == 1 {
+					key = norm[0]
+				}
+			}
+			cfg.ListRemarks[kind][key] = r
 		}
 	}
 	if err := m.persistGlobalConfig(c.Request.Context(), &cfg); err != nil {
@@ -1389,7 +1404,15 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 	}
 	var fc GlobalConfig
 	// 跟随全局的站点改为独立配置时，以当下的全局规则为准。
-	if prev.InheritGlobal || prev.ConfigJSON == "" || json.Unmarshal([]byte(prev.ConfigJSON), &fc) != nil {
+	if prev.InheritGlobal || prev.ConfigJSON == "" {
+		fc, err = m.loadGlobalConfig(ctx)
+		if err != nil {
+			response.FailEvent(c, response.System, "api.reading_global_protection_configuration_failed")
+			return
+		}
+	} else if parsed, perr := unmarshalGlobalConfig(prev.ConfigJSON); perr == nil {
+		fc = parsed
+	} else {
 		fc, err = m.loadGlobalConfig(ctx)
 		if err != nil {
 			response.FailEvent(c, response.System, "api.reading_global_protection_configuration_failed")
@@ -1402,6 +1425,15 @@ func (m *Module) updateSitePolicy(c *gin.Context) {
 			fc.Mode = in.Mode
 		}
 		fc.CCEnabled = in.CCEnabled
+		if in.CCWindowSeconds > 0 {
+			fc.CCWindowSeconds = in.CCWindowSeconds
+		}
+		if in.CCMaxRequests > 0 {
+			fc.CCMaxRequests = in.CCMaxRequests
+		}
+		if in.CCAction != "" {
+			fc.CCAction = in.CCAction
+		}
 		fc.GeoBlockForeign.Enabled = in.GeoBlockForeign
 		fc.GeoBlockDomestic.Enabled = in.GeoBlockDomestic
 		fc.SpiderPool.Enabled = in.CrawlerProtect
@@ -1943,12 +1975,20 @@ func (m *Module) getSiteConfig(c *gin.Context) {
 		inheritGlobal = p.InheritGlobal
 		if !p.InheritGlobal {
 			if p.ConfigJSON != "" {
-				var parsed GlobalConfig
-				if json.Unmarshal([]byte(p.ConfigJSON), &parsed) == nil {
+				if parsed, perr := unmarshalGlobalConfig(p.ConfigJSON); perr == nil {
 					cfg = parsed
 				}
 			}
 			cfg.CCEnabled = p.CCEnabled
+			if p.CCWindowSeconds > 0 {
+				cfg.CCWindowSeconds = p.CCWindowSeconds
+			}
+			if p.CCMaxRequests > 0 {
+				cfg.CCMaxRequests = p.CCMaxRequests
+			}
+			if p.CCAction != "" {
+				cfg.CCAction = p.CCAction
+			}
 			cfg.GeoBlockForeign.Enabled = p.GeoBlockForeign
 			cfg.GeoBlockDomestic.Enabled = p.GeoBlockDomestic
 			cfg.SpiderPool.Enabled = p.CrawlerProtect
@@ -2004,7 +2044,7 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 	} else {
 		keepMode := in.ModeChanged != nil && !*in.ModeChanged
 		existing.InheritMode = keepMode && (existing.InheritGlobal || existing.InheritMode)
-		if in.ModeChanged == nil && existing.ProtectionEnabled != nil {
+		if !keepMode && existing.ProtectionEnabled != nil {
 			existing.ProtectionEnabled = &in.Config.Enabled
 		}
 		if !in.Config.Enabled {

@@ -5,7 +5,7 @@ services:
     network_mode: host
     environment:
       EXTERNAL_IP: ${EXTERNAL_IP}
-      CROSSDESK_SERVER_PORT: "{{PORT}}"
+      CROSSDESK_SERVER_PORT: "${PORT}"
       COTURN_PORT: ${COTURN_PORT}
       COTURN_AUTH_SECRET: ${COTURN_AUTH_SECRET}
       ADMIN_USERNAME: ${ADMIN_USERNAME}

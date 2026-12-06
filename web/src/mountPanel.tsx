@@ -71,6 +71,55 @@ if (typeof window !== 'undefined' && typeof HTMLElement !== 'undefined') {
       },
     });
   }
+
+  // 在任意面板日志框（网站日志、服务日志、任务日志、系统日志等）内按 Ctrl+A / Cmd+A 时，仅全选该日志框内容而不全选整个网页。
+  const findLogBox = (node: Node | null): HTMLElement | null => {
+    if (!node) return null;
+    const el = node instanceof HTMLElement ? node : node.parentElement;
+    if (!el) return null;
+    const scrollBox = el.closest<HTMLElement>('.panel-scroll-box');
+    if (scrollBox) return scrollBox;
+    const host = el.closest<HTMLElement>('.panel-log-box-host');
+    if (host) {
+      return (
+        host.querySelector<HTMLElement>('.panel-scroll-box') ??
+        host.querySelector<HTMLElement>('pre')
+      );
+    }
+    return el.closest<HTMLElement>('pre');
+  };
+
+  document.addEventListener('keydown', (e) => {
+    if (
+      !(e.ctrlKey || e.metaKey) ||
+      e.altKey ||
+      e.shiftKey ||
+      e.key.toLowerCase() !== 'a'
+    ) {
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      (active instanceof HTMLElement &&
+        (active.isContentEditable ||
+          Boolean(active.closest('.monaco-editor, .xterm'))))
+    ) {
+      return;
+    }
+    const sel = window.getSelection();
+    const logBox =
+      findLogBox(active) ??
+      findLogBox(sel?.anchorNode ?? null) ??
+      findLogBox(sel?.focusNode ?? null);
+    if (!logBox) return;
+    e.preventDefault();
+    const range = document.createRange();
+    range.selectNodeContents(logBox);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  });
 }
 
 export async function mountPanel(

@@ -1,5 +1,9 @@
 import { t as translate } from '../../i18n';
-import { firewallRuleNames, firewallRuleOriginLabel } from './firewallLabels';
+import {
+  firewallRuleNames,
+  firewallRuleOriginLabel,
+  firewallRuleRemarkLabel,
+} from './firewallLabels';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import {
   saveFirewallRule,
@@ -322,7 +326,12 @@ export default function FirewallRuleTable({
                 </Tooltip>
               ),
           },
-          { title: translate('ui.notes'), dataIndex: 'remark', width: 260 },
+          {
+            title: translate('ui.notes'),
+            dataIndex: 'remark',
+            width: 260,
+            render: (value: string) => firewallRuleRemarkLabel(value),
+          },
           {
             title: translate('ui.time_2'),
             dataIndex: 'createdAt',
