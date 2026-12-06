@@ -1,0 +1,12 @@
+services:
+  nexus:
+    image: sonatype/nexus3:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8081"
+    environment:
+      NEXUS_SECURITY_INITIAL_PASSWORD: ${NEXUS_SECURITY_INITIAL_PASSWORD}
+    volumes:
+      - nexus_data:/nexus-data
+volumes:
+  nexus_data:

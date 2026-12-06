@@ -1,0 +1,12 @@
+id: one-api
+name: One API (New API)
+category: AI/大模型
+description: 主流大模型 API 统一网关与分发管理系统，支持多渠道聚合、额度计费与令牌管理。
+image: calciumion/new-api:latest
+defaultPort: 3002
+envFields:
+- label: 会话密钥
+  key: SESSION_SECRET
+  secret: true
+  autoGenerate: true
+  required: true

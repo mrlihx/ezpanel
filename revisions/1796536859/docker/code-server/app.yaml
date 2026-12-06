@@ -1,0 +1,15 @@
+id: code-server
+name: Code Server
+category: 效率/工具
+description: 在浏览器中运行 Visual Studio Code，保存工作区和扩展。
+image: ghcr.io/linuxserver/code-server:latest
+defaultPort: 8443
+envFields:
+- label: 登录密码
+  key: CODE_SERVER_PASSWORD
+  secret: true
+  required: true
+requirements: 对外访问时请通过 HTTPS 反向代理，以支持浏览器安全上下文功能。
+architectures:
+- amd64
+- arm64

@@ -1,0 +1,39 @@
+services:
+  freshrss:
+    image: freshrss/freshrss:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    environment:
+      CRON_MIN: "${CRON_MIN}"
+      FRESHRSS_ADMIN_USER: ${FRESHRSS_ADMIN_USER}
+      FRESHRSS_PUBLIC_URL: ${FRESHRSS_PUBLIC_URL}
+    secrets:
+      - freshrss_admin_password
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -e data/applied_migrations.txt ] && [ ! -e data/config.php ]; then
+          touch data/.ezpanel-initializing
+        fi
+        if [ -e data/.ezpanel-initializing ]; then
+          if [ ! -e data/applied_migrations.txt ]; then
+            ./cli/do-install.php --db-type sqlite --default-user "$$FRESHRSS_ADMIN_USER" --base-url "$$FRESHRSS_PUBLIC_URL"
+          fi
+          ./cli/create-user.php --user "$$FRESHRSS_ADMIN_USER" --password "$$(cat /run/secrets/freshrss_admin_password)" || [ "$$?" -eq 3 ]
+          ./cli/access-permissions.sh --only-userdirs
+          rm data/.ezpanel-initializing
+        fi
+        [ -z "$$CRON_MIN" ] || cron
+        . /etc/apache2/envvars
+        exec apache2 -D FOREGROUND
+    volumes:
+      - freshrss_data:/var/www/FreshRSS/data
+      - freshrss_extensions:/var/www/FreshRSS/extensions
+volumes:
+  freshrss_data:
+  freshrss_extensions:
+secrets:
+  freshrss_admin_password:
+    environment: FRESHRSS_ADMIN_PASSWORD

@@ -1,0 +1,24 @@
+id: gogs
+name: Gogs
+category: DevOps
+description: 轻量自托管 Git 服务，使用官方非 root 镜像和内置 SQLite。
+image: gogs/gogs:latest
+defaultPort: 10880
+envFields:
+- label: Git SSH 映射端口
+  key: SSH_PORT
+  defaultValue: '10022'
+  required: true
+- label: 管理员账号
+  key: GOGS_ADMIN_USER
+  defaultValue: gitadmin
+  required: true
+- label: 管理员邮箱
+  key: GOGS_ADMIN_EMAIL
+  required: true
+- label: 管理员密码
+  key: GOGS_ADMIN_PASSWORD
+  secret: true
+  required: true
+requirements: 首次启动使用 SQLite 并创建指定的管理员。启用内置 SSH 服务，Git 克隆地址使用所选 SSH 端口。
+publicUrlKey: GOGS_EXTERNAL_URL

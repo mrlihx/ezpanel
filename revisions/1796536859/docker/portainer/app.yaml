@@ -1,0 +1,12 @@
+id: portainer
+name: Portainer CE
+category: 开发/运维
+description: 经典的 Docker 可视化管理平台，支持容器、堆栈及镜像管理。
+image: portainer/portainer-ce:latest
+defaultPort: 9443
+envFields:
+- label: 初始管理员密码（账号 admin）
+  key: PORTAINER_ADMIN_PASSWORD
+  secret: true
+  required: true
+  minLength: 12

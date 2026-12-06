@@ -1,0 +1,30 @@
+id: maxkey
+name: MaxKey
+category: 建站/博客
+description: 单点登录和身份管理平台。登录入口为 /maxkey/，管理入口为 /maxkey-mgt/。
+image: maxkeytop/maxkey:latest
+defaultPort: 9527
+envFields:
+- label: 初始管理员密码
+  key: MAXKEY_ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: 登录令牌签名密钥
+  key: MAXKEY_JWT_SECRET
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+- label: 刷新令牌签名密钥
+  key: MAXKEY_REFRESH_SECRET
+  secret: true
+  autoGenerate: true
+  secretFormat: base64url
+  required: true
+databases:
+- mysql
+requirements: 官方镜像支持 x86_64。使用独立的 MySQL 8.0+ 数据库，首次部署需要访问 raw.githubusercontent.com 下载校验后的初始化 SQL。新数据库的管理员账号为 admin。
+publicUrlKey: MAXKEY_PUBLIC_URL
+architectures:
+- amd64
+startupTimeout: 300

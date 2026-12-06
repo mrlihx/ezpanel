@@ -1,0 +1,6 @@
+id: anythingllm
+name: AnythingLLM
+category: AI/大模型
+description: 全能型私有化 RAG 与 AI 工作区，支持文档导入、向量检索与多模型对话。
+image: mintplexlabs/anythingllm:latest
+defaultPort: 3003

@@ -1,0 +1,50 @@
+services:
+  crossdesk-server:
+    image: crossdesk/crossdesk-server:v1.1.42
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      EXTERNAL_IP: ${EXTERNAL_IP}
+      CROSSDESK_SERVER_PORT: "${PORT}"
+      COTURN_PORT: ${COTURN_PORT}
+      COTURN_AUTH_SECRET: ${COTURN_AUTH_SECRET}
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - ./data:/var/lib/crossdesk
+      - ./logs:/var/log/crossdesk
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /var/lib/crossdesk/certs/api.crossdesk.cn.key && test -s /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+  coturn:
+    image: coturn/coturn:4.17.2-r0-debian
+    restart: unless-stopped
+    user: "0:0"
+    network_mode: host
+    entrypoint: ["turnserver"]
+    depends_on:
+      crossdesk-server:
+        condition: service_healthy
+    volumes:
+      - ./data/certs:/certs:ro
+    command:
+      - -n
+      - --listening-port=${COTURN_PORT}
+      - --listening-ip=${INTERNAL_IP}
+      - --relay-ip=${INTERNAL_IP}
+      - --external-ip=${EXTERNAL_IP}/${INTERNAL_IP}
+      - --min-port=${MIN_PORT}
+      - --max-port=${MAX_PORT}
+      - --use-auth-secret
+      - --static-auth-secret=${COTURN_AUTH_SECRET}
+      - --stateless-nonce-secret=${COTURN_STATELESS_NONCE_SECRET}
+      - --realm=crossdesk
+      - --fingerprint
+      - --dtls
+      - --cert=/certs/api.crossdesk.cn_bundle.crt
+      - --pkey=/certs/api.crossdesk.cn.key
+      - --cli=false
+      - --no-multicast-peers
