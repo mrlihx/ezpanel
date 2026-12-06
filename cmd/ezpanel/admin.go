@@ -111,15 +111,20 @@ func printPanelInfo(cfg config.Config) error {
 		if os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == "" {
 			bold, accent, reset = "\x1b[1m", "\x1b[36m", "\x1b[0m"
 		}
-		origin := cfg.PanelOrigin("")
 		tls := cliText("cli.tls.disabled")
 		if cfg.TLSCert != "" {
 			tls = cliText("cli.tls.enabled")
 		}
 		fmt.Print(cliText("cli.info.title", bold, reset))
-		fmt.Print(cliText("cli.info.address", accent, origin, cfg.Entry, reset))
-		if cfg.DirectIPAccess() {
-			fmt.Print(cliText("cli.info.public_address", origin.Scheme, cfg.Port, cfg.Entry))
+		lan, public, local := panelAccessAddresses(cfg, sysinfo.DetectLANIP, sysinfo.DetectPublicIP)
+		if lan != "" {
+			fmt.Print(cliText("cli.info.lan_address", accent, lan, reset))
+		}
+		if public != "" {
+			fmt.Print(cliText("cli.info.public_address", public))
+		}
+		if local != "" {
+			fmt.Print(cliText("cli.info.local_address", local))
 		}
 		fmt.Print(cliText("cli.info.details", net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port)), tls, username, version.Version, cfg.InstallDir))
 		return nil
@@ -130,12 +135,51 @@ func printPanelInfo(cfg config.Config) error {
 }
 
 func printPanelAddress(cfg config.Config) {
-	addr := net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port))
-	origin := cfg.PanelOrigin("")
-	if cfg.DirectIPAccess() {
-		fmt.Print(cliAccessText("cli.info.machine_public", origin.Scheme, cfg.Port, cfg.Entry))
+	lan, public, local := panelAccessAddresses(cfg, sysinfo.DetectLANIP, sysinfo.DetectPublicIP)
+	if lan != "" {
+		fmt.Print(cliAccessText("cli.info.machine_lan", lan))
 	}
-	fmt.Print(cliAccessText("cli.info.machine_addresses", origin, cfg.Entry, addr, cfg.TLSCert != ""))
+	if public != "" {
+		fmt.Print(cliAccessText("cli.info.machine_public", public))
+	}
+	if local != "" {
+		fmt.Print(cliAccessText("cli.info.machine_local", local))
+	}
+	addr := net.JoinHostPort(cfg.ListenAddr, strconv.Itoa(cfg.Port))
+	fmt.Print(cliAccessText("cli.info.machine_listener", addr, cfg.TLSCert != ""))
+}
+
+func panelAccessAddresses(cfg config.Config, detectLAN func(string) string, detectPublic func(context.Context) string) (lan, public, local string) {
+	entryURL := func(ip string) string {
+		origin := cfg.PanelOrigin(ip)
+		origin.Path = "/" + cfg.Entry
+		return origin.String()
+	}
+	if !cfg.DirectIPAccess() {
+		host := cfg.PanelOrigin("").Hostname()
+		ip := net.ParseIP(host)
+		if ip.IsPrivate() {
+			return entryURL(""), "", ""
+		}
+		if ip.IsLoopback() || host == "localhost" {
+			return "", "", entryURL("")
+		}
+		return "", entryURL(""), ""
+	}
+
+	if ip := detectLAN(cfg.ListenAddr); ip != "" {
+		lan = entryURL(ip)
+	} else {
+		lan = cliAccessText("cli.info.lan_ip_unavailable")
+		local = entryURL("")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	public = cliAccessText("cli.info.public_ip_unavailable")
+	if ip := detectPublic(ctx); ip != "" {
+		public = entryURL(ip)
+	}
+	return lan, public, local
 }
 
 func panelServiceCommand(action string, follow bool) error {

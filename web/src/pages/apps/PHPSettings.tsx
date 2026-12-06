@@ -49,6 +49,8 @@ import {
 } from './ApplicationSettings';
 import { MONO_FONT, SPACING, TERMINAL_COLORS } from '../../styles/tokens';
 import { useMessageBox } from '../../stores/messageBox';
+import './PHPSettings.css';
+
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 type ContentProps = {
   id: string;
@@ -91,7 +93,11 @@ export default function PHPSettings(props: ApplicationSettingsProps) {
       destroyOnHidden
     >
       <Tabs
-        className="app-settings-tabs"
+        className={
+          tab === 'extensions'
+            ? 'app-settings-tabs php-extension-tabs'
+            : 'app-settings-tabs'
+        }
         tabPosition={screens.md ? 'left' : 'top'}
         activeKey={tab}
         onChange={(key) => discard(() => setTab(key))}
@@ -996,7 +1002,7 @@ function Extensions({ id, busy }: ContentProps) {
   ];
   const taskId = latestTask || query.data?.latestTaskId;
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size="middle">
+    <div className="php-extension-settings">
       <Tabs
         activeKey={tab}
         onChange={setTab}
@@ -1087,10 +1093,10 @@ function Extensions({ id, busy }: ContentProps) {
             dataSource={peclRows}
             columns={installedColumns}
             pagination={false}
-            scroll={{ y: 340 }}
+            scroll={{ y: '100%' }}
             locale={{ emptyText: translate('ui.no_data_2') }}
           />
-          <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
+          <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
             <ul style={{ paddingLeft: 20, margin: 0 }}>
               <li>
                 {translate('ui.the_same_extension_cannot_be_repeated_in_the')}
@@ -1121,7 +1127,7 @@ function Extensions({ id, busy }: ContentProps) {
           dataSource={installedRows}
           columns={installedColumns}
           pagination={false}
-          scroll={{ y: 420 }}
+          scroll={{ y: '100%' }}
         />
       )}
       {tab === 'list' && (
@@ -1132,7 +1138,7 @@ function Extensions({ id, busy }: ContentProps) {
           loading={query.isLoading}
           dataSource={query.data?.catalog ?? []}
           pagination={false}
-          scroll={{ y: 440 }}
+          scroll={{ y: '100%' }}
           columns={[
             { title: translate('ui.name'), dataIndex: 'name', width: 125 },
             { title: translate('ui.type'), dataIndex: 'category', width: 95 },
@@ -1173,7 +1179,7 @@ function Extensions({ id, busy }: ContentProps) {
           ]}
         />
       )}
-    </Space>
+    </div>
   );
 }
 

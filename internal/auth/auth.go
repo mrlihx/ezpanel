@@ -421,7 +421,8 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 			hostOK = currentOrigin != nil
 		}
 		if !hostOK {
-			response.FailEvent(c, 1003, "api.request_source_not_allowed")
+			c.Header("Cache-Control", "no-store")
+			s.abortUnauthenticated(c, s.SecurityPolicy())
 			return
 		}
 		allowed := currentOrigin.String()

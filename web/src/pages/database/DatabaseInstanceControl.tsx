@@ -471,13 +471,7 @@ export default function DatabaseInstanceControl({
                 <DatabaseSessionsPanel
                   serverId={
                     serverId ??
-                    (engine === 'postgresql'
-                      ? `pg:${instanceId}`
-                      : engine === 'mysql'
-                        ? instanceId === 'default'
-                          ? 'local'
-                          : `docker:${instanceId}`
-                        : instanceId)
+                    `${engine === 'postgresql' ? 'pg' : engine}:${instanceId}`
                   }
                   running={active}
                 />

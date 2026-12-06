@@ -45,6 +45,8 @@ export type Volume = {
   Mountpoint: string;
   CreatedAt?: string;
   Labels: Record<string, string> | null;
+  Scope?: string;
+  Options?: Record<string, string> | null;
   UsageData?: { Size: number; RefCount: number };
 };
 export type Registry = {

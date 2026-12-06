@@ -10,6 +10,18 @@ import (
 	netstat "github.com/shirou/gopsutil/v3/net"
 )
 
+// DetectLANIP 返回实际宿主机网卡上的内网地址。
+func DetectLANIP(listen string) string {
+	interfaces, _ := netstat.Interfaces()
+	for _, address := range serverIPAddresses(interfaces, "", "/sys/class/net") {
+		ip := netip.MustParseAddr(address)
+		if ip.IsPrivate() && (listen != "0.0.0.0" || ip.Is4()) {
+			return address
+		}
+	}
+	return ""
+}
+
 func serverIPAddresses(interfaces netstat.InterfaceStatList, publicIP, netRoot string) []string {
 	out := []string{}
 	seen := map[netip.Addr]bool{}

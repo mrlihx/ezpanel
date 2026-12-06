@@ -1,4 +1,4 @@
-import { request } from './client';
+import { panelTaskSubmitted, request } from './client';
 import { openEventStream } from './eventStream';
 export type Task = {
   taskId: string;
@@ -151,13 +151,93 @@ export function waitForTask(id: string, signal?: AbortSignal): Promise<Task> {
   });
 }
 
+type TaskChangeModule = 'software' | 'cron' | 'website' | 'docker';
+type TaskChangeListener = {
+  module: TaskChangeModule;
+  onChange: () => void;
+  revision?: string;
+};
+type ModuleTaskState = { revision: string; running: number };
+const taskChangeListeners = new Set<TaskChangeListener>();
+let taskChangeTimer: number | undefined;
+let taskChangeRequest: AbortController | undefined;
+let taskChangesRunning = false;
+let taskChangesRefreshPending = false;
+
+function refreshTaskChanges() {
+  window.clearTimeout(taskChangeTimer);
+  if (document.hidden || taskChangeListeners.size === 0) {
+    taskChangesRefreshPending = false;
+    taskChangeRequest?.abort();
+    return;
+  }
+  if (taskChangeRequest) {
+    taskChangesRefreshPending = true;
+    return;
+  }
+  taskChangeTimer = window.setTimeout(pollTaskChanges, 0);
+}
+
+async function pollTaskChanges() {
+  const controller = new AbortController();
+  taskChangeRequest = controller;
+  try {
+    const states = await request<
+      Partial<Record<TaskChangeModule, ModuleTaskState>>
+    >('/api/tasks/changes/revisions', {
+      params: { includeRunning: 1 },
+      signal: controller.signal,
+      silentError: true,
+      timeout: 5000,
+    });
+    taskChangesRunning = false;
+    for (const listener of taskChangeListeners) {
+      const state = states[listener.module];
+      const revision = state?.revision;
+      taskChangesRunning ||= (state?.running ?? 0) > 0;
+      const changed = revision !== undefined && revision !== listener.revision;
+      listener.revision = revision;
+      if (changed) listener.onChange();
+    }
+  } catch {
+    // 连接恢复时重新同步列表。
+    if (!controller.signal.aborted)
+      for (const listener of taskChangeListeners) listener.revision = undefined;
+  } finally {
+    taskChangeRequest = undefined;
+    if (taskChangesRefreshPending) {
+      taskChangesRefreshPending = false;
+      refreshTaskChanges();
+    } else if (
+      taskChangesRunning &&
+      !document.hidden &&
+      taskChangeListeners.size > 0
+    ) {
+      taskChangeTimer = window.setTimeout(pollTaskChanges, 4000);
+    }
+  }
+}
+
 export function subscribeTaskChanges(
-  module: 'software' | 'cron' | 'website' | 'docker',
+  module: TaskChangeModule,
   onChange: () => void,
 ) {
-  return openEventStream(
-    `/api/tasks/changes?module=${module}`,
-    { changed: onChange },
-    () => {},
-  );
+  const listener = { module, onChange };
+  taskChangeListeners.add(listener);
+  if (taskChangeListeners.size === 1) {
+    document.addEventListener('visibilitychange', refreshTaskChanges);
+    window.addEventListener(panelTaskSubmitted, refreshTaskChanges);
+    window.addEventListener('online', refreshTaskChanges);
+  }
+  refreshTaskChanges();
+  return () => {
+    taskChangeListeners.delete(listener);
+    if (taskChangeListeners.size === 0) {
+      document.removeEventListener('visibilitychange', refreshTaskChanges);
+      window.removeEventListener(panelTaskSubmitted, refreshTaskChanges);
+      window.removeEventListener('online', refreshTaskChanges);
+      taskChangesRunning = false;
+      refreshTaskChanges();
+    }
+  };
 }

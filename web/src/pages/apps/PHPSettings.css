@@ -1,0 +1,40 @@
+.php-extension-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+.php-extension-tabs
+  > .ant-tabs-content-holder
+  > .ant-tabs-content
+  > .ant-tabs-tabpane-active,
+.php-extension-settings {
+  height: 100%;
+}
+
+.php-extension-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.php-extension-settings > :not(.content-sized-table) {
+  flex-shrink: 0;
+}
+
+.php-extension-settings > .content-sized-table {
+  flex: 1 1 0;
+  min-height: 104px;
+}
+
+/* 滚动留在表格内，表头和表身共用列宽。 */
+.php-extension-settings
+  > .content-sized-table
+  :is(
+    .ant-spin-nested-loading,
+    .ant-spin-container,
+    .ant-table,
+    .ant-table-container,
+    .ant-table-content
+  ) {
+  height: 100%;
+}
+
+.php-extension-settings > .content-sized-table .ant-table-content {
+  max-height: 100%;
+}

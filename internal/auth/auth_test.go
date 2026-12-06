@@ -144,7 +144,7 @@ func TestOriginAndProxy(t *testing.T) {
 	for _, tt := range []struct {
 		host, origin, remote, forward string
 		want                          int
-	}{{"panel.example", "https://panel.example", "127.0.0.1:4", "", 200}, {"evil.example", "https://evil.example", "127.0.0.1:4", "", 403}, {"panel.example", "https://evil.example", "127.0.0.1:4", "", 403}, {"internal", "https://panel.example", "127.0.0.1:4", "panel.example", 403}} {
+	}{{"panel.example", "https://panel.example", "127.0.0.1:4", "", 200}, {"evil.example", "https://evil.example", "127.0.0.1:4", "", 404}, {"panel.example", "https://evil.example", "127.0.0.1:4", "", 403}, {"internal", "https://panel.example", "127.0.0.1:4", "panel.example", 404}} {
 		r := gin.New()
 		r.Use(s.SourceGuard())
 		r.POST("/", func(c *gin.Context) { c.Status(200) })
@@ -174,9 +174,9 @@ func TestDirectIPSourceGuard(t *testing.T) {
 	}{
 		{"0.0.0.0", direct, direct, 200},
 		{"0.0.0.0", direct, "http://192.0.2.11:18080", 403},
-		{"0.0.0.0", "http://192.0.2.10:18081", "http://192.0.2.10:18081", 403},
-		{"0.0.0.0", "http://unbound.example:18080", "http://unbound.example:18080", 403},
-		{"127.0.0.1", direct, direct, 403},
+		{"0.0.0.0", "http://192.0.2.10:18081", "http://192.0.2.10:18081", 404},
+		{"0.0.0.0", "http://unbound.example:18080", "http://unbound.example:18080", 404},
+		{"127.0.0.1", direct, direct, 404},
 		{"127.0.0.1", "http://127.0.0.1:18080", "http://127.0.0.1:18080", 200},
 	} {
 		cfg.ListenAddr = test.listen
@@ -237,7 +237,7 @@ func TestTrustedProxyAndWebSocket(t *testing.T) {
 		remote, origin, forwardIP string
 		want                      int
 		ip                        string
-	}{{"127.0.0.1:4", "https://panel.example", "198.51.100.8", 200, "198.51.100.8"}, {"127.0.0.1:4", "", "198.51.100.8", 403, ""}, {"192.0.2.1:4", "https://panel.example", "198.51.100.8", 403, ""}} {
+	}{{"127.0.0.1:4", "https://panel.example", "198.51.100.8", 200, "198.51.100.8"}, {"127.0.0.1:4", "", "198.51.100.8", 403, ""}, {"192.0.2.1:4", "https://panel.example", "198.51.100.8", 404, ""}} {
 		q := httptest.NewRequest("GET", "http://internal/ws/test", nil)
 		q.RemoteAddr = tt.remote
 		q.Header.Set("X-Forwarded-Host", "panel.example")

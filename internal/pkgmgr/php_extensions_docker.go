@@ -18,6 +18,8 @@ import (
 	"ezpanel/internal/localize"
 )
 
+const dockerPHPGDConfigure = "docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp"
+
 func dockerPHPExtensionINI(name string) string {
 	order := "50"
 	if name == "ioncube" {
@@ -92,10 +94,6 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		return err
 	}
 	aptDeps := phpExtensionDependencies(name, true)
-	// 部分扩展在 Debian PHP 镜像下需要额外运行/构建依赖
-	if name == "gd" {
-		aptDeps = append(aptDeps, "libfreetype6-dev", "libjpeg62-turbo-dev", "libpng-dev", "libwebp-dev")
-	}
 	if len(aptDeps) > 0 {
 		localize.Emit(ctx, log, localize.New("task.installation_of_compiler_dependency_in_containers_is", strings.Join(aptDeps, " ")))
 		installDepsCmd := "export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends " + strings.Join(aptDeps, " ")
@@ -116,7 +114,7 @@ func (m *Manager) changeDockerPHPExtension(ctx context.Context, id, requested, n
 		} else if name == "ldap" {
 			cmdParts = append(cmdParts, "docker-php-ext-configure ldap --with-libdir=lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/")
 		} else if name == "gd" {
-			cmdParts = append(cmdParts, "docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp")
+			cmdParts = append(cmdParts, dockerPHPGDConfigure)
 		}
 		cmdParts = append(cmdParts, "docker-php-ext-install -j2 "+name)
 		if _, err = m.Stream(ctx, 30*time.Minute, nil, log, dockerPath, "exec", containerName, "sh", "-c", strings.Join(cmdParts, " && ")); err != nil {

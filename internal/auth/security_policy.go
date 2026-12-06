@@ -173,8 +173,9 @@ func (s *Service) abortUnauthenticated(c *gin.Context, policy SecurityPolicy) {
 		status = http.StatusNotFound
 	}
 	if status == 444 {
-		if hj, ok := c.Writer.(http.Hijacker); ok {
-			if conn, _, err := hj.Hijack(); err == nil {
+		// Gin 的封装始终声明支持 Hijack，底层 HTTP/2 连接并不支持。
+		if w, ok := c.Writer.(interface{ Unwrap() http.ResponseWriter }); ok {
+			if conn, _, err := http.NewResponseController(w.Unwrap()).Hijack(); err == nil {
 				_ = conn.Close()
 				c.Abort()
 				return

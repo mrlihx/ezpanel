@@ -52,7 +52,7 @@ export default function PluginsPage({
   const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const query = usePluginList();
+  const query = usePluginList(false, true);
   const [mode, setMode] = useState<Mode>();
   const [selected, setSelected] = useState<Plugin>();
   const [detail, setDetail] = useState<Detail>();
@@ -165,6 +165,7 @@ export default function PluginsPage({
           action: isUpgrade ? 'upgrade' : mode,
           pluginId: targetId,
         });
+        void refresh();
         setMode(undefined);
       }
     } catch (e) {
@@ -241,6 +242,7 @@ export default function PluginsPage({
               action: translate('ui.restore_plugin_version'),
               pluginId: plugin.id,
             });
+            void refresh();
           } catch (error) {
             void message.error(
               error instanceof Error

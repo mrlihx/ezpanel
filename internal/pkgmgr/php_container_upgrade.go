@@ -108,7 +108,7 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 	if err != nil {
 		return "", err
 	}
-	image, err := m.buildFPMImage(ctx, id, reference, release.Version, log)
+	image, err := m.buildFPMImage(ctx, id, reference, release.Version, false, log)
 	if err != nil {
 		return "", err
 	}
@@ -136,7 +136,19 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 		}
 	}
 	// 补齐旧版扩展，目标镜像自带的同名二进制保持原样。
-	dockerfile := "FROM " + image + "\nCOPY modules/ /tmp/ezpanel-php-modules/\nCOPY conf/ /usr/local/etc/php/conf.d/\n" +
+	dockerfile := "FROM " + image + "\n"
+	var deps []string
+	for _, ext := range []string{"gd", "intl", "soap"} {
+		if _, loaded := oldPHP.Modules[ext]; loaded && !oldPHP.Builtin[ext] {
+			deps = append(deps, phpExtensionDependencies(ext, true)...)
+		}
+	}
+	if len(deps) > 0 {
+		// 复制扩展时也要补齐新镜像里的共享库。
+		dockerfile += "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " +
+			strings.Join(deps, " ") + " && rm -rf /var/lib/apt/lists/*\n"
+	}
+	dockerfile += "COPY modules/ /tmp/ezpanel-php-modules/\nCOPY conf/ /usr/local/etc/php/conf.d/\n" +
 		"RUN cp -an /tmp/ezpanel-php-modules/. " + oldPHP.Dir + "/ && rm -rf /tmp/ezpanel-php-modules\n"
 	if err = os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0644); err != nil {
 		return "", err
@@ -146,7 +158,7 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 		return "", err
 	}
 	image += "-preserved"
-	if _, err = m.Stream(ctx, 5*time.Minute, nil, log, path, "build", "--platform", platform, "-t", image, dir); err != nil {
+	if _, err = m.Stream(ctx, 20*time.Minute, nil, log, path, "build", "--platform", platform, "-t", image, dir); err != nil {
 		return "", err
 	}
 	run[len(run)-1] = image

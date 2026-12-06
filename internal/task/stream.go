@@ -49,6 +49,17 @@ func (m *Manager) notify(key string) {
 	}
 }
 
+func (m *Manager) notifyModule(module string, runningDelta int) {
+	m.eventMu.Lock()
+	if state, tracked := m.moduleStates[module]; tracked {
+		state.Revision = store.ID()
+		state.Running += runningDelta
+		m.moduleStates[module] = state
+	}
+	m.eventMu.Unlock()
+	m.notify("module:" + module)
+}
+
 func (m *Manager) WatchCron(id string) (<-chan struct{}, func()) {
 	return m.subscribe("cron:" + id)
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"ezpanel/internal/config"
@@ -11,6 +12,47 @@ import (
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 )
+
+func TestCreatePHPSiteSetsExistingRootOwner(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("修改目录属主需要 root")
+	}
+	siteRoot := t.TempDir()
+	root := filepath.Join(siteRoot, "existing-site")
+	if err := os.Mkdir(root, 0750); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(root, "index.html")
+	if err := os.WriteFile(index, []byte("existing"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	checkOwner := func(path string, uid, gid uint32, mode os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := info.Sys().(*syscall.Stat_t)
+		if owner.Uid != uid || owner.Gid != gid || info.Mode().Perm() != mode {
+			t.Fatalf("%s 属主和权限为 %d:%d %04o，预期 %d:%d %04o",
+				path, owner.Uid, owner.Gid, info.Mode().Perm(), uid, gid, mode)
+		}
+	}
+
+	row := store.Website{Root: root, Type: "static", ProjectType: "php"}
+	cleanup, err := prepareRoot(&row, siteRoot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOwner(root, 33, 33, 0750)
+	checkOwner(index, 0, 0, 0640)
+	if row.RootCreatedByPanel {
+		t.Fatal("已有目录不应标记为面板创建")
+	}
+	cleanup()
+	checkOwner(root, 0, 0, 0750)
+	checkOwner(index, 0, 0, 0640)
+}
 
 func TestSiteRootCanBeShared(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())

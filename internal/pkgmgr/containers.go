@@ -462,7 +462,7 @@ func (m *Manager) changeContainer(ctx context.Context, id, version string, upgra
 		}
 		image := reference
 		if IsPHP(id) {
-			image, err = m.buildFPMImage(ctx, id, reference, release.Version, log)
+			image, err = m.buildFPMImage(ctx, id, reference, release.Version, true, log)
 			if err != nil {
 				return err
 			}
@@ -731,12 +731,38 @@ func (m *Manager) OpenRestyWorkerID(ctx context.Context, user string) (int, erro
 	return uid, nil
 }
 
-func (m *Manager) buildFPMImage(ctx context.Context, id, base, version string, log func(string)) (string, error) {
+func (m *Manager) buildFPMImage(ctx context.Context, id, base, version string, installDefaults bool, log func(string)) (string, error) {
 	dir := filepath.Join(m.defaultInstallRoot(id), "build")
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return "", err
 	}
 	dockerfile := "FROM " + base + "\nRUN docker-php-ext-install -j2 mysqli pdo_mysql\n"
+	if installDefaults {
+		deps := append(phpExtensionDependencies("gd", true),
+			phpExtensionDependencies("intl", true)...)
+		deps = append(deps, phpExtensionDependencies("soap", true)...)
+		// 先检查镜像已有模块，PHP 8.5 内置的 OPcache 无需编译。
+		dockerfile += fmt.Sprintf(`RUN set -eu; \
+    extensions='bcmath sysvsem sockets soap shmop pcntl opcache intl gettext gd ftp'; \
+    loaded() { \
+        module="$1"; \
+        if [ "$module" = opcache ]; then module='Zend OPcache'; fi; \
+        php -r 'exit(extension_loaded($argv[1]) ? 0 : 1);' -- "$module"; \
+    }; \
+    set --; \
+    for ext in $extensions; do \
+        if ! loaded "$ext"; then set -- "$@" "$ext"; fi; \
+    done; \
+    if [ "$#" -gt 0 ]; then \
+        apt-get update; \
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends %s; \
+        case " $* " in *' gd '*) %s;; esac; \
+        docker-php-ext-install -j2 "$@"; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    for ext in $extensions; do loaded "$ext" || { echo "PHP extension not loaded: $ext" >&2; exit 1; }; done
+`, strings.Join(deps, " "), dockerPHPGDConfigure)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0644); err != nil {
 		return "", err
 	}

@@ -144,6 +144,21 @@ func (m *Module) refreshPublicIP(ctx context.Context) string {
 	}
 	m.panelMeta.mu.RUnlock()
 
+	if ip := DetectPublicIP(ctx); ip != "" {
+		m.panelMeta.mu.Lock()
+		m.panelMeta.publicIP = ip
+		m.panelMeta.publicIPAt = time.Now()
+		m.panelMeta.mu.Unlock()
+		return ip
+	}
+	m.panelMeta.mu.RLock()
+	ip := m.panelMeta.publicIP
+	m.panelMeta.mu.RUnlock()
+	return ip
+}
+
+// DetectPublicIP 也供未启动面板服务时的命令行菜单使用。
+func DetectPublicIP(ctx context.Context) string {
 	endpoints := []string{
 		"https://4.ipw.cn",
 		"https://api.ipify.org",
@@ -151,10 +166,7 @@ func (m *Module) refreshPublicIP(ctx context.Context) string {
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
 	for _, ep := range endpoints {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep, nil)
-		if err != nil {
-			continue
-		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ep, nil)
 		req.Header.Set("User-Agent", "ezpanel/"+version.Version)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -166,18 +178,11 @@ func (m *Module) refreshPublicIP(ctx context.Context) string {
 			continue
 		}
 		candidate := strings.TrimSpace(string(body))
-		if ip := net.ParseIP(candidate); ip != nil {
-			m.panelMeta.mu.Lock()
-			m.panelMeta.publicIP = ip.String()
-			m.panelMeta.publicIPAt = time.Now()
-			m.panelMeta.mu.Unlock()
+		if ip := net.ParseIP(candidate); ip.IsGlobalUnicast() && !ip.IsPrivate() {
 			return ip.String()
 		}
 	}
-	m.panelMeta.mu.RLock()
-	ip := m.panelMeta.publicIP
-	m.panelMeta.mu.RUnlock()
-	return ip
+	return ""
 }
 
 func compareSemver(a, b string) int {

@@ -3,6 +3,7 @@ package task
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
@@ -262,7 +263,7 @@ func TestTaskRoutesRespectModuleScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := store.User{ID: 1, Role: "user", Permissions: "apps,backup,docker"}
-	session := auth.Session{User: user, Token: "api-token", IsAPIToken: true, TokenScopes: "apps,backup,plugins"}
+	session := auth.Session{User: user, Token: "api-token", IsAPIToken: true, TokenScopes: "apps,backup,docker,plugins"}
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("panel.session", session) })
 	m.Routes(r.Group(""), service)
@@ -279,6 +280,8 @@ func TestTaskRoutesRespectModuleScopes(t *testing.T) {
 		{http.MethodGet, "/api/tasks/website-task/stream", `"code":1003`, 403},
 		{http.MethodGet, "/api/tasks/plugin-task", `"code":1003`, 403},
 		{http.MethodGet, "/api/tasks/changes?module=cron", `"code":1003`, 403},
+		{http.MethodGet, "/api/tasks/changes/revisions", `"data":{"software":`, 200},
+		{http.MethodGet, "/api/tasks/changes/revisions?includeRunning=1", `"running":0`, 200},
 		{http.MethodPost, "/api/tasks/website-task/cancel", `"code":1003`, 403},
 	} {
 		w := httptest.NewRecorder()
@@ -286,5 +289,86 @@ func TestTaskRoutesRespectModuleScopes(t *testing.T) {
 		if w.Code != item.status || !strings.Contains(w.Body.String(), item.body) {
 			t.Errorf("%s %s: got %d %s", item.method, item.path, w.Code, w.Body.String())
 		}
+		if strings.HasPrefix(item.path, "/api/tasks/changes/revisions") && strings.Contains(w.Body.String(), `"docker":`) {
+			t.Errorf("revisions exposed Docker to an API token: %s", w.Body.String())
+		}
+	}
+}
+
+func TestTaskChangeRevisions(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
+	m, err := New(t.Context(), db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{User: store.User{ID: 1, Role: "admin"}, Token: "session"})
+	})
+	m.Routes(router.Group(""), nil)
+	type moduleStatus struct {
+		Revision string
+		Running  int
+	}
+	revisions := func() map[string]moduleStatus {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tasks/changes/revisions?includeRunning=1", nil))
+		var body struct {
+			Code int
+			Data map[string]moduleStatus
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK || body.Code != 0 {
+			t.Fatalf("task revisions response %d: %s", w.Code, w.Body.String())
+		}
+		if w.Header().Get("Cache-Control") != "no-store" || len(body.Data) != 4 || body.Data["cron"].Revision == "" {
+			t.Fatalf("invalid task revisions snapshot: %v %s", w.Header(), w.Body.String())
+		}
+		return body.Data
+	}
+	initial := revisions()
+	release := make(chan struct{})
+	for _, stop := range []<-chan struct{}{release, m.Done()} {
+		if _, err := m.Submit(Meta{Module: "cron"}, func(ctx context.Context, _ *Log) (any, error) {
+			select {
+			case <-stop:
+				return nil, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submitted := revisions()
+	if initial["cron"].Running != 0 || submitted["cron"].Running != 2 ||
+		submitted["cron"].Revision == initial["cron"].Revision || submitted["website"] != initial["website"] {
+		t.Fatalf("unexpected revisions after cron submission: before %v, after %v", initial, submitted)
+	}
+	changes, unsubscribe := m.subscribe("module:cron")
+	defer unsubscribe()
+	close(release)
+	select {
+	case <-changes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first cron task did not finish")
+	}
+	if firstDone := revisions(); firstDone["cron"].Running != 1 ||
+		firstDone["cron"].Revision == submitted["cron"].Revision {
+		t.Fatalf("unexpected revisions after one cron task finished: %v", firstDone)
+	}
+	m.Close()
+	if completed := revisions(); completed["cron"].Running != 0 {
+		t.Fatalf("cron still reports running tasks after completion: %v", completed)
 	}
 }

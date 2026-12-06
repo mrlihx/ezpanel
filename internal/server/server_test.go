@@ -88,6 +88,43 @@ func TestStaticShellAndFallback(t *testing.T) {
 	}
 }
 
+func TestBoundPanelWrongPortUsesUnauthenticatedResponse(t *testing.T) {
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.BoundDomain = "panel.example"
+	cfg.PublicURL = "https://panel.example:8443"
+	svc, err := auth.New(nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := New(Options{Auth: svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := visitEntry(t, router, cfg.PublicURL, cfg.Entry)
+	for _, policy := range []auth.SecurityPolicy{
+		{UnauthStatus: http.StatusNotFound},
+		{UnauthStatus: http.StatusServiceUnavailable, UnauthHTML: "<h1>Unavailable</h1>"},
+		{UnauthStatus: 444},
+	} {
+		if err := svc.SaveSecurityPolicy(t.Context(), "", policy); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "https://panel.example:9443/", nil)
+		req.AddCookie(entry)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != policy.UnauthStatus || w.Body.String() != policy.UnauthHTML {
+			t.Errorf("got %d %q, want %d %q", w.Code, w.Body, policy.UnauthStatus, policy.UnauthHTML)
+		}
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Error("rejected response must not be cached")
+		}
+	}
+}
+
 func TestEmbeddedWorkerOnOriginalURL(t *testing.T) {
 	workers, err := fs.Glob(web.Assets, "dist/assets/*.worker-*.js.gz")
 	if err != nil {

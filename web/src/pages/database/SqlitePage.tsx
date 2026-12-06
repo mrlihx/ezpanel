@@ -913,6 +913,8 @@ export default function SqlitePage() {
         open={addOpen}
         centered
         title={translate('ui.add_sqlite_database')}
+        cancelText={translate('ui.cancel_2')}
+        okText={translate('ui.confirm_2')}
         onCancel={() => setAddOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={addMutation.isPending}
@@ -921,42 +923,38 @@ export default function SqlitePage() {
           form={form}
           layout="horizontal"
           labelCol={{ flex: LAYOUT.formLabelWidth }}
-          wrapperCol={{ flex: 1 }}
           colon={false}
           onFinish={(v) => addMutation.mutate(v)}
         >
           <Form.Item
+            name="path"
             label={translate('ui.path')}
-            required
+            rules={[
+              {
+                required: true,
+                message: translate(
+                  'ui.please_select_or_enter_a_local_sqlite_file',
+                ),
+              },
+            ]}
             extra={translate(
               'ui.only_sqlite_3_database_files_except_protected_system',
             )}
           >
-            <Space.Compact style={{ width: '100%' }}>
-              <Form.Item
-                name="path"
-                noStyle
-                rules={[
-                  {
-                    required: true,
-                    message: translate(
-                      'ui.please_select_or_enter_a_local_sqlite_file',
-                    ),
-                  },
-                ]}
-              >
-                <Input
-                  placeholder={translate(
-                    'ui.please_select_or_enter_a_local_sqlite_file',
-                  )}
+            <Input
+              placeholder={translate(
+                'ui.please_select_or_enter_a_local_sqlite_file',
+              )}
+              addonAfter={
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={translate('ui.select_file')}
+                  icon={<FolderOpenOutlined />}
+                  onClick={() => setPickingFile(true)}
                 />
-              </Form.Item>
-              <Button
-                aria-label={translate('ui.select_file')}
-                icon={<FolderOpenOutlined />}
-                onClick={() => setPickingFile(true)}
-              />
-            </Space.Compact>
+              }
+            />
           </Form.Item>
           <Form.Item name="name" label={translate('ui.name')}>
             <Input

@@ -55,6 +55,20 @@ func (m *Module) registerEnhancementRoutes(r *gin.RouterGroup) {
 
 func (m *Module) resolveServerOrPG(ctx context.Context, id string) (*store.DBServer, string, error) {
 	id = strings.TrimSpace(id)
+	if instance, ok := strings.CutPrefix(id, "mysql:"); ok {
+		row, err := m.packages.DatabaseInstance(ctx, "mysql", instance)
+		if err != nil {
+			return nil, "", err
+		}
+		if row.ContainerID == "" {
+			return nil, "", localize.Error("error.database_instance_does_not_exist")
+		}
+		if !row.Running {
+			return nil, "", localize.Error("error.the_selected_database_instance_has_not_been")
+		}
+		server, err := m.mysqlInstanceServer(ctx, row)
+		return &server, "", err
+	}
 	if strings.HasPrefix(id, "pg:") {
 		pgID := strings.TrimPrefix(id, "pg:")
 		inst, err := m.pgContainer(ctx, pgID)

@@ -17,6 +17,7 @@ func phpExtensionDependencies(name string, apt bool) []string {
 		"yaml":      {{"libyaml-devel"}, {"libyaml-dev"}},
 		"imap":      {{"libc-client-devel", "krb5-devel", "openssl-devel"}, {"libc-client2007e-dev", "libkrb5-dev", "libssl-dev"}},
 		"intl":      {{"libicu-devel"}, {"libicu-dev"}},
+		"gd":        {nil, {"libfreetype6-dev", "libjpeg62-turbo-dev", "libpng-dev", "libwebp-dev"}},
 		"xsl":       {{"libxslt-devel"}, {"libxslt1-dev"}},
 		"pgsql":     {{"libpq-devel"}, {"libpq-dev"}},
 		"pdo_pgsql": {{"libpq-devel"}, {"libpq-dev"}},

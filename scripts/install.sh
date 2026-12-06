@@ -1487,7 +1487,7 @@ fi
 
 # ── 美化展示面板连接信息卡片 ──────────────────────────────────────────────
 info_out=$(EZPANEL_CLI_LANGUAGE=zh-CN "$binary" info --install-dir "$install" 2>/dev/null || true)
-panel_url=$(printf '%s\n' "$info_out" | sed -nE 's/^访问地址:[[:space:]]*(.+)$/\1/p' | head -n 1)
+panel_url=$(printf '%s\n' "$info_out" | sed -nE 's#^(内网地址|外网地址|本机地址|访问地址):[[:space:]]*(https?://.+)$#\2#p' | head -n 1)
 listen_addr=$(printf '%s\n' "$info_out" | sed -nE 's/^监听:[[:space:]]*(.+)$/\1/p' | head -n 1)
 tls_flag=$(printf '%s\n' "$info_out" | sed -nE 's/^TLS:[[:space:]]*(.+)$/\1/p' | head -n 1)
 

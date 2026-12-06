@@ -146,11 +146,11 @@ export function usePluginList(poll = false, refreshOnMount = false) {
     staleTime: Infinity,
     refetchOnMount: refreshOnMount ? 'always' : true,
     refetchOnWindowFocus: poll ? 'always' : false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) => {
-      if (!poll) return false;
-      const rows = query.state.data ?? [];
+      if (!poll || query.state.error) return false;
       if (
-        rows.some(
+        query.state.data?.some(
           (p) =>
             p.activeTaskId ||
             [
@@ -163,8 +163,7 @@ export function usePluginList(poll = false, refreshOnMount = false) {
         )
       )
         return 3000;
-      if (rows.some((p) => p.runtimeStatus === 'blocked')) return 10000;
-      return query.state.error || rows.some((p) => p.enabled) ? 60000 : false;
+      return false;
     },
   });
 }

@@ -373,7 +373,6 @@ function DockerManagement() {
                   open={open}
                   prune={prune}
                   run={run}
-                  setJsonDetail={setJsonDetail}
                   volumeList={volumeList}
                 />
               </Suspense>

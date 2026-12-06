@@ -90,31 +90,9 @@ func (m *Module) databaseDiagnostics(c *gin.Context) {
 }
 
 func (m *Module) mysqlDiagnostics(ctx context.Context, c *gin.Context, row pkgmgr.DatabaseInstance, view string) error {
-	id := row.ID
-	if id == "default" {
-		id = ""
-	}
-	var entry store.DBServer
-	err := m.db.WithContext(ctx).First(&entry, "is_local = ? AND type = ? AND instance_id = ?", true, "mysql", id).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		servers, _, syncErr := m.mysqlServers(ctx)
-		if syncErr != nil {
-			return syncErr
-		}
-		for _, server := range servers {
-			if server.IsLocal && server.Type == "mysql" && server.InstanceID == id {
-				entry = server
-				break
-			}
-		}
-	} else if err != nil {
+	entry, err := m.mysqlInstanceServer(ctx, row)
+	if err != nil {
 		return err
-	}
-	if entry.ID == "" {
-		return localize.Error("error.the_local_connection_to_this_instance_is")
-	}
-	if id != "" {
-		entry.Host, entry.Port = "127.0.0.1", row.Port
 	}
 	db, err := m.connect(ctx, entry, false)
 	if err != nil {

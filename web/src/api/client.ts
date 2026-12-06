@@ -30,6 +30,8 @@ export function markPanelActivity() {
   activityUntil = Date.now() + 2000;
 }
 
+export const panelTaskSubmitted = 'panel-task-submitted';
+
 client.interceptors.request.use(
   (config) => {
     if (
@@ -61,7 +63,21 @@ export async function request<T>(
         result.status,
         result.data.error,
       );
-    return result.data.data;
+    const data = result.data.data;
+    const method = result.config.method;
+    if (
+      (method === 'post' ||
+        method === 'put' ||
+        method === 'patch' ||
+        method === 'delete') &&
+      data &&
+      typeof data === 'object' &&
+      (('taskId' in data && typeof data.taskId === 'string' && data.taskId) ||
+        ('runId' in data && typeof data.runId === 'string' && data.runId))
+    ) {
+      window.dispatchEvent(new Event(panelTaskSubmitted));
+    }
+    return data;
   } catch (error) {
     if (axios.isCancel(error)) throw error;
     const body = axios.isAxiosError<Envelope<unknown>>(error)

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,13 @@ const (
 	TomcatStart   = "tomcat-start"
 	TomcatRestart = "tomcat-restart"
 )
+
+var changeModules = [...]string{"software", "cron", "website", "docker"}
+
+type moduleTaskState struct {
+	Revision string `json:"revision"`
+	Running  int    `json:"running"`
+}
 
 type Meta struct {
 	Module, Action, Target, ResourceID, CronJobID, Username, IP, LockKey string
@@ -47,19 +55,20 @@ type BatchResult struct {
 	FailedCount  int          `json:"failedCount"`
 }
 type Manager struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	db          *gorm.DB
-	cfg         config.Config
-	mu          sync.Mutex
-	locks       map[string]bool
-	taskCancels map[string]context.CancelFunc
-	closed      bool
-	wg          sync.WaitGroup
-	secrets     []string
-	eventMu     sync.Mutex
-	listeners   map[string]map[chan struct{}]struct{}
-	completed   func(store.Task)
+	ctx          context.Context
+	cancel       context.CancelFunc
+	db           *gorm.DB
+	cfg          config.Config
+	mu           sync.Mutex
+	locks        map[string]bool
+	taskCancels  map[string]context.CancelFunc
+	closed       bool
+	wg           sync.WaitGroup
+	secrets      []string
+	eventMu      sync.Mutex
+	listeners    map[string]map[chan struct{}]struct{}
+	moduleStates map[string]moduleTaskState
+	completed    func(store.Task)
 }
 type Log struct {
 	mu        sync.Mutex
@@ -81,6 +90,11 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Manager, error) 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	m := &Manager{ctx: ctx, cancel: cancel, db: db, cfg: cfg, locks: map[string]bool{}, taskCancels: map[string]context.CancelFunc{}, secrets: []string{cfg.JWTSecret, cfg.AESKey, cfg.Entry, cfg.InstallDir}}
+	m.moduleStates = make(map[string]moduleTaskState, len(changeModules))
+	initialRevision := store.ID()
+	for _, module := range changeModules {
+		m.moduleStates[module] = moduleTaskState{Revision: initialRevision}
+	}
 	var running []store.Task
 	if e := db.Where("status = ?", "running").Find(&running).Error; e != nil {
 		cancel()
@@ -298,7 +312,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		m.mu.Unlock()
 	}
 	m.NotifyCron(meta.CronJobID)
-	m.notify("module:" + meta.Module)
+	m.notifyModule(meta.Module, 1)
 	go func() {
 		defer release()
 		log := &Log{file: f, max: m.cfg.Current().TaskLogMaxBytes, manager: m, rowID: id, cronID: meta.CronJobID}
@@ -438,7 +452,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		m.notify("task:" + id)
 		m.notify("status:" + id)
 		m.NotifyCron(meta.CronJobID)
-		m.notify("module:" + meta.Module)
+		m.notifyModule(meta.Module, -1)
 	}()
 	return id, nil
 }
@@ -527,7 +541,7 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 	g.GET("/api/tasks/:taskId/stream", func(c *gin.Context) { m.stream(c, service) })
 	g.GET("/api/tasks/changes", func(c *gin.Context) {
 		module := c.Query("module")
-		if module != "software" && module != "cron" && module != "website" && module != "docker" {
+		if !slices.Contains(changeModules[:], module) {
 			response.FailEvent(c, response.Invalid, "api.invalid_task_module")
 			return
 		}
@@ -539,6 +553,27 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 		eventstream.ServeModule(c, service, module, m.Done(), changes, func(s eventstream.Stream) bool {
 			return s.Send("changed", "", nil)
 		})
+	})
+	g.GET("/api/tasks/changes/revisions", func(c *gin.Context) {
+		session := auth.Current(c)
+		states := make(map[string]moduleTaskState, len(changeModules))
+		m.eventMu.Lock()
+		for module, state := range m.moduleStates {
+			if session.CanAccessModule(module) && (module != "docker" || session.IsAdminSession()) {
+				states[module] = state
+			}
+		}
+		m.eventMu.Unlock()
+		c.Header("Cache-Control", "no-store")
+		if c.Query("includeRunning") == "1" {
+			response.OK(c, states)
+			return
+		}
+		revisions := make(map[string]string, len(states))
+		for module, state := range states {
+			revisions[module] = state.Revision
+		}
+		response.OK(c, revisions)
 	})
 	g.POST("/api/tasks/:taskId/cancel", func(c *gin.Context) {
 		row, ok := m.taskForRequest(c)

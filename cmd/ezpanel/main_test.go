@@ -139,6 +139,32 @@ func TestClearDomainAndDisableSSL(t *testing.T) {
 	}
 }
 
+func TestPanelAccessAddresses(t *testing.T) {
+	cfg := config.Config{
+		BoundDomain: "panel.example",
+		PublicURL:   "http://panel.example:8512",
+		ListenAddr:  "0.0.0.0",
+		Port:        8512,
+		Entry:       "example",
+	}
+	lanIP := func(string) string { return "192.168.1.5" }
+	publicIP := func(context.Context) string { return "203.0.113.5" }
+	lan, public, local := panelAccessAddresses(cfg, lanIP, publicIP)
+	if lan != "" || public != "http://panel.example:8512/example" || local != "" {
+		t.Fatalf("unexpected bound addresses: %q, %q, %q", lan, public, local)
+	}
+	cfg = applyClearDomain(cfg)
+	lan, public, local = panelAccessAddresses(cfg, lanIP, publicIP)
+	if lan != "http://192.168.1.5:8512/example" || public != "http://203.0.113.5:8512/example" || local != "" {
+		t.Fatalf("unexpected direct addresses: %q, %q, %q", lan, public, local)
+	}
+	lan, public, local = panelAccessAddresses(cfg, func(string) string { return "" }, func(context.Context) string { return "" })
+	if lan != cliAccessText("cli.info.lan_ip_unavailable") || public != cliAccessText("cli.info.public_ip_unavailable") ||
+		local != "http://127.0.0.1:8512/example" {
+		t.Fatalf("unexpected fallback addresses: %q, %q, %q", lan, public, local)
+	}
+}
+
 func TestClearUAAndDisableTOTP(t *testing.T) {
 	cfg, err := config.New(t.TempDir())
 	if err != nil {

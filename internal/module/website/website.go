@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -292,10 +293,14 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 		return cleanup, nil
 	}
 	created := []string{}
+	var existingRoot fs.FileInfo
 	current := row.Root
 	for {
-		_, e := os.Lstat(current)
+		info, e := os.Lstat(current)
 		if e == nil {
+			if current == row.Root {
+				existingRoot = info
+			}
 			break
 		}
 		if !os.IsNotExist(e) {
@@ -325,6 +330,16 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 	}
 	if row.Type != "static" {
 		return cleanup, nil
+	}
+	if existingRoot != nil && oldRoot == "" && os.Geteuid() == 0 {
+		owner := existingRoot.Sys().(*syscall.Stat_t)
+		if owner.Uid != 33 || owner.Gid != 33 {
+			if e := os.Lchown(row.Root, 33, 33); e != nil {
+				return cleanup, localize.Wrap("api.failed_to_repair_directory_permissions", 0, e)
+			}
+			// 建站失败时恢复已有根目录的属主。
+			cleanup = func() { _ = os.Lchown(row.Root, int(owner.Uid), int(owner.Gid)) }
+		}
 	}
 	index := filepath.Join(row.Root, "index.html")
 	f, e := os.OpenFile(index, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0755)

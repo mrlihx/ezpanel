@@ -1,9 +1,11 @@
 import { t as translate } from '../../i18n';
-import { Button, Flex, Space } from 'antd';
+import { useState } from 'react';
+import { Button, Descriptions, Flex, Modal, Space, Tabs } from 'antd';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { formatTime } from '../../utils/format';
 import { request } from '../../api/client';
-
+import type { Volume } from '../../api/docker';
+import { LAYOUT, SPACING } from '../../styles/tokens';
 import type { DockerPageState } from './useDockerPage';
 
 export default function DockerVolumesPanel({
@@ -17,7 +19,6 @@ export default function DockerVolumesPanel({
   open,
   prune,
   run,
-  setJsonDetail,
   volumeList,
 }: Pick<
   DockerPageState,
@@ -31,9 +32,10 @@ export default function DockerVolumesPanel({
   | 'open'
   | 'prune'
   | 'run'
-  | 'setJsonDetail'
   | 'volumeList'
 >) {
+  const [detail, setDetail] = useState<Volume>();
+
   return (
     <>
       <Flex justify="space-between" gap={12} wrap style={{ marginBottom: 16 }}>
@@ -114,14 +116,12 @@ export default function DockerVolumesPanel({
                 <Button
                   type="link"
                   onClick={() =>
-                    run(async () =>
-                      setJsonDetail({
-                        title: row.Name,
-                        content: await request(
-                          `/api/docker/volumes/${encodeURIComponent(row.Name)}`,
-                        ),
-                      }),
-                    )
+                    run(async () => {
+                      const volume = await request<Volume>(
+                        `/api/docker/volumes/${encodeURIComponent(row.Name)}`,
+                      );
+                      setDetail(volume);
+                    })
                   }
                 >
                   {translate('ui.details_2')}
@@ -138,6 +138,106 @@ export default function DockerVolumesPanel({
           },
         ]}
       />
+      <Modal
+        open={!!detail}
+        title={detail?.Name}
+        width={LAYOUT.shellWidth}
+        footer={null}
+        onCancel={() => setDetail(undefined)}
+        destroyOnHidden
+      >
+        {detail && (
+          <Tabs
+            size="small"
+            defaultActiveKey="visual"
+            items={[
+              {
+                key: 'visual',
+                label: translate('ui.docker_volume_visual'),
+                children: (
+                  <div style={{ maxHeight: '65dvh', overflow: 'auto' }}>
+                    <Descriptions
+                      bordered
+                      size="small"
+                      column={1}
+                      styles={{
+                        content: {
+                          whiteSpace: 'pre-wrap',
+                          overflowWrap: 'anywhere',
+                        },
+                      }}
+                      items={[
+                        {
+                          key: 'name',
+                          label: translate('ui.name'),
+                          children: detail.Name,
+                        },
+                        {
+                          key: 'driver',
+                          label: translate('ui.driver'),
+                          children: detail.Driver,
+                        },
+                        {
+                          key: 'mount',
+                          label: translate('ui.mount_point'),
+                          children: detail.Mountpoint || '—',
+                        },
+                        {
+                          key: 'scope',
+                          label: translate('ui.docker_volume_scope'),
+                          children: detail.Scope || '—',
+                        },
+                        {
+                          key: 'created',
+                          label: translate('ui.created'),
+                          children: detail.CreatedAt
+                            ? formatTime(detail.CreatedAt)
+                            : '—',
+                        },
+                        ...(
+                          [
+                            ['labels', translate('ui.label'), detail.Labels],
+                            [
+                              'options',
+                              translate('ui.docker_volume_options'),
+                              detail.Options,
+                            ],
+                          ] as const
+                        ).map(([key, label, entries]) => ({
+                          key,
+                          label,
+                          children:
+                            Object.entries(entries ?? {})
+                              .map(([name, value]) => `${name}=${value}`)
+                              .join('\n') || '—',
+                        })),
+                      ]}
+                    />
+                  </div>
+                ),
+              },
+              {
+                key: 'file',
+                label: translate('ui.docker_volume_original'),
+                children: (
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: SPACING.sm,
+                      maxHeight: '65dvh',
+                      overflow: 'auto',
+                      whiteSpace: 'pre-wrap',
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    {JSON.stringify(detail, null, 2)}
+                  </pre>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Modal>
     </>
   );
 }

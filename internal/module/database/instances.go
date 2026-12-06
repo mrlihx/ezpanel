@@ -3,11 +3,13 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -28,6 +30,42 @@ func (m *Module) instanceCredential(engine, id string) (string, error) {
 		return "", localize.Wrap("error.unable_to_read_instances_of_connections", 1, fmt.Sprintf("%s", pkgmgr.Name(engine)), err)
 	}
 	return store.Encrypt(m.cfg.AESKey, password)
+}
+
+func (m *Module) mysqlInstanceServer(ctx context.Context, instance pkgmgr.DatabaseInstance) (store.DBServer, error) {
+	id := instance.ID
+	if id == "default" {
+		id = ""
+	}
+	// 实例 ID 与连接 ID 独立，默认实例还可能沿用旧版登记的连接 ID。
+	var server store.DBServer
+	query := m.db.WithContext(ctx).Where("is_local = ? AND type = ? AND instance_id = ?", true, "mysql", id)
+	socket := ""
+	if id == "" {
+		socket = m.packages.MySQLSocket()
+		query = query.Where("socket_path = ?", socket)
+	}
+	if err := query.First(&server).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		servers, _, err := m.mysqlServers(ctx)
+		if err != nil {
+			return server, err
+		}
+		for _, saved := range servers {
+			if saved.IsLocal && saved.Type == "mysql" && saved.InstanceID == id && (id != "" || saved.SocketPath == socket) {
+				server = saved
+				break
+			}
+		}
+	} else if err != nil {
+		return server, err
+	}
+	if server.ID == "" {
+		return server, localize.Error("error.the_local_connection_to_this_instance_is")
+	}
+	if id != "" {
+		server.Host, server.Port = "127.0.0.1", instance.Port
+	}
+	return server, nil
 }
 
 func (m *Module) mysqlServers(ctx context.Context) ([]store.DBServer, map[string]pkgmgr.DatabaseInstance, error) {
