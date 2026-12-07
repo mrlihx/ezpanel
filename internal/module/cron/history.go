@@ -210,26 +210,29 @@ func (m *Module) readLogView(query *gorm.DB, job store.CronJob) (cronLogView, er
 
 func (m *Module) removeRuns(cronID string) error {
 	defer m.tasks.NotifyCron(cronID)
-	var rows []store.Task
-	if e := m.db.Where("cron_job_id = ? AND status <> ?", cronID, "running").Find(&rows).Error; e != nil {
-		return e
-	}
-	paths := map[string]bool{}
-	for _, r := range rows {
-		if e := m.tasks.RemoveLogs(r); e != nil {
-			return localize.Error("error.part_of_the_task_log_failed_to")
-		}
-		if e := m.db.Delete(&r).Error; e != nil {
-			return localize.Error("error.task_log_deleted_but_record_cleanup_failed")
-		}
-		paths[r.LogPath] = true
-	}
-	for path := range paths {
-		if err := m.tasks.CompactCronLog(path); err != nil {
+	var paths []string
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
+		completed := tx.Model(&store.Task{}).Where("cron_job_id = ? AND status <> ?", cronID, "running")
+		if err := completed.Session(&gorm.Session{}).Distinct().Pluck("log_path", &paths).Error; err != nil {
 			return err
 		}
+		return completed.Delete(&store.Task{}).Error
+	}); err != nil {
+		return err
 	}
-	return nil
+	// 清理上次未能回收的共享日志，即使本次没有剩余历史记录。
+	path := m.tasks.CronLogPath(cronID)
+	if !slices.Contains(paths, path) {
+		paths = append(paths, path)
+	}
+	var cleanupErr error
+	for _, path := range paths {
+		if err := m.tasks.CleanupLogFile(path); err != nil {
+			slog.Warn("runtime.failed_to_collate_planned_task_log", "error", err)
+			cleanupErr = localize.Error("error.task_records_deleted_log_cleanup_failed")
+		}
+	}
+	return cleanupErr
 }
 func (m *Module) clearLogs(c *gin.Context) {
 	m.mu.Lock()
@@ -250,31 +253,33 @@ func (m *Module) cleanupRetention() {
 	now := time.Now().UTC()
 	var rows []store.Task
 	cutoff := now.AddDate(0, 0, -m.cfg.TaskRetentionDays)
-	var removed int64
-	if e := m.db.Where("status <> ? AND finished_at < ?", "running", cutoff).Order("finished_at,id").Limit(500).Find(&rows).Error; e != nil {
+	if err := m.db.Select("id", "log_path", "cron_job_id").Where("status <> ? AND finished_at < ?", "running", cutoff).
+		Order("finished_at,id").Limit(500).Find(&rows).Error; err != nil {
 		return
 	}
-	paths := map[string]bool{}
+	ids := make([]string, 0, len(rows))
+	paths := map[string]struct{}{}
 	jobs := map[string]struct{}{}
 	for _, r := range rows {
-		if e := m.tasks.RemoveLogs(r); e != nil {
-			continue
+		ids = append(ids, r.ID)
+		paths[r.LogPath] = struct{}{}
+		if r.CronJobID != nil {
+			jobs[*r.CronJobID] = struct{}{}
 		}
-		if result := m.db.Delete(&r); result.Error == nil {
-			removed += result.RowsAffected
-			if r.CronJobID != nil {
-				jobs[*r.CronJobID] = struct{}{}
+	}
+	if len(ids) > 0 {
+		if err := m.db.Where("id IN ?", ids).Delete(&store.Task{}).Error; err != nil {
+			slog.Warn("runtime.failed_to_delete_expired_task_records", "error", err)
+		} else {
+			for path := range paths {
+				if err := m.tasks.CleanupLogFile(path); err != nil {
+					slog.Warn("runtime.failed_to_collate_planned_task_log", "error", err)
+				}
 			}
-			paths[r.LogPath] = true
+			for id := range jobs {
+				m.tasks.NotifyCron(id)
+			}
 		}
-	}
-	for path := range paths {
-		if err := m.tasks.CompactCronLog(path); err != nil {
-			slog.Warn("runtime.failed_to_collate_planned_task_log", "error", err)
-		}
-	}
-	for id := range jobs {
-		m.tasks.NotifyCron(id)
 	}
 	logCutoff := now.AddDate(0, 0, -m.cfg.OpLogRetentionDays)
 	if _, err := store.ClearOpLogs(m.db, store.OpLogFilter{}, &logCutoff); err != nil {

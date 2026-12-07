@@ -53,34 +53,29 @@ func openCronLog(path string) (*os.File, int64, error) {
 	return nil, 0, err
 }
 
-// 同一计划的执行记录共用日志文件，仍有执行记录引用时保留文件。
-func (m *Manager) RemoveLogs(row store.Task) error {
-	if sharedLog(row) {
-		var count int64
-		if err := m.db.Model(&store.Task{}).Where("log_path = ? AND id <> ?", row.LogPath, row.ID).Count(&count).Error; err != nil || count > 0 {
-			return err
-		}
-	}
-	if err := os.Remove(row.LogPath); !os.IsNotExist(err) {
-		return err
-	}
-	return nil
-}
-
-// 调用方持有计划任务锁，确保整理期间不会开始新的执行。
-func (m *Manager) CompactCronLog(path string) error {
-	if !strings.HasPrefix(filepath.Base(path), "cron-") {
+// 删除任务记录后按文件回收。调用方持有计划任务锁，整理期间不会开始新的执行。
+func (m *Manager) CleanupLogFile(path string) error {
+	if path == "" {
 		return nil
 	}
-	var rows []store.Task
-	err := m.db.Select("log_start", "status").Where("log_path = ?", path).Order("log_start").Find(&rows).Error
-	if err != nil || len(rows) == 0 || rows[0].LogStart == 0 {
+	var remaining struct {
+		Total    int64
+		LogStart int64
+		Running  int64
+	}
+	if err := m.db.Model(&store.Task{}).Where("log_path = ?", path).
+		Select("COUNT(*) AS total, COALESCE(MIN(log_start), 0) AS log_start, COUNT(CASE WHEN status = 'running' THEN 1 END) AS running").
+		Scan(&remaining).Error; err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if row.Status == "running" {
-			return nil
+	if remaining.Total == 0 {
+		if err := os.Remove(path); !os.IsNotExist(err) {
+			return err
 		}
+		return nil
+	}
+	if remaining.Running > 0 || remaining.LogStart == 0 || !strings.HasPrefix(filepath.Base(path), "cron-") {
+		return nil
 	}
 	src, err := os.Open(path)
 	if err != nil {
@@ -88,10 +83,10 @@ func (m *Manager) CompactCronLog(path string) error {
 	}
 	defer src.Close()
 	base, err := logBase(src)
-	if err != nil || rows[0].LogStart <= base {
+	if err != nil || remaining.LogStart <= base {
 		return err
 	}
-	if _, err = src.Seek(rows[0].LogStart-base+int64(logHeaderSize), io.SeekStart); err != nil {
+	if _, err = src.Seek(remaining.LogStart-base+int64(logHeaderSize), io.SeekStart); err != nil {
 		return err
 	}
 
@@ -100,7 +95,7 @@ func (m *Manager) CompactCronLog(path string) error {
 		return err
 	}
 	defer os.Remove(next.Name())
-	if _, err = fmt.Fprintf(next, logHeaderPrefix+"%020d\n", rows[0].LogStart); err == nil {
+	if _, err = fmt.Fprintf(next, logHeaderPrefix+"%020d\n", remaining.LogStart); err == nil {
 		_, err = io.Copy(next, src)
 	}
 	if err = errors.Join(err, next.Close()); err != nil {

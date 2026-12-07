@@ -15,6 +15,7 @@ import (
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestLogViewReturnsOnlyNewOutput(t *testing.T) {
@@ -98,5 +99,89 @@ func TestLogViewReturnsOnlyNewOutput(t *testing.T) {
 	}
 	if cleared := read(replaced.Cursor); cleared.Append || cleared.Log != "" {
 		t.Fatalf("清空时应返回空快照替换旧日志，实际 %+v", cleared)
+	}
+}
+
+func TestCronLogCleanupBatchesDeletes(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		name := "manual"
+		if automatic {
+			name = "retention"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			db, err := store.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql, err := db.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sql.Close()
+			cfg := config.Config{InstallDir: dir, TaskRetentionDays: 30, OpLogRetentionDays: 90}
+			tasks, err := task.New(t.Context(), db, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tasks.Close()
+			m := Module{cfg: cfg, db: db, tasks: tasks}
+			jobID, otherID := "job", "other"
+			if err := db.Create(&[]store.CronJob{{ID: jobID}, {ID: otherID}}).Error; err != nil {
+				t.Fatal(err)
+			}
+			live := filepath.Join(dir, "cron-live.log")
+			idle := filepath.Join(dir, "cron-idle.log")
+			legacy := filepath.Join(dir, "legacy.log")
+			for _, path := range []string{live, idle, legacy} {
+				if err := os.WriteFile(path, []byte("log\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now().UTC()
+			old := now.AddDate(0, 0, -31)
+			rows := []store.Task{
+				{ID: "completed1", CronJobID: &jobID, Status: "success", LogPath: live, FinishedAt: &old},
+				{ID: "completed2", CronJobID: &jobID, Status: "success", LogPath: idle, FinishedAt: &old},
+				{ID: "completed3", CronJobID: &jobID, Status: "failed", LogPath: idle, FinishedAt: &old},
+				{ID: "completed4", CronJobID: &jobID, Status: "failed", LogPath: legacy, FinishedAt: &old},
+				{ID: "running", CronJobID: &jobID, Status: "running", LogPath: live, LogStart: 4},
+				{ID: "other", CronJobID: &otherID, Status: "success", FinishedAt: &now},
+			}
+			if err := db.Create(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+			deletes := 0
+			if err := db.Callback().Delete().Before("gorm:delete").Register("count_task_deletes", func(tx *gorm.DB) {
+				if tx.Statement.Table == "tasks" {
+					deletes++
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if automatic {
+				m.cleanupRetention()
+			} else if err := m.removeRuns(jobID); err != nil {
+				t.Fatal(err)
+			}
+			if deletes != 1 {
+				t.Errorf("期望单条 DELETE 清理任务记录，实际执行 %d 次", deletes)
+			}
+			var remaining []string
+			if err := db.Model(&store.Task{}).Order("id").Pluck("id", &remaining).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(remaining) != 2 || remaining[0] != "other" || remaining[1] != "running" {
+				t.Fatalf("清理后保留的记录错误 %v", remaining)
+			}
+			if data, err := os.ReadFile(live); err != nil || string(data) != "log\n" {
+				t.Fatalf("正在写入的日志发生变化 %q, %v", data, err)
+			}
+			for _, path := range []string{idle, legacy} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("无引用的日志应被删除 %s, %v", path, err)
+				}
+			}
+		})
 	}
 }

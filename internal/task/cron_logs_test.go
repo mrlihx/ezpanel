@@ -49,13 +49,10 @@ func TestCronLogRangesRemainReadableAfterCompacting(t *testing.T) {
 	appendRun("second")
 	check(rows[0], "first")
 	check(rows[1], "second")
-	if err := m.RemoveLogs(rows[0]); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.Delete(&rows[0]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := m.CompactCronLog(path); err != nil {
+	if err := m.CleanupLogFile(path); err != nil {
 		t.Fatal(err)
 	}
 	check(rows[1], "second")
