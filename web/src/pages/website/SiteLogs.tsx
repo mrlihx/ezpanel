@@ -16,6 +16,7 @@ import { openEventStream } from '../../api/eventStream';
 import { clearSiteLog, siteLogs } from '../../api/website';
 import { SPACING } from '../../styles/tokens';
 import { useIsAdmin } from '../../stores/auth';
+import { withNodeQuery } from '../../utils/nodeUrl';
 import SiteCDNModal from './SiteCDNModal';
 import SiteLogLocation from './SiteLogLocation';
 import WebsiteLogContent from './WebsiteLogContent';
@@ -114,7 +115,9 @@ export default function SiteLogs({
           <Typography.Text>{translate('ui.real_time_log')}</Typography.Text>
         </Space>
         <Button
-          href={`/api/websites/${encodeURIComponent(id)}/logs/download?type=${type}`}
+          href={withNodeQuery(
+            `/api/websites/${encodeURIComponent(id)}/logs/download?type=${type}`,
+          )}
         >
           {translate('ui.download_log')}
         </Button>

@@ -14,6 +14,7 @@ import {
   Typography,
 } from 'antd';
 import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
 import DirectoryPicker from './DirectoryPicker';
 
 export type FavoriteDir = {
@@ -49,15 +50,22 @@ export function favoriteDirLabel({ path, name }: FavoriteDir): string {
 const FAVORITE_DIRS_STORAGE_KEY = 'ezpanel:file-favorite-dirs';
 const FAVORITE_DIRS_EVENT = 'ezpanel:file-favorite-dirs-changed';
 
+function favoriteDirsStorageKey(nodeId?: string): string {
+  const id = (nodeId ?? useNodeStore.getState().activeNodeId).trim();
+  return !id || id === LOCAL_NODE_ID
+    ? FAVORITE_DIRS_STORAGE_KEY
+    : `${FAVORITE_DIRS_STORAGE_KEY}:${id}`;
+}
+
 export function normalizeFavoritePath(raw: string): string {
   const trimmed = raw.trim().replace(/\/+/g, '/');
   if (!trimmed || trimmed === '/') return '/';
   return trimmed.replace(/\/+$/, '') || '/';
 }
 
-export function loadFavoriteDirs(): FavoriteDir[] {
+export function loadFavoriteDirs(nodeId?: string): FavoriteDir[] {
   try {
-    const raw = window.localStorage.getItem(FAVORITE_DIRS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(favoriteDirsStorageKey(nodeId));
     if (!raw) return DEFAULT_FAVORITE_DIRS;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_FAVORITE_DIRS;
@@ -91,10 +99,10 @@ export function loadFavoriteDirs(): FavoriteDir[] {
   }
 }
 
-export function saveFavoriteDirs(dirs: FavoriteDir[]): void {
+export function saveFavoriteDirs(dirs: FavoriteDir[], nodeId?: string): void {
   try {
     window.localStorage.setItem(
-      FAVORITE_DIRS_STORAGE_KEY,
+      favoriteDirsStorageKey(nodeId),
       JSON.stringify(dirs),
     );
     window.dispatchEvent(new Event(FAVORITE_DIRS_EVENT));
@@ -104,58 +112,77 @@ export function saveFavoriteDirs(dirs: FavoriteDir[]): void {
 }
 
 export function useFavoriteDirs() {
-  const [dirs, setDirs] = useState<FavoriteDir[]>(loadFavoriteDirs);
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  const [state, setState] = useState<{
+    nodeId: string;
+    dirs: FavoriteDir[];
+  }>(() => ({
+    nodeId: activeNodeId,
+    dirs: loadFavoriteDirs(activeNodeId),
+  }));
+  const dirs =
+    state.nodeId === activeNodeId ? state.dirs : loadFavoriteDirs(activeNodeId);
 
   useEffect(() => {
-    const sync = () => setDirs(loadFavoriteDirs());
+    const sync = () =>
+      setState({
+        nodeId: activeNodeId,
+        dirs: loadFavoriteDirs(activeNodeId),
+      });
     window.addEventListener(FAVORITE_DIRS_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(FAVORITE_DIRS_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [activeNodeId]);
 
   const addDir = useCallback(
     (name: string, rawPath: string): 'added' | 'duplicate' => {
       const path = normalizeFavoritePath(rawPath);
-      const current = loadFavoriteDirs();
+      const current = loadFavoriteDirs(activeNodeId);
       if (current.some((item) => normalizeFavoritePath(item.path) === path)) {
         return 'duplicate';
       }
       const label =
         name.trim() || path.split('/').filter(Boolean).pop() || '根目录';
       const next = [...current, { name: label, path }];
-      saveFavoriteDirs(next);
-      setDirs(next);
+      saveFavoriteDirs(next, activeNodeId);
+      setState({ nodeId: activeNodeId, dirs: next });
       return 'added';
     },
-    [],
+    [activeNodeId],
   );
 
-  const removeDir = useCallback((rawPath: string) => {
-    const path = normalizeFavoritePath(rawPath);
-    const next = loadFavoriteDirs().filter(
-      (item) => normalizeFavoritePath(item.path) !== path,
-    );
-    saveFavoriteDirs(next);
-    setDirs(next);
-  }, []);
+  const removeDir = useCallback(
+    (rawPath: string) => {
+      const path = normalizeFavoritePath(rawPath);
+      const next = loadFavoriteDirs(activeNodeId).filter(
+        (item) => normalizeFavoritePath(item.path) !== path,
+      );
+      saveFavoriteDirs(next, activeNodeId);
+      setState({ nodeId: activeNodeId, dirs: next });
+    },
+    [activeNodeId],
+  );
 
-  const moveDir = useCallback((index: number, delta: -1 | 1) => {
-    const current = loadFavoriteDirs();
-    const target = index + delta;
-    if (index < 0 || target < 0 || target >= current.length) return;
-    const next = [...current];
-    [next[index], next[target]] = [next[target], next[index]];
-    saveFavoriteDirs(next);
-    setDirs(next);
-  }, []);
+  const moveDir = useCallback(
+    (index: number, delta: -1 | 1) => {
+      const current = loadFavoriteDirs(activeNodeId);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= current.length) return;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      saveFavoriteDirs(next, activeNodeId);
+      setState({ nodeId: activeNodeId, dirs: next });
+    },
+    [activeNodeId],
+  );
 
   const resetDirs = useCallback(() => {
-    saveFavoriteDirs(DEFAULT_FAVORITE_DIRS);
-    setDirs(DEFAULT_FAVORITE_DIRS);
-  }, []);
+    saveFavoriteDirs(DEFAULT_FAVORITE_DIRS, activeNodeId);
+    setState({ nodeId: activeNodeId, dirs: DEFAULT_FAVORITE_DIRS });
+  }, [activeNodeId]);
 
   return { dirs, addDir, removeDir, moveDir, resetDirs };
 }

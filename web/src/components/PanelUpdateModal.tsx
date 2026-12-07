@@ -29,6 +29,7 @@ import {
   type PanelStatus,
 } from '../api/sysinfo';
 import { language, t } from '../i18n';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
 
 export default function PanelUpdateModal({
   open,
@@ -39,6 +40,7 @@ export default function PanelUpdateModal({
 }) {
   const { message, modal } = App.useApp();
   const client = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -51,8 +53,10 @@ export default function PanelUpdateModal({
     openRef.current = open;
   }, [open]);
 
+  const statusKey = ['panel-status', activeNodeId] as const;
+
   const statusQuery = useQuery({
-    queryKey: ['panel-status'],
+    queryKey: statusKey,
     queryFn: ({ signal }) => panelStatus(signal),
     enabled: open,
     staleTime: 30000,
@@ -60,7 +64,7 @@ export default function PanelUpdateModal({
   const sourceMutation = useMutation({
     mutationFn: savePanelReleaseSource,
     onSuccess: (next) => {
-      client.setQueryData<PanelStatus>(['panel-status'], next);
+      client.setQueryData<PanelStatus>(statusKey, next);
       void message.success(translate('ui.update_source_saved'));
     },
   });
@@ -85,7 +89,7 @@ export default function PanelUpdateModal({
     setUpdateError('');
     try {
       const next = await checkPanelUpdate();
-      client.setQueryData<PanelStatus>(['panel-status'], next);
+      client.setQueryData<PanelStatus>(statusKey, next);
       if (next.hasUpdate) {
         void message.info(
           translate('ui.new_version_found_v', next.latestVersion),
@@ -126,11 +130,15 @@ export default function PanelUpdateModal({
       const controller = new AbortController();
       pollRequest.current = controller;
       try {
+        const headers: Record<string, string> = { 'X-Panel-Request': '1' };
+        if (activeNodeId && activeNodeId !== LOCAL_NODE_ID) {
+          headers['X-Panel-Node'] = activeNodeId;
+        }
         const res = await fetch('/api/sysinfo/panel-status', {
           credentials: 'same-origin',
           cache: 'no-store',
           signal: controller.signal,
-          headers: { 'X-Panel-Request': '1' },
+          headers,
         });
         if (!res.ok) return;
         const payload = (await res.json()) as {
@@ -148,7 +156,7 @@ export default function PanelUpdateModal({
           setRestarting(false);
           setUpdating(false);
           setUpdateError(latest.lastUpdateError);
-          client.setQueryData<PanelStatus>(['panel-status'], latest);
+          client.setQueryData<PanelStatus>(statusKey, latest);
           return;
         }
         if (
@@ -169,10 +177,14 @@ export default function PanelUpdateModal({
               latest.currentTag || `v${latest.panelVersion}`,
             ),
           );
-          reloadTimer.current = window.setTimeout(
-            () => window.location.reload(),
-            800,
-          );
+          reloadTimer.current = window.setTimeout(() => {
+            if (activeNodeId && activeNodeId !== LOCAL_NODE_ID) {
+              void client.invalidateQueries();
+              onClose();
+            } else {
+              window.location.reload();
+            }
+          }, 800);
         }
       } catch {
         // 重启期间请求可能暂时失败，下一轮继续检查。
@@ -260,7 +272,7 @@ export default function PanelUpdateModal({
             onClose={() => {
               setUpdateError('');
               void dismissPanelUpdateError();
-              client.setQueryData<PanelStatus>(['panel-status'], (old) =>
+              client.setQueryData<PanelStatus>(statusKey, (old) =>
                 old ? { ...old, lastUpdateError: '' } : old,
               );
             }}

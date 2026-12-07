@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { files } from '../../api/file';
 import { useAuth, useIsAdmin } from '../../stores/auth';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import FileBrowser, { type Clipboard } from './FileBrowser';
 import TerminalModal from './TerminalModal';
@@ -25,9 +26,15 @@ type Workspace = { tabs: DirectoryTab[]; active: string };
 
 const FILE_CLIPBOARD_STORAGE_KEY = 'ezpanel:file-clipboard';
 
-function loadSavedClipboard(): Clipboard {
+function clipboardStorageKey(nodeId: string): string {
+  return !nodeId || nodeId === LOCAL_NODE_ID
+    ? FILE_CLIPBOARD_STORAGE_KEY
+    : `${FILE_CLIPBOARD_STORAGE_KEY}:${nodeId}`;
+}
+
+function loadSavedClipboard(nodeId: string): Clipboard {
   try {
-    const raw = window.localStorage.getItem(FILE_CLIPBOARD_STORAGE_KEY);
+    const raw = window.localStorage.getItem(clipboardStorageKey(nodeId));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (
@@ -59,8 +66,9 @@ export default function FilePage() {
 
 function ServerFilePage() {
   const username = useAuth((state) => state.user!.username);
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const query = useQuery({
-    queryKey: ['file-workspace', username],
+    queryKey: ['file-workspace', username, activeNodeId],
     refetchOnMount: false,
     refetchOnReconnect: false,
     queryFn: ({ signal }) => files<Workspace>('/workspace', { signal }),
@@ -90,6 +98,7 @@ function FileWorkspace({
   username: string;
 }) {
   const { token } = theme.useToken();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -125,21 +134,21 @@ function FileWorkspace({
   const [saveError, setSaveError] = useState('');
   const saved = useRef(JSON.stringify(initial));
   const next = useRef(workspace.tabs.length + 1);
-  const [clipboard, setClipboard] = useState<Clipboard>(loadSavedClipboard);
+  const [clipboard, setClipboard] = useState<Clipboard>(() =>
+    loadSavedClipboard(activeNodeId),
+  );
   useEffect(() => {
+    const storageKey = clipboardStorageKey(activeNodeId);
     try {
       if (clipboard && clipboard.paths.length > 0) {
-        window.localStorage.setItem(
-          FILE_CLIPBOARD_STORAGE_KEY,
-          JSON.stringify(clipboard),
-        );
+        window.localStorage.setItem(storageKey, JSON.stringify(clipboard));
       } else {
-        window.localStorage.removeItem(FILE_CLIPBOARD_STORAGE_KEY);
+        window.localStorage.removeItem(storageKey);
       }
     } catch {
       // ignore storage write errors
     }
-  }, [clipboard]);
+  }, [activeNodeId, clipboard]);
   const [editorRequest, setEditorRequest] = useState<{
     path: string;
     line?: number;

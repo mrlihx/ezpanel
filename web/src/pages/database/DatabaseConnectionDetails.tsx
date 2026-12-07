@@ -6,12 +6,20 @@ import {
   saveDatabaseInstanceRemoteAccess,
   type DatabaseInstance,
 } from '../../api/software';
+import { getActiveNodeOrigin, useNodeStore } from '../../stores/node';
 
 const unspecifiedHost = t('ui.server_ip');
 
-function externalHost() {
+function externalHost(origin: string) {
   if (typeof window === 'undefined') return unspecifiedHost;
-  const host = window.location.hostname;
+  let host = window.location.hostname;
+  if (origin) {
+    try {
+      host = new URL(origin).hostname;
+    } catch {
+      // Fallback to browser hostname if malformed.
+    }
+  }
   if (!host || host === '127.0.0.1' || host === 'localhost' || host === '::1') {
     return unspecifiedHost;
   }
@@ -27,7 +35,9 @@ export default function DatabaseConnectionDetails({
   engine: string;
   showRemoteToggle?: boolean;
 }) {
-  const host = externalHost();
+  useNodeStore((s) => s.activeNodeId);
+  useNodeStore((s) => s.nodes);
+  const host = externalHost(getActiveNodeOrigin());
   const externalAddr = instance.port ? `${host}:${instance.port}` : '';
   const externalCopyable =
     Boolean(instance.remoteAccess) &&

@@ -35,6 +35,7 @@ var navigationTabs = map[string][]string{
 	"securityCertificates": {"folder", "request"},
 	"waf":                  {"overview", "sites", "lists", "events", "rules", "global"},
 	"site-monitor":         {"overview", "sites", "region", "visitors", "spiders", "clients", "uri", "status", "logs", "settings"},
+	"nodes":                {"card", "table"},
 }
 
 const databaseInstanceSuffix = `(?:[a-z2-7]{6}|[a-z2-7]{26})`

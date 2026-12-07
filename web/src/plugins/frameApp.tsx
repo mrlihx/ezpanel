@@ -175,14 +175,19 @@ export async function start(element: HTMLElement, port: MessagePort) {
   try {
     await loadPluginShared();
     const base = new URL('assets/', location.href);
+    const nodeParam = new URL(location.href).searchParams.get('_node');
+    const withFrameNode = (target: URL) => {
+      if (nodeParam) target.searchParams.set('_node', nodeParam);
+      return target.href;
+    };
     const css = document.createElement('link');
     css.rel = 'stylesheet';
     css.crossOrigin = 'anonymous';
-    css.href = new URL('entry.css', base).href;
+    css.href = withFrameNode(new URL('entry.css', base));
     document.head.append(css);
     element.dataset.panelPlugin = id;
     const module = (await import(
-      /* @vite-ignore */ new URL(element.dataset.entry!, base).href
+      /* @vite-ignore */ withFrameNode(new URL(element.dataset.entry!, base))
     )) as { default?: typeof Plugin; dispose?: () => void };
     Plugin = module.default;
     if (!Plugin) throw new Error(translate('ui.missing_frontend_for_plugin'));

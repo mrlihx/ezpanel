@@ -1,5 +1,6 @@
 import { request } from './client';
 import type { DatabaseInstance } from './software';
+import { withNodeQuery } from '../utils/nodeUrl';
 
 export type PGDatabase = {
   name: string;
@@ -168,7 +169,9 @@ export const pgDownloadBackupUrl = (
   dbName: string,
   filename: string,
 ) =>
-  `/api/db/postgresql/${encodeURIComponent(instance)}/databases/${encodeURIComponent(dbName)}/backups/${encodeURIComponent(filename)}/download`;
+  withNodeQuery(
+    `/api/db/postgresql/${encodeURIComponent(instance)}/databases/${encodeURIComponent(dbName)}/backups/${encodeURIComponent(filename)}/download`,
+  );
 
 export const pgRevealPasswordUrl = (instance: string, dbName: string) =>
   `/api/db/postgresql/${encodeURIComponent(instance)}/databases/${encodeURIComponent(dbName)}/password/reveal`;

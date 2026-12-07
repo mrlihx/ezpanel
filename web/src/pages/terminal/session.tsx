@@ -23,6 +23,8 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { MONO_FONT, SPACING, TERMINAL_COLORS } from '../../styles/tokens';
 import { commandDisplayName, type SavedCommand } from '../../api/toolbox';
+import { useNodeStore } from '../../stores/node';
+import { buildWebSocketURL } from '../../utils/nodeUrl';
 
 const connectedLabel = t('ui.connected');
 const shellExited = t('ui.shell_exited');
@@ -84,6 +86,7 @@ export default function Session({
 }) {
   const { modal } = App.useApp();
   const queryClient = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const { lg } = Grid.useBreakpoint();
   const isTouchDevice =
     !lg ||
@@ -272,7 +275,7 @@ export default function Session({
     if (hostId) params.set('hostId', hostId);
     else if (cwd) params.set('cwd', cwd);
     const ws = new WebSocket(
-      `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/terminal?${params}`,
+      buildWebSocketURL(`/ws/terminal?${params}`, activeNodeId),
     );
     ws.binaryType = 'arraybuffer';
     socket.current = ws;
@@ -419,7 +422,16 @@ export default function Session({
       ws.close();
       socket.current = undefined;
     };
-  }, [cwd, hostId, attempt, initialInput, sendRaw, modal, queryClient]);
+  }, [
+    cwd,
+    hostId,
+    attempt,
+    initialInput,
+    sendRaw,
+    modal,
+    queryClient,
+    activeNodeId,
+  ]);
 
   useEffect(() => {
     term.current!.options.fontSize = fontSize;

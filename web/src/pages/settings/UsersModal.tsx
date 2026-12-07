@@ -32,6 +32,12 @@ import {
 } from '../../api/auth';
 import { validPassword } from '../../utils/format';
 import { useAuth } from '../../stores/auth';
+import { listNodeGrants, listNodes, saveUserNodeGrants } from '../../api/node';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
+import {
+  nodeEnvLabel,
+  nodeEnvTagColor,
+} from '../../components/NodeQuickSwitchModal';
 
 const ROLE_OPTIONS: { value: PanelRole; label: string }[] = [
   { value: 'admin', label: translate('ui.administrator') },
@@ -91,11 +97,27 @@ export default function UsersModal({
   const { message } = App.useApp();
   const setUser = useAuth((state) => state.setUser);
   const queryClient = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  const isLocalNode = activeNodeId === LOCAL_NODE_ID;
   const usersQuery = useQuery({
-    queryKey: ['panel-users'],
+    queryKey: ['panel-users', activeNodeId],
     queryFn: listUsers,
     enabled: open,
   });
+  const nodesQuery = useQuery({
+    queryKey: ['panel-nodes'],
+    queryFn: ({ signal }) => listNodes(signal),
+    enabled: open && isLocalNode,
+  });
+  const remoteNodes = isLocalNode
+    ? (nodesQuery.data?.nodes ?? []).filter((n) => n.id !== LOCAL_NODE_ID)
+    : [];
+  const grantsQuery = useQuery({
+    queryKey: ['node-grants'],
+    queryFn: ({ signal }) => listNodeGrants(signal),
+    enabled: open && isLocalNode && remoteNodes.length > 0,
+  });
+  const showNodeGrants = isLocalNode && remoteNodes.length > 0;
 
   const [addOpen, setAddOpen] = useState(false);
   const [pwdUser, setPwdUser] = useState<PanelUser | null>(null);
@@ -109,7 +131,9 @@ export default function UsersModal({
   const permRole = Form.useWatch('role', permForm) as PanelRole | undefined;
 
   async function refreshUsers() {
-    await queryClient.invalidateQueries({ queryKey: ['panel-users'] });
+    await queryClient.invalidateQueries({
+      queryKey: ['panel-users', activeNodeId],
+    });
   }
 
   async function handleToggleStatus(record: PanelUser) {
@@ -164,7 +188,7 @@ export default function UsersModal({
       );
       setPwdUser(null);
       pwdForm.resetFields();
-      if (self && !values.password) setUser(await me());
+      if (isLocalNode && self && !values.password) setUser(await me());
       await refreshUsers();
     } finally {
       setSaving(false);
@@ -174,6 +198,7 @@ export default function UsersModal({
   async function handleSavePermissions(values: {
     role: PanelRole;
     modules?: string[];
+    nodeIds?: string[];
   }) {
     if (!permUser) return;
     setSaving(true);
@@ -184,6 +209,10 @@ export default function UsersModal({
         role: values.role,
         permissions,
       });
+      if (showNodeGrants && values.role !== 'admin') {
+        await saveUserNodeGrants(permUser.id, values.nodeIds ?? []);
+        await queryClient.invalidateQueries({ queryKey: ['node-grants'] });
+      }
       await refreshUsers();
       message.success(translate('ui.permissions_saved'));
       setPermUser(null);
@@ -197,7 +226,7 @@ export default function UsersModal({
     await deleteUser(record.id);
     await removeCachedRows(
       queryClient,
-      ['panel-users'],
+      ['panel-users', activeNodeId],
       (row) => row.id === record.id,
     );
     message.success(translate('ui.account_deleted'));
@@ -359,9 +388,16 @@ export default function UsersModal({
                               : (record.permissions ?? '')
                                   .split(',')
                                   .filter(Boolean);
+                        const grantedNodeIds =
+                          record.role === 'admin'
+                            ? remoteNodes.map((n) => n.id)
+                            : ((grantsQuery.data?.users ?? []).find(
+                                (u) => u.userId === record.id,
+                              )?.nodeIds ?? []);
                         permForm.setFieldsValue({
                           role: record.role === 'admin' ? 'admin' : 'user',
                           modules: selected,
+                          nodeIds: grantedNodeIds,
                         });
                         setPermUser(record);
                       }}
@@ -621,6 +657,18 @@ export default function UsersModal({
                   'modules',
                   val === 'admin' ? ALL_MODULE_KEYS : [],
                 );
+                if (showNodeGrants) {
+                  const userGrantIds =
+                    (grantsQuery.data?.users ?? []).find(
+                      (u) => u.userId === permUser?.id,
+                    )?.nodeIds ?? [];
+                  permForm.setFieldValue(
+                    'nodeIds',
+                    val === 'admin'
+                      ? remoteNodes.map((n) => n.id)
+                      : userGrantIds,
+                  );
+                }
               }}
             />
           </Form.Item>
@@ -652,6 +700,74 @@ export default function UsersModal({
               </Flex>
             </Checkbox.Group>
           </Form.Item>
+          {showNodeGrants && (
+            <Form.Item
+              label={translate('ui.node_grants_title')}
+              extra={
+                permRole === 'admin'
+                  ? translate('ui.node_grants_admin_all_hint')
+                  : translate('ui.node_grants_user_hint')
+              }
+            >
+              {permRole !== 'admin' && (
+                <Space size={8} style={{ marginBottom: 6 }}>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, height: 'auto' }}
+                    onClick={() =>
+                      permForm.setFieldValue(
+                        'nodeIds',
+                        remoteNodes.map((n) => n.id),
+                      )
+                    }
+                  >
+                    {translate('ui.select_all')}
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, height: 'auto' }}
+                    onClick={() => permForm.setFieldValue('nodeIds', [])}
+                  >
+                    {translate('ui.clear_3')}
+                  </Button>
+                </Space>
+              )}
+              <Form.Item name="nodeIds" noStyle>
+                <Checkbox.Group
+                  disabled={permRole === 'admin'}
+                  style={{ width: '100%' }}
+                >
+                  <Space
+                    direction="vertical"
+                    size={6}
+                    style={{ width: '100%' }}
+                  >
+                    {remoteNodes.map((n) => (
+                      <Checkbox key={n.id} value={n.id}>
+                        <Space size={6} wrap>
+                          <span>{n.name}</span>
+                          <Tag
+                            color={nodeEnvTagColor(n.envTag)}
+                            style={{ marginInlineEnd: 0 }}
+                          >
+                            {nodeEnvLabel(n.envTag)}
+                          </Tag>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12 }}
+                          >
+                            {n.endpoint}
+                          </Typography.Text>
+                        </Space>
+                      </Checkbox>
+                    ))}
+                  </Space>
+                </Checkbox.Group>
+              </Form.Item>
+            </Form.Item>
+          )}
         </Form>
       </Modal>
     </>

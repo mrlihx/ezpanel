@@ -1,6 +1,7 @@
 import { t as translate } from '../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { request } from './client';
+import { useNodeStore } from '../stores/node';
 export type PluginEnv = {
   key: string;
   label: string;
@@ -139,8 +140,9 @@ export const pluginStatusLabel: Record<string, string> = {
   failed: translate('ui.failed_to_start'),
 };
 export function usePluginList(poll = false, refreshOnMount = false) {
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   return useQuery({
-    queryKey: ['plugins'],
+    queryKey: ['plugins', activeNodeId],
     queryFn: ({ signal }) =>
       request<Plugin[]>('/api/plugins', { signal, silentError: true }),
     staleTime: Infinity,

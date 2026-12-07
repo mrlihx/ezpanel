@@ -19,6 +19,7 @@ import (
 	dockermodule "ezpanel/internal/module/docker"
 	filemodule "ezpanel/internal/module/file"
 	mcpmodule "ezpanel/internal/module/mcp"
+	nodemodule "ezpanel/internal/module/node"
 	"ezpanel/internal/module/oplog"
 	"ezpanel/internal/module/phpmyadmin"
 	securitymodule "ezpanel/internal/module/security"
@@ -50,6 +51,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -228,13 +230,78 @@ func run(args []string) error {
 	}
 	defer tasks.Close()
 	gin.SetMode(gin.ReleaseMode)
-	router, e := server.New(server.Options{Auth: a, Tasks: tasks, Dev: *dev})
+	nodes, e := nodemodule.New(db, cfg, a)
+	if e != nil {
+		return e
+	}
+	defer nodes.Close()
+	router, e := server.New(server.Options{Auth: a, Tasks: tasks, NodeProxy: nodes.Middleware(), Dev: *dev})
 	if e != nil {
 		return e
 	}
 	metrics := sysinfo.New(ctx, a)
 	defer metrics.Close()
+	nodes.SetLocalSummary(func(context.Context) nodemodule.SummarySnapshot {
+		overview := metrics.Snapshot()
+		point := metrics.SnapshotPoint()
+		snap := nodemodule.SummarySnapshot{
+			PanelVersion: version.Version,
+			CurrentTag:   version.ReleaseTag,
+			Capabilities: []string{"node-proxy-v1"},
+			Hostname:     overview.Hostname,
+			OS:           overview.PlatformName,
+			Arch:         overview.Arch,
+		}
+		if snap.OS == "" {
+			if overview.Platform != "" {
+				snap.OS = strings.TrimSpace(overview.Platform + " " + overview.PlatformVersion)
+			} else {
+				snap.OS = overview.OS
+			}
+		}
+		if overview.Uptime != nil {
+			snap.Uptime = *overview.Uptime
+		}
+		if overview.CPU.Usage != nil {
+			snap.CPUPercent = *overview.CPU.Usage
+		}
+		if overview.CPU.Cores != nil {
+			snap.CPUCores = *overview.CPU.Cores
+		}
+		if overview.Mem != nil {
+			snap.MemUsed = overview.Mem.Used
+			snap.MemTotal = overview.Mem.Total
+			snap.MemPercent = overview.Mem.UsedPercent
+		}
+		for _, d := range overview.Disks {
+			if d.Mount == "/" {
+				snap.DiskUsed = d.Used
+				snap.DiskTotal = d.Total
+				snap.DiskPercent = d.UsedPercent
+				break
+			}
+		}
+		if overview.Load != nil {
+			snap.Load1 = overview.Load.L1
+			snap.Load5 = overview.Load.L5
+			snap.Load15 = overview.Load.L15
+		}
+		if point.NetUp != nil {
+			snap.NetUpBps = *point.NetUp
+		}
+		if point.NetDown != nil {
+			snap.NetDownBps = *point.NetDown
+		}
+		if point.NetSent != nil {
+			snap.NetSent = *point.NetSent
+		}
+		if point.NetRecv != nil {
+			snap.NetRecv = *point.NetRecv
+		}
+		return snap
+	})
 	router.RegisterModule(metrics)
+	router.RegisterModule(nodes)
 	files, e := filemodule.New(db, cfg, tasks, a)
 	if e != nil {
 		return e
@@ -361,6 +428,8 @@ func run(args []string) error {
 	certificates.SetAlertCleanup(alertModule.RemoveCertificateAlerts)
 	wafMod.SetAlertSender(alertModule)
 	a.SetAlertSender(alertModule)
+	nodes.SetAlertSender(alertModule)
+	go nodes.RunAlertMonitor(ctx)
 	crons.SetAlertSender(cronAlertAdapter{alerts: alertModule})
 	files.RegisterPublicRoutes(router.Engine)
 	toolboxMod.SetWAFCleanup(wafMod.CleanupHistory)

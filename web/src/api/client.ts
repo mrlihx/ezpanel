@@ -1,6 +1,8 @@
 import { t as translate } from '../i18n';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { useAuth } from '../stores/auth';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
+import { isLocalOnlyAPIPath } from '../utils/nodeUrl';
 import { language } from '../i18n';
 
 type Options = AxiosRequestConfig & { silentError?: boolean };
@@ -34,6 +36,16 @@ export const panelTaskSubmitted = 'panel-task-submitted';
 
 client.interceptors.request.use(
   (config) => {
+    const explicitNode = config.headers.get('X-Panel-Node');
+    const activeNodeId = useNodeStore.getState().activeNodeId;
+    if (
+      !explicitNode &&
+      activeNodeId &&
+      activeNodeId !== LOCAL_NODE_ID &&
+      !isLocalOnlyAPIPath(config.url)
+    ) {
+      config.headers.set('X-Panel-Node', activeNodeId);
+    }
     if (
       Date.now() < activityUntil &&
       !document.hidden &&
@@ -54,6 +66,19 @@ export async function request<T>(
   url: string,
   options: Options = {},
 ): Promise<T> {
+  const headerNode =
+    options.headers &&
+    typeof options.headers === 'object' &&
+    'X-Panel-Node' in options.headers
+      ? String(
+          (options.headers as Record<string, unknown>)['X-Panel-Node'] ?? '',
+        )
+      : '';
+  const requestNodeId = headerNode || useNodeStore.getState().activeNodeId;
+  const isRemoteRequest =
+    Boolean(requestNodeId) &&
+    requestNodeId !== LOCAL_NODE_ID &&
+    !isLocalOnlyAPIPath(url);
   try {
     const result = await client.request<Envelope<T>>({ url, ...options });
     if (result.data.code !== 0)
@@ -63,6 +88,10 @@ export async function request<T>(
         result.status,
         result.data.error,
       );
+    const currentRemoteError = useNodeStore.getState().remoteError;
+    if (isRemoteRequest && currentRemoteError?.nodeId === requestNodeId) {
+      useNodeStore.getState().setRemoteError(null);
+    }
     const data = result.data.data;
     const method = result.config.method;
     if (
@@ -96,17 +125,28 @@ export async function request<T>(
             body?.error,
           );
     const sessionEnded =
+      !isRemoteRequest &&
       failure.status === 404 &&
       url === '/api/auth/me' &&
       Boolean(useAuth.getState().user);
-    if ((failure.code === 1002 && url !== '/api/auth/login') || sessionEnded) {
+    if (
+      !isRemoteRequest &&
+      ((failure.code === 1002 && url !== '/api/auth/login') || sessionEnded)
+    ) {
       useAuth.getState().setUser(null);
       if (location.pathname !== '/login')
         location.assign(
           `/login?redirect=${encodeURIComponent(location.pathname + location.search + location.hash)}`,
         );
     }
-    if (!options.silentError && failure.code !== 1002)
+    if (isRemoteRequest && (failure.code === 5020 || failure.code === 5021)) {
+      useNodeStore.getState().setRemoteError({
+        nodeId: requestNodeId,
+        code: failure.code,
+        message: failure.message,
+      });
+    }
+    if (!options.silentError && (isRemoteRequest || failure.code !== 1002))
       showError(failure.message);
     throw failure;
   }

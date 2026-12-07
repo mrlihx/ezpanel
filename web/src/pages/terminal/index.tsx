@@ -59,6 +59,7 @@ import TerminalReplayModal, {
   type TerminalRecording,
 } from './TerminalReplayModal';
 import { useIsAdmin } from '../../stores/auth';
+import { useNodeStore } from '../../stores/node';
 import './terminal.css';
 
 const Session = lazy(() => import('./session'));
@@ -74,6 +75,7 @@ type TerminalTab = {
 
 export default function TerminalPage() {
   const isAdmin = useIsAdmin();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.sm;
   const location = useLocation();
@@ -121,7 +123,7 @@ export default function TerminalPage() {
     totalBytes: number;
   } | null>(null);
   const [recordings, setRecordings] = useState<TerminalRecording[]>(() =>
-    loadTerminalRecordings(),
+    loadTerminalRecordings(activeNodeId),
   );
   const [replayOpen, setReplayOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -277,7 +279,7 @@ export default function TerminalPage() {
     };
     const nextList = [saved, ...recordings].slice(0, 5);
     setRecordings(nextList);
-    saveTerminalRecordings(nextList);
+    saveTerminalRecordings(nextList, activeNodeId);
     message.success(translate('ui.the_screen_has_been_saved_and_can_be'));
   };
 
@@ -906,7 +908,7 @@ export default function TerminalPage() {
         onDelete={(id) => {
           const nextList = recordings.filter((r) => r.id !== id);
           setRecordings(nextList);
-          saveTerminalRecordings(nextList);
+          saveTerminalRecordings(nextList, activeNodeId);
         }}
         onClose={() => setReplayOpen(false)}
       />

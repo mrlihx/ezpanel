@@ -20,6 +20,7 @@ import {
 } from '../../api/auth';
 import { usePluginList } from '../../api/plugin';
 import { LAYOUT, SPACING } from '../../styles/tokens';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
 
 export default function SSOSettings({
   initialEnabled,
@@ -32,7 +33,11 @@ export default function SSOSettings({
   hideSubmit?: boolean;
   formId?: string;
 } = {}) {
-  const query = useQuery({ queryKey: ['panel-sso'], queryFn: ssoConfig });
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  const query = useQuery({
+    queryKey: ['panel-sso', activeNodeId],
+    queryFn: ssoConfig,
+  });
   if (query.isLoadingError)
     return <Alert type="error" message={query.error.message} />;
   if (!query.data) return <Skeleton active />;
@@ -93,6 +98,7 @@ function SSOForm({
   const [form] = Form.useForm<SSOInput>();
   const { message } = App.useApp();
   const client = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const plugins = usePluginList(true);
   const effectiveEnabled = initialEnabled ?? config.enabled;
   const enabled = Form.useWatch('enabled', form) ?? effectiveEnabled;
@@ -110,8 +116,10 @@ function SSOForm({
   const save = useMutation({
     mutationFn: saveSSOConfig,
     onSuccess: (data) => {
-      client.setQueryData(['panel-sso'], data);
-      void client.invalidateQueries({ queryKey: ['panel-branding'] });
+      client.setQueryData(['panel-sso', activeNodeId], data);
+      if (activeNodeId === LOCAL_NODE_ID) {
+        void client.invalidateQueries({ queryKey: ['panel-branding'] });
+      }
       void message.success(translate('ui.single_sign_on_settings_saved'));
       onSaved?.(data);
     },

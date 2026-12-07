@@ -32,6 +32,7 @@ import {
   type FileShare,
 } from '../../api/file';
 import { formatTime } from '../../utils/format';
+import { getActiveNodeOrigin } from '../../stores/node';
 
 function generateRandomCode(length = 4) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
@@ -140,7 +141,7 @@ export default function FileShareModal({
   }, [open, mode, targetPath, targetName, form]);
 
   const buildShareUrl = (token: string) =>
-    `${window.location.origin}/share/${token}`;
+    `${getActiveNodeOrigin()}/share/${token}`;
 
   const copyText = async (
     text: string,

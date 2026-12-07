@@ -1,4 +1,5 @@
 import { request } from './client';
+import { withNodeQuery } from '../utils/nodeUrl';
 
 export type SQLiteFile = {
   id: string;
@@ -146,4 +147,6 @@ export const sqliteDeleteBackup = (id: string, filename: string) =>
   );
 
 export const sqliteDownloadBackupUrl = (id: string, filename: string) =>
-  `/api/db/sqlite/files/${encodeURIComponent(id)}/backups/${encodeURIComponent(filename)}/download`;
+  withNodeQuery(
+    `/api/db/sqlite/files/${encodeURIComponent(id)}/backups/${encodeURIComponent(filename)}/download`,
+  );

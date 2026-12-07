@@ -10,11 +10,15 @@ import {
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listTasks, subscribeTaskChanges } from '../api/task';
+import { listNodes } from '../api/node';
 import { markPanelActivity } from '../api/client';
 import { useMessageBox } from '../stores/messageBox';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
+import { PANEL_NODE_CHANGED_EVENT, switchNode } from '../utils/nodeUrl';
 import { usePluginList } from '../api/plugin';
 import { pluginIcon } from '../plugins/iconMap';
 import {
+  Alert,
   App,
   Badge,
   Button,
@@ -23,6 +27,7 @@ import {
   Grid,
   Layout,
   Menu,
+  Space,
   Tooltip,
   Typography,
   theme,
@@ -55,7 +60,9 @@ import { useAuth, useCanViewDocker } from '../stores/auth';
 import { useTheme } from '../stores/theme';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import MessageBox from '../components/MessageBox';
+import NodeQuickSwitchModal from '../components/NodeQuickSwitchModal';
 import PanelUpdateModal from '../components/PanelUpdateModal';
+import SidebarNodeSwitcher from '../components/SidebarNodeSwitcher';
 import TopProgressBar, {
   RouteLoadingFallback,
 } from '../components/TopProgressBar';
@@ -117,14 +124,37 @@ export default function MainLayout() {
   const messageBox = useMessageBox();
   const user = useAuth((s) => s.user);
   const isAdmin = user?.role === 'admin';
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  const catalogNodes = useNodeStore((s) => s.nodes);
+  const setCatalog = useNodeStore((s) => s.setCatalog);
+  const remoteError = useNodeStore((s) => s.remoteError);
+  const setRemoteError = useNodeStore((s) => s.setRemoteError);
+  const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
   const canViewDocker = useCanViewDocker();
   const canUseFiles = isAdmin || user?.permissions?.split(',').includes('file');
   const canViewWebsiteTasks =
     isAdmin ||
     user?.permissions === '*' ||
     Boolean(user?.permissions?.split(',').includes('website'));
+  const nodesQuery = useQuery({
+    queryKey: ['panel-nodes'],
+    queryFn: ({ signal }) => listNodes(signal),
+    staleTime: 60 * 1000,
+    enabled: Boolean(user),
+  });
+  useEffect(() => {
+    if (!nodesQuery.data) return;
+    setCatalog(nodesQuery.data);
+    const currentId = useNodeStore.getState().activeNodeId;
+    if (
+      currentId !== LOCAL_NODE_ID &&
+      !nodesQuery.data.nodes.some((n) => n.id === currentId)
+    ) {
+      useNodeStore.getState().setActiveNode(LOCAL_NODE_ID);
+    }
+  }, [nodesQuery.data, setCatalog]);
   const messageBoxTasks = useQuery({
-    queryKey: ['message-box-tasks', 'running'],
+    queryKey: ['message-box-tasks', 'running', activeNodeId],
     queryFn: ({ signal }) =>
       listTasks({ scope: 'message-box', status: 'running' }, signal),
   });
@@ -149,7 +179,7 @@ export default function MainLayout() {
   const { modal, message } = App.useApp();
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const panelStatusQuery = useQuery({
-    queryKey: ['panel-status'],
+    queryKey: ['panel-status', activeNodeId],
     queryFn: ({ signal }) => panelStatus(signal),
     staleTime: 5 * 60 * 1000,
     refetchInterval: 30 * 60 * 1000,
@@ -173,7 +203,7 @@ export default function MainLayout() {
     : mobileTopHeaderHeight + mobileBottomDockSpace;
   const location = useLocation();
   const settingsQuery = useQuery({
-    queryKey: ['panel-settings', user?.id],
+    queryKey: ['panel-settings', user?.id, activeNodeId],
     queryFn: panelSettings,
     enabled:
       isAdmin ||
@@ -263,6 +293,38 @@ export default function MainLayout() {
   }>({ routeMarker: '', keys: [] });
   const navigate = useNavigate();
   const setUser = useAuth((s) => s.setUser);
+  const canShowNodeSwitcher = isAdmin || catalogNodes.length > 1;
+  const activeNode = catalogNodes.find((n) => n.id === activeNodeId);
+  const isRemoteNode = activeNodeId !== LOCAL_NODE_ID;
+
+  useEffect(() => {
+    const onNodeChanged = () => {
+      setUpdateModalOpen(false);
+    };
+    window.addEventListener(PANEL_NODE_CHANGED_EVENT, onNodeChanged);
+    return () => {
+      window.removeEventListener(PANEL_NODE_CHANGED_EVENT, onNodeChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!canShowNodeSwitcher) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== 'k') return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.closest('.xterm, .monaco-editor')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setQuickSwitchOpen((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canShowNodeSwitcher]);
 
   // 移动端弹窗或抽屉内多行文本框 / 日志框 / 代码编辑器独立上下滑动保护，阻止滚动链穿透到底层页面
   useEffect(() => {
@@ -881,6 +943,12 @@ export default function MainLayout() {
           }
         }}
       />
+      {canShowNodeSwitcher && (
+        <SidebarNodeSwitcher
+          collapsed={navCollapsed}
+          onSelectDone={() => setDrawer(false)}
+        />
+      )}
       <Flex
         className="panel-sidebar-footer"
         vertical={navCollapsed}
@@ -1027,8 +1095,82 @@ export default function MainLayout() {
             } as CSSProperties
           }
         >
+          {isRemoteNode && (
+            <div
+              className={`panel-remote-node-banner ${activeNode?.envTag === 'prod' ? 'is-prod' : 'is-other'}`}
+            >
+              <Typography.Text strong>
+                {translate(
+                  'ui.node_managing_remote_banner',
+                  activeNode?.name || activeNodeId,
+                  activeNode?.endpoint || '',
+                )}
+              </Typography.Text>
+              <Space size={8}>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    switchNode(LOCAL_NODE_ID, {
+                      navigate,
+                      queryClient: client,
+                      currentPath: location.pathname,
+                    })
+                  }
+                >
+                  {translate('ui.node_switch_to_local')}
+                </Button>
+                <Button size="small" onClick={() => navigate('/nodes')}>
+                  {translate('ui.multi_node_management')}
+                </Button>
+              </Space>
+            </div>
+          )}
+          {isRemoteNode && remoteError?.nodeId === activeNodeId && (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 14 }}
+              message={
+                remoteError.code === 5021
+                  ? translate('ui.node_remote_auth_error_banner')
+                  : translate('ui.node_remote_connect_error_banner')
+              }
+              description={remoteError.message}
+              action={
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setRemoteError(null);
+                      void client.invalidateQueries();
+                    }}
+                  >
+                    {translate('ui.retry')}
+                  </Button>
+                  {remoteError.code === 5021 && (
+                    <Button size="small" onClick={() => navigate('/nodes')}>
+                      {translate('ui.node_fix_credentials')}
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() =>
+                      switchNode(LOCAL_NODE_ID, {
+                        navigate,
+                        queryClient: client,
+                        currentPath: location.pathname,
+                      })
+                    }
+                  >
+                    {translate('ui.node_switch_to_local')}
+                  </Button>
+                </Space>
+              }
+            />
+          )}
           <Suspense fallback={<RouteLoadingFallback />}>
-            <Outlet />
+            <Outlet key={activeNodeId} />
           </Suspense>
         </Layout.Content>
         <footer
@@ -1182,6 +1324,12 @@ export default function MainLayout() {
         </nav>
       )}
       <MessageBox running={messageBoxTasks} />
+      {canShowNodeSwitcher && (
+        <NodeQuickSwitchModal
+          open={quickSwitchOpen}
+          onClose={() => setQuickSwitchOpen(false)}
+        />
+      )}
       {isAdmin && updateModalOpen && (
         <PanelUpdateModal
           open={updateModalOpen}

@@ -18,6 +18,7 @@ import { Monitor } from 'lucide-react';
 import { panelStatus, restartSystem, type Overview } from '../../api/sysinfo';
 import PanelUpdateModal from '../../components/PanelUpdateModal';
 import { useIsAdmin } from '../../stores/auth';
+import { useNodeStore } from '../../stores/node';
 import { SPACING } from '../../styles/tokens';
 
 export default function SystemBar({
@@ -29,10 +30,11 @@ export default function SystemBar({
 }) {
   const { message, modal } = App.useApp();
   const isAdmin = useIsAdmin();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const [open, setOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const statusQuery = useQuery({
-    queryKey: ['panel-status'],
+    queryKey: ['panel-status', activeNodeId],
     queryFn: ({ signal }) => panelStatus(signal),
     enabled: isAdmin,
     staleTime: 5 * 60 * 1000,

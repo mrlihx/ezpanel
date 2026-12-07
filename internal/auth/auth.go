@@ -54,6 +54,8 @@ type Session struct {
 	IsAPIToken  bool
 	APITokenID  string
 	TokenScopes string
+	IsNodeProxy bool
+	ClientIP    string
 }
 type Service struct {
 	db           *gorm.DB
@@ -67,6 +69,7 @@ type Service struct {
 	policyMu     sync.RWMutex
 	policyLoaded bool
 	policyCache  SecurityPolicy
+	nodeAgentMu  sync.Mutex
 }
 
 func (s *Service) SetPublicIP(fn func(context.Context) string) { s.publicIP = fn }
@@ -198,6 +201,9 @@ func Current(c *gin.Context) Session { v, _ := c.Get("panel.session"); s, _ := v
 
 // RecheckSession 保持最初的凭据类型，流式连接也能感知令牌吊销。
 func (s *Service) RecheckSession(session Session) (Session, error) {
+	if session.IsNodeProxy {
+		return s.CheckNodeToken(session.Token, session.ClientIP)
+	}
 	if session.IsAPIToken {
 		return s.CheckAPIToken(session.Token)
 	}
@@ -213,6 +219,8 @@ func (s *Service) requestSession(c *gin.Context) Session {
 		raw := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
 		if strings.HasPrefix(raw, apiTokenPrefix) {
 			session, _ = s.CheckAPIToken(raw)
+		} else if strings.HasPrefix(raw, NodeTokenPrefix) && c.GetHeader("X-Panel-Node-Proxy") == "1" {
+			session, _ = s.CheckNodeToken(raw, s.ClientIP(c))
 		}
 	}
 	if session.Token == "" {
@@ -232,7 +240,7 @@ func (s *Service) Auth() gin.HandlerFunc {
 			return
 		}
 		session := Current(c)
-		if locale := localize.Locale(session.User.Language); !session.IsAPIToken && locale.Valid() {
+		if locale := localize.Locale(session.User.Language); !session.IsAPIToken && !session.IsNodeProxy && locale.Valid() {
 			c.Request = c.Request.WithContext(localize.WithLocale(c.Request.Context(), locale))
 		}
 		c.Next()
@@ -290,6 +298,11 @@ func (s *Service) EntryGuard() gin.HandlerFunc {
 			return
 		}
 		if strings.HasPrefix(c.Request.URL.Path, "/share/") && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) {
+			c.Next()
+			return
+		}
+		// 已通过校验的节点接入令牌跳过安全入口与 UA 限制。
+		if s.requestSession(c).IsNodeProxy {
 			c.Next()
 			return
 		}
@@ -419,6 +432,28 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 				scheme = p
 			}
 		}
+		session := s.requestSession(c)
+		if session.IsNodeProxy {
+			if c.GetHeader("X-Panel-Node-Proxy") != "1" {
+				response.FailEvent(c, 1003, "api.request_source_not_allowed")
+				return
+			}
+			currentOrigin := cfg.PanelOrigin("")
+			if proxyOrigin := strings.TrimSpace(c.GetHeader("X-Panel-Proxy-Origin")); proxyOrigin != "" {
+				if parsed, err := url.Parse(proxyOrigin); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+					parsed.Path = ""
+					parsed.RawPath = ""
+					parsed.RawQuery = ""
+					parsed.Fragment = ""
+					currentOrigin = parsed
+				}
+			} else if parsed, err := url.Parse(scheme + "://" + host); err == nil && parsed.Host != "" {
+				currentOrigin = parsed
+			}
+			c.Set("panel.origin", currentOrigin)
+			c.Next()
+			return
+		}
 		currentOrigin := cfg.PanelOrigin("")
 		hostOK := strings.EqualFold(host, currentOrigin.Host) && (scheme == currentOrigin.Scheme || cfg.Dev)
 		if cfg.DirectIPAccess() {
@@ -440,7 +475,6 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 		frameAsset := origin == "null" && PluginFrameAssetRequest(c)
 		pluginWebhook := c.FullPath() == PluginWebhookPath && c.Request.Method == http.MethodPost
 		shareUnlock := c.FullPath() == ShareUnlockPath && c.Request.Method == http.MethodPost
-		session := s.requestSession(c)
 		apiToken := session.IsAPIToken
 		sameOriginShare := origin == allowed || (origin == "" || origin == "null") && c.GetHeader("Sec-Fetch-Site") == "same-origin"
 		if shareUnlock && !sameOriginShare || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook)) {

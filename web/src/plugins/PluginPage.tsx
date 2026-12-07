@@ -21,7 +21,9 @@ import {
 } from 'react-router-dom';
 import { APIError } from '../api/client';
 import { pluginDetail, usePluginList } from '../api/plugin';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
 import { useTheme } from '../stores/theme';
+import { withNodeQuery } from '../utils/nodeUrl';
 import { loadPluginShared } from './shared';
 import PluginFrame from './PluginFrame';
 
@@ -204,6 +206,10 @@ export function PluginRuntime({
           const headers = new Headers(init?.headers);
           headers.set('X-Panel-Request', '1');
           headers.set('Accept-Language', language);
+          const activeNodeId = useNodeStore.getState().activeNodeId;
+          if (activeNodeId && activeNodeId !== LOCAL_NODE_ID) {
+            headers.set('X-Panel-Node', activeNodeId);
+          }
           const response = await fetch(
             `/plugin/${encodeURIComponent(id)}/api${relativePath(path)}`,
             { ...init, credentials: 'same-origin', headers },
@@ -305,6 +311,7 @@ function NativePluginView({
   version: string;
   sdk: PanelSDK;
 }) {
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const [loaded, setLoaded] = useState<{
     id: string;
     version: string;
@@ -320,8 +327,9 @@ function NativePluginView({
   useEffect(() => {
     let live = true;
     const base = `/plugin/${encodeURIComponent(id)}/ui/${encodeURIComponent(version)}/`;
+    const cacheKey = `${activeNodeId}:${base}`;
     const cleanCSS = () => {
-      const urls = stylesheetURLs.get(base) ?? new Set<string>();
+      const urls = stylesheetURLs.get(cacheKey) ?? new Set<string>();
       for (const link of document.querySelectorAll<HTMLLinkElement>(
         'link[rel="stylesheet"]',
       )) {
@@ -330,14 +338,14 @@ function NativePluginView({
           link.remove();
         }
       }
-      stylesheetURLs.set(base, urls);
+      stylesheetURLs.set(cacheKey, urls);
     };
-    let assets = mountedAssets.get(base);
+    let assets = mountedAssets.get(cacheKey);
     if (!assets) {
       const load = async () => {
         await loadPluginShared();
         const detail = await pluginDetail(id);
-        if (mountedAssets.get(base) !== current)
+        if (mountedAssets.get(cacheKey) !== current)
           throw new Error(translate('ui.plugin_page_closed'));
         if (
           detail.runtimeStatus !== 'running' ||
@@ -345,8 +353,10 @@ function NativePluginView({
           detail.manifest.version !== version
         )
           throw new Error(translate('ui.plugin_status_changed_reload'));
-        const urls = new Set(stylesheetURLs.get(base));
-        urls.add(location.origin + base + 'entry.css');
+        const urls = new Set(stylesheetURLs.get(cacheKey));
+        urls.add(
+          location.origin + withNodeQuery(base + 'entry.css', activeNodeId),
+        );
         await Promise.all(
           [...urls].map(
             (href) =>
@@ -360,9 +370,12 @@ function NativePluginView({
               }),
           ),
         );
-        if (mountedAssets.get(base) !== current)
+        if (mountedAssets.get(cacheKey) !== current)
           throw new Error(translate('ui.plugin_page_closed'));
-        const url = base + detail.manifest.ui.slice('web/'.length);
+        const url = withNodeQuery(
+          base + detail.manifest.ui.slice('web/'.length),
+          activeNodeId,
+        );
         const module = (await import(/* @vite-ignore */ url)) as PluginModule;
         if (
           typeof module.default !== 'function' &&
@@ -372,7 +385,7 @@ function NativePluginView({
         return module;
       };
       assets = { users: 0, load: load() };
-      mountedAssets.set(base, assets);
+      mountedAssets.set(cacheKey, assets);
     }
     const current = assets;
     current.users++;
@@ -392,11 +405,11 @@ function NativePluginView({
     return () => {
       live = false;
       if (--current.users !== 0) return;
-      mountedAssets.delete(base);
+      mountedAssets.delete(cacheKey);
       cleanCSS();
       void current.load.then(
         (module) => {
-          if (mountedAssets.has(base)) return;
+          if (mountedAssets.has(cacheKey)) return;
           try {
             module.dispose?.();
           } catch {
@@ -407,7 +420,7 @@ function NativePluginView({
         () => {},
       );
     };
-  }, [id, version, attempt]);
+  }, [id, version, attempt, activeNodeId]);
   if (error)
     return (
       <Result

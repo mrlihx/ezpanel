@@ -1,5 +1,5 @@
 import { t as translate } from '../i18n';
-import { lazy, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Button, Result, Skeleton, Space } from 'antd';
 import {
   Navigate,
@@ -14,6 +14,7 @@ import { me } from '../api/auth';
 import { APIError } from '../api/client';
 import { useAuth } from '../stores/auth';
 import MainLayout from '../layouts/MainLayout';
+import { RouteLoadingFallback } from '../components/TopProgressBar';
 import RouteNotFound from './RouteNotFound';
 
 import { LAYOUT, SPACING } from '../styles/tokens';
@@ -31,6 +32,7 @@ const OpLogPage = lazy(() => import('../pages/oplog'));
 const SettingsPage = lazy(() => import('../pages/settings'));
 const ToolsPage = lazy(() => import('../pages/tools'));
 const AppStorePage = lazy(() => import('../pages/apps'));
+const NodesCenterPage = lazy(() => import('../pages/nodes'));
 const PluginPage = lazy(() => import('../plugins/PluginPage'));
 
 function OpenLoginPage() {
@@ -138,6 +140,14 @@ export const router = createBrowserRouter(
     <Route errorElement={<RouteError />}>
       <Route path="/login" element={<OpenLoginPage />} />
       <Route element={<RequireAuth />}>
+        <Route
+          path="nodes"
+          element={
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <NodesCenterPage />
+            </Suspense>
+          }
+        />
         <Route element={<MainLayout />}>
           <Route index element={<Dashboard />} />
           <Route path="security/:section?/:view?" element={<SecurityPage />} />

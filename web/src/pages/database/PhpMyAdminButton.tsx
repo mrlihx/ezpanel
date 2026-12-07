@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { App, Button } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { request } from '../../api/client';
+import { withNodeQuery } from '../../utils/nodeUrl';
 
 export default function PhpMyAdminButton({
   serverId,
@@ -64,7 +65,7 @@ export default function PhpMyAdminButton({
               data: { serverId, database },
             },
           );
-          manager.location.replace(result.url);
+          manager.location.replace(withNodeQuery(result.url));
         } catch {
           // 请求错误已由统一接口提示，关闭尚未加载内容的窗口。
           manager.close();

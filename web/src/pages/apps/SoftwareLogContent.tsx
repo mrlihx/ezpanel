@@ -5,6 +5,7 @@ import { request } from '../../api/client';
 import { openEventStream } from '../../api/eventStream';
 import type { TextLog } from '../../api/oplog';
 import LogText from '../../components/LogText';
+import { withNodeRoute } from '../../utils/nodeUrl';
 import './software-log.css';
 
 export default function SoftwareLogContent({
@@ -58,7 +59,9 @@ export default function SoftwareLogContent({
         </Space>
         {text?.path && (
           <Button
-            href={`/files?path=${encodeURIComponent(text.path.slice(0, text.path.lastIndexOf('/')) || '/')}`}
+            href={withNodeRoute(
+              `/files?path=${encodeURIComponent(text.path.slice(0, text.path.lastIndexOf('/')) || '/')}`,
+            )}
             target="_blank"
           >
             {translate('ui.open_log_directory')}

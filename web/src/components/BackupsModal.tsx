@@ -21,6 +21,7 @@ import {
   type BackupScope,
 } from '../api/backup';
 import { formatSize, formatTime } from '../utils/format';
+import { withNodeQuery } from '../utils/nodeUrl';
 import { removeCachedRows } from '../utils/removeCachedRows';
 import { LAYOUT } from '../styles/tokens';
 
@@ -244,7 +245,9 @@ export default function BackupsModal({
                 <Button
                   type="link"
                   size="small"
-                  href={`/api/backups/${scope.kind}/${row.id}/download`}
+                  href={withNodeQuery(
+                    `/api/backups/${scope.kind}/${row.id}/download`,
+                  )}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

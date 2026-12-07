@@ -28,6 +28,8 @@ const (
 	PluginOperationFailed = 3003
 	PluginUnavailable     = 3004
 	Internal              = 5000
+	NodeUnavailable       = 5020
+	NodeAuthFailed        = 5021
 )
 
 var failHTTPStatus = map[int]int{
@@ -44,6 +46,8 @@ var failHTTPStatus = map[int]int{
 	PluginOperationFailed: 500,
 	PluginUnavailable:     503,
 	Internal:              500,
+	NodeUnavailable:       502,
+	NodeAuthFailed:        502,
 }
 
 func IsV2(c *gin.Context) bool { return strings.HasPrefix(c.FullPath(), "/api/v2/") }

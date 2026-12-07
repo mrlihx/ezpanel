@@ -15,7 +15,7 @@ import DirectoryPicker from '../file/DirectoryPicker';
 import { useQuery } from '@tanstack/react-query';
 import { charsetList, servers } from '../../api/database';
 import { phpVersions, type SiteInput } from '../../api/website';
-import { useAuth } from '../../stores/auth';
+import { useNodeSiteRoot } from '../../hooks/useNodeSiteRoot';
 import { LAYOUT } from '../../styles/tokens';
 import './SiteForm.css';
 import RuntimeFields from './RuntimeFields';
@@ -69,7 +69,7 @@ export default function SiteForm({
   onFinish: (values: SiteInput, database?: SiteDatabaseInput) => void;
   projectType?: SiteInput['projectType'];
 }) {
-  const siteRoot = useAuth((s) => s.user?.siteRoot) || '/www/wwwroot';
+  const siteRoot = useNodeSiteRoot();
   const type = projectType === 'php' ? 'static' : 'proxy';
   const runtime =
     projectType === 'php' || projectType === 'proxy' ? undefined : projectType;

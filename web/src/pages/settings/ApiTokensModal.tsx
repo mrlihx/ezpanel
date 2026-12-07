@@ -28,6 +28,7 @@ import {
   type APIToken,
 } from '../../api/auth';
 import { PERMISSION_MODULES } from './UsersModal';
+import { useNodeStore } from '../../stores/node';
 
 const MODAL_FORM_PROPS = {
   layout: 'horizontal' as const,
@@ -64,8 +65,9 @@ export default function ApiTokensModal({
 }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const tokensQuery = useQuery({
-    queryKey: ['panel-api-tokens'],
+    queryKey: ['panel-api-tokens', activeNodeId],
     queryFn: listAPITokens,
     enabled: open,
   });
@@ -78,7 +80,9 @@ export default function ApiTokensModal({
     'all' | 'custom' | undefined;
 
   async function refreshTokens() {
-    await queryClient.invalidateQueries({ queryKey: ['panel-api-tokens'] });
+    await queryClient.invalidateQueries({
+      queryKey: ['panel-api-tokens', activeNodeId],
+    });
   }
 
   async function handleCreate(values: {

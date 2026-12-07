@@ -39,6 +39,7 @@ var validPermissionModules = []string{
 	"phpmyadmin",
 	"plugins",
 	"sysinfo",
+	"node",
 }
 
 type userDTO struct {
@@ -143,7 +144,7 @@ func (s Session) CanAccessModule(module string) bool {
 	if !slices.Contains(validPermissionModules, module) {
 		return false
 	}
-	if module != "sysinfo" && !hasModulePermission(effectivePermissions(s.User), module) {
+	if module != "sysinfo" && module != "node" && !hasModulePermission(effectivePermissions(s.User), module) {
 		return false
 	}
 	if s.IsAPIToken {

@@ -7,9 +7,7 @@ dist/
 .DS_Store
 
 .dev-panel/
-.dev-docker/
 .dev-vm/
-.dev-docs/
 /dev/
 
 examples/ezpanel-demo-plugin/frontend/node_modules/

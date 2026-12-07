@@ -14,6 +14,7 @@ import {
 import CertificateWorkspace from '../../components/CertificateWorkspace';
 import type { NetworkSettings, PanelSettings } from '../../api/settings';
 import { LAYOUT, MONO_FONT, SPACING } from '../../styles/tokens';
+import { getActiveNodeOrigin } from '../../stores/node';
 import { formatTime } from '../../utils/format';
 
 export default function PanelSSLModal({
@@ -34,7 +35,7 @@ export default function PanelSSLModal({
   const info = settings.certificateInfo;
   const domain =
     boundDomain ||
-    new URL(settings.publicUrl || window.location.origin).hostname;
+    new URL(settings.publicUrl || getActiveNodeOrigin()).hostname;
   async function deploy(certificateId: string) {
     await onApply({
       boundDomain,

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Button, Form, Input, Space } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import DirectoryPicker from '../file/DirectoryPicker';
-import { useAuth } from '../../stores/auth';
+import { useNodeSiteRoot } from '../../hooks/useNodeSiteRoot';
 export default function SiteDirectoryFields({
   showRoot,
   project = false,
@@ -13,7 +13,7 @@ export default function SiteDirectoryFields({
 }) {
   const [selecting, setSelecting] = useState(false);
   const form = Form.useFormInstance();
-  const siteRoot = useAuth((state) => state.user?.siteRoot) || '/www/wwwroot';
+  const siteRoot = useNodeSiteRoot();
   return (
     <>
       <Form.Item

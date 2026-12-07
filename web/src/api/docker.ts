@@ -1,4 +1,5 @@
 import { request } from './client';
+import { withNodeQuery } from '../utils/nodeUrl';
 export type Container = {
   Id: string;
   Names: string[];
@@ -493,4 +494,6 @@ export const uploadContainerFile = (id: string, dir: string, file: File) => {
 };
 
 export const containerFileDownloadUrl = (id: string, path: string) =>
-  `/api/docker/containers/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`;
+  withNodeQuery(
+    `/api/docker/containers/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`,
+  );

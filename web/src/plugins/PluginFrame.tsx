@@ -5,6 +5,8 @@ import { Button, Result, Spin } from 'antd';
 import { APIError, request } from '../api/client';
 import { saveBlob } from '../utils/download';
 import { SPACING } from '../styles/tokens';
+import { useNodeStore } from '../stores/node';
+import { withNodeQuery } from '../utils/nodeUrl';
 import type { PanelResourceKind, PanelSDK } from '../../../sdk/ts/panel-sdk';
 import {
   frameReady,
@@ -21,6 +23,7 @@ export default function PluginFrame({
   embedded: boolean;
 }) {
   const id = sdk.pluginId;
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const [attempt, setAttempt] = useState(0);
   const [url, setURL] = useState('');
   const [error, setError] = useState('');
@@ -30,7 +33,7 @@ export default function PluginFrame({
       `/api/plugins/${encodeURIComponent(id)}/ui-session`,
       { method: 'POST', signal: controller.signal, silentError: true },
     ).then(
-      (data) => setURL(data.url),
+      (data) => setURL(withNodeQuery(data.url, activeNodeId)),
       (err: unknown) => {
         if (!controller.signal.aborted)
           setError(
@@ -41,7 +44,7 @@ export default function PluginFrame({
       },
     );
     return () => controller.abort();
-  }, [id, attempt]);
+  }, [id, attempt, activeNodeId]);
   if (error)
     return (
       <Result

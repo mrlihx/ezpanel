@@ -1,0 +1,266 @@
+import { request } from './client';
+import type {
+  ManagedNode,
+  NodeEnvTag,
+  NodeGroup,
+  NodeStatus,
+  NodeSummarySnapshot,
+  NodeTLSMode,
+} from '../stores/node';
+
+export type NodeAgentConfig = {
+  enabled: boolean;
+  tokenConfigured: boolean;
+  tokenPrefix: string;
+  createdAt?: string | null;
+  lastUsedAt?: string | null;
+  allowedIPs: string;
+  endpoint: string;
+  certFingerprint: string;
+  suggestedName: string;
+  panelVersion: string;
+  token?: string;
+  joinString?: string;
+};
+
+export type NodeListResponse = {
+  masterVersion: string;
+  masterTag: string;
+  nodes: ManagedNode[];
+  groups: NodeGroup[];
+};
+
+export type NodeInput = {
+  joinString?: string;
+  name: string;
+  groupId?: string;
+  envTag?: NodeEnvTag;
+  endpoint: string;
+  token?: string;
+  tlsMode?: NodeTLSMode;
+  certFingerprint?: string;
+  remark?: string;
+  pinned?: boolean;
+  provider?: string;
+  region?: string;
+  expiresAt?: string | null;
+  sortOrder?: number;
+};
+
+export type NodeTestResult = {
+  reachable: boolean;
+  authenticated: boolean;
+  status: NodeStatus;
+  latencyMs?: number;
+  certFingerprint?: string;
+  tlsUntrusted?: boolean;
+  version?: string;
+  os?: string;
+  hostname?: string;
+  summary?: NodeSummarySnapshot;
+  error?: string;
+};
+
+export type NodeProbeResult = {
+  id: string;
+  status: NodeStatus;
+  latencyMs: number;
+  version: string;
+  os: string;
+  error?: string;
+  lastSeenAt?: string;
+  summary?: NodeSummarySnapshot;
+};
+
+export type JoinPayload = {
+  v: number;
+  endpoint: string;
+  token: string;
+  certFingerprint?: string;
+  name?: string;
+};
+
+export function parseJoinString(raw: string): JoinPayload | null {
+  const trimmed = raw.trim();
+  const prefix = 'ezpanel-node://';
+  if (!trimmed.startsWith(prefix)) return null;
+  const encoded = trimmed.slice(prefix.length).trim();
+  if (!encoded) return null;
+  try {
+    const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const pad =
+      base64.length % 4 === 0 ? '' : '='.repeat(4 - (base64.length % 4));
+    const bin = atob(base64 + pad);
+    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as Partial<JoinPayload>;
+    if (parsed.v !== 1 || !parsed.endpoint || !parsed.token) return null;
+    return {
+      v: 1,
+      endpoint: parsed.endpoint,
+      token: parsed.token,
+      certFingerprint: parsed.certFingerprint,
+      name: parsed.name,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export const getNodeAgentConfig = (signal?: AbortSignal) =>
+  request<NodeAgentConfig>('/api/node-agent/config', { signal });
+
+export const updateNodeAgentConfig = (data: {
+  enabled?: boolean;
+  allowedIPs?: string;
+}) =>
+  request<NodeAgentConfig>('/api/node-agent/config', {
+    method: 'PUT',
+    data,
+  });
+
+export const rotateNodeAgentToken = (data?: {
+  endpoint?: string;
+  name?: string;
+  enable?: boolean;
+  allowedIPs?: string;
+}) =>
+  request<NodeAgentConfig>('/api/node-agent/token/rotate', {
+    method: 'POST',
+    data: data ?? {},
+  });
+
+export const listNodes = (signal?: AbortSignal) =>
+  request<NodeListResponse>('/api/nodes', { signal, silentError: true });
+
+export const createNode = (data: NodeInput) =>
+  request<ManagedNode>('/api/nodes', { method: 'POST', data });
+
+export const updateNode = (id: string, data: Partial<NodeInput>) =>
+  request<ManagedNode>(`/api/nodes/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    data,
+  });
+
+export const deleteNode = (id: string) =>
+  request<null>(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export const testNodeConnection = (data: {
+  nodeId?: string;
+  joinString?: string;
+  endpoint?: string;
+  token?: string;
+  tlsMode?: NodeTLSMode;
+  certFingerprint?: string;
+}) => request<NodeTestResult>('/api/nodes/test', { method: 'POST', data });
+
+export const probeNodes = (nodeIds?: string[], signal?: AbortSignal) =>
+  request<NodeProbeResult[]>('/api/nodes/probe', {
+    method: 'POST',
+    data: nodeIds?.length ? { nodeIds } : {},
+    signal,
+    silentError: true,
+  });
+
+export const listNodeGroups = (signal?: AbortSignal) =>
+  request<NodeGroup[]>('/api/nodes/groups', { signal });
+
+export const createNodeGroup = (data: { name: string; sortOrder?: number }) =>
+  request<NodeGroup>('/api/nodes/groups', { method: 'POST', data });
+
+export const updateNodeGroup = (
+  id: string,
+  data: { name: string; sortOrder?: number },
+) =>
+  request<NodeGroup>(`/api/nodes/groups/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    data,
+  });
+
+export const deleteNodeGroup = (id: string) =>
+  request<null>(`/api/nodes/groups/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+
+export type UserNodeGrant = {
+  userId: number;
+  username: string;
+  enabled: boolean;
+  nodeIds: string[];
+};
+
+export const listNodeGrants = (signal?: AbortSignal) =>
+  request<{ users: UserNodeGrant[] }>('/api/nodes/grants', { signal });
+
+export const saveUserNodeGrants = (userId: number, nodeIds: string[]) =>
+  request<{ userId: number; nodeIds: string[] }>(
+    `/api/nodes/grants/${userId}`,
+    {
+      method: 'PUT',
+      data: { nodeIds },
+    },
+  );
+
+export type NodeAlertConfig = {
+  enabled: boolean;
+  intervalSeconds: number;
+  channelIds: string[];
+  notifyOffline: boolean;
+  notifyExpiry: boolean;
+  expiryDays: number;
+};
+
+export const getNodeAlertConfig = (signal?: AbortSignal) =>
+  request<NodeAlertConfig>('/api/nodes/alerts/config', { signal });
+
+export const saveNodeAlertConfig = (data: NodeAlertConfig) =>
+  request<NodeAlertConfig>('/api/nodes/alerts/config', {
+    method: 'PUT',
+    data,
+  });
+
+export const triggerNodeAlertCheck = () =>
+  request<{ checked: number; alertsSent: number }>('/api/nodes/alerts/check', {
+    method: 'POST',
+  });
+
+export type MasterAlertChannel = {
+  id: string;
+  name: string;
+  kind: string;
+  enabled: boolean;
+};
+
+export const listMasterAlertChannels = async (signal?: AbortSignal) => {
+  const res = await request<{ list: MasterAlertChannel[] }>(
+    '/api/settings/alerts/channels',
+    {
+      signal,
+      headers: { 'X-Panel-Node': 'local' },
+    },
+  );
+  return Array.isArray(res?.list) ? res.list : [];
+};
+
+export type BatchExecResult = {
+  id: string;
+  name: string;
+  success: boolean;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  truncated?: boolean;
+  timedOut?: boolean;
+  error?: string;
+};
+
+export const batchExecNodes = (data: {
+  nodeIds: string[];
+  command: string;
+  timeoutSeconds?: number;
+}) =>
+  request<{ results: BatchExecResult[] }>('/api/nodes/exec', {
+    method: 'POST',
+    data,
+  });

@@ -7,6 +7,7 @@ import { removeCachedRows } from '../../utils/removeCachedRows';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { request } from '../../api/client';
 import { formatTime } from '../../utils/format';
+import { withNodeQuery } from '../../utils/nodeUrl';
 type Entry = {
   id: string;
   backupId: string;
@@ -125,7 +126,9 @@ export default function DatabaseTrash({
               <Space>
                 <Button
                   type="link"
-                  href={`/api/db/backups/${row.backupId}/download`}
+                  href={withNodeQuery(
+                    `/api/db/backups/${row.backupId}/download`,
+                  )}
                 >
                   {translate('ui.download_3')}
                 </Button>

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { me } from '../api/auth';
 import { APIError } from '../api/client';
+import { useNodeStore } from '../stores/node';
+import { buildWebSocketURL } from '../utils/nodeUrl';
 // 浏览器不公开握手状态码；失败后用受保护接口确认会话，不绕过安全入口。
 export function useWebSocket<T>(
   path: string,
   onPoint: (point: T) => void,
   subscription?: string,
 ) {
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const current = useRef<WebSocket>();
   const pending = useRef(subscription);
   const onPointRef = useRef(onPoint);
@@ -25,9 +28,7 @@ export function useWebSocket<T>(
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     const connect = () => {
-      socket = new WebSocket(
-        `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${path}`,
-      );
+      socket = new WebSocket(buildWebSocketURL(path, activeNodeId));
       current.current = socket;
       socket.onopen = () => {
         if (pending.current) socket.send(pending.current);
@@ -81,6 +82,6 @@ export function useWebSocket<T>(
       socket.close();
       current.current = undefined;
     };
-  }, [path]);
+  }, [path, activeNodeId]);
   return state;
 }

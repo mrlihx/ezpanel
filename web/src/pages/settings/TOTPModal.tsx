@@ -20,6 +20,7 @@ import {
   type TOTPSetup,
 } from '../../api/auth';
 import { SPACING } from '../../styles/tokens';
+import { useNodeStore } from '../../stores/node';
 
 export default function TOTPModal({
   mode,
@@ -35,9 +36,10 @@ export default function TOTPModal({
   const [submitting, setSubmitting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [overrideSetup, setOverrideSetup] = useState<TOTPSetup>();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
 
   const setupQuery = useQuery({
-    queryKey: ['panel-totp-setup'],
+    queryKey: ['panel-totp-setup', activeNodeId],
     queryFn: () => setupTOTP(false),
     enabled: mode === 'enable',
     gcTime: 0,

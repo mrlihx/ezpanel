@@ -22,9 +22,10 @@ type Module interface {
 	Routes(*gin.RouterGroup)
 }
 type Options struct {
-	Auth  *auth.Service
-	Tasks *task.Manager
-	Dev   bool
+	Auth      *auth.Service
+	Tasks     *task.Manager
+	NodeProxy gin.HandlerFunc
+	Dev       bool
 }
 type Server struct {
 	*gin.Engine
@@ -80,6 +81,9 @@ func New(options Options) (*Server, error) {
 			}
 		}
 	}, options.Auth.SourceGuard())
+	if options.NodeProxy != nil {
+		router.Use(options.NodeProxy)
+	}
 	options.Auth.Routes(router.Group(""))
 	protected := router.Group("")
 	if options.Tasks != nil {

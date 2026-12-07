@@ -14,6 +14,7 @@ import { Download, Pause, Play, RotateCcw, Trash2 } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import { LOCAL_NODE_ID } from '../../stores/node';
 import { MONO_FONT, TERMINAL_COLORS } from '../../styles/tokens';
 
 export type TerminalRecording = {
@@ -26,9 +27,14 @@ export type TerminalRecording = {
 
 const STORAGE_KEY = 'ezpanel.terminal.recordings.v1';
 
-export function loadTerminalRecordings(): TerminalRecording[] {
+function recordingsStorageKey(nodeId?: string): string {
+  const id = (nodeId ?? '').trim();
+  return !id || id === LOCAL_NODE_ID ? STORAGE_KEY : `${STORAGE_KEY}:${id}`;
+}
+
+export function loadTerminalRecordings(nodeId?: string): TerminalRecording[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(recordingsStorageKey(nodeId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as TerminalRecording[]) : [];
@@ -37,11 +43,14 @@ export function loadTerminalRecordings(): TerminalRecording[] {
   }
 }
 
-export function saveTerminalRecordings(list: TerminalRecording[]) {
+export function saveTerminalRecordings(
+  list: TerminalRecording[],
+  nodeId?: string,
+) {
   try {
     // Keep at most 5 recordings to respect localStorage limits.
     const trimmed = list.slice(0, 5);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+    localStorage.setItem(recordingsStorageKey(nodeId), JSON.stringify(trimmed));
   } catch {
     // Ignore storage quota errors cleanly.
   }

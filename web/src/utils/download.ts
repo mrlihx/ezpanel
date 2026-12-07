@@ -1,5 +1,7 @@
 import { t as translate } from '../i18n';
 import { useAuth } from '../stores/auth';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
+import { withNodeQuery } from './nodeUrl';
 
 export function saveBlob(content: Blob | string, name: string, mime?: string) {
   const blob =
@@ -19,9 +21,14 @@ export async function fetchDownload(
   fallbackName: string,
   fallbackError = translate('ui.file_download_failed'),
 ) {
-  const response = await fetch(url, {
+  const activeNodeId = useNodeStore.getState().activeNodeId;
+  const headers: Record<string, string> = { 'X-Panel-Request': '1' };
+  if (activeNodeId && activeNodeId !== LOCAL_NODE_ID) {
+    headers['X-Panel-Node'] = activeNodeId;
+  }
+  const response = await fetch(withNodeQuery(url, activeNodeId), {
     credentials: 'same-origin',
-    headers: { 'X-Panel-Request': '1' },
+    headers,
   });
   if (!response.ok) {
     let msg = fallbackError;
@@ -33,7 +40,10 @@ export async function fetchDownload(
     } catch {
       // 非 JSON 响应（如反代 502/504 HTML）回退到默认错误提示。
     }
-    if (code === 1002 || response.status === 401) {
+    if (
+      (code === 1002 || response.status === 401) &&
+      activeNodeId === LOCAL_NODE_ID
+    ) {
       useAuth.getState().setUser(null);
       if (location.pathname !== '/login') {
         location.assign(

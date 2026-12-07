@@ -23,6 +23,8 @@ export const moduleNames: Record<string, string> = {
   toolbox: translate('ui.system_tools'),
   oplog: translate('ui.log_management'),
   auth: translate('ui.authentication'),
+  node: translate('ui.multi_node_management'),
+  'node-proxy': translate('ui.node_proxy_operation'),
 };
 export function LogOutput({
   data,

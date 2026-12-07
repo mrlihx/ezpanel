@@ -764,3 +764,6 @@ func physicalDisks(stats map[string]disk.IOCountersStat, root string) map[string
 
 // Snapshot 供经授权的插件 Host 读取同一采样结果。
 func (m *Module) Snapshot() Overview { m.mu.RLock(); defer m.mu.RUnlock(); return m.overview }
+
+// SnapshotPoint 返回最新一次采样点（含实时网络上下行速率）。
+func (m *Module) SnapshotPoint() Point { m.mu.RLock(); defer m.mu.RUnlock(); return m.point }

@@ -1,5 +1,10 @@
 import { t as translate } from '../../i18n';
-import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  Navigate,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
 import { useEffect, useState } from 'react';
@@ -39,6 +44,13 @@ import {
 } from '../../api/settings';
 import { pages } from '../../layouts/menuItems';
 import { useAuth, useIsAdmin } from '../../stores/auth';
+import {
+  getActiveNodeOrigin,
+  LOCAL_NODE_ID,
+  useNodeStore,
+} from '../../stores/node';
+import { updateNode } from '../../api/node';
+import NodeAgentModal from '../../components/NodeAgentModal';
 import { useTheme } from '../../stores/theme';
 import { language, t } from '../../i18n';
 import { LAYOUT } from '../../styles/tokens';
@@ -116,6 +128,9 @@ function PanelSettingsPage() {
   const { section, alertTab } = useParams();
   const currentUser = useAuth((s) => s.user);
   const isAdmin = useIsAdmin();
+  const navigate = useNavigate();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  const isLocalNode = activeNodeId === LOCAL_NODE_ID;
   const legacyAlert = params.get('alertTab');
   const { tab, loading, invalid, selectTab } = useRoutedTab(
     'settings',
@@ -136,7 +151,7 @@ function PanelSettingsPage() {
     },
   );
   const query = useQuery({
-    queryKey: ['panel-settings', currentUser?.id],
+    queryKey: ['panel-settings', currentUser?.id, activeNodeId],
     queryFn: panelSettings,
   });
   useSectionRefresh(
@@ -144,12 +159,12 @@ function PanelSettingsPage() {
     tab === 'basic' || tab === 'network' ? query.refetch : undefined,
   );
   const totpQuery = useQuery({
-    queryKey: ['panel-totp'],
+    queryKey: ['panel-totp', activeNodeId],
     queryFn: totpStatus,
     enabled: isAdmin,
   });
   const ssoQuery = useQuery({
-    queryKey: ['panel-sso'],
+    queryKey: ['panel-sso', activeNodeId],
     queryFn: ssoConfig,
     enabled: isAdmin,
   });
@@ -171,6 +186,7 @@ function PanelSettingsPage() {
   const [ssoSaving, setSsoSaving] = useState(false);
   const [uaModalOpen, setUaModalOpen] = useState(false);
   const [unauthModalOpen, setUnauthModalOpen] = useState(false);
+  const [nodeAgentOpen, setNodeAgentOpen] = useState(false);
   const [choosingDir, setChoosingDir] = useState<'siteRoot' | 'backupRoot'>();
   const [basicForm] = Form.useForm();
   const [networkForm] = Form.useForm();
@@ -219,7 +235,7 @@ function PanelSettingsPage() {
   const { mode, setMode } = useTheme();
   const pluginsQuery = usePluginList();
   const usersQuery = useQuery({
-    queryKey: ['panel-users'],
+    queryKey: ['panel-users', activeNodeId],
     queryFn: listUsers,
     enabled: isAdmin,
     retry: false,
@@ -228,7 +244,10 @@ function PanelSettingsPage() {
     setBusiness(true);
     try {
       const data = await job();
-      client.setQueryData(['panel-settings', currentUser?.id], data);
+      client.setQueryData(
+        ['panel-settings', currentUser?.id, activeNodeId],
+        data,
+      );
       if (tab === 'basic') {
         basicForm.setFields(
           BASIC_FIELDS.map((name) => ({
@@ -238,7 +257,9 @@ function PanelSettingsPage() {
           })),
         );
       }
-      setUser(await me());
+      if (isLocalNode) {
+        setUser(await me());
+      }
       void client.invalidateQueries({ queryKey: ['app-versions'] });
       void client.invalidateQueries({ queryKey: ['software-catalog'] });
       message.success(translate('ui.settings_saved_and_effective'));
@@ -251,6 +272,36 @@ function PanelSettingsPage() {
     try {
       const result = await saveNetwork(values);
       if (result.loginRequired) {
+        if (!isLocalNode) {
+          let nextEndpoint = '';
+          try {
+            nextEndpoint = new URL(result.loginUrl).origin;
+          } catch {
+            // Keep empty if unparseable.
+          }
+          setSSLOpen(false);
+          modal.confirm({
+            title: translate('ui.node_remote_endpoint_changed_title'),
+            content: translate(
+              'ui.node_remote_endpoint_changed_desc',
+              nextEndpoint || result.loginUrl,
+            ),
+            okText: nextEndpoint
+              ? translate('ui.node_sync_endpoint_btn')
+              : translate('ui.node_enter_center'),
+            cancelText: translate('ui.close_2'),
+            onOk: async () => {
+              if (nextEndpoint) {
+                await updateNode(activeNodeId, { endpoint: nextEndpoint });
+                await client.invalidateQueries({ queryKey: ['panel-nodes'] });
+                void message.success(translate('ui.node_endpoint_synced'));
+              } else {
+                navigate('/nodes');
+              }
+            },
+          });
+          return;
+        }
         window.location.assign(result.loginUrl);
         return;
       }
@@ -506,11 +557,25 @@ function PanelSettingsPage() {
                     {
                       new URL(
                         `/${data.entry}`,
-                        data.publicUrl || window.location.origin,
+                        data.publicUrl || getActiveNodeOrigin(),
                       ).href
                     }
                   </Typography.Text>
                 </Form.Item>
+                {isAdmin && isLocalNode && (
+                  <Form.Item label={translate('ui.node_agent_title')}>
+                    <Space.Compact style={{ width: '100%' }}>
+                      <Input
+                        value={translate('ui.node_agent_settings_summary')}
+                        readOnly
+                        aria-label={translate('ui.node_agent_title')}
+                      />
+                      <Button onClick={() => setNodeAgentOpen(true)}>
+                        {translate('ui.settings_2')}
+                      </Button>
+                    </Space.Compact>
+                  </Form.Item>
+                )}
                 {isAdmin && (
                   <>
                     <Form.Item label={translate('ui.panel_accounts_2')}>
@@ -519,7 +584,9 @@ function PanelSettingsPage() {
                           value={
                             (usersQuery.data?.length ?? 0) > 1
                               ? t('ui.panel_accounts', usersQuery.data!.length)
-                              : (currentUser?.username ?? data.username)
+                              : isLocalNode
+                                ? (currentUser?.username ?? data.username)
+                                : data.username
                           }
                           readOnly
                           aria-label={translate('ui.panel_accounts_2')}
@@ -531,7 +598,7 @@ function PanelSettingsPage() {
                     </Form.Item>
                   </>
                 )}
-                {!isAdmin && (
+                {!isAdmin && isLocalNode && (
                   <OwnPasswordSetting
                     username={currentUser?.username ?? data.username}
                   />
@@ -597,10 +664,15 @@ function PanelSettingsPage() {
                                 clientId: sso.clientId,
                                 subject: sso.subject,
                               });
-                              client.setQueryData(['panel-sso'], updated);
-                              void client.invalidateQueries({
-                                queryKey: ['panel-branding'],
-                              });
+                              client.setQueryData(
+                                ['panel-sso', activeNodeId],
+                                updated,
+                              );
+                              if (isLocalNode) {
+                                void client.invalidateQueries({
+                                  queryKey: ['panel-branding'],
+                                });
+                              }
                               message.success(
                                 checked
                                   ? translate('ui.single_sign_on_enabled')
@@ -897,10 +969,14 @@ function PanelSettingsPage() {
       />
       <UsersModal
         open={usersModalOpen}
-        currentUsername={currentUser?.username ?? data.username}
+        currentUsername={
+          isLocalNode ? (currentUser?.username ?? data.username) : data.username
+        }
         onClose={() => {
           setUsersModalOpen(false);
-          void client.invalidateQueries({ queryKey: ['panel-users'] });
+          void client.invalidateQueries({
+            queryKey: ['panel-users', activeNodeId],
+          });
         }}
       />
       {choosingDir && (
@@ -940,7 +1016,9 @@ function PanelSettingsPage() {
           onSuccess={async () => {
             await Promise.all([
               totpQuery.refetch(),
-              client.invalidateQueries({ queryKey: ['panel-branding'] }),
+              ...(isLocalNode
+                ? [client.invalidateQueries({ queryKey: ['panel-branding'] })]
+                : []),
             ]);
           }}
           onClose={() => setTotpModalMode(null)}
@@ -983,6 +1061,12 @@ function PanelSettingsPage() {
             setUnauthModalOpen(false);
           }}
           onClose={() => setUnauthModalOpen(false)}
+        />
+      )}
+      {isAdmin && isLocalNode && (
+        <NodeAgentModal
+          open={nodeAgentOpen}
+          onClose={() => setNodeAgentOpen(false)}
         />
       )}
     </>

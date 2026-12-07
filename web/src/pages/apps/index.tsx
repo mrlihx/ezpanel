@@ -48,6 +48,7 @@ import { registries } from '../../api/docker';
 import { pluginStatusLabel, type Plugin } from '../../api/plugin';
 import PluginsPage from '../plugins';
 import { useMessageBox } from '../../stores/messageBox';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
 import SectionTabs from '../../components/SectionTabs';
@@ -65,6 +66,7 @@ type AppRow = Application & { plugin?: Plugin };
 const runtimeApps = ['python', 'nodejs', 'go', 'java', 'tomcat'];
 export default function AppStorePage() {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const { modal, message } = App.useApp();
   const client = useQueryClient();
   const query = useQuery({
@@ -189,7 +191,9 @@ export default function AppStorePage() {
   const containerInstall = sources.data?.container === true;
   const phpInstall =
     operation?.action === 'install' && operation.app.id.startsWith('php-');
-  const sourcePreference = `ezpanel.install-source.${containerInstall ? 'docker' : operation?.app.id}`;
+  const nodeSuffix =
+    activeNodeId && activeNodeId !== LOCAL_NODE_ID ? `.${activeNodeId}` : '';
+  const sourcePreference = `ezpanel.install-source${nodeSuffix}.${containerInstall ? 'docker' : operation?.app.id}`;
   const registryList = useQuery({
     queryKey: ['docker-registries'],
     queryFn: registries,

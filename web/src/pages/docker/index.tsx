@@ -19,6 +19,7 @@ import { LAYOUT } from '../../styles/tokens';
 import useDockerPage from './useDockerPage';
 import RouteNotFound from '../../router/RouteNotFound';
 import { useCanViewDocker, useIsAdmin } from '../../stores/auth';
+import { withNodeQuery } from '../../utils/nodeUrl';
 
 const ComposeWorkspace = lazy(() => import('./compose'));
 const ContainerManager = lazy(() => import('./ContainerManager'));
@@ -560,7 +561,9 @@ function DockerManagement() {
               };
               if (result.export) {
                 const link = document.createElement('a');
-                link.href = `/api/docker/images/${encodeURIComponent(result.imageId)}/archive?image=${encodeURIComponent(result.image)}`;
+                link.href = withNodeQuery(
+                  `/api/docker/images/${encodeURIComponent(result.imageId)}/archive?image=${encodeURIComponent(result.image)}`,
+                );
                 link.download = '';
                 link.click();
               }

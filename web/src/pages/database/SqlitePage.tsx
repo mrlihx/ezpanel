@@ -50,7 +50,7 @@ import {
 } from '../../api/sqlite';
 import { formatSize } from '../../utils/format';
 import { LAYOUT, SPACING } from '../../styles/tokens';
-import { useAuth } from '../../stores/auth';
+import { useNodeSiteRoot } from '../../hooks/useNodeSiteRoot';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import LocalBackupsModal from '../../components/LocalBackupsModal';
 import FilePicker from '../file/FilePicker';
@@ -606,7 +606,7 @@ export default function SqlitePage() {
   const navigate = useNavigate();
   const { message, modal } = App.useApp();
   const client = useQueryClient();
-  const siteRoot = useAuth((state) => state.user?.siteRoot) || '/www/wwwroot';
+  const siteRoot = useNodeSiteRoot();
   const [keyword, setKeyword] = useState('');
   const [listPage, setListPage] = useState(1);
   const [listSize, setListSize] = useState(20);

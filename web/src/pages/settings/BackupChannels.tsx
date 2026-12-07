@@ -24,6 +24,7 @@ import {
   PANEL_CONFIG_EXPORT_URL,
   type PanelConfigImportResult,
 } from '../../api/backup';
+import { withNodeQuery } from '../../utils/nodeUrl';
 import {
   backupChannelProviders,
   backupChannels,
@@ -184,7 +185,10 @@ export default function BackupChannels() {
               {translate('ui.export_the_configuration_of_a_website_a_planned')}
             </Typography.Text>
             <Space wrap>
-              <Button type="primary" href={PANEL_CONFIG_EXPORT_URL}>
+              <Button
+                type="primary"
+                href={withNodeQuery(PANEL_CONFIG_EXPORT_URL)}
+              >
                 {translate('ui.export_panel_profile')}
               </Button>
               <Button onClick={openImportModal}>

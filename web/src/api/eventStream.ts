@@ -1,6 +1,8 @@
 import { t as translate } from '../i18n';
 import { language } from '../i18n';
 import { me } from './auth';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
+import { isLocalOnlyAPIPath } from '../utils/nodeUrl';
 
 export function openEventStream(
   url: string,
@@ -9,6 +11,14 @@ export function openEventStream(
 ) {
   const streamURL = new URL(url, window.location.origin);
   streamURL.searchParams.set('uiLanguage', language);
+  const activeNodeId = useNodeStore.getState().activeNodeId;
+  if (
+    activeNodeId &&
+    activeNodeId !== LOCAL_NODE_ID &&
+    !isLocalOnlyAPIPath(streamURL.pathname)
+  ) {
+    streamURL.searchParams.set('_node', activeNodeId);
+  }
   const source = new EventSource(streamURL);
   for (const [name, listen] of Object.entries(listeners))
     source.addEventListener(name, (event: MessageEvent<string>) => {

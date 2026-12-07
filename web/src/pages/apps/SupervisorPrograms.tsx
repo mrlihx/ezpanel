@@ -20,6 +20,7 @@ import {
 } from '../../api/supervisor';
 import SupervisorProgramEditor from './SupervisorProgramEditor';
 import SupervisorLogs from './SupervisorLogs';
+import { withNodeRoute } from '../../utils/nodeUrl';
 import './supervisor.css';
 
 export default function SupervisorPrograms({
@@ -193,7 +194,9 @@ export default function SupervisorPrograms({
                     type="text"
                     aria-label={translate('ui.open_run_directory')}
                     icon={<FolderOpen size={16} />}
-                    href={`/files?path=${encodeURIComponent(row.directory)}`}
+                    href={withNodeRoute(
+                      `/files?path=${encodeURIComponent(row.directory)}`,
+                    )}
                     target="_blank"
                   />
                 </Tooltip>

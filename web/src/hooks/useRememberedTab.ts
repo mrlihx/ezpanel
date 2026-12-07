@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../stores/auth';
+import { useNodeStore } from '../stores/node';
 import { request } from '../api/client';
 
 export type Section =
@@ -25,7 +26,8 @@ export type Section =
   | 'ssh'
   | 'dockerSettings'
   | 'terminal'
-  | 'dockerCompose';
+  | 'dockerCompose'
+  | 'nodes';
 type Navigation = Partial<Record<Section, string>>;
 
 export function useRememberedTab(
@@ -35,8 +37,9 @@ export function useRememberedTab(
   isDynamicTab?: (tab: string) => boolean,
 ) {
   const username = useAuth((state) => state.user?.username);
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const client = useQueryClient();
-  const queryKey = ['navigation', username];
+  const queryKey = ['navigation', username, activeNodeId];
   const preferences = useQuery({
     queryKey,
     queryFn: () =>

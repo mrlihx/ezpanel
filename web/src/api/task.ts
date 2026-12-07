@@ -1,5 +1,6 @@
 import { panelTaskSubmitted, request } from './client';
 import { openEventStream } from './eventStream';
+import { PANEL_NODE_CHANGED_EVENT } from '../utils/nodeUrl';
 export type Task = {
   taskId: string;
   module: string;
@@ -228,6 +229,7 @@ export function subscribeTaskChanges(
     document.addEventListener('visibilitychange', refreshTaskChanges);
     window.addEventListener(panelTaskSubmitted, refreshTaskChanges);
     window.addEventListener('online', refreshTaskChanges);
+    window.addEventListener(PANEL_NODE_CHANGED_EVENT, resetTaskChangesOnNode);
   }
   refreshTaskChanges();
   return () => {
@@ -236,8 +238,19 @@ export function subscribeTaskChanges(
       document.removeEventListener('visibilitychange', refreshTaskChanges);
       window.removeEventListener(panelTaskSubmitted, refreshTaskChanges);
       window.removeEventListener('online', refreshTaskChanges);
+      window.removeEventListener(
+        PANEL_NODE_CHANGED_EVENT,
+        resetTaskChangesOnNode,
+      );
       taskChangesRunning = false;
       refreshTaskChanges();
     }
   };
+}
+
+function resetTaskChangesOnNode() {
+  for (const listener of taskChangeListeners) {
+    listener.revision = undefined;
+  }
+  refreshTaskChanges();
 }

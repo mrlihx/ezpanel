@@ -1,6 +1,8 @@
 import { t as translate } from '../i18n';
 import { request } from './client';
 import { waitForTask } from './task';
+import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
+import { withNodeQuery } from '../utils/nodeUrl';
 export type FileEntry = {
   remark: string;
   remarkReadonly: boolean;
@@ -106,13 +108,21 @@ export const canPreviewFile = (entry: FileEntry) =>
 export const isMarkdownFile = (name: string) => /\.(md|markdown)$/i.test(name);
 
 export const filePreviewUrl = (path: string) =>
-  `/api/files/preview?path=${encodeURIComponent(path)}`;
+  withNodeQuery(`/api/files/preview?path=${encodeURIComponent(path)}`);
 
 export async function downloadFile(target: string) {
-  const url = `/api/files/download?path=${encodeURIComponent(target)}`;
+  const url = withNodeQuery(
+    `/api/files/download?path=${encodeURIComponent(target)}`,
+  );
+  const activeNodeId = useNodeStore.getState().activeNodeId;
+  const headers: Record<string, string> = {};
+  if (activeNodeId && activeNodeId !== LOCAL_NODE_ID) {
+    headers['X-Panel-Node'] = activeNodeId;
+  }
   const check = await fetch(url, {
     method: 'HEAD',
     credentials: 'same-origin',
+    headers,
   });
   if (!check.ok) {
     await files('/download', { method: 'HEAD', params: { path: target } });

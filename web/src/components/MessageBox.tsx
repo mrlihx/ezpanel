@@ -11,6 +11,7 @@ import ContentSizedTable from './ContentSizedTable';
 import { listTasks, type TaskSummary } from '../api/task';
 import { TaskCancelButton, TaskContent } from './TaskDrawer';
 import { useMessageBox } from '../stores/messageBox';
+import { useNodeStore } from '../stores/node';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import { formatTime } from '../utils/format';
 import './MessageBox.css';
@@ -53,6 +54,7 @@ export default function MessageBox({
 }) {
   const box = useMessageBox();
   const client = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const { md } = Grid.useBreakpoint();
   const [page, setPage] = useState(1);
   const [runningPage, setRunningPage] = useState(1);
@@ -65,7 +67,7 @@ export default function MessageBox({
   );
   const activeRunningPage = Math.min(runningPage, lastRunningPage);
   const otherRunningPage = useQuery({
-    queryKey: ['message-box-tasks', 'running', activeRunningPage],
+    queryKey: ['message-box-tasks', 'running', activeNodeId, activeRunningPage],
     queryFn: ({ signal }) =>
       listTasks(
         {
@@ -80,7 +82,7 @@ export default function MessageBox({
   });
   const runningTasks = activeRunningPage === 1 ? running : otherRunningPage;
   const messages = useQuery({
-    queryKey: ['message-box-tasks', 'finished', page],
+    queryKey: ['message-box-tasks', 'finished', activeNodeId, page],
     queryFn: ({ signal }) =>
       listTasks(
         {
@@ -95,7 +97,7 @@ export default function MessageBox({
     staleTime: 0,
   });
   const history = useQuery({
-    queryKey: ['message-box-tasks', 'history'],
+    queryKey: ['message-box-tasks', 'history', activeNodeId],
     queryFn: ({ signal }) =>
       listTasks(
         { scope: 'message-box', status: 'finished', page_size: 1 },

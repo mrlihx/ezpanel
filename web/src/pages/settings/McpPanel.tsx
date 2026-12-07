@@ -54,6 +54,7 @@ import {
   type McpToolPermissions,
 } from '../../api/mcp';
 import { MONO_FONT, SPACING } from '../../styles/tokens';
+import { getActiveNodeOrigin, useNodeStore } from '../../stores/node';
 import { saveBlob } from '../../utils/download';
 import { formatTime } from '../../utils/format';
 import {
@@ -234,14 +235,20 @@ export default function McpPanel({ publicUrl }: Props) {
     [credsQuery.data?.list],
   );
 
+  const activeNodeEndpoint = useNodeStore(
+    (s) => s.nodes.find((n) => n.id === s.activeNodeId)?.endpoint ?? '',
+  );
   const endpointUrl = useMemo(() => {
     if (!status) return '';
-    const url = new URL(window.location.origin);
+    const baseOrigin = activeNodeEndpoint
+      ? getActiveNodeOrigin()
+      : window.location.origin;
+    const url = new URL(baseOrigin);
     if (publicUrl) url.hostname = new URL(publicUrl, url).hostname;
     url.protocol = `${status.scheme}:`;
     url.port = String(status.port);
     return new URL(status.endpoint, url).href;
-  }, [publicUrl, status]);
+  }, [activeNodeEndpoint, publicUrl, status]);
 
   const credentialSecret =
     secretResult?.id === selectedCredId ? secretResult : undefined;

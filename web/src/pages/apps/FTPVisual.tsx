@@ -18,6 +18,7 @@ import { RotateCw } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from '../../api/client';
 import ContentSizedTable from '../../components/ContentSizedTable';
+import { getActiveNodeOrigin, useNodeStore } from '../../stores/node';
 import HostToolDirectory from './HostToolDirectory';
 
 type Settings = {
@@ -58,14 +59,23 @@ export function FTPServiceSettings() {
       message.success(translate('ui.pure_ftpd_settings_saved'));
     },
   });
+  useNodeStore((s) => s.activeNodeId);
+  useNodeStore((s) => s.nodes);
   const data = query.data;
   if (query.isLoadingError)
     return <Alert type="error" message={query.error.message} />;
   if (!data) return null;
+  const activeHostname = (() => {
+    try {
+      return new URL(getActiveNodeOrigin()).hostname;
+    } catch {
+      return window.location.hostname;
+    }
+  })();
   const host =
     data.address && !['0.0.0.0', '::'].includes(data.address)
       ? data.address
-      : window.location.hostname;
+      : activeHostname;
   const address =
     host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
   return (
