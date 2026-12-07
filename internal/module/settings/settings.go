@@ -153,10 +153,36 @@ func (m *Module) read(c *gin.Context) {
 		}
 	}
 	policy := m.auth.SecurityPolicy()
-	user := auth.Current(c).User
+	session := auth.Current(c)
+	user := session.User
 	groups := m.readMenuGroups(user)
 	c.Header("Cache-Control", "no-store")
-	response.OK(c, gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readHiddenMenus(user), "menuOrder": m.readMenuOrder(user, groups), "menuGroups": groups, "username": user.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML})
+	data := gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readHiddenMenus(user), "menuOrder": m.readMenuOrder(user, groups), "menuGroups": groups, "username": user.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML}
+	if !session.IsAPIToken && user.Role == "admin" && s.TLSKey != "" {
+		if keyData, err := os.ReadFile(s.TLSKey); err == nil {
+			data["privateKey"] = privateKeyPEM(keyData)
+		}
+	}
+	response.OK(c, data)
+}
+
+func privateKeyPEM(data []byte) string {
+	var out strings.Builder
+	rest := data
+	for {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if strings.Contains(block.Type, "PRIVATE KEY") {
+			out.Write(pem.EncodeToMemory(block))
+		}
+		rest = next
+	}
+	if out.Len() > 0 {
+		return out.String()
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func validHideableMenuKey(key string) bool {

@@ -141,6 +141,12 @@
   white-space: nowrap;
 }
 @media (max-width: 767px) {
+  .ssh-log-location {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .audit-operation-table .content-sized-fill .content-sized-cell,
   .audit-operation-table .audit-log-target,
   .audit-operation-table .audit-log-preview {

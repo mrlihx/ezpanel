@@ -11,7 +11,7 @@
 # 1. 基础元数据（在应用商店列表与「设置 → 服务 → 基本信息」展示）
 id: ezpanel-demo-plugin
 name: EzPanel演示插件
-version: "0.2.1"
+version: "0.2.2"
 description: EzPanel SDK 1 / Host v1 全能力官方演示插件：覆盖隔离前端、Linux systemd 沙箱、全部 Host API、扩展渠道、定时/工作流/Webhook 任务、事件订阅与资源菜单
 author: EzPanel
 homepage: "https://github.com/mrlihx/ezpanel"
@@ -341,6 +341,9 @@ translations:
     env.AUTO_NOTIFY.help: Send a panel notification with Host.Notify when a quick check finishes.
     env.INSPECT_MODE.label: Inspection mode
     env.INSPECT_MODE.help: Choose standard, strict, or verbose to control the detail in the inspection summary.
+    env.INSPECT_MODE.options.standard: Standard
+    env.INSPECT_MODE.options.strict: Strict
+    env.INSPECT_MODE.options.verbose: Verbose
     env.SAMPLE_FILE.label: Sample file path
     env.SAMPLE_FILE.help: Select an absolute file path on the server. File access is still limited to fsRoots.
     env.WORK_DIR.label: Default working directory
@@ -349,6 +352,8 @@ translations:
     backupProvider.fields.access-token.label: Access token (stored encrypted)
     backupProvider.fields.quota-mb.label: Maximum file size in MiB (leave blank for no limit)
     backupProvider.fields.storage-tier.label: Storage tier
+    backupProvider.fields.storage-tier.options.standard: Standard
+    backupProvider.fields.storage-tier.options.archive: Archive
     jobs.quick-inspect.params.TARGET_LABEL.label: Check label
     jobs.quick-inspect.params.TARGET_LABEL.help: Add a label to identify this check in task logs and run history.
     jobs.quick-inspect.params.SAMPLE_COUNT.label: Sample count
@@ -357,5 +362,15 @@ translations:
     jobs.quick-inspect.params.SEND_NOTICE.help: Send a notification with Host.Notify when the job finishes if a notification channel is authorized.
     jobs.quick-inspect.params.LEVEL.label: Inspection depth
     jobs.quick-inspect.params.LEVEL.help: Choose normal or deep inspection.
+    jobs.quick-inspect.params.LEVEL.options.normal: Normal
+    jobs.quick-inspect.params.LEVEL.options.deep: Deep
     jobs.staged-workflow.params.NOTE.label: Run note
     jobs.staged-workflow.params.NOTE.help: Provide a note when running the job manually, from a Cron schedule, or through a webhook.
+  zh-CN:
+    env.INSPECT_MODE.options.standard: 标准
+    env.INSPECT_MODE.options.strict: 严格
+    env.INSPECT_MODE.options.verbose: 详细
+    backupProvider.fields.storage-tier.options.standard: 标准
+    backupProvider.fields.storage-tier.options.archive: 归档
+    jobs.quick-inspect.params.LEVEL.options.normal: 常规
+    jobs.quick-inspect.params.LEVEL.options.deep: 深度

@@ -10,10 +10,12 @@ import { formatBytes, regionLabel } from './shared';
 export default function RequestLogDetail({
   row,
   title = translate('ui.details_of_the_request'),
+  wideOnDesktop = false,
   onClose,
 }: {
   row: MonitorAccessLogItem | null;
   title?: string;
+  wideOnDesktop?: boolean;
   onClose: () => void;
 }) {
   const recordedText = (value: string) =>
@@ -32,7 +34,8 @@ export default function RequestLogDetail({
     <Modal
       open={!!row}
       title={title}
-      width={720}
+      className={wideOnDesktop ? 'site-monitor-request-detail' : undefined}
+      width={wideOnDesktop ? { xs: 720, lg: 920 } : 720}
       footer={null}
       onCancel={onClose}
     >

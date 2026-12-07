@@ -1160,6 +1160,7 @@ export default function ContainerManager({
       open
       title={translate('ui.containers_3', currentName)}
       width={LAYOUT.toolboxWidth}
+      className={tab === 'logs' ? 'docker-container-log-modal' : undefined}
       centered
       footer={null}
       maskClosable={false}

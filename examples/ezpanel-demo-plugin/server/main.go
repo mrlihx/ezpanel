@@ -1,10 +1,10 @@
 // Package main 实现 EzPanel演示插件 的服务端。
 //
 // 本服务基于官方 github.com/mrlihx/ezpanel/sdk/go/panelsdk 构建，完整演示：
-// 1. 环境变量与敏感配置解析（严禁向日志或接口回显秘密明文）；
-// 2. 全部 8 个面板回调协议（OnJob / OnEvent / OnBackupStorage / OnNotification /
-//    OnDNSChange / OnDeployment / OnService / OnMonitorCheck）；
-// 3. 全部 Host v1 代理接口封装（核心概览、KV、系统与监控、六大资源、受控文件系统、安全与审计）。
+//  1. 环境变量与敏感配置解析（严禁向日志或接口回显秘密明文）；
+//  2. 全部 8 个面板回调协议（OnJob / OnEvent / OnBackupStorage / OnNotification /
+//     OnDNSChange / OnDeployment / OnService / OnMonitorCheck）；
+//  3. 全部 Host v1 代理接口封装（核心概览、KV、系统与监控、六大资源、受控文件系统、安全与审计）。
 package main
 
 import (
@@ -38,7 +38,7 @@ func loadPluginConfig() (pluginConfig, error) {
 	}
 	greeting := os.Getenv("GREETING")
 	if greeting == "" {
-		greeting = "你好，欢迎体验 EzPanel演示插件"
+		greeting = defaultGreeting
 	}
 	return pluginConfig{
 		Greeting:      greeting,
@@ -52,7 +52,7 @@ func loadPluginConfig() (pluginConfig, error) {
 	}, nil
 }
 
-func executeService(caller, name string, raw []byte, state *StateStore) (any, error) {
+func executeService(caller, name string, raw []byte, state *StateStore, lang locale) (any, error) {
 	state.AddServiceCall(caller, name, string(raw))
 	switch name {
 	case "echo-service":
@@ -78,7 +78,7 @@ func executeService(caller, name string, raw []byte, state *StateStore) (any, er
 			"probeHealthy": snap.ProbeHealthy,
 		}, nil
 	default:
-		return nil, errors.New("未知插件服务：" + name)
+		return nil, errors.New(lang.text("未知插件服务：", "Unknown plugin service: ") + name)
 	}
 }
 
@@ -210,7 +210,7 @@ func registerCallbacks(p *panelsdk.Plugin, cfg pluginConfig, state *StateStore, 
 		if strings.TrimSpace(call.Caller) == "" {
 			return nil, errors.New("缺少调用方插件标识")
 		}
-		return executeService(call.Caller, call.Name, call.Data, state)
+		return executeService(call.Caller, call.Name, call.Data, state, chinese)
 	}); err != nil {
 		return err
 	}

@@ -108,7 +108,7 @@ func (m *Manager) phpUpgradeImage(ctx context.Context, id string, release Releas
 	if err != nil {
 		return "", err
 	}
-	image, err := m.buildFPMImage(ctx, id, reference, release.Version, false, log)
+	image, err := m.buildFPMImage(ctx, id, reference, release.Version, false, "", log)
 	if err != nil {
 		return "", err
 	}

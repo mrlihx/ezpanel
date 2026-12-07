@@ -3,7 +3,8 @@
 简体中文 · [English](README.en.md)
 
 - **插件 ID**：`ezpanel-demo-plugin`
-- **当前版本**：`0.2.1`
+- **当前版本**：`0.2.2`
+- **界面语言**：自动跟随 EzPanel 的简体中文或英文设置，旧版面板没有提供语言信息时使用简体中文。自定义内容和原始运行日志保留记录时的文字。
 - **作者**：EzPanel
 - **作者主页**：<https://github.com/mrlihx/ezpanel>
 
@@ -41,13 +42,13 @@
 脚本将依次完成：
 1. 安装前端依赖（共享 `react` / `react-dom` / `antd` / `@ant-design/icons` 均设为 external）并执行 `tsc --noEmit && vite build`；
 2. 交叉编译 `linux-amd64` 与 `linux-arm64` 静态后端二进制；
-3. 调用面板仓库 `scripts/pack-plugin.sh`（使用 `internal/plugin.ReadManifest` 进行严格清单与目录校验）生成 `ezpanel-demo-plugin-0.2.1.zip`。
+3. 调用面板仓库 `scripts/pack-plugin.sh`（使用 `internal/plugin.ReadManifest` 进行严格清单与目录校验）生成 `ezpanel-demo-plugin-0.2.2.zip`。
 
 ## 安装与使用指引（应用商店设置窗口）
 
-1. **上传与安装**：在 EzPanel「应用商店 → 导入扩展应用」上传 `ezpanel-demo-plugin-0.2.1.zip`，核对清单权限、风险提示与沙箱边界并确认安装。
+1. **上传与安装**：在 EzPanel「应用商店 → 工具 → 导入应用」上传 `ezpanel-demo-plugin-0.2.2.zip`，核对清单权限、风险提示与沙箱边界并确认安装。
 2. **「设置 → 服务」**：查看运行状态、版本、插件 ID 与作者主页链接（`https://github.com/mrlihx/ezpanel`），执行启用、停用、重启、更新或卸载。
-3. **「设置 → 配置」**：根据字段说明填写必填项 `WEBHOOK_SECRET`（至少 32 字节随机字符串，例如 `openssl rand -hex 24`）及其他 7 种类型演示配置项（支持 JSON 导入/导出）。
+3. **「设置 → 配置」**：根据字段说明填写必填项 `WEBHOOK_SECRET`（至少 32 字节随机字符串，例如 `openssl rand -hex 32`）及其他 7 种类型演示配置项（支持 JSON 导入/导出）。
 4. **「设置 → 授权」**：
    - 网站、容器、数据库、证书、Compose 项目与系统应用均可分别配置「未授权」「全部」或「指定」授权范围；
    - 选择已启用的通知渠道，并将外部凭据绑定到 `demo-api-key` 槽位；
@@ -68,13 +69,17 @@ curl -X POST "https://YOUR_PANEL$PATH_STR" \
   -d "$BODY"
 ```
 
+### 查看中英文效果
+
+从面板「扩展应用」打开插件，在「设置 → 基本设置」切换面板语言，查看菜单、插件标签页、校验提示和概览卡片。前端读取 `sdk.language`，清单提供各入口的译文，后端根据 `Accept-Language` 选择接口提示。用户填写的欢迎语、通知内容和原始日志保留原文。
+
 ## 跨插件服务调用示例
 
 由于单个插件不能声明依赖自身，本插件扮演服务提供方（`services: [echo-service, summary-service]`）。另一个插件可在清单中声明依赖与权限后通过 `Host.CallService` 调用：
 
 ```yaml
 dependencies:
-  ezpanel-demo-plugin: "0.2.1"
+  ezpanel-demo-plugin: "0.2.2"
 permissions:
   - services.call
 ```
@@ -89,6 +94,6 @@ err := p.Host.CallService(ctx, "ezpanel-demo-plugin", "echo-service", map[string
 ```bash
 openssl genpkey -algorithm Ed25519 -out signing.key
 openssl pkey -in signing.key -pubout -out ezpanel-demo-plugin.pub
-openssl dgst -sha256 -binary -out ezpanel-demo-plugin.digest ezpanel-demo-plugin-0.2.1.zip
+openssl dgst -sha256 -binary -out ezpanel-demo-plugin.digest ezpanel-demo-plugin-0.2.2.zip
 openssl pkeyutl -sign -rawin -inkey signing.key -in ezpanel-demo-plugin.digest -out ezpanel-demo-plugin.sig
 ```

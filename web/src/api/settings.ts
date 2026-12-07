@@ -18,6 +18,7 @@ export type PanelSettings = {
   boundDomain: string;
   sslEnabled: boolean;
   certificate: string;
+  privateKey?: string;
   certificateId: string;
   certificateInfo: {
     domains: string[];

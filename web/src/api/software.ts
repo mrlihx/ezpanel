@@ -61,13 +61,18 @@ export async function catalog(signal?: AbortSignal): Promise<Catalog> {
     ),
   };
 }
-export type SourceSelection = { source: string; mirror?: string };
+export type SourceSelection = {
+  source: string;
+  mirror?: string;
+  extensionMirror?: string;
+};
 export const applicationSources = (id: string) =>
   request<{
     list: { value: string; label: string }[];
     current: SourceSelection;
     container?: boolean;
     mirrors?: string[];
+    extensionMirrors?: { value: string; label: string }[];
   }>(`/api/software/${id}/sources`, { silentError: true });
 export const installApplication = (
   id: string,

@@ -58,7 +58,7 @@ export default function PanelSSLModal({
         layout="vertical"
         initialValues={{
           certificate: settings.certificate,
-          privateKey: '',
+          privateKey: settings.privateKey ?? '',
         }}
         onFinish={(values) =>
           void onApply({

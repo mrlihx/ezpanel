@@ -23,7 +23,6 @@ import {
   Grid,
   Layout,
   Menu,
-  Skeleton,
   Tooltip,
   Typography,
   theme,
@@ -57,6 +56,9 @@ import { useTheme } from '../stores/theme';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import MessageBox from '../components/MessageBox';
 import PanelUpdateModal from '../components/PanelUpdateModal';
+import TopProgressBar, {
+  RouteLoadingFallback,
+} from '../components/TopProgressBar';
 import {
   buildMenuLayout,
   lockedMenuKeys,
@@ -918,6 +920,7 @@ export default function MainLayout() {
       className={`panel-layout ${dark ? 'panel-theme-dark' : 'panel-theme-light'}`}
       style={{ minHeight: '100dvh' }}
     >
+      <TopProgressBar />
       {lg ? (
         <Layout.Sider
           className="panel-apple-sider"
@@ -1024,7 +1027,7 @@ export default function MainLayout() {
             } as CSSProperties
           }
         >
-          <Suspense fallback={<Skeleton active />}>
+          <Suspense fallback={<RouteLoadingFallback />}>
             <Outlet />
           </Suspense>
         </Layout.Content>

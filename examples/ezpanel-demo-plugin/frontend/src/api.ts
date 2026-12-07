@@ -1,26 +1,21 @@
 import type { PanelAPIError, PanelSDK } from "./panel-sdk";
+import type { Translate } from "./i18n";
 
-export function formatAPIError(err: unknown): string {
+export function formatAPIError(err: unknown, t: Translate): string {
+  const fallback = t("请求失败", "Request failed");
   if (err && typeof err === "object" && "message" in err) {
     const apiErr = err as Partial<PanelAPIError>;
-    const msg = String(apiErr.message || "请求失败");
-    if (msg.includes("缺少「") || msg.includes("应用商店")) {
-      return msg;
-    }
-    if (
-      apiErr.status === 403 ||
-      apiErr.code === 4030 ||
-      msg.includes("未获") ||
-      msg.includes("未授权")
-    ) {
-      if (msg.includes("路径")) {
-        return `${msg}（请确认路径位于插件授权目录 fsRoots: /tmp 范围内）`;
-      }
-      return `${msg}（请在「应用商店 → EzPanel演示插件 → 设置 → 授权」中配置对应资源范围或凭据绑定）`;
+    const msg = String(apiErr.message || fallback);
+    if (apiErr.status === 403 || apiErr.code === 4030) {
+      const hint = t(
+        "请检查插件的资源授权、凭据绑定或文件路径（fsRoots: /tmp）。",
+        "Check the plugin's resource grants, credential bindings, or file path (fsRoots: /tmp).",
+      );
+      return `${msg}\n${hint}`;
     }
     return msg;
   }
-  return "请求失败";
+  return fallback;
 }
 
 export async function postJSON<T = unknown>(

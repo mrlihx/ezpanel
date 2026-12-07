@@ -2,12 +2,7 @@ import type { App } from "antd";
 
 type PanelApp = ReturnType<typeof App.useApp>;
 
-export type PanelResourceKind =
-  | "sites"
-  | "containers"
-  | "databases"
-  | "certificates"
-  | "channels";
+export type PanelResourceKind = "sites" | "containers" | "databases" | "certificates" | "channels";
 
 export type PanelMenuResource = {
   kind: Exclude<PanelResourceKind, "channels">;
@@ -20,6 +15,7 @@ export interface PanelSDK {
   sdkVersion: 1;
   pluginId: string;
   dark: boolean;
+  language?: "zh-CN" | "en";
   route?: string;
   context?: {
     siteId?: string;

@@ -1,3 +1,4 @@
+import { translator } from "../i18n";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -76,6 +77,7 @@ interface KVItem {
  * PanelSDK 交互控件、服务器资源与监控历史、以及 Host.KV 完整增删查改。
  */
 export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
+  const t = translator(sdk.language);
   const [overview, setOverview] = useState<OverviewResponse>();
   const [sysinfo, setSysinfo] = useState<SysinfoResponse>();
   const [metrics, setMetrics] = useState<MetricPoint[]>([]);
@@ -88,7 +90,9 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
   const [kvPrefix, setKvPrefix] = useState("");
   const [kvSingleResult, setKvSingleResult] = useState<KVItem | null>(null);
   const [logLevel, setLogLevel] = useState("info");
-  const [logMsg, setLogMsg] = useState("前端手动触发的 Host.Log 演示日志");
+  const [logMsg, setLogMsg] = useState(
+    t("前端手动触发的 Host.Log 演示日志", "Example Host.Log entry from the plugin page"),
+  );
   const [refreshSeq, setRefreshSeq] = useState(0);
 
   // 所有异步请求传入 AbortController.signal，并在组件卸载或重刷时自动中止
@@ -111,11 +115,11 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setError(formatAPIError(err));
+          setError(formatAPIError(err, t));
         }
       });
     return () => controller.abort();
-  }, [sdk, refreshSeq, kvPrefix]);
+  }, [sdk, t, refreshSeq, kvPrefix]);
 
   const runPicker = async (mode: "file" | "dir" | "resource") => {
     try {
@@ -127,9 +131,9 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
       } else if (mode === "resource" && sdk.pickResource) {
         chosen = await sdk.pickResource(resourceKind);
       }
-      setPickedResult(chosen === null ? "用户取消了选择" : chosen);
+      setPickedResult(chosen === null ? t("用户取消了选择", "Selection canceled") : chosen);
     } catch (err) {
-      sdk.message.error(formatAPIError(err));
+      sdk.message.error(formatAPIError(err, t));
     }
   };
 
@@ -137,39 +141,44 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
     try {
       const res = await sdk.api<KVItem>(`/kv?key=${encodeURIComponent(key)}`);
       setKvSingleResult(res);
-      sdk.message.success(`KVGet(${res.key}) 读取成功`);
+      sdk.message.success(t(`KVGet(${res.key}) 读取成功`, `Read KVGet(${res.key})`));
     } catch (err) {
-      sdk.message.error(formatAPIError(err));
+      sdk.message.error(formatAPIError(err, t));
     }
   };
 
   const saveKV = async () => {
     try {
       await putJSON(sdk, "/kv", { key: kvKey, value: kvValue });
-      sdk.message.success("KV 已保存");
+      sdk.message.success(t("KV 已保存", "KV entry saved"));
       setRefreshSeq((n) => n + 1);
     } catch (err) {
-      sdk.message.error(formatAPIError(err));
+      sdk.message.error(formatAPIError(err, t));
     }
   };
 
   const deleteKV = async (key: string) => {
     try {
       await sdk.api(`/kv?key=${encodeURIComponent(key)}`, { method: "DELETE" });
-      sdk.message.success(`已删除 ${key}`);
+      sdk.message.success(t(`已删除 ${key}`, `Deleted ${key}`));
       if (kvSingleResult?.key === key) setKvSingleResult(null);
       setRefreshSeq((n) => n + 1);
     } catch (err) {
-      sdk.message.error(formatAPIError(err));
+      sdk.message.error(formatAPIError(err, t));
     }
   };
 
   const writeHostLog = async () => {
     try {
       await postJSON(sdk, "/log", { level: logLevel, msg: logMsg });
-      sdk.message.success("已写入插件日志（可在应用商店 → 设置 → 日志查看）");
+      sdk.message.success(
+        t(
+          "已写入插件日志（可在应用商店 → 设置 → 日志查看）",
+          "Entry written. View under App Store → Plugin settings → Logs.",
+        ),
+      );
     } catch (err) {
-      sdk.message.error(formatAPIError(err));
+      sdk.message.error(formatAPIError(err, t));
     }
   };
 
@@ -178,7 +187,7 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
     const promise = sdk.api("/overview", { signal: controller.signal });
     controller.abort();
     void promise.catch(() => {
-      sdk.message.info("AbortController 已成功中止请求");
+      sdk.message.info(t("AbortController 已成功中止请求", "Request canceled with AbortController"));
     });
   };
 
@@ -189,17 +198,29 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
       {overview && (
         <div className="cs-kpi-grid">
           <div className="cs-kpi-card">
-            <Statistic title="累计任务执行" value={overview.counts?.jobRuns ?? 0} suffix="次" />
-          </div>
-          <div className="cs-kpi-card">
-            <Statistic title="已收订阅事件" value={overview.counts?.events ?? 0} suffix="条" />
-          </div>
-          <div className="cs-kpi-card">
-            <Statistic title="通知收件箱" value={overview.counts?.notices ?? 0} suffix="条" />
+            <Statistic
+              title={t("累计任务执行", "Job runs")}
+              value={overview.counts?.jobRuns ?? 0}
+              suffix={t("次", "runs")}
+            />
           </div>
           <div className="cs-kpi-card">
             <Statistic
-              title="自定义探针状态"
+              title={t("已收订阅事件", "Events received")}
+              value={overview.counts?.events ?? 0}
+              suffix={t("条", "entries")}
+            />
+          </div>
+          <div className="cs-kpi-card">
+            <Statistic
+              title={t("通知收件箱", "Notification inbox")}
+              value={overview.counts?.notices ?? 0}
+              suffix={t("条", "entries")}
+            />
+          </div>
+          <div className="cs-kpi-card">
+            <Statistic
+              title={t("自定义探针状态", "Custom probe status")}
               value={overview.probeHealthy ? "Healthy" : "Unhealthy"}
               valueStyle={{ color: overview.probeHealthy ? "#52c41a" : "#ff4d4f" }}
             />
@@ -210,53 +231,61 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
       <div className="cs-grid">
         <Card
           size="small"
-          title="Host.Info 与配置摘要（秘密已脱敏）"
+          title={t("Host.Info 与配置摘要（秘密已脱敏）", "Host.Info and configuration (secrets redacted)")}
           extra={
             <Button size="small" onClick={() => setRefreshSeq((n) => n + 1)}>
-              刷新
+              {t("刷新", "Refresh")}
             </Button>
           }
         >
           {overview && (
             <Descriptions column={1} size="small">
-              <Descriptions.Item label="面板用户">{overview.user}</Descriptions.Item>
-              <Descriptions.Item label="面板版本">
+              <Descriptions.Item label={t("面板用户", "Panel user")}>{overview.user}</Descriptions.Item>
+              <Descriptions.Item label={t("面板版本", "Panel version")}>
                 {overview.info.panelVersion}（SDK {overview.info.sdkVersion}）
               </Descriptions.Item>
-              <Descriptions.Item label="数据目录">{overview.info.dataDir}</Descriptions.Item>
-              <Descriptions.Item label="欢迎语（text）">
+              <Descriptions.Item label={t("数据目录", "Data directory")}>
+                {overview.info.dataDir}
+              </Descriptions.Item>
+              <Descriptions.Item label={t("欢迎语（text）", "Greeting (text)")}>
                 {overview.config.greeting}
               </Descriptions.Item>
-              <Descriptions.Item label="保留上限（number）">
+              <Descriptions.Item label={t("保留上限（number）", "History limit (number)")}>
                 {overview.config.historyLimit}
               </Descriptions.Item>
-              <Descriptions.Item label="自动通知（boolean）">
+              <Descriptions.Item label={t("自动通知（boolean）", "Auto-notify (boolean)")}>
                 {String(overview.config.autoNotify)}
               </Descriptions.Item>
-              <Descriptions.Item label="巡检模式（select）">
+              <Descriptions.Item label={t("巡检模式（select）", "Inspection mode (select)")}>
                 <Tag color="blue">{overview.config.inspectMode}</Tag>
               </Descriptions.Item>
-              <Descriptions.Item label="文件路径（file）">
+              <Descriptions.Item label={t("文件路径（file）", "File path (file)")}>
                 {overview.config.sampleFile || "-"}
               </Descriptions.Item>
-              <Descriptions.Item label="工作目录（directory）">
+              <Descriptions.Item label={t("工作目录（directory）", "Working directory (directory)")}>
                 {overview.config.workDir || "-"}
               </Descriptions.Item>
               <Descriptions.Item label="WEBHOOK_SECRET">
                 {overview.config.webhookSecret.configured
-                  ? `已配置 (${overview.config.webhookSecret.byteLength} B · SHA256:${overview.config.webhookSecret.fingerprint})`
-                  : "未配置"}
+                  ? t(
+                      `已配置 (${overview.config.webhookSecret.byteLength} B · SHA256:${overview.config.webhookSecret.fingerprint})`,
+                      `Configured (${overview.config.webhookSecret.byteLength} bytes · SHA256: ${overview.config.webhookSecret.fingerprint})`,
+                    )
+                  : t("未配置", "Not configured")}
               </Descriptions.Item>
               <Descriptions.Item label="DEMO_TOKEN">
                 {overview.config.demoToken.configured
-                  ? `已配置 (${overview.config.demoToken.byteLength} B · SHA256:${overview.config.demoToken.fingerprint})`
-                  : "未配置"}
+                  ? t(
+                      `已配置 (${overview.config.demoToken.byteLength} B · SHA256:${overview.config.demoToken.fingerprint})`,
+                      `Configured (${overview.config.demoToken.byteLength} bytes · SHA256: ${overview.config.demoToken.fingerprint})`,
+                    )
+                  : t("未配置", "Not configured")}
               </Descriptions.Item>
             </Descriptions>
           )}
         </Card>
 
-        <Card size="small" title="PanelSDK 前端交互控件演示">
+        <Card size="small" title={t("PanelSDK 前端交互控件演示", "PanelSDK controls")}>
           <Space direction="vertical" size="small" style={{ width: "100%" }}>
             <Space wrap>
               <Button onClick={() => void runPicker("file")}>sdk.pickFile</Button>
@@ -268,11 +297,11 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
                 onChange={setResourceKind}
                 style={{ width: 160 }}
                 options={[
-                  { value: "sites", label: "sites 网站" },
-                  { value: "containers", label: "containers 容器" },
-                  { value: "databases", label: "databases 数据库" },
-                  { value: "certificates", label: "certificates 证书" },
-                  { value: "channels", label: "channels 通知渠道" },
+                  { value: "sites", label: t("网站", "Sites") },
+                  { value: "containers", label: t("容器", "Containers") },
+                  { value: "databases", label: t("数据库", "Databases") },
+                  { value: "certificates", label: t("证书", "Certificates") },
+                  { value: "channels", label: t("通知渠道", "Notification channels") },
                 ]}
               />
               <Button type="primary" onClick={() => void runPicker("resource")}>
@@ -280,23 +309,34 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
               </Button>
             </Space>
             {pickedResult && (
-              <Alert type="success" showIcon message={`选择结果：${pickedResult}`} />
+              <Alert
+                type="success"
+                showIcon
+                message={t(`选择结果：${pickedResult}`, `Selection: ${pickedResult}`)}
+              />
             )}
             <Space wrap>
-              <Button onClick={() => sdk.message.success("来自 sdk.message 的提示")}>
+              <Button
+                onClick={() => sdk.message.success(t("来自 sdk.message 的提示", "Message from sdk.message"))}
+              >
                 sdk.message
               </Button>
               <Button
                 onClick={() =>
                   sdk.modal.info({
-                    title: "PanelSDK Modal 示例",
-                    content: "此弹窗通过隔离 iframe 中的 App.useApp() modal 实例渲染。",
+                    title: t("PanelSDK Modal 示例", "PanelSDK modal example"),
+                    content: t(
+                      "此弹窗通过隔离 iframe 中的 App.useApp() modal 实例渲染。",
+                      "This modal uses App.useApp() inside the isolated iframe.",
+                    ),
                   })
                 }
               >
                 sdk.modal
               </Button>
-              <Button onClick={testAbort}>AbortSignal 中止测试</Button>
+              <Button onClick={testAbort}>
+                {t("AbortSignal 中止测试", "Test AbortSignal cancellation")}
+              </Button>
             </Space>
             <Space.Compact style={{ width: "100%" }}>
               <Select
@@ -313,37 +353,46 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
               <Input
                 value={logMsg}
                 onChange={(e) => setLogMsg(e.target.value)}
-                placeholder="写入 Host.Log 的摘要消息"
+                placeholder={t("写入 Host.Log 的摘要消息", "Message to send to Host.Log")}
               />
-              <Button onClick={() => void writeHostLog()}>写 Host.Log</Button>
+              <Button onClick={() => void writeHostLog()}>{t("写 Host.Log", "Write to Host.Log")}</Button>
             </Space.Compact>
 
             <Alert
               type="info"
               showIcon
-              message="应用商店「插件设置」5 大标签页说明"
-              description="本插件的设置窗口由 EzPanel 根据 plugin.yaml 自动生成：① 服务（启停/卸载/作者主页/前端隔离开关）；② 配置（全部 7 种 env 控件 + JSON 导入导出）；③ 授权（资源三级范围、通知渠道、凭据槽、Cron 与事件订阅）；④ 能力（声明权限与风险核验）；⑤ 日志（实时进程日志流）。"
+              message={t("应用商店「插件设置」5 大标签页说明", "Plugin settings in the App Store")}
+              description={t(
+                "本插件的设置窗口由 EzPanel 根据 plugin.yaml 自动生成：① 服务（启停/卸载/作者主页/前端隔离开关）；② 配置（全部 7 种 env 控件 + JSON 导入导出）；③ 授权（资源三级范围、通知渠道、凭据槽、Cron 与事件订阅）；④ 能力（声明权限与风险核验）；⑤ 日志（实时进程日志流）。",
+                "EzPanel generates five tabs from plugin.yaml. Service covers lifecycle actions and isolation. Configuration covers all seven field types and JSON import/export. Access manages resource scopes, notification channels, credential slots, schedules and event subscriptions. Capabilities lists declared permissions and risks. Logs streams process output.",
+              )}
             />
           </Space>
         </Card>
       </div>
 
-      <Card size="small" title="服务器概览（Host.Sysinfo）与监控历史（Host.MonitoringHistory）">
+      <Card
+        size="small"
+        title={t(
+          "服务器概览（Host.Sysinfo）与监控历史（Host.MonitoringHistory）",
+          "Server overview (Host.Sysinfo) and monitoring history (Host.MonitoringHistory)",
+        )}
+      >
         {sysinfo && (
           <Space direction="vertical" size="middle" style={{ width: "100%" }}>
             <div className="cs-kpi-grid">
-              <Statistic title="主机名" value={sysinfo.hostname} />
+              <Statistic title={t("主机名", "Hostname")} value={sysinfo.hostname} />
               <Statistic
-                title="系统 / 架构"
+                title={t("系统 / 架构", "OS / architecture")}
                 value={`${sysinfo.platform || sysinfo.os} / ${sysinfo.arch}`}
               />
               <Statistic
-                title="CPU 使用率"
+                title={t("CPU 使用率", "CPU utilization")}
                 value={sysinfo.cpu?.usage != null ? sysinfo.cpu.usage.toFixed(1) : "-"}
                 suffix="%"
               />
               <Statistic
-                title="系统负载 (1/5/15m)"
+                title={t("系统负载 (1/5/15m)", "Load average (1/5/15 min)")}
                 value={
                   sysinfo.load
                     ? `${sysinfo.load.l1.toFixed(2)} / ${sysinfo.load.l5.toFixed(2)} / ${sysinfo.load.l15.toFixed(2)}`
@@ -351,11 +400,9 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
                 }
               />
               <Statistic
-                title="内存使用"
+                title={t("内存使用", "Memory usage")}
                 value={
-                  sysinfo.mem
-                    ? `${formatBytes(sysinfo.mem.used)} / ${formatBytes(sysinfo.mem.total)}`
-                    : "-"
+                  sysinfo.mem ? `${formatBytes(sysinfo.mem.used)} / ${formatBytes(sysinfo.mem.total)}` : "-"
                 }
               />
             </div>
@@ -368,27 +415,28 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
                 scroll={{ x: "max-content" }}
                 dataSource={sysinfo.disks}
                 columns={[
-                  { title: "挂载点", dataIndex: "mount" },
-                  { title: "文件系统", dataIndex: "fstype", width: 110 },
+                  { title: t("挂载点", "Mount point"), dataIndex: "mount" },
+                  { title: t("文件系统", "Filesystem"), dataIndex: "fstype", width: 110 },
                   {
-                    title: "已用 / 总量",
+                    title: t("已用 / 总量", "Used / total"),
                     width: 200,
                     render: (_, d) => `${formatBytes(d.used)} / ${formatBytes(d.total)}`,
                   },
                   {
-                    title: "使用率",
+                    title: t("使用率", "Utilization"),
                     dataIndex: "usedPercent",
                     width: 180,
-                    render: (pct: number) => (
-                      <Progress percent={Number(pct.toFixed(1))} size="small" />
-                    ),
+                    render: (pct: number) => <Progress percent={Number(pct.toFixed(1))} size="small" />,
                   },
                 ]}
               />
             ) : null}
 
             <Typography.Text className="cs-muted">
-              近 1 小时监控采样点（共 {metrics.length} 条，展示最近 8 条）：
+              {t(
+                `近 1 小时共有 ${metrics.length} 条监控采样，以下显示最近 8 条`,
+                `${metrics.length} monitoring samples in the past hour. Showing up to eight.`,
+              )}
             </Typography.Text>
             <Table
               size="small"
@@ -397,7 +445,7 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
               scroll={{ x: "max-content" }}
               dataSource={[...metrics].slice(-8).reverse()}
               columns={[
-                { title: "采样时间", dataIndex: "ts", width: 200 },
+                { title: t("采样时间", "Sample time"), dataIndex: "ts", width: 200 },
                 {
                   title: "CPU %",
                   dataIndex: "cpu",
@@ -405,7 +453,7 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
                   render: (v?: number) => (v != null ? `${v.toFixed(1)}%` : "-"),
                 },
                 {
-                  title: "内存 %",
+                  title: t("内存 %", "Memory %"),
                   dataIndex: "memPercent",
                   width: 90,
                   render: (v?: number) => (v != null ? `${v.toFixed(1)}%` : "-"),
@@ -417,16 +465,14 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
                   render: (v?: number) => (v != null ? v.toFixed(2) : "-"),
                 },
                 {
-                  title: "网络上/下行",
+                  title: t("网络上/下行", "Network upload / download"),
                   width: 180,
-                  render: (_, m) =>
-                    `${formatBytes(m.netUp)}/s ↑ · ${formatBytes(m.netDown)}/s ↓`,
+                  render: (_, m) => `${formatBytes(m.netUp)}/s ↑ · ${formatBytes(m.netDown)}/s ↓`,
                 },
                 {
-                  title: "磁盘读/写",
+                  title: t("磁盘读/写", "Disk reads / writes"),
                   width: 180,
-                  render: (_, m) =>
-                    `${formatBytes(m.diskRead)}/s R · ${formatBytes(m.diskWrite)}/s W`,
+                  render: (_, m) => `${formatBytes(m.diskRead)}/s R · ${formatBytes(m.diskWrite)}/s W`,
                 },
               ]}
             />
@@ -434,30 +480,38 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
         )}
       </Card>
 
-      <Card size="small" title="插件 KV 存储演示（Host.KVList / KVGet / KVSet / KVDelete）">
+      <Card
+        size="small"
+        title={t(
+          "插件 KV 存储演示（Host.KVList / KVGet / KVSet / KVDelete）",
+          "Plugin KV storage (Host.KVList / KVGet / KVSet / KVDelete)",
+        )}
+      >
         <Space direction="vertical" size="middle" style={{ width: "100%" }}>
           <Space wrap>
             <Input
               style={{ width: 180 }}
               value={kvKey}
               onChange={(e) => setKvKey(e.target.value)}
-              placeholder="键名（1-128 字节）"
+              placeholder={t("键名（1-128 字节）", "Key (1–128 bytes)")}
             />
             <Input
               style={{ width: 240 }}
               value={kvValue}
               onChange={(e) => setKvValue(e.target.value)}
-              placeholder="键值（最大 64KiB）"
+              placeholder={t("键值（最大 64KiB）", "Value (up to 64 KiB)")}
             />
             <Button type="primary" onClick={() => void saveKV()}>
-              写入 (KVSet)
+              {t("写入 (KVSet)", "Write (KVSet)")}
             </Button>
-            <Button onClick={() => void getSingleKV(kvKey)}>单键读取 (KVGet)</Button>
+            <Button onClick={() => void getSingleKV(kvKey)}>
+              {t("单键读取 (KVGet)", "Read key (KVGet)")}
+            </Button>
             <Input
               style={{ width: 180 }}
               value={kvPrefix}
               onChange={(e) => setKvPrefix(e.target.value)}
-              placeholder="按前缀过滤列表..."
+              placeholder={t("按前缀过滤列表...", "Filter by prefix…")}
             />
           </Space>
 
@@ -481,16 +535,19 @@ export default function OverviewView({ sdk }: { sdk: PanelSDK }) {
               { title: "Key", dataIndex: "key", width: 220 },
               { title: "Value", dataIndex: "value", ellipsis: true },
               {
-                title: "操作",
+                title: t("操作", "Actions"),
                 width: 170,
                 render: (_, row) => (
                   <Space size={4}>
                     <Button size="small" onClick={() => void getSingleKV(row.key)}>
                       KVGet
                     </Button>
-                    <Popconfirm title={`删除 ${row.key}？`} onConfirm={() => void deleteKV(row.key)}>
+                    <Popconfirm
+                      title={t(`删除 ${row.key}？`, `Delete ${row.key}?`)}
+                      onConfirm={() => void deleteKV(row.key)}
+                    >
                       <Button size="small" danger>
-                        删除
+                        {t("删除", "Delete")}
                       </Button>
                     </Popconfirm>
                   </Space>

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 
@@ -15,6 +14,7 @@ func registerExtensionRoutes(p *panelsdk.Plugin, state *StateStore, storage *Dem
 			return
 		}
 		snap := state.Snapshot()
+		snap.ProbeMessage = requestLocale(r).probeMessage(snap.ProbeMessage)
 		objects, _ := storage.ListObjects()
 		ok(w, map[string]any{
 			"state":          snap,
@@ -36,7 +36,7 @@ func registerExtensionRoutes(p *panelsdk.Plugin, state *StateStore, storage *Dem
 			return
 		}
 		if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Message) == "" {
-			fail(w, errors.New("通知标题和正文不能为空"))
+			badRequest(w, r, "通知标题和正文不能为空", "Notification title and message are required")
 			return
 		}
 		if err := p.Host.Notify(r.Context(), in.Title, in.Message); err != nil {
@@ -61,7 +61,7 @@ func registerExtensionRoutes(p *panelsdk.Plugin, state *StateStore, storage *Dem
 		}
 		state.SetProbe(in.Healthy, strings.TrimSpace(in.Message))
 		healthy, msg := state.Probe()
-		ok(w, map[string]any{"healthy": healthy, "message": msg})
+		ok(w, map[string]any{"healthy": healthy, "message": requestLocale(r).probeMessage(msg)})
 	}); err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func registerExtensionRoutes(p *panelsdk.Plugin, state *StateStore, storage *Dem
 		}
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		if id == "" {
-			fail(w, errors.New("请输入任务 ID"))
+			badRequest(w, r, "请输入任务 ID", "Enter a task ID")
 			return
 		}
 		summary, err := p.Host.Task(r.Context(), id)
@@ -186,7 +186,7 @@ func registerExtensionRoutes(p *panelsdk.Plugin, state *StateStore, storage *Dem
 		if !decodeJSON(w, r, 16<<10, &in) {
 			return
 		}
-		resp, err := executeService(p.ID, in.Name, []byte(in.Payload), state)
+		resp, err := executeService(p.ID, in.Name, []byte(in.Payload), state, requestLocale(r))
 		if err != nil {
 			fail(w, err)
 			return

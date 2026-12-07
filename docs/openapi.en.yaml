@@ -1099,7 +1099,7 @@ paths:
       operationId: getTask
       tags: [ task-origin ]
       summary: "Get task details and incremental logs"
-      description: "Access depends on the module that created the task. Use the previous response's nextOffset for subsequent log reads."
+      description: "Access depends on the module that created the task. Start at offset 0 and pass nextOffset as the next offset. Read data.status to detect completion. Accept-Language selects the language of panel-generated messages."
       x-ezpanel-module: task-origin
       parameters:
         - name: taskId

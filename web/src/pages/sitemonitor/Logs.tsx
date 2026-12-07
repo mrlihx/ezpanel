@@ -33,6 +33,9 @@ import {
 import { MONO_FONT, SPACING } from '../../styles/tokens';
 import RequestLogDetail from './RequestLogDetail';
 import { SiteSelect, formatBytes } from './shared';
+import './Logs.css';
+
+const accessLogScroll = { x: 1100 };
 
 const ERR_CAT_LABELS: { key: string; label: string; color?: string }[] = [
   { key: '', label: translate('ui.all_errors') },
@@ -169,7 +172,10 @@ export default function Logs() {
               : undefined
           }
         >
-          <Typography.Text style={{ fontFamily: MONO_FONT }}>
+          <Typography.Text
+            className="site-monitor-log-address"
+            style={{ fontFamily: MONO_FONT }}
+          >
             {v}
           </Typography.Text>
         </Tooltip>
@@ -184,6 +190,7 @@ export default function Logs() {
     {
       title: 'URI',
       dataIndex: 'uri',
+      width: 240,
       ellipsis: true,
       render: (uri: string, row: MonitorAccessLogItem) => (
         <Button
@@ -194,7 +201,7 @@ export default function Logs() {
         >
           <Typography.Text
             ellipsis={{ tooltip: uri }}
-            style={{ color: 'inherit' }}
+            style={{ color: 'inherit', minWidth: 0 }}
           >
             {uri || '/'}
           </Typography.Text>
@@ -468,6 +475,7 @@ export default function Logs() {
                   rowKey="id"
                   loading={accessQuery.isLoading}
                   dataSource={accessQuery.data?.list ?? []}
+                  scroll={accessLogScroll}
                   locale={{
                     emptyText: (
                       <Empty description={translate('ui.no_access_log')} />
@@ -493,6 +501,7 @@ export default function Logs() {
                   rowKey="id"
                   loading={slowQuery.isLoading}
                   dataSource={slowQuery.data?.list ?? []}
+                  scroll={accessLogScroll}
                   locale={{
                     emptyText: (
                       <Empty
@@ -514,7 +523,11 @@ export default function Logs() {
           ]}
         />
       </Card>
-      <RequestLogDetail row={detail} onClose={() => setDetail(null)} />
+      <RequestLogDetail
+        row={detail}
+        wideOnDesktop
+        onClose={() => setDetail(null)}
+      />
     </Flex>
   );
 }

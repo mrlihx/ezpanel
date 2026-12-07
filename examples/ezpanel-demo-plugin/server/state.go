@@ -117,7 +117,7 @@ func NewStateStore(dataDir string, limit int) (*StateStore, error) {
 			DNSRecords:   map[string][]string{},
 			EventDedup:   map[string]bool{},
 			ProbeHealthy: true,
-			ProbeMessage: "模拟探针运行正常",
+			ProbeMessage: probeHealthyMessage,
 		},
 	}
 	raw, err := os.ReadFile(s.filePath)
@@ -324,15 +324,20 @@ func (s *StateStore) AddServiceCall(caller, name, input string) {
 	_ = s.saveLocked()
 }
 
+const (
+	probeHealthyMessage   = "模拟探针运行正常"
+	probeUnhealthyMessage = "模拟探针处于异常告警状态"
+)
+
 func (s *StateStore) SetProbe(healthy bool, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data.ProbeHealthy = healthy
 	if message == "" {
 		if healthy {
-			message = "模拟探针运行正常"
+			message = probeHealthyMessage
 		} else {
-			message = "模拟探针处于异常告警状态"
+			message = probeUnhealthyMessage
 		}
 	}
 	s.data.ProbeMessage = message

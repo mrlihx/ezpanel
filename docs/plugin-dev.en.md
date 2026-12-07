@@ -87,7 +87,7 @@ Packages are limited to 200 MiB compressed, 500 MiB unpacked, 200 MiB per file, 
 
 ### 1.3 Import, upgrade, and start
 
-1. Upload the ZIP under **App store → Import extension**. The panel inspects its manifest. If the plugin already exists, the panel opens the upgrade flow.
+1. Upload the ZIP under **App store → Tools → Imported app**. The panel inspects its manifest. If the plugin already exists, the panel opens the upgrade flow.
 2. Review permissions, risks, and authorization changes. Confirm the installation or upgrade. Newly installed plugins start disabled.
 3. Fill in required settings under **Settings → Configuration**, enable necessary permissions under **Capabilities**, and choose resource scopes under **Authorization**. Use **Service → Service control** to start the plugin.
 
@@ -173,6 +173,8 @@ translations:
 
 Inside a plugin page, use `sdk.language` to select the plugin's own language pack. Older panels may omit this field, so fall back to the plugin's default language. For submenus use `menu.children.<path>.title`. For job fields use `jobs.<job-id>.params.<key>.label` or `.help`. An option can have a label at `env.<key>.options.<value>`; its stored value stays the same. Older source-text dictionaries still load.
 
+On plugin UI requests made through `sdk.api`, the panel forwards its current language as `Accept-Language`. Use it for backend-generated interface text, including dashboard descriptions and validation errors. Background callbacks do not necessarily have a browser language. Give them a documented default and keep saved user text and raw logs intact.
+
 ## 3. Frontend development with PanelSDK
 
 See the [TypeScript definitions](../sdk/ts/panel-sdk.d.ts).
@@ -210,20 +212,53 @@ go get github.com/mrlihx/ezpanel/sdk/go/panelsdk@v1.0.0
 
 Go SDK tags use `sdk/go/vX.Y.Z` and are versioned separately from the panel. To try local SDK changes, use `go mod edit -replace github.com/mrlihx/ezpanel/sdk/go=/path/to/ezpanel/sdk/go` temporarily.
 
+This route requires `sysinfo.read`. Register the absolute plugin API path without a method prefix. From the frontend call `sdk.api('/overview')`.
+
 ```go
-p, err := panelsdk.New()
-if err != nil {
-    log.Fatal(err)
-}
-p.HandleFunc("GET /api/overview", func(w http.ResponseWriter, r *http.Request) {
-    info, err := p.Host.Sysinfo(r.Context())
+package main
+
+import (
+    "encoding/json"
+    "errors"
+    "log"
+    "net/http"
+
+    "github.com/mrlihx/ezpanel/sdk/go/panelsdk"
+)
+
+func main() {
+    p, err := panelsdk.New()
     if err != nil {
-        panelsdk.WriteError(w, err) // Forward Host errors, including missing permissions.
-        return
+        log.Fatal(err)
     }
-    panelsdk.WriteJSON(w, info)
-})
-log.Fatal(p.Run())
+    err = p.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) {
+        if r.Method != http.MethodGet {
+            w.WriteHeader(http.StatusMethodNotAllowed)
+            return
+        }
+
+        w.Header().Set("Content-Type", "application/json")
+        info, err := p.Host.Sysinfo(r.Context())
+        if err != nil {
+            var hostErr *panelsdk.APIError
+            if errors.As(err, &hostErr) {
+                w.WriteHeader(hostErr.Status)
+                _ = json.NewEncoder(w).Encode(map[string]any{"code": hostErr.Code, "msg": hostErr.Message})
+                return
+            }
+            w.WriteHeader(http.StatusBadGateway)
+            _ = json.NewEncoder(w).Encode(map[string]any{"code": 5000, "msg": "Host API unavailable"})
+            return
+        }
+        _ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": info})
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    if err := p.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
 ```
 
 ### Permission and authorization settings

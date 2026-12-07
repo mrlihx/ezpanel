@@ -228,15 +228,16 @@ func (m *Module) update(c *gin.Context) { m.change(c, "update") }
 func (m *Module) change(c *gin.Context, action string) {
 	uninstall := action == "uninstall"
 	var in struct {
-		ID            string `json:"id"`
-		Version       string `json:"version"`
-		ConfirmName   string `json:"confirmName"`
-		Source        string `json:"source"`
-		Mirror        string `json:"mirror"`
-		EnvironmentID string `json:"environmentId"`
-		NewInstance   bool   `json:"newInstance"`
-		InstanceName  string `json:"instanceName"`
-		InstanceID    string `json:"instanceId"`
+		ID              string `json:"id"`
+		Version         string `json:"version"`
+		ConfirmName     string `json:"confirmName"`
+		Source          string `json:"source"`
+		Mirror          string `json:"mirror"`
+		ExtensionMirror string `json:"extensionMirror"`
+		EnvironmentID   string `json:"environmentId"`
+		NewInstance     bool   `json:"newInstance"`
+		InstanceName    string `json:"instanceName"`
+		InstanceID      string `json:"instanceId"`
 	}
 	if !response.Bind(c, &in) {
 		return
@@ -276,10 +277,16 @@ func (m *Module) change(c *gin.Context, action string) {
 		response.FailEvent(c, response.Invalid, "api.database_instance_operation_is_invalid")
 		return
 	}
+	if in.ExtensionMirror != "" && action != "install" {
+		response.FailEvent(c, response.Invalid, "api.invalid_php_extension_mirror")
+		return
+	}
 	var choice pkgmgr.SourceSelection
 	if !uninstall {
 		var e error
-		choice, e = m.packages.SelectSource(in.ID, pkgmgr.SourceSelection{Source: in.Source, Mirror: in.Mirror})
+		choice, e = m.packages.SelectSource(in.ID, pkgmgr.SourceSelection{
+			Source: in.Source, Mirror: in.Mirror, ExtensionMirror: in.ExtensionMirror,
+		})
 		if e != nil {
 			response.FailError(c, response.Invalid, e)
 			return
@@ -352,7 +359,7 @@ func (m *Module) change(c *gin.Context, action string) {
 		} else if action == "update" {
 			state, e = m.packages.UpdateRelease(ctx, in.ID, in.Version, log.Line, choice)
 		} else {
-			if in.Version != "" {
+			if in.Version != "" || choice.ExtensionMirror != "" {
 				state, e = m.packages.InstallRelease(ctx, in.ID, in.Version, log.Line, choice)
 			} else {
 				state, e = m.packages.Install(ctx, in.ID, log.Line)
@@ -457,6 +464,17 @@ func (m *Module) sources(c *gin.Context) {
 	if pkgmgr.UsesDocker(id) {
 		out["container"] = true
 		out["mirrors"] = m.packages.DockerMirrors()
+	}
+	if pkgmgr.IsPHP(id) {
+		mirrors := pkgmgr.PHPExtensionMirrors()
+		for i := range mirrors {
+			address := mirrors[i].Value
+			if address == "default" {
+				address = "https://deb.debian.org"
+			}
+			mirrors[i].Label = locale.Render(localize.New(mirrors[i].Label)) + " [" + address + "]"
+		}
+		out["extensionMirrors"] = mirrors
 	}
 	response.OK(c, out)
 }

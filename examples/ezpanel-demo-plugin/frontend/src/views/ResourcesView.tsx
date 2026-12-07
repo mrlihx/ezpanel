@@ -1,3 +1,4 @@
+import { translator } from "../i18n";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -74,6 +75,7 @@ const RUNTIME_PROJECT_TYPES = new Set(["nodejs", "python", "go"]);
  * 并按面板真实业务能力约束操作按钮（例如仅 Node.js/Python/Go 项目支持重启，MySQL/MariaDB 支持库备份）。
  */
 export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
+  const t = translator(sdk.language);
   const ctxKind = sdk.context?.resource?.kind;
   const ctxResourceId = sdk.context?.resource?.id;
   const [subTab, setSubTab] = useState<string>(ctxKind || "sites");
@@ -127,7 +129,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
         return await sdk.api<ResourceRow[]>(path, { signal: controller.signal });
       } catch (err) {
         if (!controller.signal.aborted) {
-          nextErrors[key] = formatAPIError(err);
+          nextErrors[key] = formatAPIError(err, t);
         }
         return [];
       }
@@ -151,7 +153,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
       setTabErrors(nextErrors);
     });
     return () => controller.abort();
-  }, [sdk, refreshSeq]);
+  }, [sdk, t, refreshSeq]);
 
   useEffect(() => {
     if (!activeSiteId) return;
@@ -170,13 +172,13 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
         setSiteBackups(page.list || []);
       })
       .catch((err) => {
-        if (!controller.signal.aborted) sdk.message.warning(formatAPIError(err));
+        if (!controller.signal.aborted) sdk.message.warning(formatAPIError(err, t));
       });
     return () => controller.abort();
-  }, [sdk, activeSiteId, refreshSeq]);
+  }, [sdk, t, activeSiteId, refreshSeq]);
 
   const handleTask = (res: { taskId: string }, label: string) => {
-    sdk.message.success(`${label}已提交任务：${res.taskId}`);
+    sdk.message.success(t(`${label}已提交任务：${res.taskId}`, `${label} task submitted: ${res.taskId}`));
     sdk.showTask?.(res.taskId);
   };
 
@@ -190,12 +192,14 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
       const res = await sdk.api<{ content: string; truncated?: boolean }>(path);
       setLogQuery(query);
       setOutputTitle(
-        query.kind === "site" ? `网站日志 · ${query.name}` : `容器日志 · ${query.name}`,
+        query.kind === "site"
+          ? t(`网站日志 · ${query.name}`, `Site logs · ${query.name}`)
+          : t(`容器日志 · ${query.name}`, `Container logs · ${query.name}`),
       );
-      setOutputContent(res.content || "（暂无日志输出）");
+      setOutputContent(res.content || t("（暂无日志输出）", "No log output yet"));
       setOutputOpen(true);
     } catch (err) {
-      sdk.message.error(formatAPIError(err));
+      sdk.message.error(formatAPIError(err, t));
     } finally {
       setLogLoading(false);
     }
@@ -211,11 +215,12 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
   const confirmSiteRestore = (siteId: string, backupId: string, siteName: string) => {
     let typed = "";
     sdk.modal.confirm({
-      title: "确认恢复网站备份",
+      title: t("确认恢复网站备份", "Confirm site backup restore"),
       content: (
         <Space direction="vertical" style={{ width: "100%" }}>
           <Typography.Text>
-            请输入站点名称 <Typography.Text code>{siteName}</Typography.Text> 确认恢复（目标站点需已停止）：
+            {t("请输入站点名称", "Enter the site name")} <Typography.Text code>{siteName}</Typography.Text>{" "}
+            {t("确认恢复（目标站点需已停止）。", "to confirm. Stop the target site before restoring.")}
           </Typography.Text>
           <Input onChange={(e) => (typed = e.target.value)} placeholder={siteName} />
         </Space>
@@ -227,9 +232,9 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
             backupId,
             confirmName: typed,
           });
-          handleTask(res, "站点恢复");
+          handleTask(res, t("站点恢复", "Site restore"));
         } catch (err) {
-          sdk.message.error(formatAPIError(err));
+          sdk.message.error(formatAPIError(err, t));
         }
       },
     });
@@ -240,35 +245,34 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
     setDbDetailError("");
     const errors: string[] = [];
     const [names, page] = await Promise.all([
-      sdk
-        .api<string[]>(`/resources/database-names?id=${encodeURIComponent(serverId)}`)
-        .catch((err) => {
-          errors.push(`可备份库列表：${formatAPIError(err)}`);
-          return [] as string[];
-        }),
+      sdk.api<string[]>(`/resources/database-names?id=${encodeURIComponent(serverId)}`).catch((err) => {
+        errors.push(t("可备份库列表：", "Databases available for backup: ") + formatAPIError(err, t));
+        return [] as string[];
+      }),
       sdk
         .api<{ list: DBBackupRow[] }>(
           `/resources/database-backups?id=${encodeURIComponent(serverId)}&page=1&size=10`,
         )
         .catch((err) => {
-          errors.push(`备份历史：${formatAPIError(err)}`);
+          errors.push(t("备份历史：", "Backup history: ") + formatAPIError(err, t));
           return { list: [] as DBBackupRow[] };
         }),
     ]);
     setDbNames(names || []);
     setDbBackupName(names?.[0] || "");
     setDbBackups(page.list || []);
-    if (errors.length) setDbDetailError(errors.join("；"));
+    if (errors.length) setDbDetailError(errors.join(t("；", "; ")));
   };
 
   const confirmDBRestore = (serverId: string, backupId: string, dbName: string) => {
     let typed = "";
     sdk.modal.confirm({
-      title: "确认恢复数据库备份",
+      title: t("确认恢复数据库备份", "Confirm database backup restore"),
       content: (
         <Space direction="vertical" style={{ width: "100%" }}>
           <Typography.Text>
-            请输入原库名 <Typography.Text code>{dbName}</Typography.Text> 进行精确确认：
+            {t("请输入原库名", "Enter the original database name")}{" "}
+            <Typography.Text code>{dbName}</Typography.Text> {t("进行精确确认：", "to confirm:")}
           </Typography.Text>
           <Input onChange={(e) => (typed = e.target.value)} placeholder={dbName} />
         </Space>
@@ -280,9 +284,9 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
             backupId,
             confirmDatabase: typed,
           });
-          handleTask(res, "数据库恢复");
+          handleTask(res, t("数据库恢复", "Database restore"));
         } catch (err) {
-          sdk.message.error(formatAPIError(err));
+          sdk.message.error(formatAPIError(err, t));
         }
       },
     });
@@ -290,13 +294,13 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
 
   const controlContainer = (id: string, action: "start" | "stop" | "restart") =>
     void postJSON<{ taskId: string }>(sdk, "/resources/container-control", { id, action })
-      .then((r) => handleTask(r, `容器 ${action}`))
-      .catch((e) => sdk.message.error(formatAPIError(e)));
+      .then((r) => handleTask(r, t(`容器 ${action}`, `Container ${action}`)))
+      .catch((e) => sdk.message.error(formatAPIError(e, t)));
 
   const controlApp = (id: string, action: "start" | "stop" | "restart" | "reload") =>
     void postJSON<{ taskId: string }>(sdk, "/resources/app-control", { id, action })
-      .then((r) => handleTask(r, `应用 ${action}`))
-      .catch((e) => sdk.message.error(formatAPIError(e)));
+      .then((r) => handleTask(r, t(`应用 ${action}`, `Application ${action}`)))
+      .catch((e) => sdk.message.error(formatAPIError(e, t)));
 
   const highlightClass = (kind: string, id: string) =>
     (ctxKind === kind && ctxResourceId === id) || (kind === "sites" && activeSiteId === id)
@@ -311,12 +315,15 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
         <Alert
           type="info"
           showIcon
-          message={`来自资源菜单上下文：${sdk.context.resource.kind} · ${sdk.context.resource.name || sdk.context.resource.id}${sdk.context.resource.engine ? ` (${sdk.context.resource.engine})` : ""}`}
+          message={t(
+            `来自资源菜单上下文：${sdk.context.resource.kind} · ${sdk.context.resource.name || sdk.context.resource.id}${sdk.context.resource.engine ? ` (${sdk.context.resource.engine})` : ""}`,
+            `Opened from the resource menu: ${sdk.context.resource.kind} · ${sdk.context.resource.name || sdk.context.resource.id}${sdk.context.resource.engine ? ` (${sdk.context.resource.engine})` : ""}`,
+          )}
           action={
             <Space>
               {sdk.context.resource.kind === "sites" && (
                 <Button size="small" onClick={() => setActiveSiteId(sdk.context!.resource!.id)}>
-                  加载站点详情
+                  {t("加载站点详情", "Load site details")}
                 </Button>
               )}
               {sdk.context.resource.kind === "containers" && (
@@ -333,15 +340,12 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                     })
                   }
                 >
-                  查看容器日志
+                  {t("查看容器日志", "View container logs")}
                 </Button>
               )}
               {sdk.context.resource.kind === "databases" && (
-                <Button
-                  size="small"
-                  onClick={() => void loadDatabaseDetails(sdk.context!.resource!.id)}
-                >
-                  加载库与备份
+                <Button size="small" onClick={() => void loadDatabaseDetails(sdk.context!.resource!.id)}>
+                  {t("加载库与备份", "Load databases and backups")}
                 </Button>
               )}
             </Space>
@@ -354,13 +358,13 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
         onChange={setSubTab}
         tabBarExtraContent={
           <Button size="small" onClick={() => setRefreshSeq((n) => n + 1)}>
-            刷新全部资源
+            {t("刷新全部资源", "Refresh all resources")}
           </Button>
         }
         items={[
           {
             key: "sites",
-            label: `网站 (${sites.length})`,
+            label: t(`网站 (${sites.length})`, `Sites (${sites.length})`),
             children: (
               <Space direction="vertical" size="middle" style={{ width: "100%" }}>
                 <Table
@@ -371,23 +375,21 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                   rowClassName={(row) => highlightClass("sites", row.id)}
                   dataSource={sites}
                   columns={[
-                    { title: "名称", dataIndex: "name" },
-                    { title: "类型", dataIndex: "kind", width: 100 },
+                    { title: t("名称", "Name"), dataIndex: "name" },
+                    { title: t("类型", "Type"), dataIndex: "kind", width: 100 },
                     {
-                      title: "状态",
+                      title: t("状态", "Status"),
                       dataIndex: "status",
                       width: 90,
-                      render: (v: string) => (
-                        <Tag color={v === "enabled" ? "green" : "default"}>{v}</Tag>
-                      ),
+                      render: (v: string) => <Tag color={v === "enabled" ? "green" : "default"}>{v}</Tag>,
                     },
                     {
-                      title: "域名",
+                      title: t("域名", "Domains"),
                       dataIndex: "domains",
                       render: (d?: string[]) => d?.join(", ") || "-",
                     },
                     {
-                      title: "操作",
+                      title: t("操作", "Actions"),
                       width: 340,
                       render: (_, row) => {
                         const canRestart =
@@ -396,7 +398,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                         return (
                           <Space wrap size={4}>
                             <Button size="small" onClick={() => setActiveSiteId(row.id)}>
-                              详情/备份
+                              {t("详情/备份", "Details / backups")}
                             </Button>
                             <Button
                               size="small"
@@ -411,7 +413,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                                 })
                               }
                             >
-                              日志
+                              {t("日志", "Logs")}
                             </Button>
                             {canBackup ? (
                               <Button
@@ -420,54 +422,66 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                                   void postJSON<{ taskId: string }>(sdk, "/resources/site-backup", {
                                     id: row.id,
                                   })
-                                    .then((r) => handleTask(r, "网站备份"))
-                                    .catch((e) => sdk.message.error(formatAPIError(e)))
+                                    .then((r) => handleTask(r, t("网站备份", "Site backup")))
+                                    .catch((e) => sdk.message.error(formatAPIError(e, t)))
                                 }
                               >
-                                备份
+                                {t("备份", "Back up")}
                               </Button>
                             ) : (
-                              <Tooltip title="纯反代站点无本地项目目录，不支持站点文件备份">
+                              <Tooltip
+                                title={t(
+                                  "纯反代站点无本地项目目录，不支持站点文件备份",
+                                  "Reverse-proxy-only sites have no local project directory to back up",
+                                )}
+                              >
                                 <Button size="small" disabled>
-                                  备份
+                                  {t("备份", "Back up")}
                                 </Button>
                               </Tooltip>
                             )}
                             {canRestart ? (
                               <Popconfirm
-                                title={`确认重启 ${row.name}？`}
+                                title={t(`确认重启 ${row.name}？`, `Restart ${row.name}?`)}
                                 onConfirm={() =>
-                                  void postJSON<{ taskId: string }>(
-                                    sdk,
-                                    "/resources/site-restart",
-                                    { id: row.id },
-                                  )
-                                    .then((r) => handleTask(r, "网站重启"))
-                                    .catch((e) => sdk.message.error(formatAPIError(e)))
+                                  void postJSON<{ taskId: string }>(sdk, "/resources/site-restart", {
+                                    id: row.id,
+                                  })
+                                    .then((r) => handleTask(r, t("网站重启", "Site restart")))
+                                    .catch((e) => sdk.message.error(formatAPIError(e, t)))
                                 }
                               >
-                                <Button size="small">重启</Button>
+                                <Button size="small">{t("重启", "Restart")}</Button>
                               </Popconfirm>
                             ) : (
-                              <Tooltip title="仅已启用的 Node.js / Python / Go 项目支持重启；PHP / 静态 / 反代站点请使用启停">
+                              <Tooltip
+                                title={t(
+                                  "仅已启用的 Node.js / Python / Go 项目支持重启；PHP / 静态 / 反代站点请使用启停",
+                                  "Only enabled Node.js, Python, and Go projects can be restarted. For PHP, static, and reverse-proxy sites, use enable or disable.",
+                                )}
+                              >
                                 <Button size="small" disabled>
-                                  重启
+                                  {t("重启", "Restart")}
                                 </Button>
                               </Tooltip>
                             )}
                             <Popconfirm
-                              title={`确认${row.status === "enabled" ? "停用" : "启用"} ${row.name}？`}
+                              title={
+                                row.status === "enabled"
+                                  ? t(`确认停用 ${row.name}？`, `Disable ${row.name}?`)
+                                  : t(`确认启用 ${row.name}？`, `Enable ${row.name}?`)
+                              }
                               onConfirm={() =>
                                 void postJSON<{ taskId: string }>(sdk, "/resources/site-control", {
                                   id: row.id,
                                   action: row.status === "enabled" ? "stop" : "start",
                                 })
-                                  .then((r) => handleTask(r, "网站状态切换"))
-                                  .catch((e) => sdk.message.error(formatAPIError(e)))
+                                  .then((r) => handleTask(r, t("网站状态切换", "Site status change")))
+                                  .catch((e) => sdk.message.error(formatAPIError(e, t)))
                               }
                             >
                               <Button size="small">
-                                {row.status === "enabled" ? "停用" : "启用"}
+                                {row.status === "enabled" ? t("停用", "Disable") : t("启用", "Enable")}
                               </Button>
                             </Popconfirm>
                           </Space>
@@ -478,14 +492,23 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                 />
 
                 {selectedSite && (
-                  <Card size="small" title={`站点详情与备份历史 · ${selectedSite.name}`}>
+                  <Card
+                    size="small"
+                    title={t(
+                      `站点详情与备份历史 · ${selectedSite.name}`,
+                      `Site details and backup history · ${selectedSite.name}`,
+                    )}
+                  >
                     <Descriptions size="small" column={{ xs: 1, sm: 3 }}>
-                      <Descriptions.Item label="项目类型">{selectedSite.projectType}</Descriptions.Item>
-                      <Descriptions.Item label="运行时">
-                        {selectedSite.runtimeVersion || "-"} (端口 {selectedSite.runtimePort || "-"})
+                      <Descriptions.Item label={t("项目类型", "Project type")}>
+                        {selectedSite.projectType}
                       </Descriptions.Item>
-                      <Descriptions.Item label="反代路由">
-                        {selectedSite.proxyRoutes?.length || 0} 条
+                      <Descriptions.Item label={t("运行时", "Runtime")}>
+                        {selectedSite.runtimeVersion || "-"} {t("(端口", "(port")}{" "}
+                        {selectedSite.runtimePort || "-"})
+                      </Descriptions.Item>
+                      <Descriptions.Item label={t("反代路由", "Proxy routes")}>
+                        {selectedSite.proxyRoutes?.length || 0} {t("条", "routes")}
                       </Descriptions.Item>
                     </Descriptions>
                     <Table
@@ -496,39 +519,38 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                       scroll={{ x: "max-content" }}
                       dataSource={siteBackups}
                       columns={[
-                        { title: "归档文件", dataIndex: "fileName" },
-                        { title: "存储", dataIndex: "storageType", width: 90 },
+                        { title: t("归档文件", "Archive"), dataIndex: "fileName" },
+                        { title: t("存储", "Storage"), dataIndex: "storageType", width: 90 },
                         {
-                          title: "大小",
+                          title: t("大小", "Size"),
                           dataIndex: "size",
                           width: 100,
                           render: (v: number) => formatBytes(v),
                         },
                         {
-                          title: "操作",
+                          title: t("操作", "Actions"),
                           width: 180,
                           render: (_, b) => (
                             <Space size={4}>
                               <Button
                                 size="small"
                                 onClick={() =>
-                                  void postJSON<{ taskId: string }>(
-                                    sdk,
-                                    "/resources/site-backup-verify",
-                                    { siteId: selectedSite.id, backupId: b.id },
-                                  )
-                                    .then((r) => handleTask(r, "归档校验"))
-                                    .catch((e) => sdk.message.error(formatAPIError(e)))
+                                  void postJSON<{ taskId: string }>(sdk, "/resources/site-backup-verify", {
+                                    siteId: selectedSite.id,
+                                    backupId: b.id,
+                                  })
+                                    .then((r) => handleTask(r, t("归档校验", "Archive verification")))
+                                    .catch((e) => sdk.message.error(formatAPIError(e, t)))
                                 }
                               >
-                                校验
+                                {t("校验", "Verify")}
                               </Button>
                               <Button
                                 size="small"
                                 danger
                                 onClick={() => confirmSiteRestore(selectedSite.id, b.id, selectedSite.name)}
                               >
-                                恢复
+                                {t("恢复", "Restore")}
                               </Button>
                             </Space>
                           ),
@@ -542,7 +564,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
           },
           {
             key: "containers",
-            label: `容器 (${containers.length})`,
+            label: t(`容器 (${containers.length})`, `Containers (${containers.length})`),
             children: (
               <Table
                 size="small"
@@ -552,11 +574,11 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                 rowClassName={(row) => highlightClass("containers", row.id)}
                 dataSource={containers}
                 columns={[
-                  { title: "名称", dataIndex: "name" },
-                  { title: "镜像", dataIndex: "kind", ellipsis: true },
-                  { title: "状态", dataIndex: "status", width: 120 },
+                  { title: t("名称", "Name"), dataIndex: "name" },
+                  { title: t("镜像", "Image"), dataIndex: "kind", ellipsis: true },
+                  { title: t("状态", "Status"), dataIndex: "status", width: 120 },
                   {
-                    title: "操作",
+                    title: t("操作", "Actions"),
                     width: 360,
                     render: (_, row) => (
                       <Space wrap size={4}>
@@ -573,7 +595,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                             })
                           }
                         >
-                          日志
+                          {t("日志", "Logs")}
                         </Button>
                         <Button
                           size="small"
@@ -581,32 +603,35 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                             void sdk
                               .api(`/resources/container-stats?id=${encodeURIComponent(row.id)}`)
                               .then((stats) =>
-                                openOutput(`容器资源采样 · ${row.name}`, JSON.stringify(stats, null, 2)),
+                                openOutput(
+                                  t(`容器资源采样 · ${row.name}`, `Container metrics · ${row.name}`),
+                                  JSON.stringify(stats, null, 2),
+                                ),
                               )
-                              .catch((e) => sdk.message.error(formatAPIError(e)))
+                              .catch((e) => sdk.message.error(formatAPIError(e, t)))
                           }
                         >
-                          采样
+                          {t("采样", "Sample")}
                         </Button>
                         <Popconfirm
-                          title={`启动容器 ${row.name}？`}
+                          title={t(`启动容器 ${row.name}？`, `Start container ${row.name}?`)}
                           onConfirm={() => controlContainer(row.id, "start")}
                         >
-                          <Button size="small">启动</Button>
+                          <Button size="small">{t("启动", "Start")}</Button>
                         </Popconfirm>
                         <Popconfirm
-                          title={`停止容器 ${row.name}？`}
+                          title={t(`停止容器 ${row.name}？`, `Stop container ${row.name}?`)}
                           onConfirm={() => controlContainer(row.id, "stop")}
                         >
                           <Button size="small" danger>
-                            停止
+                            {t("停止", "Stop")}
                           </Button>
                         </Popconfirm>
                         <Popconfirm
-                          title={`重启容器 ${row.name}？`}
+                          title={t(`重启容器 ${row.name}？`, `Restart container ${row.name}?`)}
                           onConfirm={() => controlContainer(row.id, "restart")}
                         >
-                          <Button size="small">重启</Button>
+                          <Button size="small">{t("重启", "Restart")}</Button>
                         </Popconfirm>
                       </Space>
                     ),
@@ -617,7 +642,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
           },
           {
             key: "databases",
-            label: `数据库 (${databases.length})`,
+            label: t(`数据库 (${databases.length})`, `Databases (${databases.length})`),
             children: (
               <Space direction="vertical" size="middle" style={{ width: "100%" }}>
                 <Table
@@ -628,23 +653,27 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                   rowClassName={(row) => highlightClass("databases", row.id)}
                   dataSource={databases}
                   columns={[
-                    { title: "名称", dataIndex: "name" },
-                    { title: "引擎", dataIndex: "kind", width: 110 },
-                    { title: "状态", dataIndex: "status", width: 110 },
+                    { title: t("名称", "Name"), dataIndex: "name" },
+                    { title: t("引擎", "Engine"), dataIndex: "kind", width: 110 },
+                    { title: t("状态", "Status"), dataIndex: "status", width: 110 },
                     {
-                      title: "操作",
+                      title: t("操作", "Actions"),
                       width: 140,
                       render: (_, row) => {
-                        const supportsBackup =
-                          row.kind === "mysql" || row.kind === "mariadb";
+                        const supportsBackup = row.kind === "mysql" || row.kind === "mariadb";
                         return supportsBackup ? (
                           <Button size="small" onClick={() => void loadDatabaseDetails(row.id)}>
-                            库与备份
+                            {t("库与备份", "Databases and backups")}
                           </Button>
                         ) : (
-                          <Tooltip title="Host 数据库备份与恢复仅支持 MySQL / MariaDB 实例">
+                          <Tooltip
+                            title={t(
+                              "Host 数据库备份与恢复仅支持 MySQL / MariaDB 实例",
+                              "Host database backup and restore support MySQL and MariaDB instances",
+                            )}
+                          >
                             <Button size="small" disabled>
-                              库与备份
+                              {t("库与备份", "Databases and backups")}
                             </Button>
                           </Tooltip>
                         );
@@ -653,17 +682,18 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                   ]}
                 />
                 {selectedDBId && (
-                  <Card size="small" title={`实例管理 · ${selectedDBId}`}>
+                  <Card
+                    size="small"
+                    title={t(`实例管理 · ${selectedDBId}`, `Manage instance · ${selectedDBId}`)}
+                  >
                     <Space direction="vertical" style={{ width: "100%" }}>
-                      {dbDetailError && (
-                        <Alert type="warning" showIcon message={dbDetailError} />
-                      )}
+                      {dbDetailError && <Alert type="warning" showIcon message={dbDetailError} />}
                       <Space wrap>
                         <Select
                           style={{ width: 220 }}
                           value={dbBackupName || undefined}
                           onChange={setDbBackupName}
-                          placeholder="选择数据库名"
+                          placeholder={t("选择数据库名", "Select a database")}
                           options={dbNames.map((n) => ({ value: n, label: n }))}
                         />
                         <Button
@@ -674,11 +704,11 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                               serverId: selectedDBId,
                               name: dbBackupName,
                             })
-                              .then((r) => handleTask(r, "数据库备份"))
-                              .catch((e) => sdk.message.error(formatAPIError(e)))
+                              .then((r) => handleTask(r, t("数据库备份", "Database backup")))
+                              .catch((e) => sdk.message.error(formatAPIError(e, t)))
                           }
                         >
-                          备份选中库
+                          {t("备份选中库", "Back up selected database")}
                         </Button>
                       </Space>
                       <Table
@@ -688,22 +718,22 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                         scroll={{ x: "max-content" }}
                         dataSource={dbBackups}
                         columns={[
-                          { title: "数据库", dataIndex: "database" },
-                          { title: "文件名", dataIndex: "fileName" },
+                          { title: t("数据库", "Database"), dataIndex: "database" },
+                          { title: t("文件名", "Filename"), dataIndex: "fileName" },
                           {
-                            title: "大小",
+                            title: t("大小", "Size"),
                             dataIndex: "size",
                             render: (v: number) => formatBytes(v),
                           },
                           {
-                            title: "恢复",
+                            title: t("恢复", "Restore"),
                             render: (_, row) => (
                               <Button
                                 size="small"
                                 danger
                                 onClick={() => confirmDBRestore(selectedDBId, row.id, row.database)}
                               >
-                                恢复
+                                {t("恢复", "Restore")}
                               </Button>
                             ),
                           },
@@ -717,26 +747,26 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
           },
           {
             key: "certificates",
-            label: `证书 (${certificates.length})`,
+            label: t(`证书 (${certificates.length})`, `Certificates (${certificates.length})`),
             children: (
               <Space direction="vertical" size="middle" style={{ width: "100%" }}>
                 <Space wrap>
                   <Select
                     style={{ width: 200 }}
-                    placeholder="选择已授权站点"
+                    placeholder={t("选择已授权站点", "Select an authorized site")}
                     value={bindSiteId || undefined}
                     onChange={setBindSiteId}
                     options={sites.map((s) => ({ value: s.id, label: s.name }))}
                   />
                   <Select
                     style={{ width: 240 }}
-                    placeholder="选择证书"
+                    placeholder={t("选择证书", "Select a certificate")}
                     value={bindCertId || undefined}
                     onChange={setBindCertId}
                     options={certificates.map((c) => ({ value: c.id, label: c.name || c.id }))}
                   />
                   <Space size={6}>
-                    <Typography.Text className="cs-muted">强制 HTTPS</Typography.Text>
+                    <Typography.Text className="cs-muted">{t("强制 HTTPS", "Force HTTPS")}</Typography.Text>
                     <Switch checked={forceHTTPS} onChange={setForceHTTPS} />
                   </Space>
                   <Button
@@ -748,11 +778,11 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                         certificateId: bindCertId,
                         forceHttps: forceHTTPS,
                       })
-                        .then((r) => handleTask(r, "证书绑定"))
-                        .catch((e) => sdk.message.error(formatAPIError(e)))
+                        .then((r) => handleTask(r, t("证书绑定", "Certificate binding")))
+                        .catch((e) => sdk.message.error(formatAPIError(e, t)))
                     }
                   >
-                    绑定证书到站点
+                    {t("绑定证书到站点", "Bind certificate to site")}
                   </Button>
                 </Space>
                 <Table
@@ -763,11 +793,11 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                   rowClassName={(row) => highlightClass("certificates", row.id)}
                   dataSource={certificates}
                   columns={[
-                    { title: "域名", dataIndex: "name", ellipsis: true },
-                    { title: "来源", dataIndex: "kind", width: 100 },
-                    { title: "到期时间", dataIndex: "expiresAt", width: 200 },
+                    { title: t("域名", "Domains"), dataIndex: "name", ellipsis: true },
+                    { title: t("来源", "Source"), dataIndex: "kind", width: 100 },
+                    { title: t("到期时间", "Expires at"), dataIndex: "expiresAt", width: 200 },
                     {
-                      title: "续签",
+                      title: t("续签", "Renew"),
                       width: 100,
                       render: (_, row) => (
                         <Button
@@ -776,11 +806,11 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                             void postJSON<{ taskId: string }>(sdk, "/resources/certificate-renew", {
                               id: row.id,
                             })
-                              .then((r) => handleTask(r, "证书续签"))
-                              .catch((e) => sdk.message.error(formatAPIError(e)))
+                              .then((r) => handleTask(r, t("证书续签", "Certificate renewal")))
+                              .catch((e) => sdk.message.error(formatAPIError(e, t)))
                           }
                         >
-                          续签
+                          {t("续签", "Renew")}
                         </Button>
                       ),
                     },
@@ -800,24 +830,24 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                 scroll={{ x: "max-content" }}
                 dataSource={composeList}
                 columns={[
-                  { title: "项目名称", dataIndex: "name" },
-                  { title: "来源", dataIndex: "kind", width: 120 },
+                  { title: t("项目名称", "Project name"), dataIndex: "name" },
+                  { title: t("来源", "Source"), dataIndex: "kind", width: 120 },
                   {
-                    title: "部署",
+                    title: t("部署", "Deploy"),
                     width: 120,
                     render: (_, row) => (
                       <Popconfirm
-                        title={`部署 Compose 项目 ${row.name}？`}
+                        title={t(`部署 Compose 项目 ${row.name}？`, `Deploy Compose project ${row.name}?`)}
                         onConfirm={() =>
                           void postJSON<{ taskId: string }>(sdk, "/resources/compose-deploy", {
                             name: row.name,
                           })
-                            .then((r) => handleTask(r, "Compose 部署"))
-                            .catch((e) => sdk.message.error(formatAPIError(e)))
+                            .then((r) => handleTask(r, t("Compose 部署", "Compose deployment")))
+                            .catch((e) => sdk.message.error(formatAPIError(e, t)))
                         }
                       >
                         <Button size="small" type="primary">
-                          立即部署
+                          {t("立即部署", "Deploy now")}
                         </Button>
                       </Popconfirm>
                     ),
@@ -828,7 +858,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
           },
           {
             key: "apps",
-            label: `系统应用 (${apps.length})`,
+            label: t(`系统应用 (${apps.length})`, `System apps (${apps.length})`),
             children: (
               <Table
                 size="small"
@@ -838,9 +868,9 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                 dataSource={apps}
                 columns={[
                   { title: "ID", dataIndex: "id", width: 140 },
-                  { title: "应用名", dataIndex: "name" },
+                  { title: t("应用名", "Application name"), dataIndex: "name" },
                   {
-                    title: "操作",
+                    title: t("操作", "Actions"),
                     width: 340,
                     render: (_, row) => {
                       const isRuntime = RUNTIME_PROJECT_TYPES.has(row.id);
@@ -852,57 +882,65 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                               void sdk
                                 .api(`/resources/app-status?id=${encodeURIComponent(row.id)}`)
                                 .then((st) =>
-                                  openOutput(`应用状态 · ${row.name}`, JSON.stringify(st, null, 2)),
+                                  openOutput(
+                                    t(`应用状态 · ${row.name}`, `Application status · ${row.name}`),
+                                    JSON.stringify(st, null, 2),
+                                  ),
                                 )
-                                .catch((e) => sdk.message.error(formatAPIError(e)))
+                                .catch((e) => sdk.message.error(formatAPIError(e, t)))
                             }
                           >
-                            状态
+                            {t("状态", "Status")}
                           </Button>
                           {isRuntime ? (
-                            <Tooltip title="运行时环境不支持系统服务启停，请使用「状态」查看安装情况">
+                            <Tooltip
+                              title={t(
+                                "运行时环境不支持系统服务启停，请使用「状态」查看安装情况",
+                                "The runtime cannot start or stop system services. Use Status to view installation details.",
+                              )}
+                            >
                               <Space size={4}>
                                 <Button size="small" disabled>
-                                  启动
+                                  {t("启动", "Start")}
                                 </Button>
                                 <Button size="small" disabled>
-                                  停止
+                                  {t("停止", "Stop")}
                                 </Button>
                                 <Button size="small" disabled>
-                                  重启
+                                  {t("重启", "Restart")}
                                 </Button>
                                 <Button size="small" disabled>
-                                  重载
+                                  {t("重载", "Reload")}
                                 </Button>
                               </Space>
                             </Tooltip>
                           ) : (
                             <>
                               <Popconfirm
-                                title={`启动应用 ${row.name}？`}
+                                title={t(`启动应用 ${row.name}？`, `Start application ${row.name}?`)}
                                 onConfirm={() => controlApp(row.id, "start")}
                               >
-                                <Button size="small">启动</Button>
+                                <Button size="small">{t("启动", "Start")}</Button>
                               </Popconfirm>
                               <Popconfirm
-                                title={`停止应用 ${row.name}？`}
+                                title={t(`停止应用 ${row.name}？`, `Stop application ${row.name}?`)}
                                 onConfirm={() => controlApp(row.id, "stop")}
                               >
                                 <Button size="small" danger>
-                                  停止
+                                  {t("停止", "Stop")}
                                 </Button>
                               </Popconfirm>
                               <Popconfirm
-                                title={`重启应用 ${row.name}？`}
+                                title={t(`重启应用 ${row.name}？`, `Restart application ${row.name}?`)}
                                 onConfirm={() => controlApp(row.id, "restart")}
                               >
-                                <Button size="small">重启</Button>
+                                <Button size="small">{t("重启", "Restart")}</Button>
                               </Popconfirm>
                               <Popconfirm
-                                title={`重载应用 ${row.name}？`}
+                                title={t(`重载应用 ${row.name}？`, `Reload application ${row.name}?`)}
                                 onConfirm={() => controlApp(row.id, "reload")}
                               >
-                                <Button size="small">重载</Button>
+                                <Button size="small">{t("重载", "Reload")}</Button>
                               </Popconfirm>
                             </>
                           )}
@@ -925,7 +963,7 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
         onCancel={() => setOutputOpen(false)}
         footer={
           <Button type="primary" onClick={() => setOutputOpen(false)}>
-            关闭
+            {t("关闭", "Close")}
           </Button>
         }
         width={780}
@@ -946,8 +984,8 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                         void fetchLogs(next);
                       }}
                       options={[
-                        { value: "access", label: "访问日志" },
-                        { value: "error", label: "错误日志" },
+                        { value: "access", label: t("访问日志", "Access log") },
+                        { value: "error", label: t("错误日志", "Error log") },
                       ]}
                     />
                   )}
@@ -961,9 +999,9 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                       void fetchLogs(next);
                     }}
                     options={[
-                      { value: 100, label: "100 行" },
-                      { value: 200, label: "200 行" },
-                      { value: 500, label: "500 行" },
+                      { value: 100, label: t("100 行", "100 lines") },
+                      { value: 200, label: t("200 行", "200 lines") },
+                      { value: 500, label: t("500 行", "500 lines") },
                     ]}
                   />
                   {logQuery.kind === "site" && (
@@ -971,27 +1009,21 @@ export default function ResourcesView({ sdk }: { sdk: PanelSDK }) {
                       size="small"
                       style={{ width: 180 }}
                       value={logQuery.keyword}
-                      onChange={(e) =>
-                        setLogQuery({ ...logQuery, keyword: e.target.value })
-                      }
+                      onChange={(e) => setLogQuery({ ...logQuery, keyword: e.target.value })}
                       onPressEnter={() => void fetchLogs(logQuery)}
-                      placeholder="关键字过滤，回车查询"
+                      placeholder={t("关键字过滤，回车查询", "Filter by keyword and press Enter")}
                       allowClear
                     />
                   )}
-                  <Button
-                    size="small"
-                    loading={logLoading}
-                    onClick={() => void fetchLogs(logQuery)}
-                  >
-                    刷新日志
+                  <Button size="small" loading={logLoading} onClick={() => void fetchLogs(logQuery)}>
+                    {t("刷新日志", "Refresh logs")}
                   </Button>
                 </Space>
               ) : (
                 <span />
               )}
               <Space size="small">
-                <Typography.Text className="cs-muted">自动换行</Typography.Text>
+                <Typography.Text className="cs-muted">{t("自动换行", "Wrap lines")}</Typography.Text>
                 <Switch size="small" checked={wrapLog} onChange={setWrapLog} />
               </Space>
             </Space>

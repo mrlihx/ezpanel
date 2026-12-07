@@ -10,6 +10,12 @@ For production, use a Linux amd64 or arm64 host running Ubuntu 22.04+ or Debian 
 2. A fresh production install enables the panel-managed system firewall and allows the panel and SSH management ports. If your provider uses a cloud security group or external firewall, allow the required ports there as well.
 3. Sign in with the URL provided by the installer. The initial direct connection uses HTTP. For public access, configure a dedicated HTTPS entry as described in [TLS and reverse proxy](#tls-and-reverse-proxy). The panel management port and website HTTP/HTTPS ports are configured independently.
 
+### Installation troubleshooting
+
+- **Docker installation fails.** On APT-based systems the installer refreshes package indexes and prefers the distribution's `docker.io` package. It can configure Docker's official repository for Ubuntu or Debian when needed. Debian 13 may require `docker-cli` separately. If a package has no installation candidate, inspect `apt-cache policy docker.io docker-ce docker-cli` and the output of `apt-get update`. Check both `docker version` and `docker compose version` after installation.
+- **The panel fails to start.** Run `systemctl status ezpanel` and `journalctl -u ezpanel -n 100 --no-pager`. For `203/EXEC`, check the service's `ExecStart` path, its target if it is a symlink, executable permissions, and the Linux architecture. Keep the existing installation directory when reinstalling the program, then run `ezpanel ready`.
+- **The service is running but the page is unreachable.** Use `ezpanel info` to check the listener, port, and entry path. Check the cloud security group, host firewall, or reverse proxy in the access path. If the installer could not detect a public IP, use the one assigned by your provider.
+
 ## Local builds and custom release sources
 
 Run `make build` to build the panel for both supported Linux architectures and generate `SHA256SUMS`. The installer also accepts an HTTPS release directory explicitly trusted by the administrator.
@@ -116,6 +122,37 @@ After five failed password checks from one IP, sign-in from that IP is locked fo
 | Configure alerts and availability checks | In **Settings → Alerts**, configure channels and rules, then open availability checks to see HTTP, TCP, and Ping results. |
 | Choose an IP geolocation database | In **Settings → Basic settings → IP location database**, select a source. Choosing QQWry downloads IPv4 data automatically. The existing database handles IPv6 and requests made during the download. |
 | Set up external automation | Create expiring API tokens with module permissions in **Settings** and follow the [OpenAPI guide](openapi.en.md). MCP and plugins use separate authentication. |
+
+### Website runtimes and ports
+
+- **PHP and rewrite rules.** Open **Websites → Project settings** to choose an installed PHP runtime, set the document root, or edit rewrite rules. **Current** in the preset list shows the saved rule. Built-in presets include a `location / { ... }` block. The generated OpenResty configuration indents the rule according to its nesting.
+- **Shared document roots.** Sites can use the same directory with their own names and domain bindings. Distinct roots that contain each other are rejected. Site deletion cannot remove a directory another site references. Ownership changes for existing roots apply to the root directory itself. Check the permissions of any subdirectory the application needs to write to.
+- **Project port and host port.** Standard managed Go, Python, Node.js, and Java projects have a project port inside the container and a mapped port on the host. The create form preselects a random host port and saves it with the project. You can enter an available port instead. Python projects using the custom command's automatic port detection use the detected upstream.
+- **Domain access and direct access.** If a program listens on container address `0.0.0.0:5185` and maps to host port `46769`, the standard reverse proxy connects to `127.0.0.1:46769` on the host. Enable the port access checkbox to publish and allow the host port in the managed firewall. Configure cloud security groups separately. For a port conflict, check host listeners and existing container mappings. For a startup check failure, read the project logs and verify where the application listens and how it responds over HTTP.
+- **PHP extension mirrors.** On builds that offer the option, the PHP install form lets you select an APT mirror for the container. By default it uses the base image's sources. A selected mirror is applied when the new PHP environment is built. Registry pulls and host package mirrors are configured separately. A new PHP environment prepares `bcmath`, `sysvsem`, `sockets`, `soap`, `shmop`, `pcntl`, OPcache, `intl`, `gettext`, `gd`, and `ftp` by default, reusing extensions already loaded by the base image.
+
+### Databases and Docker management
+
+- **Databases** shows instances, databases, and accounts by engine. MySQL instance settings include live metrics, sessions, and slow queries. PostgreSQL, MongoDB, and Redis have engine-specific interfaces. The SQLite add dialog registers an existing SQLite 3 file on the server.
+- **Docker → Containers** shows port mappings, resource use, configuration, and logs, with lifecycle controls. Use the Images, Networks, Volumes, and Registries tabs to manage images, connectivity, persistent storage, and registries. Volume details show a structured view and Docker's raw data.
+- **Docker → Compose** manages imported projects and deployments from the app store. Open a project to view its Compose file, environment, containers, and logs. Docker registries and mirrors control image pulls. Package sources inside a container come from its image or build configuration.
+
+### Files, terminals, and scheduled tasks
+
+- **Files** supports uploads, editing, search, permissions, remote URL downloads, and Git cloning. Use public links for files intended for sharing. Configure **Files → More → WebDAV** for mountable shares or separate authentication.
+- **Terminal** gives administrators a local terminal. Users can connect to their authorized remote SSH hosts. File transfer uses the target server's SFTP permissions.
+- **Scheduled tasks** supports Cron previews, manual runs, and run history. Tasks run in the background and their output is available in the log view. Configure timeouts, retries, and failure alerts per task. The standard panel service runs as root and starts shell scripts with `/bin/bash`. If a script switches user or invokes a container, check directory permissions for the effective user inside that process.
+
+### Backup coverage, notifications, and credentials
+
+- Under **Settings → Backup settings**, configure WebDAV, FTP, SFTP, or a supported plugin destination. Choose the backup job and storage for each site, database, or directory. Check the backup type, destination, and timestamp before restoring. Panel upgrade snapshots primarily recover the panel program and data. Back up business data separately by application, database, and volume.
+- Under **Settings → Alerts**, configure email sender and recipient addresses, webhooks, and notification rules. Review delivery results and the separate check history for availability targets. Traffic statistics are available under **Website monitoring**.
+- **Settings → External credentials** stores API secrets that can be bound to slots declared by plugins. Use separate OpenAPI or MCP credentials for external automation. See [OpenAPI](openapi.en.md) and [plugin authorization](plugin-dev.en.md#permission-and-authorization-settings).
+
+### Website monitoring and WAF
+
+- Under **Website monitoring → Website list**, enable data collection for each site and configure its slow-request threshold as needed. Use **Overview** to select a site and date range, then choose charts or a table. Open access, error, or slow-request logs to investigate individual requests.
+- Use **WAF → Website protection** to manage per-site policies, and **Global Settings** to choose the operating mode. Monitoring records rule matches. Blocking enforces active rules. Review protection trends in **Security overview**, inspect matches in **WAF logs**, and manage IP rules in the allowlist and denylist.
 
 ### CDNs and visitor IPs
 

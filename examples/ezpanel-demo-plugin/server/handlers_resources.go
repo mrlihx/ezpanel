@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -67,7 +66,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少站点 ID"))
+			badRequest(w, r, "缺少站点 ID", "Site ID is required")
 			return
 		}
 		detail, err := p.Host.SiteDetail(r.Context(), id)
@@ -86,7 +85,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少站点 ID"))
+			badRequest(w, r, "缺少站点 ID", "Site ID is required")
 			return
 		}
 		opts := url.Values{}
@@ -156,7 +155,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少站点 ID"))
+			badRequest(w, r, "缺少站点 ID", "Site ID is required")
 			return
 		}
 		page, size := parsePage(r)
@@ -254,7 +253,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少容器 ID"))
+			badRequest(w, r, "缺少容器 ID", "Container ID is required")
 			return
 		}
 		opts := url.Values{}
@@ -277,7 +276,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少容器 ID"))
+			badRequest(w, r, "缺少容器 ID", "Container ID is required")
 			return
 		}
 		var stats map[string]any
@@ -332,7 +331,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少数据库实例 ID"))
+			badRequest(w, r, "缺少数据库实例 ID", "Database instance ID is required")
 			return
 		}
 		names, err := p.Host.DatabaseNames(r.Context(), id)
@@ -372,7 +371,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := r.URL.Query().Get("id")
 		if id == "" {
-			fail(w, errors.New("缺少数据库实例 ID"))
+			badRequest(w, r, "缺少数据库实例 ID", "Database instance ID is required")
 			return
 		}
 		page, size := parsePage(r)
@@ -521,7 +520,7 @@ func registerResourceRoutes(p *panelsdk.Plugin) error {
 		}
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		if id == "" {
-			fail(w, errors.New("缺少应用 ID"))
+			badRequest(w, r, "缺少应用 ID", "Application ID is required")
 			return
 		}
 		st, err := p.Host.AppStatus(r.Context(), id)

@@ -298,7 +298,7 @@ func (s *Service) finishSSO(c *gin.Context) {
 	c.Set("panel.session", Session{User: user})
 	c.Request = c.Request.WithContext(localize.WithLocale(c.Request.Context(), localize.Locale(user.Language)))
 	s.cookie(c, "panel_token", session, int(sessionLifetime/time.Second))
-	s.cookie(c, "panel_entry", "", -1)
+	s.entryCookie(c, "", -1)
 	s.ssoLanding(c, true)
 }
 

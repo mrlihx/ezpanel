@@ -1,15 +1,21 @@
+<div align="center">
+
 # EzPanel
 
 简体中文 · [English](README.en.md)
 
-**EzPanel 是一款开源、自托管的 Linux 服务器运维面板。** 适合在 VPS、云服务器或自建主机上部署网站和容器应用，并集中管理数据库、证书、文件、备份与日志。后端使用 Go，React 界面随面板二进制一起分发。
+**EzPanel 是一款开源、自托管的 Linux 运维面板。** 通过同一个 Web 界面部署网站和 Docker 应用，集中管理数据库、HTTPS 证书、文件、备份和日志。
 
-[![Build and Release](https://github.com/mrlihx/ezpanel/actions/workflows/build.yml/badge.svg)](https://github.com/mrlihx/ezpanel/actions/workflows/build.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/mrlihx/ezpanel/build.yml?branch=main&label=Build&logo=github)](https://github.com/mrlihx/ezpanel/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/mrlihx/ezpanel?include_prereleases&label=release)](https://github.com/mrlihx/ezpanel/releases)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
 [一键部署](#一键部署) · [主要功能](#主要功能) · [界面预览](#界面预览) · [运维文档](docs/operations.md) · [版本下载](https://github.com/mrlihx/ezpanel/releases)
 
-![EzPanel 概览显示系统负载、CPU、内存、磁盘、网卡流量与服务器信息](docs/screenshots/dashboard.webp)
+![EzPanel 概览显示系统负载、CPU、内存、磁盘、网卡流量与服务器信息](docs/screenshots/zh-CN/dashboard.webp)
+
+</div>
+
 
 ## 典型用法
 
@@ -45,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install
 
 ### 首次访问
 
-全新安装默认监听 `0.0.0.0` 和一个随机 TCP 端口。用浏览器打开终端给出的外网直连地址，把 `<服务器公网IP>` 换成实际公网 IP。有云安全组或系统防火墙时，需允许该 TCP 端口。需要找回端口和入口时，在服务器运行 `sudo ezpanel info`。
+全新安装默认监听 `0.0.0.0` 和一个随机 TCP 端口。用浏览器打开终端给出的「外网地址」。如果显示 IP 占位符，请换成实际公网 IP，保留端口和安全入口。有云安全组或系统防火墙时，需允许该 TCP 端口。需要找回端口和入口时，在服务器运行 `sudo ezpanel info`。
 
 首次直连使用 HTTP。配置 HTTPS 请参阅 [TLS 与反向代理](docs/operations.md#tls-与反向代理)。
 
@@ -64,52 +70,55 @@ curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install
 
 ## 主要功能
 
-| 模块 | 能力 |
+| 模块 | 可完成的操作 |
 | --- | --- |
-| 网站与证书 | 管理 PHP、Go、Python、Node.js、Java 和反向代理站点。支持多域名证书、ACME 申请与续签、重定向、站点快照和访问日志。 |
-| 数据库 | 管理 MySQL、PostgreSQL、MongoDB、Redis 和 SQLite。按引擎提供多实例、账号管理、数据浏览、诊断、导入和备份恢复。 |
-| Docker 与应用 | 管理容器、镜像、网络、卷和镜像仓库。支持 Compose 导入、修订、日志和部署重试。应用商店使用可独立更新的签名目录，刷新后将部署配置缓存到本地文件。 |
-| 文件与终端 | 管理和编辑文件、解压与压缩、回收站、公开分享、SFTP、在线终端、SSH 主机和常用命令。 |
-| 系统安全与 WAF | 提供系统防火墙、SSH 管理、系统加固、网站防护规则、观察与拦截模式、黑白名单和防护日志。 |
-| 网站监控 | 按站点查看访问趋势、访客地区、爬虫、URI、来源和状态码，支持从访问日志打开请求详情。 |
-| 任务与备份 | 支持计划任务、投递告警、备份渠道、站点恢复、面板配置导出导入和操作审计。 |
-| 可用性拨测 | 使用 HTTP、TCP 或 Ping 检查服务可用性，并通过告警渠道接收通知。 |
-| 自动化与扩展 | 使用 API 令牌访问 OpenAPI，使用独立端口和凭据接入 MCP，或通过 SDK 开发插件。 |
+| 概览与消息盒子 | 查看 CPU、内存、磁盘、网卡流量、进程和服务器信息，在消息盒子查看后台任务的状态与日志。 |
+| 网站与证书 | 部署 PHP、Go、Python、Node.js、Java 或反向代理站点。管理域名、运行环境、伪静态、重定向、访问日志及站点备份。支持 ACME 证书申请与续签、多域名绑定和 HTTPS 跳转。 |
+| 数据库 | 按引擎管理 MySQL、PostgreSQL、MongoDB、Redis 和本机 SQLite 文件。支持容器化实例、远程数据库接入、账号与权限、数据浏览、导入导出、备份恢复和性能诊断，具体操作取决于引擎。 |
+| Docker 与应用商店 | 管理容器、镜像、网络、数据卷和仓库。使用 Compose 导入、编辑和部署项目，查看运行日志。可从签名应用目录一键部署，也可在面板应用商店安装运行环境、数据库和运维工具。 |
+| 文件与终端 | 支持文件编辑与搜索、权限修改、URL 下载、Git 克隆、压缩解压、回收站、公开分享和 WebDAV。使用在线终端、远程 SSH、SFTP 与常用命令维护服务器。 |
+| 系统安全与 WAF | 管理防火墙、SSH 和系统加固，在支持的 Linux 内核上启用目录实时保护。WAF 提供按站点配置的观察与拦截模式、黑白名单、规则、封禁记录和防护趋势。 |
+| 网站监控 | 按站点和日期分析 PV、UV、IP、请求量、流量和响应耗时，支持访客地区、爬虫、客户端、URI、来源、状态码及访问、错误和慢请求日志。 |
+| 计划任务、备份与告警 | 定时执行脚本、访问 URL、重启项目、续签证书或备份业务数据。为站点、数据库和目录配置备份，使用邮件、Webhook 或支持的插件渠道发送告警。通过 HTTP、TCP 或 Ping 拨测服务可用性。 |
+| 面板设置与运维工具 | 管理账号、会话、动态口令、入口域名、TLS、外部凭据和操作审计。使用工具页维护 systemd 服务、网络、镜像源、磁盘、时区和 Swap。 |
+| 自动化与扩展 | 使用带权限和有效期的 OpenAPI 令牌，使用独立端口及凭据接入 MCP。通过插件 SDK 扩展菜单、任务、事件、备份存储和通知等能力。 |
+
+部署步骤、功能入口、容器端口和备份范围见 [安装与运维](docs/operations.md)。
 
 ## 界面预览
 
 <details>
 <summary>网站项目 · 项目类型、运行环境与 SSL</summary>
 
-![网站项目列表显示 PHP、反向代理及 Go、Python、Node.js、Java 项目入口](docs/screenshots/websites.webp)
+![网站项目列表显示 PHP、反向代理及 Go、Python、Node.js、Java 项目入口](docs/screenshots/zh-CN/websites.webp)
 
 </details>
 
 <details>
 <summary>数据库 · MySQL 多实例与账号管理</summary>
 
-![数据库页面显示五种数据库引擎和两个运行中的 MySQL 实例](docs/screenshots/databases.webp)
+![数据库页面显示五种数据库引擎和两个运行中的 MySQL 实例](docs/screenshots/zh-CN/databases.webp)
 
 </details>
 
 <details>
 <summary>Docker 应用商店 · 分类浏览与一键部署</summary>
 
-![Docker 应用商店显示 WordPress、Halo、Gitea、Nextcloud 等应用](docs/screenshots/docker-app-store.webp)
+![Docker 应用商店显示 WordPress、Halo、Gitea、Nextcloud 等应用](docs/screenshots/zh-CN/docker-app-store.webp)
 
 </details>
 
 <details>
 <summary>WAF · 防护状态与趋势</summary>
 
-![WAF 安全概览显示观察模式、防护趋势、受保护站点和攻击类型](docs/screenshots/waf.webp)
+![WAF 安全概览显示观察模式、防护趋势、受保护站点和攻击类型](docs/screenshots/zh-CN/waf.webp)
 
 </details>
 
 <details>
 <summary>网站监控 · 流量趋势、访客与响应耗时</summary>
 
-![网站监控显示浏览量、访客数、QPS、响应耗时与同期趋势](docs/screenshots/site-monitoring.webp)
+![网站监控显示浏览量、访客数、QPS、响应耗时与同期趋势](docs/screenshots/zh-CN/site-monitoring.webp)
 
 </details>
 

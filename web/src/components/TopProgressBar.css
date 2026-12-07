@@ -1,0 +1,36 @@
+.panel-top-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 2000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.panel-top-progress--visible {
+  opacity: 1;
+}
+
+.panel-top-progress__bar {
+  height: 100%;
+  width: 0;
+  background: var(--ant-color-primary, #0071e3);
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--ant-color-primary, #0071e3) 60%, transparent);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width;
+}
+
+.panel-top-progress--reset .panel-top-progress__bar {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-top-progress,
+  .panel-top-progress__bar {
+    transition: none;
+  }
+}

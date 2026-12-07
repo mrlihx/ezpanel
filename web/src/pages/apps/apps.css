@@ -192,6 +192,13 @@
 }
 
 @media (max-width: 767px) {
+  .app-plugin-description {
+    display: block;
+    max-inline-size: 240px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .app-settings-tabs > .ant-tabs-content-holder {
     padding: 12px 0 8px;
   }

@@ -31,7 +31,11 @@ make build VERSION=1.0.0
 
 `make frontend` 会压缩嵌入二进制的 Monaco Worker。面板在原有资源地址提供脚本，按浏览器支持情况返回 gzip 或原始内容。只运行 `npm run build` 会生成可由普通静态服务器直接预览的产物。
 
----
+### 按改动范围验证
+
+- 面板代码使用根目录的 `make lint` 和 `make test`。前端修改还可在 `web/` 执行 `npm run build`，检查 TypeScript、资源分块和生产构建结果。
+- 插件 SDK 与演示插件各自拥有 Go module。在 `sdk/go/` 或 `examples/ezpanel-demo-plugin/server/` 单独执行 `go test ./...`。演示插件依赖已发布的 SDK，测试演示插件时默认使用对应的发行版。
+- 文档和截图更新可核对中英文页面对应关系、相对链接、锚点及图片路径。中文截图放在 `docs/screenshots/zh-CN/`，英文截图放在 `docs/screenshots/en/`。同一页面的两种截图使用相同文件名。
 
 ## 开发机与接口文档
 
@@ -47,8 +51,6 @@ EzPanel 提供完整的 Go 与 TypeScript 插件 SDK 以及示例工程，支持
 - 插件 SDK 目录：[sdk/](../sdk/)
 - 示例插件：[examples/ezpanel-demo-plugin/](../examples/ezpanel-demo-plugin/)
 - 插件打包脚本：`scripts/build-plugin.sh`、`scripts/pack-plugin.sh`
-
----
 
 ## 界面与日志翻译
 
@@ -98,8 +100,6 @@ flowchart TB
 | UI 与可视化 | Ant Design 5、Lucide Icons、ECharts 6 | 亮色/暗色主题切换，响应式布局 |
 | 专业组件 | Monaco Editor、xterm.js 6、TanStack Query 5、Zustand 5 | 代码编辑、Web 终端、服务端状态与缓存管理 |
 
----
-
 ## 目录结构与运行布局
 
 ### 源码目录结构
@@ -144,7 +144,7 @@ flowchart TB
 /usr/local/bin/ezpanel    # 面板主程序与终端命令
 /opt/ezpanel/             # 默认运行与数据根目录（可通过 --install-dir 自定义）
 ├── apps/                 # 容器化应用与数据库实例配置及持久化数据
-├── log/                  # 统一日志根目录（panel/op_logs.jsonl、websites/、apps/）
+├── log/                  # 面板审计、WAF 与托管应用日志
 ├── data/                 # 面板私有数据（权限 0700：config.yaml、panel.db、docker-compose/、geoip/、plugin/）
 ├── plugins/              # 已安装的自定义插件程序
 ├── tmp/                  # 面板临时文件目录（不进入升级快照）
@@ -152,10 +152,10 @@ flowchart TB
 └── .snapshots/           # 升级与回滚快照目录（权限 0700）
 ```
 
----
+站点默认位于 `/www/wwwroot`，站点访问日志默认写入 `/www/wwwlogs`，本地业务备份默认位于 `/www/backup`。面板应用的配置与数据由各应用实例管理，商店 Compose 项目位于安装目录的 `data/docker-compose/`。具体备份和迁移范围参见 [运维文档](operations.md#备份范围通知与凭据)。
 
 ## 自动发布
 
-GitHub Actions 会检查 main 和 PR，并构建 Linux amd64、arm64 产物。推送 `vX.Y.Z` 标签时，构建会注入对应版本，并生成带签名的 Release。标签也可用 `vX.Y.Z-rN` 表示同版本的发布修订，程序版本仍为 `X.Y.Z`。`v0.*` 发布标记为预览版。
+GitHub Actions 会检查 main 和 PR，并构建 Linux amd64、arm64 产物。推送 `vX.Y.Z` 标签时，构建会注入对应版本，并生成带签名的 Release。标签也可用 `vX.Y.Z-rN` 表示同版本的发布修订，程序版本仍为 `X.Y.Z`。
 
 发布包附带对应源码、项目许可证、Go 与前端第三方依赖许可说明。发布步骤使用仓库限定的签名密钥；分支和 PR 的构建不接收签名密钥。

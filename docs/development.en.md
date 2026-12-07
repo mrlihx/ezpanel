@@ -27,6 +27,12 @@ Before visiting the Vite server for the first time, open the panel security entr
 
 `make frontend` compresses the Monaco workers embedded in the binary. The panel serves the scripts at their original URLs with gzip when the browser supports it and serves uncompressed content otherwise. Run `npm run build` on its own to generate assets for a standard static preview server.
 
+### Validate a change
+
+- Run `make lint` and `make test` from the repository root for panel code. Run `npm run build` in `web/` to check TypeScript, code splitting, and the production frontend build.
+- The plugin SDK and demo each have their own Go module. Run `go test ./...` separately in `sdk/go/` or `examples/ezpanel-demo-plugin/server/` when changing them. The demo uses the published SDK version in its own module.
+- For documentation changes, check the bilingual counterparts, relative links, anchors, and screenshot paths. Use `docs/screenshots/zh-CN/` for Simplified Chinese screenshots and `docs/screenshots/en/` for English screenshots. Use the same filename for both versions of a page.
+
 ## Development VM and API documentation
 
 Run `make dev` for local development. Teams can supply their own deployment script and service configuration for a development VM.
@@ -132,7 +138,7 @@ flowchart TB
 /usr/local/bin/ezpanel    # Panel binary and CLI
 /opt/ezpanel/             # Default installation root. Override with --install-dir.
 ├── apps/                 # Container app and database configuration and persistent data
-├── log/                  # Log root, including panel/op_logs.jsonl, websites/, and apps/
+├── log/                  # Panel audit, WAF, and managed application logs
 ├── data/                 # Private data (0700), including config.yaml, panel.db, Compose, and geolocation
 ├── plugins/              # Installed plugins
 ├── tmp/                  # Temporary files. Excluded from upgrade snapshots.
@@ -140,8 +146,10 @@ flowchart TB
 └── .snapshots/           # Upgrade and rollback snapshots (0700)
 ```
 
+The default website root is `/www/wwwroot`. Site access logs default to `/www/wwwlogs` and local backups to `/www/backup`. Panel-managed applications keep their settings and data per instance. App store Compose projects live under `data/docker-compose/` inside the installation root. See [backup coverage](operations.en.md#backup-coverage-notifications-and-credentials) before moving a system.
+
 ## Automated releases
 
-GitHub Actions checks changes on `main` and pull requests and builds Linux amd64 and arm64 artifacts. Pushing a `vX.Y.Z` tag sets the binary version and creates a signed release. Use `vX.Y.Z-rN` for a revision of the same version. The program still reports `X.Y.Z`. Tags matching `v0.*` are published as previews.
+GitHub Actions checks changes on `main` and pull requests and builds Linux amd64 and arm64 artifacts. Pushing a `vX.Y.Z` tag sets the binary version and creates a signed release. Use `vX.Y.Z-rN` for a revision of the same version. The program still reports `X.Y.Z`.
 
 Release assets include corresponding source, the project license, and notices for Go and frontend dependencies. The release workflow uses a repository-scoped signing key. Branch and pull-request builds receive no signing key.

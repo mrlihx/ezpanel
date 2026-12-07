@@ -41,6 +41,17 @@ JSON 接口使用 `{ "code": 0, "msg": "ok", "data": … }`，失败时 `data` �
 
 返回 `data.taskId` 表示任务已提交。可通过 `GET /api/tasks/{taskId}` 读取状态及日志，使用响应中的 `nextOffset` 增量读取。计划任务的手动运行使用 `data.runId`，可在该计划任务的运行历史中查询。
 
+调用任务详情时，将 `TASK_ID` 换成提交响应中的 ID。首次读取使用 `offset=0`，后续把上一页的 `data.nextOffset` 作为新的 `offset`。根据 `data.status` 判断任务是否结束，`running` 表示仍在执行，`success`、`failed` 与 `interrupted` 表示最终状态。
+
+```bash
+curl --fail-with-body -sS \
+  -H "Authorization: Bearer ${EZPANEL_API_TOKEN}" \
+  -H "Accept-Language: zh-CN" \
+  'https://panel.example.com/api/tasks/TASK_ID?offset=0&limit=200'
+```
+
+可用 `Accept-Language: zh-CN` 或 `Accept-Language: en` 指定面板生成的提示和任务事件语言。命令输出保留原文。程序应读取响应中的状态与错误码。
+
 一次性展示的 API 令牌、MCP 接入说明和部署用数据库密码都属于敏感信息。请存入凭据存储，在日志、脚本仓库和工单中使用掩码。
 
 ## 网站监控分页接口 v2

@@ -1,7 +1,7 @@
 {
   "name": "ezpanel-demo-plugin-ui",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "engines": {
     "node": ">=24.22.1 <25"

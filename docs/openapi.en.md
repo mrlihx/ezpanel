@@ -41,6 +41,17 @@ JSON responses use `{ "code": 0, "msg": "ok", "data": … }`. On failure, `data`
 
 A response with `data.taskId` means a task was submitted. Use `GET /api/tasks/{taskId}` for its status and logs and the returned `nextOffset` to read later lines. A manual run of a scheduled task returns `data.runId`. Look it up in the run history for that schedule.
 
+Replace `TASK_ID` with the ID from the submission response. Start at `offset=0` and use each response's `data.nextOffset` in the next request. Read `data.status` to determine whether the task has finished. The terminal states are `success`, `failed`, and `interrupted`.
+
+```bash
+curl --fail-with-body -sS \
+  -H "Authorization: Bearer ${EZPANEL_API_TOKEN}" \
+  -H "Accept-Language: en" \
+  'https://panel.example.com/api/tasks/TASK_ID?offset=0&limit=200'
+```
+
+Send `Accept-Language: en` or `Accept-Language: zh-CN` for panel-generated messages and job events. Command output retains its original text. Use status and error codes for programmatic decisions.
+
 Treat API tokens, exported MCP connection instructions, and database passwords used for deployments as secrets. Keep them in a credential store and redact them in logs, repositories, and support tickets.
 
 ## Website monitoring pagination API v2

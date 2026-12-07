@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -45,7 +44,7 @@ func registerFileRoutes(p *panelsdk.Plugin) error {
 		}
 		path := r.URL.Query().Get("path")
 		if path == "" {
-			fail(w, errors.New("缺少文件路径"))
+			badRequest(w, r, "缺少文件路径", "File path is required")
 			return
 		}
 		meta, err := p.Host.FSStat(r.Context(), path)
@@ -64,7 +63,7 @@ func registerFileRoutes(p *panelsdk.Plugin) error {
 		}
 		path := r.URL.Query().Get("path")
 		if path == "" {
-			fail(w, errors.New("缺少文件路径"))
+			badRequest(w, r, "缺少文件路径", "File path is required")
 			return
 		}
 		digest, err := p.Host.FSHash(r.Context(), path)
@@ -83,7 +82,7 @@ func registerFileRoutes(p *panelsdk.Plugin) error {
 		}
 		path := r.URL.Query().Get("path")
 		if path == "" {
-			fail(w, errors.New("缺少文件路径"))
+			badRequest(w, r, "缺少文件路径", "File path is required")
 			return
 		}
 		content, err := p.Host.FSRead(r.Context(), path)
@@ -109,7 +108,7 @@ func registerFileRoutes(p *panelsdk.Plugin) error {
 			return
 		}
 		if strings.TrimSpace(in.Path) == "" {
-			fail(w, errors.New("缺少目标路径"))
+			badRequest(w, r, "缺少目标路径", "Destination path is required")
 			return
 		}
 		if in.Mode == "" {
@@ -168,7 +167,7 @@ func registerFileRoutes(p *panelsdk.Plugin) error {
 		}
 		path := r.URL.Query().Get("path")
 		if strings.TrimSpace(path) == "" {
-			fail(w, errors.New("请指定上传目标路径"))
+			badRequest(w, r, "请指定上传目标路径", "Specify an upload destination")
 			return
 		}
 		limited := http.MaxBytesReader(w, r.Body, 10<<20)
@@ -187,7 +186,7 @@ func registerFileRoutes(p *panelsdk.Plugin) error {
 		}
 		path := r.URL.Query().Get("path")
 		if strings.TrimSpace(path) == "" {
-			fail(w, errors.New("缺少文件路径"))
+			badRequest(w, r, "缺少文件路径", "File path is required")
 			return
 		}
 		rc, err := p.Host.FSOpen(r.Context(), path)

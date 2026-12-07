@@ -107,7 +107,7 @@ func TestEntryCookie(t *testing.T) {
 		t.Fatal(w)
 	}
 	ck := w.Result().Cookies()[0]
-	if !ck.HttpOnly || !ck.Secure || ck.SameSite != 3 || ck.Path != "/" {
+	if !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteLaxMode || ck.Path != "/" {
 		t.Fatal(ck)
 	}
 	if request("/", ck.String()).Code != 200 {

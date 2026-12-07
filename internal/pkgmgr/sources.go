@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,8 +49,9 @@ type repository struct {
 }
 
 type SourceSelection struct {
-	Source string `json:"source"`
-	Mirror string `json:"mirror,omitempty"`
+	Source          string `json:"source"`
+	Mirror          string `json:"mirror,omitempty"`
+	ExtensionMirror string `json:"extensionMirror,omitempty"`
 }
 type SourceOption struct {
 	Value string `json:"value"`
@@ -85,7 +87,18 @@ func (m *Manager) InstalledSource(id string) SourceSelection {
 // 下载源在请求边界校验一次，版本查询与后台安装共用同一份选择。
 func (m *Manager) SelectSource(id string, in SourceSelection) (SourceSelection, error) {
 	if in.Source == "" {
-		in = m.InstalledSource(id)
+		installed := m.InstalledSource(id)
+		in.Source, in.Mirror = installed.Source, installed.Mirror
+	}
+	if in.ExtensionMirror != "" {
+		if !IsPHP(id) || !slices.ContainsFunc(PHPExtensionMirrors(), func(option SourceOption) bool {
+			return option.Value == in.ExtensionMirror
+		}) {
+			return in, localize.Error("api.invalid_php_extension_mirror")
+		}
+		if in.ExtensionMirror == "default" {
+			in.ExtensionMirror = ""
+		}
 	}
 	found := false
 	for _, row := range SourceOptions(id) {

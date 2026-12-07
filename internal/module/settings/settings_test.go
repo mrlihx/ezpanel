@@ -63,6 +63,30 @@ func TestSettingsAPITokenCannotChangeSecurityOrReadTLSKey(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BEGIN CERTIFICATE") || strings.Contains(w.Body.String(), "PRIVATE KEY") || strings.Contains(w.Body.String(), "privateKey") {
 		t.Fatalf("unexpected public certificate response: status %d", w.Code)
 	}
+
+	// Interactive admin session should receive plaintext privateKey PEM (without certificate block).
+	adminRouter := gin.New()
+	adminRouter.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "browser-session", User: store.User{ID: 1, Role: "admin"}})
+	})
+	m.Routes(adminRouter.Group(""))
+	adminRec := httptest.NewRecorder()
+	adminRouter.ServeHTTP(adminRec, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	if adminRec.Code != http.StatusOK || !strings.Contains(adminRec.Body.String(), `"privateKey"`) || !strings.Contains(adminRec.Body.String(), "BEGIN PRIVATE KEY") {
+		t.Fatalf("expected admin session to receive privateKey: status=%d body=%s", adminRec.Code, adminRec.Body.String())
+	}
+
+	// Non-admin browser session must not receive privateKey.
+	userRouter := gin.New()
+	userRouter.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "user-session", User: store.User{ID: 2, Role: "user"}})
+	})
+	m.Routes(userRouter.Group(""))
+	userRec := httptest.NewRecorder()
+	userRouter.ServeHTTP(userRec, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	if userRec.Code != http.StatusOK || strings.Contains(userRec.Body.String(), "PRIVATE KEY") || strings.Contains(userRec.Body.String(), "privateKey") {
+		t.Fatalf("non-admin should not receive privateKey: status=%d", userRec.Code)
+	}
 }
 
 func TestHiddenMenusSetting(t *testing.T) {

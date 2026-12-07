@@ -282,6 +282,9 @@ export function SSHLogs({
             title: translate('ui.place_of_origin'),
             dataIndex: 'location',
             width: 130,
+            render: (location: string) => (
+              <span className="ssh-log-location">{location}</span>
+            ),
           },
           {
             title: translate('ui.user'),

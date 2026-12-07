@@ -1,3 +1,5 @@
+import { version } from "../package.json";
+import { translator } from "./i18n";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Space, Spin, Tabs, Tag, Typography } from "antd";
 import {
@@ -21,22 +23,9 @@ const AutomationView = lazy(() => import("./views/AutomationView"));
 const ProvidersView = lazy(() => import("./views/ProvidersView"));
 const SecurityView = lazy(() => import("./views/SecurityView"));
 
-type TabKey =
-  | "overview"
-  | "resources"
-  | "files"
-  | "automation"
-  | "providers"
-  | "security";
+type TabKey = "overview" | "resources" | "files" | "automation" | "providers" | "security";
 
-const VALID_TABS: TabKey[] = [
-  "overview",
-  "resources",
-  "files",
-  "automation",
-  "providers",
-  "security",
-];
+const VALID_TABS: TabKey[] = ["overview", "resources", "files", "automation", "providers", "security"];
 
 function resolveTab(route?: string): TabKey {
   const cleaned = (route || "").replace(/^\/+/, "").split("/")[0] as TabKey;
@@ -48,6 +37,7 @@ function resolveTab(route?: string): TabKey {
  * 接收面板注入的 PanelSDK（含 theme、route、context、api、navigate、选择器及通知控件）。
  */
 export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
+  const t = translator(sdk.language);
   // 根据二级菜单子路由（sdk.route）或宿主跳转上下文（siteId / filePaths / resource）自动定位初始视图
   const initialTab = useMemo<TabKey>(() => {
     if (sdk.route && sdk.route !== "/") {
@@ -77,7 +67,7 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
       label: (
         <Space size={6}>
           <AppstoreOutlined />
-          总览与 SDK
+          {t("总览与 SDK", "Overview and SDK")}
         </Space>
       ),
     },
@@ -86,7 +76,7 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
       label: (
         <Space size={6}>
           <CloudServerOutlined />
-          资源与运维
+          {t("资源与运维", "Resources")}
         </Space>
       ),
     },
@@ -95,7 +85,7 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
       label: (
         <Space size={6}>
           <FileOutlined />
-          文件与存储
+          {t("文件与存储", "Files and storage")}
         </Space>
       ),
     },
@@ -104,7 +94,7 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
       label: (
         <Space size={6}>
           <SettingOutlined />
-          任务与事件
+          {t("任务与事件", "Jobs and events")}
         </Space>
       ),
     },
@@ -113,7 +103,7 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
       label: (
         <Space size={6}>
           <SafetyOutlined />
-          扩展渠道与钩子
+          {t("扩展渠道与钩子", "Providers and hooks")}
         </Space>
       ),
     },
@@ -122,7 +112,7 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
       label: (
         <Space size={6}>
           <ToolOutlined />
-          凭据与审计
+          {t("凭据与审计", "Credentials and audit")}
         </Space>
       ),
     },
@@ -134,9 +124,9 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
         <div>
           <div className="cs-header-title">
             <Typography.Title level={4} style={{ margin: 0 }}>
-              EzPanel演示插件
+              {t("EzPanel演示插件", "EzPanel Demo Plugin")}
             </Typography.Title>
-            <Tag color="blue">v0.2.1</Tag>
+            <Tag color="blue">v{version}</Tag>
             <Tag>by EzPanel</Tag>
             <Button
               type="link"
@@ -151,14 +141,18 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
             </Button>
           </div>
           <Typography.Text className="cs-muted">
-            SDK v{sdk.sdkVersion} · 隔离前端（uiMode: isolated · openMode: embed）· Linux systemd 沙箱 · 覆盖面板全量能力
+            SDK v{sdk.sdkVersion}{" "}
+            {t(
+              "· 隔离前端（uiMode: isolated · openMode: embed）· Linux systemd 沙箱 · 覆盖面板全量能力",
+              "· Isolated frontend (uiMode: isolated · openMode: embed) · Linux systemd sandbox · Host API showcase",
+            )}
           </Typography.Text>
         </div>
 
         <div className="cs-header-meta">
           <Tag color="blue">{sdk.pluginId}</Tag>
           <Tag color={sdk.dark ? "geekblue" : "gold"}>
-            {sdk.dark ? "深色主题" : "浅色主题"}
+            {sdk.dark ? t("深色主题", "Dark theme") : t("浅色主题", "Light theme")}
           </Tag>
           <Tag>route: {sdk.route || "/"}</Tag>
           {sdk.context?.siteId && <Tag color="green">siteId: {sdk.context.siteId}</Tag>}
@@ -168,7 +162,9 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
             </Tag>
           )}
           {sdk.context?.filePaths?.length ? (
-            <Tag color="cyan">filePaths: {sdk.context.filePaths.length} 项</Tag>
+            <Tag color="cyan">
+              filePaths: {sdk.context.filePaths.length} {t("项", "selected")}
+            </Tag>
           ) : null}
         </div>
       </div>
@@ -177,26 +173,24 @@ export default function CapabilityShowcase({ sdk }: { sdk: PanelSDK }) {
         <Alert
           type="info"
           showIcon
-          message={`当前携带站点上下文（siteId: ${sdk.context.siteId}）`}
+          message={t(
+            `当前携带站点上下文（siteId: ${sdk.context.siteId}）`,
+            `Opened with site context (siteId: ${sdk.context.siteId})`,
+          )}
           action={
             <Button size="small" type="primary" onClick={() => switchTab("resources")}>
-              跳转到站点运维
+              {t("跳转到站点运维", "Open site operations")}
             </Button>
           }
         />
       )}
 
       <Card size="small">
-        <Tabs
-          activeKey={activeTab}
-          onChange={switchTab}
-          items={tabItems}
-          destroyInactiveTabPane={false}
-        />
+        <Tabs activeKey={activeTab} onChange={switchTab} items={tabItems} destroyInactiveTabPane={false} />
         <Suspense
           fallback={
             <div className="cs-loading">
-              <Spin tip="正在按需加载功能分块..." />
+              <Spin tip={t("正在按需加载功能分块...", "Loading plugin view…")} />
             </div>
           }
         >

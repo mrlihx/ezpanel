@@ -14,7 +14,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import type { Dayjs } from 'dayjs';
 import { request } from '../../api/client';
-import { MONO_FONT, TERMINAL_COLORS } from '../../styles/tokens';
+import { SPACING } from '../../styles/tokens';
 import { saveBlob } from '../../utils/download';
 
 export default function ContainerLogs({
@@ -59,8 +59,8 @@ export default function ContainerLogs({
     setClearedAt(0);
   };
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Flex justify="space-between" gap={12} wrap>
+    <Flex vertical gap={SPACING.md} className="docker-container-log-panel">
+      <Flex justify="space-between" gap={SPACING.md} wrap>
         <Space wrap>
           <Button
             loading={logs.isFetching}
@@ -109,20 +109,13 @@ export default function ContainerLogs({
       {logs.isLoading ? (
         <Skeleton active />
       ) : (
-        <LogText
-          className="docker-container-log"
-          style={{
-            fontFamily: MONO_FONT,
-            background: TERMINAL_COLORS.background,
-            color: TERMINAL_COLORS.foreground,
-          }}
-        >
+        <LogText className="docker-container-log">
           {logs.data?.content || translate('ui.no_logs')}
         </LogText>
       )}
       <Typography.Text type="secondary">
         {translate('ui.shows_each_of_the_most_recent_lines_in')}
       </Typography.Text>
-    </Space>
+    </Flex>
   );
 }

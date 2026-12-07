@@ -1099,7 +1099,7 @@ paths:
       operationId: getTask
       tags: [ task-origin ]
       summary: 查询任务详情和增量日志
-      description: 按照任务来源模块校验权限。后续读取日志时使用上次返回的 nextOffset。
+      description: 按任务来源模块校验权限。首次读取使用 offset=0，后续把 nextOffset 传入 offset。根据 data.status 判断任务是否结束。Accept-Language 决定面板生成提示的语言。
       x-ezpanel-module: task-origin
       parameters:
         - name: taskId

@@ -55,6 +55,10 @@ func fail(w http.ResponseWriter, err error) {
 	})
 }
 
+func badRequest(w http.ResponseWriter, r *http.Request, zh, en string) {
+	fail(w, errors.New(requestLocale(r).text(zh, en)))
+}
+
 func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 	if r.Method != method {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -65,7 +69,7 @@ func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(dst); err != nil {
-		fail(w, errors.New("请求体 JSON 无效"))
+		badRequest(w, r, "请求体 JSON 无效", "Invalid JSON request body")
 		return false
 	}
 	return true
@@ -80,13 +84,14 @@ func registerCoreRoutes(p *panelsdk.Plugin, cfg pluginConfig, state *StateStore)
 			return
 		}
 		snap := state.Snapshot()
-		probe := "正常"
+		lang := requestLocale(r)
+		probe := lang.text("正常", "healthy")
 		if !snap.ProbeHealthy {
-			probe = "异常"
+			probe = lang.text("异常", "unhealthy")
 		}
 		ok(w, map[string]string{
-			"value":       fmt.Sprintf("%d 任务 / %d 事件", len(snap.JobRuns), len(snap.Events)),
-			"description": fmt.Sprintf("探针%s · 通知收件 %d · DNS 记录 %d", probe, len(snap.Notices), len(snap.DNSRecords)),
+			"value":       fmt.Sprintf(lang.text("任务 %d · 事件 %d", "Jobs: %d · Events: %d"), len(snap.JobRuns), len(snap.Events)),
+			"description": fmt.Sprintf(lang.text("探针%s · 通知收件 %d · DNS 记录 %d", "Probe: %s · Notifications: %d · DNS records: %d"), probe, len(snap.Notices), len(snap.DNSRecords)),
 		})
 	}); err != nil {
 		return err
@@ -102,10 +107,13 @@ func registerCoreRoutes(p *panelsdk.Plugin, cfg pluginConfig, state *StateStore)
 			return
 		}
 		snap := state.Snapshot()
+		lang := requestLocale(r)
+		viewConfig := cfg
+		viewConfig.Greeting = lang.greeting(cfg.Greeting)
 		ok(w, map[string]any{
 			"user":     r.Header.Get("X-Panel-User"),
 			"info":     info,
-			"config":   cfg,
+			"config":   viewConfig,
 			"hostname": hostnameOrEmpty(),
 			"counts": map[string]int{
 				"jobRuns":      len(snap.JobRuns),
@@ -117,7 +125,7 @@ func registerCoreRoutes(p *panelsdk.Plugin, cfg pluginConfig, state *StateStore)
 				"serviceCalls": len(snap.ServiceCalls),
 			},
 			"probeHealthy": snap.ProbeHealthy,
-			"probeMessage": snap.ProbeMessage,
+			"probeMessage": lang.probeMessage(snap.ProbeMessage),
 		})
 	}); err != nil {
 		return err
@@ -155,7 +163,7 @@ func registerCoreRoutes(p *panelsdk.Plugin, cfg pluginConfig, state *StateStore)
 				return
 			}
 			if strings.TrimSpace(in.Key) == "" {
-				fail(w, errors.New("KV 键名不能为空"))
+				badRequest(w, r, "KV 键名不能为空", "KV key is required")
 				return
 			}
 			if err := p.Host.KVSet(r.Context(), in.Key, in.Value); err != nil {
@@ -166,7 +174,7 @@ func registerCoreRoutes(p *panelsdk.Plugin, cfg pluginConfig, state *StateStore)
 		case http.MethodDelete:
 			key := r.URL.Query().Get("key")
 			if strings.TrimSpace(key) == "" {
-				fail(w, errors.New("请指定要删除的键名"))
+				badRequest(w, r, "请指定要删除的键名", "Specify the key to delete")
 				return
 			}
 			if err := p.Host.KVDelete(r.Context(), key); err != nil {

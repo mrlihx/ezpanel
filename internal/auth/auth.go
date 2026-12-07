@@ -242,6 +242,11 @@ func (s *Service) cookie(c *gin.Context, name, value string, age int) {
 	c.SetSameSite(http.SameSiteStrictMode)
 	c.SetCookie(name, value, age, "/", "", s.RequestOrigin(c).Scheme == "https", true)
 }
+func (s *Service) entryCookie(c *gin.Context, value string, age int) {
+	// 入口 Cookie 仅用于放行登录页；使用 Lax 以允许跨站点/跨协议跳转到 /<entry> 后跟随 302 到达 /。
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("panel_entry", value, age, "/", "", s.RequestOrigin(c).Scheme == "https", true)
+}
 func (s *Service) entryMAC(value string) string {
 	h := hmac.New(sha256.New, s.key)
 	h.Write([]byte("panel-entry:" + value))
@@ -321,13 +326,13 @@ func (s *Service) EntryGuard() gin.HandlerFunc {
 			}
 		}
 		c.Header("Cache-Control", "no-store")
-		if c.Request.Method == http.MethodGet && c.Request.URL.Path == "/"+cfg.Entry {
+		if c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/"+cfg.Entry || c.Request.URL.Path == "/"+cfg.Entry+"/") {
 			if cfg.DirectIPAccess() && directRequestOrigin(cfg, c.Request) == nil {
 				s.abortUnauthenticated(c, policy)
 				return
 			}
 			v := cfg.Entry + "." + strconv.FormatInt(s.now().Add(12*time.Hour).Unix(), 10)
-			s.cookie(c, "panel_entry", v+"."+s.entryMAC(v), 43200)
+			s.entryCookie(c, v+"."+s.entryMAC(v), 43200)
 			c.Redirect(http.StatusFound, "/")
 			c.Abort()
 			return
@@ -651,7 +656,7 @@ func (s *Service) login(c *gin.Context) {
 	}
 	c.Set("panel.session", Session{User: u})
 	s.cookie(c, "panel_token", raw, int(sessionLifetime/time.Second))
-	s.cookie(c, "panel_entry", "", -1)
+	s.entryCookie(c, "", -1)
 	s.trackLoginIP(u, ip)
 	s.audit(c, "login", true, 0)
 	response.OK(c, s.userProfile(u))
@@ -662,7 +667,7 @@ func (s *Service) logout(c *gin.Context) {
 		return
 	}
 	s.cookie(c, "panel_token", "", -1)
-	s.cookie(c, "panel_entry", "", -1)
+	s.entryCookie(c, "", -1)
 	s.audit(c, "logout", true, 0)
 	response.OK(c, nil)
 }
@@ -698,7 +703,7 @@ func (s *Service) password(c *gin.Context) {
 		return
 	}
 	s.cookie(c, "panel_token", "", -1)
-	s.cookie(c, "panel_entry", "", -1)
+	s.entryCookie(c, "", -1)
 	s.audit(c, "password", true, 0)
 	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{"loginUrl": "/" + s.cfg.Current().Entry})

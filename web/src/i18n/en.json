@@ -1755,6 +1755,7 @@
   "ui.extension_installed": "Extension {0} Installed",
   "ui.extension_module": "Extension module",
   "ui.extension_name": "Extension Name",
+  "ui.extension_mirror": "Extension Mirror",
   "ui.extension_uninstalled": "Extension {0} Uninstalled",
   "ui.extensions": "{0} extensions",
   "ui.extensions_2": "Extensions",

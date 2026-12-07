@@ -1753,6 +1753,7 @@
   "ui.extension_2": "续签",
   "ui.extension_installation": "扩展安装",
   "ui.extension_installed": "扩展 {0} 已安装",
+  "ui.extension_mirror": "扩展源",
   "ui.extension_module": "扩展模块",
   "ui.extension_name": "扩展名称",
   "ui.extension_uninstalled": "扩展 {0} 已卸载",

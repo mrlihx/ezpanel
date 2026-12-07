@@ -11,8 +11,10 @@ import {
   Card,
   Checkbox,
   Descriptions,
+  Grid,
   Input,
   InputNumber,
+  List,
   Modal,
   Popconfirm,
   Select,
@@ -36,7 +38,7 @@ import {
   type WAFBan,
   type WAFEvent,
 } from '../../api/waf';
-import { LAYOUT, MONO_FONT } from '../../styles/tokens';
+import { LAYOUT, MONO_FONT, SPACING } from '../../styles/tokens';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import './waf.css';
 
@@ -150,11 +152,35 @@ function buildHTTPPreview(d: DetailPayload): string[] {
   return lines;
 }
 
+function renderEventAction(act: WAFEvent['action']) {
+  return (
+    <Tag
+      color={act === 'block' ? 'red' : act === 'challenge' ? 'blue' : 'orange'}
+    >
+      {act === 'block'
+        ? translate('ui.blocked_2')
+        : act === 'challenge'
+          ? translate('ui.question')
+          : translate('ui.monitor')}
+    </Tag>
+  );
+}
+
+function renderBanStatus(row: WAFBan) {
+  const s = row.status || (row.active ? 'active' : 'expired');
+  if (s === 'active') return <Tag color="red">{translate('ui.blocked')}</Tag>;
+  if (s === 'unbanned')
+    return <Tag color="blue">{translate('ui.unblocked')}</Tag>;
+  return <Tag color="default">{translate('ui.expired_2')}</Tag>;
+}
+
 export default function Events({
   fixedSiteId,
   manageable = true,
 }: { fixedSiteId?: string; manageable?: boolean } = {}) {
   const { message, modal } = App.useApp();
+  const compact = !Grid.useBreakpoint().md;
+  const detailColumns = compact ? 1 : 2;
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<'events' | 'bans'>('events');
@@ -340,9 +366,116 @@ export default function Events({
     });
   };
 
+  const renderEventActions = (row: WAFEvent) => {
+    const rootUri = isRootURI(row.uri);
+    return (
+      <Space size={6} wrap={compact}>
+        <Button
+          type="link"
+          size="small"
+          danger
+          style={{ padding: 0 }}
+          disabled={!manageable || row.unverifiedIP}
+          onClick={() => {
+            setBanTarget(row);
+            setBanMinutes(0);
+            setBanSegment(false);
+          }}
+        >
+          {translate('ui.block_ip')}
+        </Button>
+        {rootUri ? (
+          <Tooltip
+            title={translate(
+              'ui.access_to_website_root_directory_is_forbidden_to',
+            )}
+          >
+            <Button type="link" size="small" disabled style={{ padding: 0 }}>
+              {translate('ui.url_white')}
+            </Button>
+          </Tooltip>
+        ) : (
+          <Popconfirm
+            title={translate('ui.will_add_global_url_white_list', row.uri)}
+            onConfirm={() => allowURLMutation.mutate(row.uri)}
+          >
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0 }}
+              disabled={!manageable}
+            >
+              {translate('ui.url_white')}
+            </Button>
+          </Popconfirm>
+        )}
+        <Button
+          type="link"
+          size="small"
+          style={{ padding: 0 }}
+          onClick={() => openEventDetail(row)}
+        >
+          {translate('ui.details_2')}
+        </Button>
+      </Space>
+    );
+  };
+
+  const renderBanActions = (row: WAFBan) => {
+    const isActive = row.status === 'active' || (!row.status && row.active);
+    return (
+      <Space size={8} wrap={compact}>
+        <Popconfirm
+          title={translate('ui.unlock', row.ip)}
+          disabled={!isActive}
+          onConfirm={() => unbanMutation.mutate(row.id)}
+        >
+          <Button
+            type="link"
+            size="small"
+            disabled={!isActive}
+            style={{ padding: 0 }}
+          >
+            {translate('ui.unblock_ip')}
+          </Button>
+        </Popconfirm>
+        <Button
+          type="link"
+          size="small"
+          style={{ padding: 0 }}
+          onClick={() => openBanDetail(row)}
+        >
+          {translate('ui.details_2')}
+        </Button>
+      </Space>
+    );
+  };
+
+  const eventPagination = {
+    current: page,
+    pageSize,
+    total: eventsQuery.data?.total ?? 0,
+    showSizeChanger: true,
+    onChange(p: number, ps: number) {
+      setPage(p);
+      setPageSize(ps);
+    },
+  };
+
+  const banPagination = {
+    current: banPage,
+    pageSize: banPageSize,
+    total: bansQuery.data?.total ?? 0,
+    showSizeChanger: true,
+    onChange(next: number, size: number) {
+      setBanPage(size === banPageSize ? next : 1);
+      setBanPageSize(size);
+    },
+  };
+
   const eventsPanel = (
     <>
-      <div className="waf-toolbar">
+      <div className="waf-toolbar waf-event-filters">
         {!fixedSiteId && (
           <Select
             style={{ width: LAYOUT.dashboardNetworkSelectWidth }}
@@ -389,6 +522,7 @@ export default function Events({
         />
         <Input
           allowClear
+          className="waf-event-keyword"
           placeholder={translate('ui.search_uri_domain_name_rule')}
           style={{ width: LAYOUT.dashboardProcessSearchWidth }}
           value={keyword}
@@ -450,195 +584,165 @@ export default function Events({
       {eventsQuery.error && (
         <Alert type="error" message={eventsQuery.error.message} />
       )}
-      <Table
-        rowKey="id"
-        loading={eventsQuery.isLoading}
-        dataSource={eventsQuery.data?.list ?? []}
-        scroll={{ x: 960 }}
-        pagination={{
-          current: page,
-          pageSize,
-          total: eventsQuery.data?.total ?? 0,
-          showSizeChanger: true,
-          onChange: (p, ps) => {
-            setPage(p);
-            setPageSize(ps);
-          },
-        }}
-        columns={[
-          {
-            title: translate('ui.time_2'),
-            dataIndex: 'occurredAt',
-            width: 175,
-            render: (ts: number) =>
-              dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss'),
-          },
-          {
-            title: translate('ui.source_ip'),
-            dataIndex: 'clientIP',
-            width: 240,
-            render: (val: string, row) => (
-              <Space direction="vertical" size={0}>
-                <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                  {val}
+      {compact ? (
+        <List
+          className="waf-log-list"
+          rowKey="id"
+          loading={eventsQuery.isLoading}
+          dataSource={eventsQuery.data?.list ?? []}
+          pagination={{
+            ...eventPagination,
+            align: 'center',
+            showLessItems: true,
+          }}
+          renderItem={(row) => (
+            <List.Item>
+              <div className="waf-log-heading">
+                <Typography.Text strong style={{ fontFamily: MONO_FONT }}>
+                  {row.clientIP}
                 </Typography.Text>
-                {row.unverifiedIP && (
-                  <Typography.Text type="secondary">
-                    {translate('ui.connect_ip_visitors_not_verified')}
-                  </Typography.Text>
-                )}
-                {row.reportedIP && (
-                  <Typography.Text
-                    type="secondary"
-                    style={{ overflowWrap: 'anywhere' }}
-                  >
-                    {translate('ui.forward_header')}
-                    {row.reportedIP}
-                  </Typography.Text>
-                )}
-                {row.location ? (
-                  <Typography.Text type="secondary">
-                    {row.location}
-                  </Typography.Text>
-                ) : null}
-              </Space>
-            ),
-          },
-          {
-            title: translate('ui.site_request'),
-            width: 220,
-            render: (_, row) => (
-              <Space direction="vertical" size={0}>
+                {renderEventAction(row.action)}
+              </div>
+              <Typography.Text type="secondary" className="waf-log-meta">
+                {dayjs.unix(row.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
+                {row.location && <> · {row.location}</>}
+              </Typography.Text>
+              {row.unverifiedIP && (
+                <Typography.Text type="secondary" className="waf-log-meta">
+                  {translate('ui.connect_ip_visitors_not_verified')}
+                </Typography.Text>
+              )}
+              {row.reportedIP && (
+                <Typography.Text type="secondary" className="waf-log-meta">
+                  {translate('ui.forward_header')}
+                  {row.reportedIP}
+                </Typography.Text>
+              )}
+              <div className="waf-log-request">
                 <Typography.Text strong>
                   {formatSiteDomain(row.domain)}
                 </Typography.Text>
-                <Typography.Text
-                  ellipsis
-                  style={{ fontFamily: MONO_FONT, maxWidth: 200 }}
-                >
+                <Typography.Text ellipsis style={{ fontFamily: MONO_FONT }}>
                   {row.method} {row.uri}
                 </Typography.Text>
-              </Space>
-            ),
-          },
-          {
-            title: translate('ui.the_hit_rule'),
-            width: 220,
-            render: (_, row) => (
-              <Space direction="vertical" size={0}>
-                <Space size={6}>
-                  <Typography.Text>
-                    {row.ruleName || row.ruleId}
-                  </Typography.Text>
-                  {(row.hitCount ?? 1) > 1 && (
-                    <Tag color="volcano" style={{ marginRight: 0 }}>
-                      ×{row.hitCount}
-                    </Tag>
-                  )}
-                </Space>
-                <Typography.Text type="secondary">
-                  {row.ruleGroup}
+              </div>
+              <div className="waf-log-rule">
+                <Typography.Text>
+                  {row.ruleName || row.ruleId || row.ruleGroup}
                 </Typography.Text>
-              </Space>
-            ),
-          },
-          {
-            title: translate('ui.actions'),
-            dataIndex: 'action',
-            width: 90,
-            render: (act: string) => (
-              <Tag
-                color={
-                  act === 'block'
-                    ? 'red'
-                    : act === 'challenge'
-                      ? 'blue'
-                      : 'orange'
-                }
-              >
-                {act === 'block'
-                  ? translate('ui.blocked_2')
-                  : act === 'challenge'
-                    ? translate('ui.question')
-                    : translate('ui.monitor')}
-              </Tag>
-            ),
-          },
-          {
-            title: translate('ui.actions_2'),
-            width: 215,
-            fixed: 'right',
-            render: (_, row) => {
-              const rootUri = isRootURI(row.uri);
-              return (
-                <Space size={6}>
-                  <Button
-                    type="link"
-                    size="small"
-                    danger
-                    style={{ padding: 0 }}
-                    disabled={!manageable || row.unverifiedIP}
-                    onClick={() => {
-                      setBanTarget(row);
-                      setBanMinutes(0);
-                      setBanSegment(false);
-                    }}
-                  >
-                    {translate('ui.block_ip')}
-                  </Button>
-                  {rootUri ? (
-                    <Tooltip
-                      title={translate(
-                        'ui.access_to_website_root_directory_is_forbidden_to',
-                      )}
-                    >
-                      <Button
-                        type="link"
-                        size="small"
-                        disabled
-                        style={{ padding: 0 }}
-                      >
-                        {translate('ui.url_white')}
-                      </Button>
-                    </Tooltip>
-                  ) : (
-                    <Popconfirm
-                      title={translate(
-                        'ui.will_add_global_url_white_list',
-                        row.uri,
-                      )}
-                      onConfirm={() => allowURLMutation.mutate(row.uri)}
-                    >
-                      <Button
-                        type="link"
-                        size="small"
-                        style={{ padding: 0 }}
-                        disabled={!manageable}
-                      >
-                        {translate('ui.url_white')}
-                      </Button>
-                    </Popconfirm>
-                  )}
-                  <Button
-                    type="link"
-                    size="small"
-                    style={{ padding: 0 }}
-                    onClick={() => openEventDetail(row)}
-                  >
-                    {translate('ui.details_2')}
-                  </Button>
-                </Space>
-              );
+                {(row.hitCount ?? 1) > 1 && (
+                  <Tag color="volcano">×{row.hitCount}</Tag>
+                )}
+              </div>
+              {renderEventActions(row)}
+            </List.Item>
+          )}
+        />
+      ) : (
+        <Table
+          rowKey="id"
+          loading={eventsQuery.isLoading}
+          dataSource={eventsQuery.data?.list ?? []}
+          scroll={{ x: 960 }}
+          pagination={eventPagination}
+          columns={[
+            {
+              title: translate('ui.time_2'),
+              dataIndex: 'occurredAt',
+              width: 175,
+              render: (ts: number) =>
+                dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss'),
             },
-          },
-        ]}
-      />
+            {
+              title: translate('ui.source_ip'),
+              dataIndex: 'clientIP',
+              width: 240,
+              render: (val: string, row) => (
+                <Space direction="vertical" size={0}>
+                  <Typography.Text style={{ fontFamily: MONO_FONT }}>
+                    {val}
+                  </Typography.Text>
+                  {row.unverifiedIP && (
+                    <Typography.Text type="secondary">
+                      {translate('ui.connect_ip_visitors_not_verified')}
+                    </Typography.Text>
+                  )}
+                  {row.reportedIP && (
+                    <Typography.Text
+                      type="secondary"
+                      style={{ overflowWrap: 'anywhere' }}
+                    >
+                      {translate('ui.forward_header')}
+                      {row.reportedIP}
+                    </Typography.Text>
+                  )}
+                  {row.location ? (
+                    <Typography.Text type="secondary">
+                      {row.location}
+                    </Typography.Text>
+                  ) : null}
+                </Space>
+              ),
+            },
+            {
+              title: translate('ui.site_request'),
+              width: 220,
+              render: (_, row) => (
+                <Space direction="vertical" size={0}>
+                  <Typography.Text strong>
+                    {formatSiteDomain(row.domain)}
+                  </Typography.Text>
+                  <Typography.Text
+                    ellipsis
+                    style={{ fontFamily: MONO_FONT, maxWidth: 200 }}
+                  >
+                    {row.method} {row.uri}
+                  </Typography.Text>
+                </Space>
+              ),
+            },
+            {
+              title: translate('ui.the_hit_rule'),
+              width: 220,
+              render: (_, row) => (
+                <Space direction="vertical" size={0}>
+                  <Space size={6}>
+                    <Typography.Text>
+                      {row.ruleName || row.ruleId}
+                    </Typography.Text>
+                    {(row.hitCount ?? 1) > 1 && (
+                      <Tag color="volcano" style={{ marginRight: 0 }}>
+                        ×{row.hitCount}
+                      </Tag>
+                    )}
+                  </Space>
+                  <Typography.Text type="secondary">
+                    {row.ruleGroup}
+                  </Typography.Text>
+                </Space>
+              ),
+            },
+            {
+              title: translate('ui.actions'),
+              dataIndex: 'action',
+              width: 90,
+              render: renderEventAction,
+            },
+            {
+              title: translate('ui.actions_2'),
+              width: 215,
+              fixed: 'right',
+              render: (_, row) => renderEventActions(row),
+            },
+          ]}
+        />
+      )}
     </>
   );
 
   const bansPanel = (
     <>
-      <div className="waf-toolbar">
+      <div className="waf-toolbar waf-ban-filters">
         <Input
           allowClear
           placeholder={translate(
@@ -660,134 +764,147 @@ export default function Events({
         </div>
       </div>
 
-      <ContentSizedTable
-        rowKey="id"
-        fillColumn="domain"
-        growColumns={['ip', 'uri', 'reason']}
-        loading={bansQuery.isLoading}
-        dataSource={bansQuery.data?.list ?? []}
-        pagination={{
-          current: banPage,
-          pageSize: banPageSize,
-          total: bansQuery.data?.total ?? 0,
-          showSizeChanger: true,
-          onChange(next, size) {
-            setBanPage(size === banPageSize ? next : 1);
-            setBanPageSize(size);
-          },
-        }}
-        columns={[
-          {
-            title: translate('ui.time_2'),
-            dataIndex: 'createdAt',
-            render: (ts: number) => (
-              <span style={{ whiteSpace: 'nowrap' }}>
-                {dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss')}
-              </span>
-            ),
-          },
-          {
-            title: 'IP',
-            dataIndex: 'ip',
-            width: 260,
-            render: (v: string, row) => (
-              <Space direction="vertical" size={0}>
-                <Typography.Text
-                  style={{ fontFamily: MONO_FONT, whiteSpace: 'nowrap' }}
-                >
-                  {v}
-                </Typography.Text>
-                {row.location ? (
-                  <Typography.Text type="secondary">
-                    {row.location}
+      {compact ? (
+        <>
+          {bansQuery.error && (
+            <Alert type="error" message={bansQuery.error.message} />
+          )}
+          <List
+            className="waf-log-list"
+            rowKey="id"
+            loading={bansQuery.isLoading}
+            dataSource={bansQuery.data?.list ?? []}
+            pagination={{
+              ...banPagination,
+              align: 'center',
+              showLessItems: true,
+            }}
+            renderItem={(row) => (
+              <List.Item>
+                <div className="waf-log-heading">
+                  <Typography.Text strong style={{ fontFamily: MONO_FONT }}>
+                    {row.ip}
                   </Typography.Text>
-                ) : null}
-              </Space>
-            ),
-          },
-          {
-            title: translate('ui.domain_name'),
-            dataIndex: 'domain',
-            width: 260,
-            ellipsis: true,
-            render: (v: string) => formatSiteDomain(v),
-          },
-          {
-            title: 'URL',
-            dataIndex: 'uri',
-            width: 240,
-            ellipsis: true,
-            render: (v: string) => (
-              <Typography.Text style={{ fontFamily: MONO_FONT }}>
-                {v || '-'}
-              </Typography.Text>
-            ),
-          },
-          {
-            title: translate('ui.reasons_for_the_blockade'),
-            dataIndex: 'reason',
-            width: 240,
-            ellipsis: true,
-            render: (v: string) => formatBanReason(v),
-          },
-          {
-            title: translate('ui.the_time_of_the_blockade'),
-            dataIndex: 'duration',
-            render: (sec: number) => (
-              <span style={{ whiteSpace: 'nowrap' }}>
-                {formatDuration(sec)}
-              </span>
-            ),
-          },
-          {
-            title: translate('ui.status_3'),
-            dataIndex: 'status',
-            render: (status: string | undefined, row) => {
-              const s = status || (row.active ? 'active' : 'expired');
-              if (s === 'active')
-                return <Tag color="red">{translate('ui.blocked')}</Tag>;
-              if (s === 'unbanned')
-                return <Tag color="blue">{translate('ui.unblocked')}</Tag>;
-              return <Tag color="default">{translate('ui.expired_2')}</Tag>;
+                  {renderBanStatus(row)}
+                </div>
+                <Typography.Text type="secondary" className="waf-log-meta">
+                  {dayjs.unix(row.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                  {row.location && <> · {row.location}</>}
+                </Typography.Text>
+                {(row.domain || row.uri) && (
+                  <div className="waf-log-request">
+                    {row.domain && (
+                      <Typography.Text strong>
+                        {formatSiteDomain(row.domain)}
+                      </Typography.Text>
+                    )}
+                    {row.uri && (
+                      <Typography.Text
+                        ellipsis
+                        style={{ fontFamily: MONO_FONT }}
+                      >
+                        {row.method} {row.uri}
+                      </Typography.Text>
+                    )}
+                  </div>
+                )}
+                <Typography.Text className="waf-log-meta">
+                  {formatBanReason(row.reason)}
+                </Typography.Text>
+                <Typography.Text type="secondary" className="waf-log-meta">
+                  {translate('ui.the_time_of_the_blockade')} ·{' '}
+                  {formatDuration(row.duration)}
+                </Typography.Text>
+                {renderBanActions(row)}
+              </List.Item>
+            )}
+          />
+        </>
+      ) : (
+        <ContentSizedTable
+          rowKey="id"
+          fillColumn="domain"
+          growColumns={['ip', 'uri', 'reason']}
+          loading={bansQuery.isLoading}
+          dataSource={bansQuery.data?.list ?? []}
+          pagination={banPagination}
+          columns={[
+            {
+              title: translate('ui.time_2'),
+              dataIndex: 'createdAt',
+              render: (ts: number) => (
+                <span style={{ whiteSpace: 'nowrap' }}>
+                  {dayjs.unix(ts).format('YYYY-MM-DD HH:mm:ss')}
+                </span>
+              ),
             },
-          },
-          {
-            key: 'actions',
-            title: translate('ui.actions_2'),
-            fixed: 'right',
-            render: (_, row) => {
-              const isActive =
-                row.status === 'active' || (!row.status && row.active);
-              return (
-                <Space size={8}>
-                  <Popconfirm
-                    title={translate('ui.unlock', row.ip)}
-                    disabled={!isActive}
-                    onConfirm={() => unbanMutation.mutate(row.id)}
+            {
+              title: 'IP',
+              dataIndex: 'ip',
+              width: 260,
+              render: (v: string, row) => (
+                <Space direction="vertical" size={0}>
+                  <Typography.Text
+                    style={{ fontFamily: MONO_FONT, whiteSpace: 'nowrap' }}
                   >
-                    <Button
-                      type="link"
-                      size="small"
-                      disabled={!isActive}
-                      style={{ padding: 0 }}
-                    >
-                      {translate('ui.unblock_ip')}
-                    </Button>
-                  </Popconfirm>
-                  <Button
-                    type="link"
-                    size="small"
-                    style={{ padding: 0 }}
-                    onClick={() => openBanDetail(row)}
-                  >
-                    {translate('ui.details_2')}
-                  </Button>
+                    {v}
+                  </Typography.Text>
+                  {row.location ? (
+                    <Typography.Text type="secondary">
+                      {row.location}
+                    </Typography.Text>
+                  ) : null}
                 </Space>
-              );
+              ),
             },
-          },
-        ]}
-      />
+            {
+              title: translate('ui.domain_name'),
+              dataIndex: 'domain',
+              width: 260,
+              ellipsis: true,
+              render: (v: string) => formatSiteDomain(v),
+            },
+            {
+              title: 'URL',
+              dataIndex: 'uri',
+              width: 240,
+              ellipsis: true,
+              render: (v: string) => (
+                <Typography.Text style={{ fontFamily: MONO_FONT }}>
+                  {v || '-'}
+                </Typography.Text>
+              ),
+            },
+            {
+              title: translate('ui.reasons_for_the_blockade'),
+              dataIndex: 'reason',
+              width: 240,
+              ellipsis: true,
+              render: (v: string) => formatBanReason(v),
+            },
+            {
+              title: translate('ui.the_time_of_the_blockade'),
+              dataIndex: 'duration',
+              render: (sec: number) => (
+                <span style={{ whiteSpace: 'nowrap' }}>
+                  {formatDuration(sec)}
+                </span>
+              ),
+            },
+            {
+              title: translate('ui.status_3'),
+              dataIndex: 'status',
+              render: (_, row) => renderBanStatus(row),
+            },
+            {
+              key: 'actions',
+              title: translate('ui.actions_2'),
+              fixed: 'right',
+              render: (_, row) => renderBanActions(row),
+            },
+          ]}
+        />
+      )}
     </>
   );
 
@@ -817,6 +934,7 @@ export default function Events({
       )}
 
       <Modal
+        className="waf-event-detail"
         title={translate('ui.block_details')}
         width={760}
         footer={null}
@@ -825,7 +943,7 @@ export default function Events({
       >
         {detail && (
           <Space direction="vertical" size={14} style={{ width: '100%' }}>
-            <Descriptions bordered size="small" column={2}>
+            <Descriptions bordered size="small" column={detailColumns}>
               <Descriptions.Item label={translate('ui.time_2')}>
                 {dayjs.unix(detail.occurredAt).format('YYYY-MM-DD HH:mm:ss')}
               </Descriptions.Item>
@@ -837,6 +955,7 @@ export default function Events({
                 }
               >
                 <div
+                  className="waf-event-detail-value"
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -850,7 +969,7 @@ export default function Events({
                   >
                     {detail.clientIP}
                   </Typography.Text>
-                  <Space size={8}>
+                  <Space size={SPACING.sm} wrap={compact}>
                     <Button
                       type="link"
                       size="small"
@@ -917,12 +1036,15 @@ export default function Events({
               {detail.reportedIP && (
                 <Descriptions.Item
                   label={translate('ui.forward_ip_uncertified')}
-                  span={2}
+                  span={detailColumns}
                 >
                   {detail.reportedIP}
                 </Descriptions.Item>
               )}
-              <Descriptions.Item label={translate('ui.ip_location_2')} span={2}>
+              <Descriptions.Item
+                label={translate('ui.ip_location_2')}
+                span={detailColumns}
+              >
                 {detail.location || '-'}
               </Descriptions.Item>
               <Descriptions.Item label={translate('ui.type')}>
@@ -931,8 +1053,12 @@ export default function Events({
               <Descriptions.Item label={translate('ui.filter_2')}>
                 {detail.ruleGroup}
               </Descriptions.Item>
-              <Descriptions.Item label={translate('ui.uri_address_2')} span={2}>
+              <Descriptions.Item
+                label={translate('ui.uri_address_2')}
+                span={detailColumns}
+              >
                 <div
+                  className="waf-event-detail-value"
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -979,18 +1105,21 @@ export default function Events({
                   )}
                 </div>
               </Descriptions.Item>
-              <Descriptions.Item label="User-Agent" span={2}>
+              <Descriptions.Item label="User-Agent" span={detailColumns}>
                 <Typography.Text style={{ wordBreak: 'break-all' }}>
                   {detail.userAgent}
                 </Typography.Text>
               </Descriptions.Item>
-              <Descriptions.Item label={translate('ui.filter_rules')} span={2}>
+              <Descriptions.Item
+                label={translate('ui.filter_rules')}
+                span={detailColumns}
+              >
                 <span>{detail.ruleName}</span>
               </Descriptions.Item>
               {Boolean(detail.matchBytes) && (
                 <Descriptions.Item
                   label={translate('ui.length_of_hit_content')}
-                  span={2}
+                  span={detailColumns}
                 >
                   {detail.matchBytes}
                   {translate('ui.bytes')}
@@ -1006,6 +1135,7 @@ export default function Events({
                 {translate('ui.summary_of_request')}
               </Typography.Text>
               <div
+                className="waf-event-request-preview"
                 style={{
                   background: '#1e1e1e',
                   color: '#d4d4d4',

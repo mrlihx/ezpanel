@@ -100,6 +100,7 @@ export default function AppStorePage() {
     targetVersion: string;
     source: string;
     mirror: string;
+    extensionMirror: string;
     registry: string;
     instanceName: string;
   }>();
@@ -186,6 +187,8 @@ export default function AppStorePage() {
     enabled: !!operation && operation.action !== 'uninstall',
   });
   const containerInstall = sources.data?.container === true;
+  const phpInstall =
+    operation?.action === 'install' && operation.app.id.startsWith('php-');
   const sourcePreference = `ezpanel.install-source.${containerInstall ? 'docker' : operation?.app.id}`;
   const registryList = useQuery({
     queryKey: ['docker-registries'],
@@ -430,6 +433,7 @@ export default function AppStorePage() {
         ? values.registry
         : values.mirror
       )?.trim(),
+      extensionMirror: phpInstall ? values.extensionMirror : undefined,
     };
     setWorking(true);
     try {
@@ -772,6 +776,12 @@ export default function AppStorePage() {
       title: translate('ui.description_2'),
       dataIndex: 'description',
       className: 'app-catalog-description',
+      render: (description: string, app) =>
+        app.plugin ? (
+          <span className="app-plugin-description">{description}</span>
+        ) : (
+          description
+        ),
     },
     {
       title: translate('ui.install_source'),
@@ -1256,7 +1266,11 @@ export default function AppStorePage() {
             form={form}
 
             colon={false}
-            initialValues={{ source: 'official', mirror: '' }}
+            initialValues={{
+              source: 'official',
+              mirror: '',
+              extensionMirror: 'default',
+            }}
           >
             {operation.action !== 'uninstall' ? (
               <>
@@ -1420,6 +1434,20 @@ export default function AppStorePage() {
                         ?.filter((item) => !item.hasPassword)
                         .map((item) => ({ value: item.address }))}
                       placeholder="registry.example.com:5000"
+                    />
+                  </Form.Item>
+                )}
+                {phpInstall && (
+                  <Form.Item
+                    label={translate('ui.extension_mirror')}
+                    name="extensionMirror"
+                    rules={[{ required: true }]}
+                  >
+                    <Select
+                      showSearch
+                      optionFilterProp="label"
+                      loading={sources.isFetching}
+                      options={sources.data?.extensionMirrors}
                     />
                   </Form.Item>
                 )}

@@ -88,7 +88,7 @@ scripts/pack-plugin.sh -f examples/ezpanel-demo-plugin/package
 
 ### 1.3 导入、升级与启停
 
-1. 在面板「应用商店 → 导入扩展应用」上传 ZIP（面板自动检视清单；若插件已安装则自动进入升级流程）。
+1. 在面板「应用商店 → 工具 → 导入应用」上传 ZIP（面板自动检视清单；若插件已安装则自动进入升级流程）。
 2. 查看权限、风险提示与授权变化后确认安装/升级；**新安装插件默认为未启用状态**。
 3. 前往插件「设置 → 配置」填写必填项 → 「设置 → 能力」按需开启权限 → 「设置 → 授权」配置资源范围 → 「设置 → 服务 → 服务控制」点击启动。
 
@@ -177,6 +177,8 @@ translations:
 
 插件页面可读取 `sdk.language` 选择自己的文案。该字段在旧面板上可能为空，插件可按自身默认语言回退。子菜单使用 `menu.children.<path>.title`，任务参数使用 `jobs.<任务 ID>.params.<key>.label` 或 `.help`。选项文案可用 `env.<key>.options.<值>` 定义，实际选项值保持原样。旧插件按原文定义的词表仍可读取。
 
+面板通过 `sdk.api` 发起插件请求时会转发当前界面语言的 `Accept-Language`，可用于本地化概览描述和接口校验错误。后台回调可能没有浏览器语言，应明确使用默认语言。用户输入和原始日志按原文保存。
+
 ## 3. 前端开发与 `PanelSDK`
 
 类型定义见 [panel-sdk.d.ts](../sdk/ts/panel-sdk.d.ts)。
@@ -192,6 +194,7 @@ translations:
 | 属性/方法 | 说明 |
 | --- | --- |
 | `sdk.pluginId` / `sdk.dark` / `sdk.route` | 插件 ID、当前暗色主题、当前子路由 |
+| `sdk.language` | 面板当前语言，可能为 `en` 或 `zh-CN`，旧版面板可能省略 |
 | `sdk.context` | 上下文：`siteId`、`filePaths`、`resource` |
 | `sdk.api<T>(path, init?)` | 请求插件后端 `/api/*`（自动带会话与校验头并解包 `data`；支持 `AbortSignal`；失败抛出含 `code` 的 `PanelAPIError`） |
 | `sdk.navigate(path)` | 跳转本插件子路由（勿自建 `BrowserRouter`） |
@@ -214,22 +217,53 @@ go get github.com/mrlihx/ezpanel/sdk/go/panelsdk@v1.0.0
 
 Go SDK 的标签格式是 `sdk/go/vX.Y.Z`，版本独立于面板发行版。调试本地 SDK 改动时，可临时用 `go mod edit -replace github.com/mrlihx/ezpanel/sdk/go=/path/to/ezpanel/sdk/go` 指向源码。
 
-最小后端示例：
+下面示例中的接口需要 `sysinfo.read` 权限。注册路由时仅填写插件 API 的绝对路径，请求方法在处理函数中检查。前端通过 `sdk.api('/overview')` 调用。
 
 ```go
-p, err := panelsdk.New()
-if err != nil {
-    log.Fatal(err)
-}
-p.HandleFunc("GET /api/overview", func(w http.ResponseWriter, r *http.Request) {
-    info, err := p.Host.Sysinfo(r.Context())
+package main
+
+import (
+    "encoding/json"
+    "errors"
+    "log"
+    "net/http"
+
+    "github.com/mrlihx/ezpanel/sdk/go/panelsdk"
+)
+
+func main() {
+    p, err := panelsdk.New()
     if err != nil {
-        panelsdk.WriteError(w, err) // 透传 Host 错误（含明确的缺权说明）
-        return
+        log.Fatal(err)
     }
-    panelsdk.WriteJSON(w, info)
-})
-log.Fatal(p.Run())
+    err = p.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) {
+        if r.Method != http.MethodGet {
+            w.WriteHeader(http.StatusMethodNotAllowed)
+            return
+        }
+
+        w.Header().Set("Content-Type", "application/json")
+        info, err := p.Host.Sysinfo(r.Context())
+        if err != nil {
+            var hostErr *panelsdk.APIError
+            if errors.As(err, &hostErr) {
+                w.WriteHeader(hostErr.Status)
+                _ = json.NewEncoder(w).Encode(map[string]any{"code": hostErr.Code, "msg": hostErr.Message})
+                return
+            }
+            w.WriteHeader(http.StatusBadGateway)
+            _ = json.NewEncoder(w).Encode(map[string]any{"code": 5000, "msg": "Host API unavailable"})
+            return
+        }
+        _ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": info})
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    if err := p.Run(); err != nil {
+        log.Fatal(err)
+    }
+}
 ```
 
 ### 权限开关、高风险默认关闭与缺权提示

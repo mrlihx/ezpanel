@@ -1,15 +1,21 @@
+<div align="center">
+
 # EzPanel
 
 [简体中文](README.md) · English
 
-**EzPanel is an open-source, self-hosted Linux server management panel.** Deploy websites and containerized apps on a VPS, cloud server, or on-premises host, then manage databases, certificates, files, backups, and logs in one place. EzPanel uses a Go backend and ships the React interface inside the panel binary.
+**EzPanel is an open-source, self-hosted Linux server management panel.** Deploy websites and Docker apps, and manage databases, HTTPS certificates, files, backups, and logs from one web interface.
 
-[![Build and Release](https://github.com/mrlihx/ezpanel/actions/workflows/build.yml/badge.svg)](https://github.com/mrlihx/ezpanel/actions/workflows/build.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/mrlihx/ezpanel/build.yml?branch=main&label=Build&logo=github)](https://github.com/mrlihx/ezpanel/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/mrlihx/ezpanel?include_prereleases&label=release)](https://github.com/mrlihx/ezpanel/releases)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
 [Install](#install) · [Features](#features) · [Screenshots](#screenshots) · [Operations guide](docs/operations.en.md) · [Releases](https://github.com/mrlihx/ezpanel/releases)
 
-![EzPanel dashboard showing system load, CPU, memory, disk, network traffic, and server information](docs/screenshots/dashboard.webp)
+![EzPanel dashboard showing system load, CPU, memory, disk, network traffic, and server information](docs/screenshots/en/dashboard.webp)
+
+</div>
+
 
 ## Common workflows
 
@@ -45,7 +51,7 @@ When running the installer directly, enter `1` for English or `2` for Simplified
 
 ### First sign-in
 
-A fresh installation listens on `0.0.0.0` and a random TCP port. Open the direct-access URL from the installer in a browser and replace `<server-public-IP>` with the server's public IP address. Allow the TCP port in any cloud security group or system firewall. To recover the port and security entry, run `sudo ezpanel info` on the server.
+A fresh installation listens on `0.0.0.0` and a random TCP port. Open the external address shown by the installer. If it contains an IP placeholder, substitute the server's public IP and keep the port and security entry. Allow the TCP port in any cloud security group or system firewall. To recover the port and security entry, run `sudo ezpanel info` on the server.
 
 The initial direct connection uses HTTP. See the [TLS and reverse proxy guide](docs/operations.en.md#tls-and-reverse-proxy) to configure HTTPS.
 
@@ -64,52 +70,55 @@ As root, run `ezpanel` to open the administration menu. Select a numbered option
 
 ## Features
 
-| Module | What it does |
+| Module | What you can do |
 | --- | --- |
-| Websites and certificates | Manage PHP, Go, Python, Node.js, Java, and reverse-proxy sites. Configure multi-domain certificates, ACME issuance and renewal, redirects, snapshots, and access logs. |
-| Databases | Manage MySQL, PostgreSQL, MongoDB, Redis, and SQLite. Depending on the engine, manage instances and users, browse data, diagnose issues, import data, and back up or restore databases. |
-| Docker and applications | Manage containers, images, networks, volumes, and registries. Import or edit Compose projects, inspect logs, and retry deployments. Refresh the independently signed app catalog to cache deployment files locally. |
-| Files and terminal | Browse and edit files, create or extract archives, use trash and public sharing, connect through SFTP or the web terminal, and manage SSH hosts and saved commands. |
-| System security and WAF | Manage the system firewall, SSH, and system hardening. Configure WAF rules, observe or block traffic, manage allowlists and denylists, and review security logs. |
-| Site monitoring | Review traffic trends, visitor regions, crawlers, URIs, referrers, and status codes per site. Open request details from access logs. |
-| Tasks and backups | Schedule jobs, send alerts, configure backup destinations, restore sites, import and export panel settings, and review audit logs. |
-| Availability checks | Check services over HTTP, TCP, or Ping and receive alerts through configured channels. |
-| Automation and extensions | Use API tokens for OpenAPI, connect to MCP on a dedicated port with separate credentials, or develop plugins with the SDK. |
+| Overview and message box | Track CPU, memory, disk, network traffic, processes, and server information. Check background task status and logs in the message box. |
+| Websites and certificates | Deploy PHP, Go, Python, Node.js, Java, and reverse-proxy sites. Manage domains, runtimes, rewrite rules, redirects, access logs, and site backups. Issue and renew ACME certificates, bind them to multiple domains, and configure HTTPS redirects. |
+| Databases | Manage MySQL, PostgreSQL, MongoDB, Redis, and local SQLite files. Depending on the engine, install containerized instances, connect to remote databases, manage accounts and permissions, browse data, import and export, back up and restore, or inspect performance. |
+| Docker and app stores | Manage containers, images, networks, volumes, and registries. Import, edit, and deploy Compose projects and inspect their logs. Deploy from the signed Docker catalog or install runtimes, database instances, and host tools from the panel app store. |
+| Files and terminal | Edit and search files, change permissions, download from URLs, clone Git repositories, and handle archives, trash, public links, and WebDAV. Maintain hosts with the web terminal, remote SSH, SFTP, and saved commands. |
+| System security and WAF | Manage the firewall, SSH, and system hardening. Use real-time directory protection on supported Linux kernels. Configure per-site WAF monitoring or blocking, allowlists and denylists, rules, IP bans, and protection trends. |
+| Website monitoring | Filter page views, unique visitors, IPs, requests, traffic, and response times by site and date. Analyze visitor regions, crawlers, clients, URIs, referrers, and status codes. Inspect access, error, and slow-request logs. |
+| Scheduled tasks, backups, and alerts | Schedule scripts, URL requests, project restarts, certificate renewal, and backups. Back up sites, databases, and directories. Send alerts through email, webhooks, or supported plugins. Check service availability over HTTP, TCP, or Ping. |
+| Panel settings and host tools | Manage accounts, sessions, TOTP, the panel domain, TLS, external credentials, and audit logs. Maintain systemd services, networking, mirrors, disks, time zones, and swap. |
+| Automation and extensions | Use scoped, expiring OpenAPI tokens or connect to MCP on a dedicated port with its own credentials. Use the plugin SDK to add menus, jobs, event handlers, backup storage, notifications, and more. |
+
+See the [operations guide](docs/operations.en.md) for setup, feature locations, port mapping, and backup coverage.
 
 ## Screenshots
 
 <details>
 <summary>Websites · Project types, runtimes, and SSL</summary>
 
-![Website list showing PHP, reverse proxy, Go, Python, Node.js, and Java project tabs](docs/screenshots/websites.webp)
+![Website list showing PHP, reverse proxy, Go, Python, Node.js, and Java project tabs](docs/screenshots/en/websites.webp)
 
 </details>
 
 <details>
 <summary>Databases · MySQL instances and account management</summary>
 
-![Database page showing five database engines and two running MySQL instances](docs/screenshots/databases.webp)
+![Database page showing five database engines and two running MySQL instances](docs/screenshots/en/databases.webp)
 
 </details>
 
 <details>
-<summary>Docker app store · Browse categories and deploy applications</summary>
+<summary>Docker app store · Browse and deploy containerized apps</summary>
 
-![Docker app store showing WordPress, Halo, Gitea, Nextcloud, and other apps](docs/screenshots/docker-app-store.webp)
+![Docker app store showing application categories, image tags, default ports, and deployment options](docs/screenshots/en/docker-app-store.webp)
 
 </details>
 
 <details>
 <summary>WAF · Protection status and trends</summary>
 
-![WAF dashboard showing observe mode, protection trends, protected sites, and attack types](docs/screenshots/waf.webp)
+![WAF dashboard showing observe mode, protection trends, protected sites, and attack types](docs/screenshots/en/waf.webp)
 
 </details>
 
 <details>
-<summary>Site monitoring · Traffic, visitors, and response times</summary>
+<summary>Website monitoring · Traffic, visitors, and response times</summary>
 
-![Site monitoring dashboard showing page views, visitors, request rates, response times, and period comparisons](docs/screenshots/site-monitoring.webp)
+![Website monitoring dashboard showing page views, visitors, request rates, response times, and period comparisons](docs/screenshots/en/site-monitoring.webp)
 
 </details>
 
