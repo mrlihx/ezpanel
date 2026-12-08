@@ -29,22 +29,28 @@ import (
 )
 
 type Module struct {
-	localMu        sync.Mutex
-	sqliteMu       sync.Mutex
-	pgMetaMu       sync.Mutex
-	sqlitePolicyMu sync.Mutex
-	sqlitePolicy   *pathsafe.Policy
+	localMu         sync.Mutex
+	sqliteMu        sync.Mutex
+	pgMetaMu        sync.Mutex
+	sqlitePolicyMu  sync.Mutex
+	mysqlCloneMu    sync.Mutex
+	mysqlCloneLocks map[string]*sync.Mutex
+	mysqlReplMetaMu sync.Mutex
+	sqlitePolicy    *pathsafe.Policy
 	db             *gorm.DB
 	cfg            config.Config
 	tasks          *task.Manager
 	packages       *pkgmgr.Manager
 	auth           *auth.Service
+	publicIP       func(context.Context) string
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.Manager, a *auth.Service) *Module {
 	policy, _ := pathsafe.New(cfg.InstallDir)
 	return &Module{db: db, cfg: cfg, tasks: tasks, packages: packages, auth: a, sqlitePolicy: policy}
 }
+
+func (m *Module) SetPublicIP(fn func(context.Context) string) { m.publicIP = fn }
 func (m *Module) Name() string  { return "database" }
 func LockKey(sid string) string { return "database:" + sid }
 func (m *Module) Routes(g *gin.RouterGroup) {
@@ -53,6 +59,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/catalog/:engine", m.databaseCatalog)
 	r.GET("/instances/:engine/:instance/diagnostics/:view", m.databaseDiagnostics)
 	r.DELETE("/instances/:engine/:instance/diagnostics/:view", m.databaseDiagnostics)
+	m.mysqlReplicationRoutes(r)
 	r.GET("/columns", m.columns)
 	r.PUT("/columns", m.columns)
 	r.GET("/trash", m.trashList)

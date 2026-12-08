@@ -26,10 +26,9 @@ export default function RuntimeEnvironments({
   onInstall: () => void;
   onUninstall: (environment: RuntimeEnvironment) => void;
 }) {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const client = useQueryClient();
-  const [checkingVersion, setCheckingVersion] = useState(false);
-  const fixedCatalog = app.id === 'java' || app.id === 'tomcat';
+  const [checkingId, setCheckingId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
   const environments = useQuery({
@@ -37,43 +36,15 @@ export default function RuntimeEnvironments({
     queryFn: ({ signal }) =>
       runtimeEnvironments(app.id, signal, { page, page_size: size }),
   });
-  async function checkVersion(version: string) {
-    if (checkingVersion) return;
-    setCheckingVersion(true);
+  async function checkVersion(environmentId: string) {
+    if (checkingId) return;
+    setCheckingId(environmentId);
     try {
-      const { list } = await fetchAppReleases(app.id, !fixedCatalog);
-      if (fixedCatalog) {
-        modal.info({
-          title: translate('ui.version_directory', app.name),
-          content: (
-            <Space
-              direction="vertical"
-              style={{ maxHeight: '55vh', overflowY: 'auto' }}
-            >
-              <Typography.Text>
-                {translate('ui.installed_2')}
-                {runtimeVersionLabel(app.id, version)}
-              </Typography.Text>
-              <Typography.Text type="secondary">
-                {translate(
-                  'ui.installable_version_from_panel_built_in_directories_updated',
-                )}
-              </Typography.Text>
-              {list.map((release) => (
-                <Typography.Text key={release.version}>
-                  {runtimeVersionLabel(app.id, release.version)}
-                  {release.unavailableReason &&
-                    ` · ${release.unavailableReason}`}
-                </Typography.Text>
-              ))}
-            </Space>
-          ),
-        });
-        return;
-      }
+      await fetchAppReleases(app.id, true);
       await Promise.all([
         environments.refetch(),
         client.invalidateQueries({ queryKey: ['software'] }),
+        client.invalidateQueries({ queryKey: ['software-catalog'] }),
       ]);
       void message.success(translate('ui.checked_available_updates', app.name));
     } catch (error) {
@@ -83,7 +54,7 @@ export default function RuntimeEnvironments({
           : translate('ui.version_directory_reading_failed'),
       );
     } finally {
-      setCheckingVersion(false);
+      setCheckingId(null);
     }
   }
   return (
@@ -139,15 +110,14 @@ export default function RuntimeEnvironments({
                   type="link"
                   size="small"
                   style={{ padding: 0 }}
-                  loading={checkingVersion}
-                  title={
-                    fixedCatalog
-                      ? translate('ui.view_version_directory')
-                      : translate('ui.click_to_check_for_updates')
-                  }
-                  onClick={() => void checkVersion(row.version)}
+                  loading={checkingId === row.id}
+                  title={translate('ui.click_to_check_for_updates')}
+                  onClick={() => void checkVersion(row.id)}
                 >
                   {runtimeEnvironmentLabel(row, app.id)}
+                  {row.updateVersion
+                    ? ` → ${runtimeVersionLabel(app.id, row.updateVersion)}`
+                    : ''}
                 </Button>
               ),
             },

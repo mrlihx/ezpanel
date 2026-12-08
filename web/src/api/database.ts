@@ -232,3 +232,324 @@ export const backupDatabaseTables = (
     `/api/db/servers/${encodeURIComponent(serverId)}/databases/${encodeURIComponent(db)}/backup-tables`,
     { method: 'POST', data: { tables } },
   );
+
+export type MySQLDatabaseSummary = {
+  name: string;
+  tables: number;
+  sizeBytes: number;
+  username?: string;
+};
+
+export type MySQLPrimaryEntry = {
+  id: string;
+  name?: string;
+  host: string;
+  port: number;
+  allowedHost?: string;
+  username: string;
+  databases?: string[];
+  token: string;
+  active: boolean;
+  createdAt: string;
+};
+
+export type MySQLSiblingInstance = {
+  id: string;
+  name: string;
+  version: string;
+  port: number;
+  networkReady: boolean;
+};
+
+export type MySQLReplicationUser = {
+  username: string;
+  host: string;
+  sslType: string;
+};
+
+export type MySQLConnectedReplica = {
+  serverId: number;
+  host: string;
+  port: number;
+  uuid: string;
+};
+
+export type MySQLReplicaStatus = {
+  id: string;
+  name?: string;
+  channel: string;
+  configured: boolean;
+  running: boolean;
+  sourceHost: string;
+  sourcePort: number;
+  sourceUser: string;
+  sourceUuid?: string;
+  ioRunning: string;
+  sqlRunning: string;
+  secondsBehindSource: number | null;
+  sourceLogFile: string;
+  readSourceLogPos: string;
+  relaySourceLogFile: string;
+  execSourceLogPos: string;
+  retrievedGtidSet: string;
+  executedGtidSet: string;
+  autoPosition: boolean;
+  sslAllowed: string;
+  caConfigured: boolean;
+  replicateDoDbs?: string[];
+  readOnly: boolean;
+  syncPhase?: 'cloning' | 'ready' | 'failed' | '';
+  syncError?: string;
+  lastIOError: string;
+  lastSQLError: string;
+  lastErrno: string;
+  createdAt?: string;
+};
+
+export type MySQLReplicationState = {
+  instanceId: string;
+  instanceName: string;
+  version: string;
+  running: boolean;
+  port: number;
+  remoteAccess: boolean;
+  configRevision: string;
+  role: 'standalone' | 'primary' | 'replica' | 'primary_and_replica';
+  serverId: number;
+  serverUuid: string;
+  logBin: boolean;
+  binlogFormat: string;
+  gtidMode: string;
+  enforceGtidConsistency: string;
+  readOnly: boolean;
+  superReadOnly: boolean;
+  haveSsl: string;
+  tlsCaCert?: string;
+  publicIp?: string;
+  replicateDoDbs?: string[];
+  databases: MySQLDatabaseSummary[];
+  siblingInstances: MySQLSiblingInstance[];
+  primary: {
+    binlogFile: string;
+    binlogPosition: string;
+    executedGtidSet: string;
+    replicas: MySQLConnectedReplica[];
+    users: MySQLReplicationUser[];
+    entries: MySQLPrimaryEntry[];
+  };
+  replicas: MySQLReplicaStatus[];
+};
+
+export type MySQLReplicationSourceTestResult = {
+  version: string;
+  serverId: number;
+  serverUuid: string;
+  logBin: boolean;
+  gtidMode: string;
+  haveSsl: string;
+  binlogFile: string;
+  binlogPosition: string;
+  executedGtidSet: string;
+  serverIdCollision: boolean;
+};
+
+const mysqlReplicationPath = (instanceId: string) =>
+  `/api/db/instances/mysql/${encodeURIComponent(instanceId)}/replication`;
+
+export const mysqlReplicationState = (
+  instanceId: string,
+  signal?: AbortSignal,
+) =>
+  request<MySQLReplicationState>(mysqlReplicationPath(instanceId), { signal });
+
+export const saveMySQLReplicationConfig = (
+  instanceId: string,
+  data: {
+    revision: string;
+    serverId: number;
+    enableBinlog: boolean;
+    enableGtid: boolean;
+    readOnly: boolean;
+    restart: boolean;
+  },
+) =>
+  request<{ restarted: boolean; state: MySQLReplicationState }>(
+    `${mysqlReplicationPath(instanceId)}/config`,
+    { method: 'PUT', data },
+  );
+
+export const createMySQLReplicationUser = (
+  instanceId: string,
+  data: {
+    username: string;
+    password: string;
+    host: string;
+    requireSsl: boolean;
+  },
+) =>
+  request<MySQLReplicationState>(`${mysqlReplicationPath(instanceId)}/users`, {
+    method: 'POST',
+    data,
+  });
+
+export const deleteMySQLReplicationUser = (
+  instanceId: string,
+  data: { username: string; host: string },
+) =>
+  request<MySQLReplicationState>(`${mysqlReplicationPath(instanceId)}/users`, {
+    method: 'DELETE',
+    data,
+  });
+
+export const testMySQLReplicationSource = (
+  instanceId: string,
+  data: {
+    channel?: string;
+    sourceHost: string;
+    sourcePort: number;
+    sourceUser: string;
+    sourcePassword: string;
+    tlsMode: 'disabled' | 'encrypted' | 'verify_ca' | 'verify_identity';
+    caCert?: string;
+  },
+) =>
+  request<MySQLReplicationSourceTestResult>(
+    `${mysqlReplicationPath(instanceId)}/source/test`,
+    { method: 'POST', data },
+  );
+
+export const configureMySQLReplicationSource = (
+  instanceId: string,
+  data: {
+    channel?: string;
+    sourceHost: string;
+    sourcePort: number;
+    sourceUser: string;
+    sourcePassword: string;
+    mode: 'gtid' | 'binlog';
+    sourceLogFile?: string;
+    sourceLogPos?: number;
+    tlsMode: 'disabled' | 'encrypted' | 'verify_ca' | 'verify_identity';
+    caCert?: string;
+    startAfter: boolean;
+  },
+) =>
+  request<MySQLReplicationState>(`${mysqlReplicationPath(instanceId)}/source`, {
+    method: 'POST',
+    data,
+  });
+
+export const controlMySQLReplication = (
+  instanceId: string,
+  data: {
+    action: 'start' | 'stop' | 'reset' | 'readonly' | 'readwrite';
+    channel?: string;
+  },
+) =>
+  request<MySQLReplicationState>(`${mysqlReplicationPath(instanceId)}/action`, {
+    method: 'POST',
+    data,
+  });
+
+export const initMySQLReplicationTLS = (instanceId: string, restart: boolean) =>
+  request<{
+    caCert: string;
+    restarted: boolean;
+    state: MySQLReplicationState;
+  }>(`${mysqlReplicationPath(instanceId)}/tls/init`, {
+    method: 'POST',
+    data: { restart },
+  });
+
+export type MySQLPairingCreateResult = {
+  entry: MySQLPrimaryEntry;
+  token: string;
+  restarted: boolean;
+  databases?: string[];
+  host: string;
+  port: number;
+  state: MySQLReplicationState;
+};
+
+export type MySQLPairingInspectResult = {
+  host: string;
+  port: number;
+  serverId: number;
+  version: string;
+  localVersion: string;
+  versionWarning?: string;
+  gtidMode: string;
+  haveSsl: string;
+  databases?: string[];
+  remoteDatabases?: string[];
+  conflictingDatabases?: string[];
+  conflictingChannels?: string[];
+  mergeChannel?: string;
+  mergeChannelName?: string;
+};
+
+export type MySQLPairingApplyResult = {
+  restarted: boolean;
+  async?: boolean;
+  merged?: boolean;
+  channel?: string;
+  clonedDatabases?: string[];
+  state: MySQLReplicationState;
+};
+
+export const createMySQLPairingToken = (
+  instanceId: string,
+  data: {
+    name?: string;
+    host: string;
+    port: number;
+    allowedHost?: string;
+    databases: string[];
+    enableRemoteAccess: boolean;
+  },
+) =>
+  request<MySQLPairingCreateResult>(
+    `${mysqlReplicationPath(instanceId)}/pair/create`,
+    { method: 'POST', data },
+  );
+
+export const deleteMySQLPairingEntry = (instanceId: string, pairId: string) =>
+  request<MySQLReplicationState>(
+    `${mysqlReplicationPath(instanceId)}/pair/${encodeURIComponent(pairId)}`,
+    { method: 'DELETE' },
+  );
+
+export const inspectMySQLPairingToken = (instanceId: string, token: string) =>
+  request<MySQLPairingInspectResult>(
+    `${mysqlReplicationPath(instanceId)}/pair/inspect`,
+    { method: 'POST', data: { token } },
+  );
+
+export const applyMySQLPairingToken = (
+  instanceId: string,
+  data: {
+    name?: string;
+    token: string;
+    syncExistingData: boolean;
+    readOnly: boolean;
+  },
+) =>
+  request<MySQLPairingApplyResult>(
+    `${mysqlReplicationPath(instanceId)}/pair/apply`,
+    { method: 'POST', data },
+  );
+
+export const connectMySQLSibling = (
+  instanceId: string,
+  data: {
+    name?: string;
+    sourceInstanceId: string;
+    databases: string[];
+    syncExistingData: boolean;
+    readOnly: boolean;
+  },
+) =>
+  request<MySQLPairingApplyResult>(
+    `${mysqlReplicationPath(instanceId)}/pair/connect-sibling`,
+    { method: 'POST', data },
+  );

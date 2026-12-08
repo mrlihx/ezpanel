@@ -62,6 +62,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	m.ftpRoutes(r)
 	m.supervisorRoutes(r)
 	m.frpRoutes(r)
+	m.syncthingRoutes(r)
 	r.GET("/rsync/visual", m.rsyncVisual)
 	r.GET("/rsync/receivers/:name/password", m.rsyncReceiverPassword)
 	r.PUT("/rsync/visual", m.rsyncVisual)
@@ -234,6 +235,7 @@ func (m *Module) change(c *gin.Context, action string) {
 		Source          string `json:"source"`
 		Mirror          string `json:"mirror"`
 		ExtensionMirror string `json:"extensionMirror"`
+		GitHubProxy     string `json:"githubProxy"`
 		EnvironmentID   string `json:"environmentId"`
 		NewInstance     bool   `json:"newInstance"`
 		InstanceName    string `json:"instanceName"`
@@ -285,7 +287,7 @@ func (m *Module) change(c *gin.Context, action string) {
 	if !uninstall {
 		var e error
 		choice, e = m.packages.SelectSource(in.ID, pkgmgr.SourceSelection{
-			Source: in.Source, Mirror: in.Mirror, ExtensionMirror: in.ExtensionMirror,
+			Source: in.Source, Mirror: in.Mirror, ExtensionMirror: in.ExtensionMirror, GitHubProxy: in.GitHubProxy,
 		})
 		if e != nil {
 			response.FailError(c, response.Invalid, e)
@@ -464,6 +466,10 @@ func (m *Module) sources(c *gin.Context) {
 	if pkgmgr.UsesDocker(id) {
 		out["container"] = true
 		out["mirrors"] = m.packages.DockerMirrors()
+	}
+	if pkgmgr.SupportsGitHubProxy(id) {
+		out["githubProxy"] = true
+		out["githubMirrors"] = pkgmgr.DefaultGitHubMirrors()
 	}
 	if pkgmgr.IsPHP(id) {
 		mirrors := pkgmgr.PHPExtensionMirrors()

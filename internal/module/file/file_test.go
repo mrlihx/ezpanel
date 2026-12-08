@@ -662,3 +662,47 @@ func TestArchiveFormatsCompressionPasswordAndErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncthingMarkerRemarks(t *testing.T) {
+	m, root := fixture(t)
+	syncDir := filepath.Join(root, "sync-site")
+	_ = os.MkdirAll(filepath.Join(syncDir, ".stfolder"), 0755)
+	_ = os.MkdirAll(filepath.Join(syncDir, ".stversions"), 0755)
+	_ = os.WriteFile(filepath.Join(syncDir, ".stignore"), []byte("*.log\n"), 0644)
+	_ = os.WriteFile(filepath.Join(syncDir, ".stglobalignore"), []byte("*.tmp\n"), 0644)
+	_ = os.WriteFile(filepath.Join(syncDir, "index.html"), []byte("ok"), 0644)
+
+	rows := []Entry{
+		{Name: ".stfolder", Path: filepath.Join(syncDir, ".stfolder"), IsDir: true},
+		{Name: ".stversions", Path: filepath.Join(syncDir, ".stversions"), IsDir: true},
+		{Name: ".stignore", Path: filepath.Join(syncDir, ".stignore")},
+		{Name: ".stglobalignore", Path: filepath.Join(syncDir, ".stglobalignore")},
+		{Name: "index.html", Path: filepath.Join(syncDir, "index.html")},
+	}
+	if err := m.loadRemarks(rows, localize.Chinese); err != nil {
+		t.Fatalf("loadRemarks zh: %v", err)
+	}
+	const wantZH = "Syncthing同步服务，勿删！"
+	for _, row := range rows[:4] {
+		if row.Remark != wantZH || row.RemarkReadonly {
+			t.Fatalf("%s remark=%q readonly=%v, want %q false", row.Name, row.Remark, row.RemarkReadonly, wantZH)
+		}
+	}
+	if rows[4].Remark != "" {
+		t.Fatalf("index.html should have empty remark, got %q", rows[4].Remark)
+	}
+
+	// Custom file_notes entry overrides the automatic fallback remark.
+	if err := m.db.Create(&fileNote{Path: filepath.Join(syncDir, ".stignore"), Remark: "custom ignore note"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := m.loadRemarks(rows, localize.English); err != nil {
+		t.Fatalf("loadRemarks en: %v", err)
+	}
+	if rows[0].Remark != "Syncthing sync marker, do not delete!" {
+		t.Fatalf(".stfolder en remark=%q", rows[0].Remark)
+	}
+	if rows[2].Remark != "custom ignore note" {
+		t.Fatalf(".stignore custom override=%q", rows[2].Remark)
+	}
+}

@@ -66,8 +66,9 @@ func (m *Module) frpConfig(c *gin.Context) {
 func (m *Module) frpAction(c *gin.Context) {
 	role := c.Param("role")
 	var input struct {
-		Action  string `json:"action"`
-		Version string `json:"version"`
+		Action      string `json:"action"`
+		Version     string `json:"version"`
+		GitHubProxy string `json:"githubProxy"`
 	}
 	if !response.Bind(c, &input) {
 		return
@@ -119,9 +120,20 @@ func (m *Module) frpAction(c *gin.Context) {
 		response.OK(c, gin.H{"list": rows})
 		return
 	}
+	var choice pkgmgr.SourceSelection
+	if input.Action == "install" || input.Action == "reinstall" {
+		choice, err = m.packages.SelectSource("frp", pkgmgr.SourceSelection{
+			Source:      "official",
+			GitHubProxy: input.GitHubProxy,
+		})
+		if err != nil {
+			response.FailError(c, response.Invalid, err)
+			return
+		}
+	}
 	session := auth.Current(c)
 	id, err := m.tasks.Submit(task.Meta{Module: "software", Action: input.Action, TargetEvent: localize.New("task.target.frp_service", localize.New(labels[input.Action]), role), ResourceID: "frp", LockKey: "software-install:frp", Username: session.User.Username, IP: m.auth.ClientIP(c)}, func(ctx context.Context, log *task.Log) (any, error) {
-		err := m.packages.FRPAction(ctx, role, input.Action, input.Version, log.Line)
+		err := m.packages.FRPAction(ctx, role, input.Action, input.Version, log.Line, choice)
 		if err != nil {
 			return nil, err
 		}

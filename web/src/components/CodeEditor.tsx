@@ -35,6 +35,47 @@ self.MonacoEnvironment = {
   },
 };
 loader.config({ monaco });
+
+function inferLanguageFromPath(path: string): string | undefined {
+  const normalized = path.replace(/\\/g, '/').toLowerCase();
+  const base = normalized.split('/').pop() ?? '';
+  if (
+    base === 'nginx.conf' ||
+    base.endsWith('.nginx') ||
+    /\/nginx\/.*\.conf$/.test(normalized)
+  ) {
+    return 'nginx';
+  }
+  if (
+    base === 'mongod.conf' ||
+    base.endsWith('.yaml') ||
+    base.endsWith('.yml')
+  ) {
+    return 'yaml';
+  }
+  if (base.endsWith('.json')) return 'json';
+  if (base.endsWith('.xml')) return 'xml';
+  if (base.endsWith('.sh') || base.endsWith('.bash') || base.endsWith('.zsh')) {
+    return 'shell';
+  }
+  if (base.endsWith('.sql')) return 'sql';
+  if (base.endsWith('.py')) return 'python';
+  if (
+    base.endsWith('.cnf') ||
+    base.endsWith('.ini') ||
+    base.endsWith('.conf') ||
+    base.endsWith('.toml') ||
+    base.endsWith('.cfg') ||
+    base.endsWith('.properties') ||
+    base.endsWith('.service') ||
+    base.endsWith('.env') ||
+    base.startsWith('.env')
+  ) {
+    return 'ini';
+  }
+  return undefined;
+}
+
 export default function CodeEditor({
   path,
   language,
@@ -58,10 +99,11 @@ export default function CodeEditor({
 }) {
   const { mode, systemDark } = useTheme();
   const dark = mode === 'dark' || (mode === 'system' && systemDark);
+  const resolvedLanguage = language ?? inferLanguageFromPath(path);
   return (
     <Editor
       path={path}
-      language={language}
+      language={resolvedLanguage}
       value={value}
       onChange={(value) => onChange?.(value ?? '')}
       theme={editorTheme ?? (dark ? 'vs-dark' : 'vs')}

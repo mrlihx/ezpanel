@@ -80,6 +80,8 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 				add(service.Role, localize.Encode(localize.New("logs.frp_service", service.Role)), service.LogPath)
 			}
 		}
+	case "syncthing":
+		add("file", localize.Encode(localize.New("logs.syncthing_log")), m.SyncthingLogPath())
 	case "supervisor":
 		snapshot, err := m.SupervisorSnapshot(ctx)
 		if err != nil {

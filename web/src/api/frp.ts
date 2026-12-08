@@ -62,11 +62,18 @@ export const saveFRPConfig = (
     `/api/software/frp/services/${role}/config`,
     { method: 'PUT', data },
   );
-export const frpAction = (role: FRPRole, action: string, version?: string) =>
+export const frpAction = (
+  role: FRPRole,
+  action: string,
+  version?: string,
+  githubProxy?: string,
+) =>
   request<{ taskId: string } | { list: FRPService[] }>(
     `/api/software/frp/services/${role}/action`,
     {
       method: 'POST',
-      data: { action, version },
+      data: githubProxy
+        ? { action, version, githubProxy }
+        : { action, version },
     },
   );

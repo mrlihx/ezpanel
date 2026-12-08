@@ -33,6 +33,7 @@ import {
 } from './DatabaseInstancePanels';
 import { appSettingsModalStyles } from '../apps/ApplicationSettings';
 import DatabaseConnectionDetails from './DatabaseConnectionDetails';
+import DatabaseReplicationPanel from './DatabaseReplicationPanel';
 import { DatabaseSessionsPanel } from './DatabaseSessionsModal';
 
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
@@ -44,6 +45,7 @@ const actions = {
 
 const labels = {
   service: translate('ui.services_2'),
+  replication: translate('ui.master_slave_replication'),
   config: translate('ui.profile'),
   status: t('ui.load_status'),
   sessions: translate('ui.real_time_session'),
@@ -60,6 +62,7 @@ const sections: Record<string, Section[]> = {
   mysql: [
     'service',
     'config',
+    'replication',
     'status',
     'sessions',
     'performance',
@@ -228,7 +231,7 @@ export default function DatabaseInstanceControl({
               )
             }
             iconPosition="end"
-            onClick={show}
+            onClick={() => show()}
           >
             {name}
             {version ? ` ${version}` : ''}
@@ -374,6 +377,15 @@ export default function DatabaseInstanceControl({
                     </>
                   )}
                 </div>
+              ) : section === 'replication' ? (
+                <DatabaseReplicationPanel
+                  id={instanceId}
+                  running={active}
+                  onChanged={() => {
+                    void client.invalidateQueries({ queryKey });
+                    onChanged();
+                  }}
+                />
               ) : section === 'config' ? (
                 <Space
                   direction="vertical"
@@ -440,6 +452,7 @@ export default function DatabaseInstanceControl({
                         <Suspense fallback={<Skeleton active />}>
                           <CodeEditor
                             path={config.data.path}
+                            language={engine === 'mongodb' ? 'yaml' : undefined}
                             value={draft ?? config.data.content}
                             onChange={setDraft}
                           />

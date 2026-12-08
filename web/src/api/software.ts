@@ -61,10 +61,17 @@ export async function catalog(signal?: AbortSignal): Promise<Catalog> {
     ),
   };
 }
+export const DEFAULT_GITHUB_MIRRORS = [
+  'https://gh-proxy.com',
+  'https://ghproxy.net',
+  'https://ghfast.top',
+] as const;
+export const GITHUB_PROXY_PATTERN = /^https:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/;
 export type SourceSelection = {
   source: string;
   mirror?: string;
   extensionMirror?: string;
+  githubProxy?: string;
 };
 export const applicationSources = (id: string) =>
   request<{
@@ -72,6 +79,8 @@ export const applicationSources = (id: string) =>
     current: SourceSelection;
     container?: boolean;
     mirrors?: string[];
+    githubProxy?: boolean;
+    githubMirrors?: string[];
     extensionMirrors?: { value: string; label: string }[];
   }>(`/api/software/${id}/sources`, { silentError: true });
 export const installApplication = (
@@ -96,6 +105,7 @@ export const uninstallApplication = (
 export type RuntimeEnvironment = {
   id: string;
   version: string;
+  updateVersion?: string;
   projects: { id: string; name: string }[];
 };
 export const runtimeEnvironments = (

@@ -53,6 +53,11 @@ func TestClassifyAuditDescriptions(t *testing.T) {
 		{"auth", "POST", "/api/auth/tokens", "/api/auth/tokens", "POST", "ci-bot", "auth", "创建 API 访问令牌[ci-bot]", false},
 		{"database", "POST", "/api/db/servers/:sid/sessions/:pid/kill", "/api/db/servers/local/sessions/42/kill", "POST", "", "database", "终止数据库会话[42]", false},
 		{"database", "POST", "/api/db/servers/:sid/databases/:name/backup-tables", "/api/db/servers/local/databases/app/backup-tables", "POST", "app", "database", "按表备份数据库[app]", false},
+		{"database", "PUT", "/api/db/instances/mysql/:instance/replication/config", "/api/db/instances/mysql/default/replication/config", "PUT", "", "database", "配置 MySQL 主从参数[default]", false},
+		{"database", "POST", "/api/db/instances/mysql/:instance/replication/users", "/api/db/instances/mysql/default/replication/users", "POST", "repl@%", "database", "创建 MySQL 复制账号[repl@%]", false},
+		{"database", "POST", "/api/db/instances/mysql/:instance/replication/source", "/api/db/instances/mysql/default/replication/source", "POST", "192.168.10.10:3306", "database", "配置 MySQL 从库主源[192.168.10.10:3306]", false},
+		{"database", "POST", "/api/db/instances/mysql/:instance/replication/pair/create", "/api/db/instances/mysql/default/replication/pair/create", "POST", "192.168.10.97:3306", "database", "生成 MySQL 主从配对代码[192.168.10.97:3306]", false},
+		{"database", "POST", "/api/db/instances/mysql/:instance/replication/pair/apply", "/api/db/instances/mysql/default/replication/apply", "POST", "192.168.10.97:3306", "database", "应用 MySQL 主从配对代码[192.168.10.97:3306]", false},
 		{"docker", "POST", "/api/docker/containers/:id/action", "/api/docker/containers/web/action", "restart", "web", "docker", "重启容器[web]", false},
 		{"toolbox", "POST", "/api/toolbox/systemd/services/:name/action", "/api/toolbox/systemd/services/nginx.service/action", "enable", "nginx.service", "toolbox", "启用 Systemd 开机自启[nginx.service]", false},
 	}

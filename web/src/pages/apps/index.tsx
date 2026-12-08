@@ -39,6 +39,8 @@ import {
   applicationService,
   applicationVersions,
   applicationSources,
+  DEFAULT_GITHUB_MIRRORS,
+  GITHUB_PROXY_PATTERN,
   runtimeVersionLabel,
   type Application,
   type Release,
@@ -103,6 +105,7 @@ export default function AppStorePage() {
     source: string;
     mirror: string;
     extensionMirror: string;
+    githubProxy: string;
     registry: string;
     instanceName: string;
   }>();
@@ -220,6 +223,9 @@ export default function AppStorePage() {
     const preferredMirror = remember
       ? localStorage.getItem(`${sourcePreference}.mirror`)
       : null;
+    const preferredGithubProxy = remember
+      ? localStorage.getItem(`${sourcePreference}.githubProxy`)
+      : null;
     form.setFieldsValue({
       source: preferredSource ?? current.source,
       mirror:
@@ -230,6 +236,9 @@ export default function AppStorePage() {
       registry: remember
         ? (localStorage.getItem(`${sourcePreference}.registry`) ?? '')
         : '',
+      githubProxy:
+        preferredGithubProxy ??
+        (sources.data.githubProxy ? (current.githubProxy ?? '') : ''),
     });
   }, [sources.data, sources.isFetching, operation, form, sourcePreference]);
   const sourceReady =
@@ -438,6 +447,9 @@ export default function AppStorePage() {
         : values.mirror
       )?.trim(),
       extensionMirror: phpInstall ? values.extensionMirror : undefined,
+      githubProxy: sources.data?.githubProxy
+        ? (values.githubProxy?.trim() ?? '')
+        : undefined,
     };
     setWorking(true);
     try {
@@ -473,6 +485,16 @@ export default function AppStorePage() {
         ) {
           const key = selection.source === 'registry' ? 'registry' : 'mirror';
           localStorage.setItem(`${sourcePreference}.${key}`, selection.mirror);
+        }
+        if (sources.data?.githubProxy) {
+          if (selection.githubProxy) {
+            localStorage.setItem(
+              `${sourcePreference}.githubProxy`,
+              selection.githubProxy,
+            );
+          } else {
+            localStorage.removeItem(`${sourcePreference}.githubProxy`);
+          }
         }
       }
       useMessageBox.getState().show(result.taskId);
@@ -673,7 +695,7 @@ export default function AppStorePage() {
     nameColumn,
     versionColumn,
     descriptionColumn,
-    sourceColumn,
+    ,
     statusColumn,
   ]: TableColumnsType<AppRow> = [
     {
@@ -923,13 +945,13 @@ export default function AppStorePage() {
     database: [
       { ...nameColumn, title: translate('ui.database_services') },
       { ...versionColumn, title: translate('ui.deployed_version') },
+      descriptionColumn,
       {
         title: translate('ui.number_of_instances'),
         key: 'instances',
         render: (_, app) => app.instanceCount,
       },
       { ...statusColumn, title: translate('ui.status_4') },
-      sourceColumn,
     ],
     tools: [
       { ...nameColumn, title: translate('ui.tools') },
@@ -1438,6 +1460,33 @@ export default function AppStorePage() {
                         ?.filter((item) => !item.hasPassword)
                         .map((item) => ({ value: item.address }))}
                       placeholder="registry.example.com:5000"
+                    />
+                  </Form.Item>
+                )}
+                {sources.data?.githubProxy && (
+                  <Form.Item
+                    label={translate('ui.github_accelerate_address')}
+                    name="githubProxy"
+                    rules={[
+                      {
+                        pattern: GITHUB_PROXY_PATTERN,
+                        message: translate('ui.please_enter_https_address'),
+                      },
+                    ]}
+                    extra={translate('ui.github_accelerate_tip')}
+                  >
+                    <AutoComplete
+                      allowClear
+                      style={{ width: '100%' }}
+                      options={(
+                        sources.data.githubMirrors ?? [
+                          ...DEFAULT_GITHUB_MIRRORS,
+                        ]
+                      ).map((address) => ({
+                        value: address,
+                      }))}
+                      filterOption={false}
+                      placeholder={DEFAULT_GITHUB_MIRRORS[0]}
                     />
                   </Form.Item>
                 )}

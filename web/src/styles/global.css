@@ -430,6 +430,14 @@ textarea[readonly],
   overflow-x: auto;
 }
 
+.ant-descriptions:not(.ant-descriptions-bordered) .ant-descriptions-view {
+  border-radius: 6px !important;
+}
+
+.ant-descriptions-bordered .ant-descriptions-view {
+  border-radius: 10px !important;
+}
+
 .ant-table-wrapper .ant-table {
   background: transparent !important;
 }
@@ -781,6 +789,16 @@ textarea[readonly],
   border: 1px solid rgba(128, 128, 136, 0.14);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+.ant-popconfirm {
+  max-width: 340px;
+}
+
+.ant-popconfirm .ant-popconfirm-title,
+.ant-popconfirm .ant-popconfirm-description {
+  white-space: normal;
+  word-break: break-word;
 }
 
 .ant-modal-mask,

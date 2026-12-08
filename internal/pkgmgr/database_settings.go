@@ -164,6 +164,8 @@ func (m *Manager) databaseConfigCommand(id, instance string) []string {
 		args := []string{"mysqld"}
 		if _, err := os.Stat(m.databaseConfigPath(id, instance)); err == nil {
 			args = append(args, "--defaults-file="+databaseConfigurations[id].mount)
+		} else {
+			args = append(args, "--log-bin=mysql-bin", "--server-id=1")
 		}
 		args = append(args, mysqlErrorLog, mysqlAuthLogging, "--skip-name-resolve", "--port=3306", "--datadir=/var/lib/mysql")
 		if instance == "default" {

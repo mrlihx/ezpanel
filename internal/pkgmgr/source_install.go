@@ -243,7 +243,10 @@ func writeInitial(path, content string, mode os.FileMode) error {
 }
 func (m *Manager) InstallRelease(ctx context.Context, id, version string, onLine func(string), selected ...SourceSelection) (State, error) {
 	if id == "frp" {
-		return m.installFRP(ctx, version, []string{"frps"}, false, onLine)
+		return m.installFRP(ctx, version, []string{"frps"}, false, onLine, selected...)
+	}
+	if id == "syncthing" {
+		return m.installSyncthing(ctx, version, false, onLine, selected...)
 	}
 	if isHostTool(id) {
 		return m.installPackage(ctx, id, version, onLine)
@@ -255,7 +258,10 @@ func (m *Manager) InstallRelease(ctx context.Context, id, version string, onLine
 }
 func (m *Manager) UpdateRelease(ctx context.Context, id, version string, onLine func(string), selected ...SourceSelection) (State, error) {
 	if id == "frp" {
-		return m.installFRP(ctx, version, nil, true, onLine)
+		return m.installFRP(ctx, version, nil, true, onLine, selected...)
+	}
+	if id == "syncthing" {
+		return m.installSyncthing(ctx, version, true, onLine, selected...)
 	}
 	if isHostTool(id) {
 		return m.updateHostTool(ctx, id, version, onLine)

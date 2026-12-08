@@ -56,6 +56,11 @@ func (m *Module) loadRemarks(rows []Entry, locale localize.Locale) error {
 				rows[i].RemarkReadonly = true
 			}
 		}
+		if rows[i].Remark == "" {
+			if remark, ok := syncthingMarkerRemarks[rows[i].Name]; ok {
+				rows[i].Remark = locale.Render(localize.New(remark))
+			}
+		}
 	}
 	return nil
 }

@@ -3,10 +3,12 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Alert,
   App,
+  AutoComplete,
   Badge,
   Button,
   Card,
   Descriptions,
+  Form,
   Grid,
   Modal,
   Select,
@@ -17,7 +19,12 @@ import {
 } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ApplicationInstallGuide from '../../components/ApplicationInstallGuide';
-import { applicationVersions } from '../../api/software';
+import {
+  applicationSources,
+  applicationVersions,
+  DEFAULT_GITHUB_MIRRORS,
+  GITHUB_PROXY_PATTERN,
+} from '../../api/software';
 import {
   frpAction,
   frpServices,
@@ -25,6 +32,7 @@ import {
   type FRPService,
 } from '../../api/frp';
 import { useMessageBox } from '../../stores/messageBox';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
 import {
   appSettingsModalStyles,
   type ApplicationSettingsProps,
@@ -41,15 +49,25 @@ export default function FRPSettings({
   const { modal, message } = App.useApp();
   const { md } = Grid.useBreakpoint();
   const client = useQueryClient();
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
   const [tab, setTab] = useState('service');
   const [logRole, setLogRole] = useState<FRPRole>('frps');
   const [dirty, setDirty] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [installing, setInstalling] = useState<FRPRole>();
   const [version, setVersion] = useState<string>();
+  const [githubProxy, setGithubProxy] = useState('');
+  const nodeSuffix =
+    activeNodeId && activeNodeId !== LOCAL_NODE_ID ? `.${activeNodeId}` : '';
+  const frpProxyStorageKey = `ezpanel.install-source${nodeSuffix}.frp.githubProxy`;
   const services = useQuery({
     queryKey: ['frp-services'],
     queryFn: frpServices,
+  });
+  const sources = useQuery({
+    queryKey: ['app-sources', 'frp', activeNodeId],
+    queryFn: () => applicationSources('frp'),
+    enabled: !!installing,
   });
   const versions = useQuery({
     queryKey: ['app-versions', 'frp', 'official', ''],
@@ -81,10 +99,16 @@ export default function FRPSettings({
     role: FRPRole,
     operation: string,
     selectedVersion?: string,
+    selectedProxy?: string,
   ) {
     setSubmitting(true);
     try {
-      const result = await frpAction(role, operation, selectedVersion);
+      const result = await frpAction(
+        role,
+        operation,
+        selectedVersion,
+        selectedProxy,
+      );
       if ('taskId' in result) {
         setInstalling(undefined);
         useMessageBox.getState().show(result.taskId);
@@ -106,8 +130,15 @@ export default function FRPSettings({
   }
   const showInstall = (role: FRPRole) => {
     setVersion(app.version ?? undefined);
+    setGithubProxy(localStorage.getItem(frpProxyStorageKey) ?? '');
     setInstalling(role);
   };
+  const trimmedProxy = githubProxy.trim();
+  const proxyInvalid =
+    trimmedProxy !== '' && !GITHUB_PROXY_PATTERN.test(trimmedProxy);
+  const githubMirrors = sources.data?.githubMirrors ?? [
+    ...DEFAULT_GITHUB_MIRRORS,
+  ];
   const rows = services.data?.list ?? [];
   const unavailable = busy || submitting;
   return (
@@ -192,7 +223,17 @@ export default function FRPSettings({
                                 okButtonProps: {
                                   danger: operation === 'uninstall',
                                 },
-                                onOk: () => action(row.role, operation),
+                                onOk: () =>
+                                  action(
+                                    row.role,
+                                    operation,
+                                    undefined,
+                                    operation === 'reinstall'
+                                      ? localStorage
+                                          .getItem(frpProxyStorageKey)
+                                          ?.trim() || undefined
+                                      : undefined,
+                                  ),
                               });
                             else if (
                               operation === 'restart' ||
@@ -292,17 +333,24 @@ export default function FRPSettings({
         okButtonProps={{
           disabled:
             !(version ?? versions.data?.list[0]?.version) ||
-            versions.isFetching,
+            versions.isFetching ||
+            proxyInvalid,
         }}
         onCancel={() => setInstalling(undefined)}
-        onOk={() =>
-          installing &&
-          action(
+        onOk={() => {
+          if (!installing || proxyInvalid) return;
+          if (trimmedProxy) {
+            localStorage.setItem(frpProxyStorageKey, trimmedProxy);
+          } else {
+            localStorage.removeItem(frpProxyStorageKey);
+          }
+          return action(
             installing,
             'install',
             version ?? versions.data?.list[0]?.version,
-          )
-        }
+            trimmedProxy || undefined,
+          );
+        }}
       >
         <Typography.Paragraph>
           {translate(
@@ -310,19 +358,47 @@ export default function FRPSettings({
           )}
         </Typography.Paragraph>
         {versions.error && (
-          <Alert type="error" message={versions.error.message} />
+          <Alert
+            type="error"
+            message={versions.error.message}
+            style={{ marginBottom: 12 }}
+          />
         )}
-        <Select
-          aria-label={translate('ui.install_version')}
-          style={{ width: '100%' }}
-          loading={versions.isFetching}
-          value={version ?? versions.data?.list[0]?.version}
-          onChange={setVersion}
-          options={versions.data?.list.map((row) => ({
-            value: row.version,
-            label: row.version,
-          }))}
-        />
+        <Form layout="vertical">
+          <Form.Item label={translate('ui.install_version')}>
+            <Select
+              aria-label={translate('ui.install_version')}
+              style={{ width: '100%' }}
+              loading={versions.isFetching}
+              value={version ?? versions.data?.list[0]?.version}
+              onChange={setVersion}
+              options={versions.data?.list.map((row) => ({
+                value: row.version,
+                label: row.version,
+              }))}
+            />
+          </Form.Item>
+          <Form.Item
+            label={translate('ui.github_accelerate_address')}
+            validateStatus={proxyInvalid ? 'error' : undefined}
+            help={
+              proxyInvalid
+                ? translate('ui.please_enter_https_address')
+                : translate('ui.github_accelerate_tip')
+            }
+          >
+            <AutoComplete
+              allowClear
+              aria-label={translate('ui.github_accelerate_address')}
+              style={{ width: '100%' }}
+              value={githubProxy}
+              onChange={setGithubProxy}
+              options={githubMirrors.map((address) => ({ value: address }))}
+              filterOption={false}
+              placeholder={DEFAULT_GITHUB_MIRRORS[0]}
+            />
+          </Form.Item>
+        </Form>
       </Modal>
     </>
   );

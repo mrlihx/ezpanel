@@ -292,6 +292,11 @@ func (m *Manager) publishedContainerReleases(ctx context.Context, id string, ref
 	return out, nil
 }
 
+// ContainerUpdateVersion returns a newer patch version within the same branch if cached for id.
+func (m *Manager) ContainerUpdateVersion(ctx context.Context, id, installed string) string {
+	return m.containerUpdateVersion(ctx, id, installed)
+}
+
 func (m *Manager) containerUpdateVersion(ctx context.Context, id, installed string) string {
 	releases, _ := m.publishedContainerReleases(ctx, id, false)
 	for _, release := range releases {

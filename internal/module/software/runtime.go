@@ -45,9 +45,10 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 		Name string `json:"name"`
 	}
 	type environment struct {
-		ID       string    `json:"id"`
-		Version  string    `json:"version"`
-		Projects []project `json:"projects"`
+		ID            string    `json:"id"`
+		Version       string    `json:"version"`
+		UpdateVersion string    `json:"updateVersion,omitempty"`
+		Projects      []project `json:"projects"`
 	}
 	var sites []store.Website
 	if len(items) > 0 {
@@ -68,8 +69,14 @@ func (m *Module) runtimeEnvironments(c *gin.Context) {
 		projects[site.RuntimeEnvironment] = append(projects[site.RuntimeEnvironment], project{ID: site.ID, Name: site.Name})
 	}
 	list := make([]environment, 0, len(items))
+	ctx := c.Request.Context()
 	for _, item := range items {
-		list = append(list, environment{ID: item.ID, Version: item.Version, Projects: append([]project{}, projects[item.ID]...)})
+		list = append(list, environment{
+			ID:            item.ID,
+			Version:       item.Version,
+			UpdateVersion: m.packages.ContainerUpdateVersion(ctx, id, item.Version),
+			Projects:      append([]project{}, projects[item.ID]...),
+		})
 	}
 	response.OK(c, gin.H{"list": list, "total": total})
 }

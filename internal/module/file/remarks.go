@@ -34,3 +34,11 @@ var builtinRemarks = map[string]string{
 	"/var/spool":  "file.remark.var_spool",
 	"/var/tmp":    "file.remark.var_tmp",
 }
+
+// Syncthing 在同步目录内自动生成或维护的标记与版本文件/目录默认备注（未手动覆盖时生效）。
+var syncthingMarkerRemarks = map[string]string{
+	".stfolder":       "file.remark.syncthing_marker",
+	".stignore":       "file.remark.syncthing_marker",
+	".stversions":     "file.remark.syncthing_marker",
+	".stglobalignore": "file.remark.syncthing_marker",
+}

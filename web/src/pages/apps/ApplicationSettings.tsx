@@ -40,6 +40,7 @@ import RsyncVisual from './RsyncVisual';
 import RsyncWorkspace from './RsyncWorkspace';
 import './apps.css';
 const FRPSettings = lazy(() => import('./FRPSettings'));
+const SyncthingSettings = lazy(() => import('./SyncthingSettings'));
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const SupervisorPrograms = lazy(() => import('./SupervisorPrograms'));
 const SoftwareLogContent = lazy(() => import('./SoftwareLogContent'));
@@ -99,6 +100,12 @@ export default function ApplicationSettings(props: ApplicationSettingsProps) {
     return (
       <Suspense fallback={<Skeleton active />}>
         <FRPSettings {...props} />
+      </Suspense>
+    );
+  if (props.app.id === 'syncthing')
+    return (
+      <Suspense fallback={<Skeleton active />}>
+        <SyncthingSettings {...props} />
       </Suspense>
     );
   if (props.app.id === 'phpmyadmin') return <PhpMyAdminSettings {...props} />;

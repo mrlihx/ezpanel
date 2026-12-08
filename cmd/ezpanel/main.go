@@ -343,6 +343,7 @@ func run(args []string) error {
 	go applications.RunClamSchedule(ctx)
 	go applications.RunRsyncSchedule(ctx)
 	databases := database.New(db, cfg, tasks, packages, a)
+	databases.SetPublicIP(metrics.PublicIP)
 	metrics.SetSummarySources(db, databases.CountDatabases)
 	router.RegisterModule(databases)
 	router.RegisterModule(phpmyadmin.New(db, cfg, packages, a))

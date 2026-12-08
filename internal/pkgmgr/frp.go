@@ -145,9 +145,13 @@ func frpUnitContent(role, binary, configuration, directory string) string {
 	return "[Unit]\nDescription=EzPanel " + role + "\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=simple\nWorkingDirectory=" + strings.ReplaceAll(directory, "%", "%%") + "\nExecStart=" + quote(binary) + " -c " + quote(configuration) + "\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec=30\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"
 }
 
-func (m *Manager) installFRP(ctx context.Context, version string, roles []string, updating bool, log func(string)) (state State, err error) {
+func (m *Manager) installFRP(ctx context.Context, version string, roles []string, updating bool, log func(string), selected ...SourceSelection) (state State, err error) {
 	if log == nil {
 		log = func(string) {}
+	}
+	githubProxy := ""
+	if len(selected) > 0 {
+		githubProxy = selected[0].GitHubProxy
 	}
 	err = m.ApplicationChange("frp", func() (err error) {
 		if _, err = m.Detect(); err != nil {
@@ -202,12 +206,12 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 			return localize.Error("error.the_selected_version_is_not_in_the")
 		}
 		localize.Emit(ctx, log, localize.New("task.downloading_frp_existing_settings_and_service_state", version))
-		data, err := m.sourceRequest(ctx, release.URL, 128<<20, 10*time.Minute)
+		data, err := m.sourceRequestWithProxy(ctx, release.URL, 128<<20, githubProxy, 10*time.Minute)
 		if err != nil {
 			return err
 		}
 		if release.SHA256 == "" {
-			b, e := m.sourceRequest(ctx, release.URL[:strings.LastIndex(release.URL, "/")+1]+"frp_sha256_checksums.txt", 1<<20)
+			b, e := m.sourceRequestWithProxy(ctx, release.URL[:strings.LastIndex(release.URL, "/")+1]+"frp_sha256_checksums.txt", 1<<20, githubProxy)
 			if e != nil {
 				return e
 			}
@@ -377,10 +381,10 @@ func (m *Manager) installFRP(ctx context.Context, version string, roles []string
 	return m.frpStatus(ctx)
 }
 
-func (m *Manager) FRPAction(ctx context.Context, role, action, version string, log func(string)) error {
+func (m *Manager) FRPAction(ctx context.Context, role, action, version string, log func(string), selected ...SourceSelection) error {
 	switch action {
 	case "install", "reinstall":
-		_, err := m.installFRP(ctx, version, []string{role}, false, log)
+		_, err := m.installFRP(ctx, version, []string{role}, false, log, selected...)
 		return err
 	default:
 		return m.ApplicationChange("frp", func() error {

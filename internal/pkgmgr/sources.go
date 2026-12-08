@@ -52,6 +52,31 @@ type SourceSelection struct {
 	Source          string `json:"source"`
 	Mirror          string `json:"mirror,omitempty"`
 	ExtensionMirror string `json:"extensionMirror,omitempty"`
+	GitHubProxy     string `json:"githubProxy,omitempty"`
+}
+
+func DefaultGitHubMirrors() []string {
+	return []string{
+		"https://gh-proxy.com",
+		"https://ghproxy.net",
+		"https://ghfast.top",
+	}
+}
+
+func SupportsGitHubProxy(id string) bool {
+	return id == "syncthing" || id == "frp"
+}
+
+func ValidateGitHubProxy(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", nil
+	}
+	u, e := url.Parse(trimmed)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return "", localize.Error("error.the_github_acceleration_address_is_a_https")
+	}
+	return trimmed, nil
 }
 type SourceOption struct {
 	Value string `json:"value"`
@@ -66,7 +91,7 @@ func SourceOptions(id string) []SourceOption {
 	if UsesDocker(id) {
 		return []SourceOption{{"official", "software.source.docker_hub"}, {"custom", "software.source.custom"}, {"registry", "software.source.registry"}}
 	}
-	if id == "phpmyadmin" || id == "frp" {
+	if id == "phpmyadmin" || id == "frp" || id == "syncthing" {
 		return rows
 	}
 	switch id {
@@ -78,6 +103,16 @@ func SourceOptions(id string) []SourceOption {
 	return append(rows, SourceOption{"custom", "software.source.custom_directory"})
 }
 func (m *Manager) InstalledSource(id string) SourceSelection {
+	if id == "syncthing" {
+		if rec, e := m.readSyncthingRecord(); e == nil && rec.Source.Source != "" {
+			if rec.Source.Source == "custom" {
+				rec.Source.Source = "official"
+				rec.Source.Mirror = ""
+			}
+			return rec.Source
+		}
+		return SourceSelection{Source: "official"}
+	}
 	if record, e := m.sourceRecord(id); e == nil && record.DownloadSource.Source != "" {
 		return record.DownloadSource
 	}
@@ -89,6 +124,19 @@ func (m *Manager) SelectSource(id string, in SourceSelection) (SourceSelection, 
 	if in.Source == "" {
 		installed := m.InstalledSource(id)
 		in.Source, in.Mirror = installed.Source, installed.Mirror
+		if in.GitHubProxy == "" {
+			in.GitHubProxy = installed.GitHubProxy
+		}
+	}
+	if in.GitHubProxy != "" {
+		if !SupportsGitHubProxy(id) {
+			return in, localize.Error("error.this_software_does_not_support_the_selected")
+		}
+		normalizedProxy, err := ValidateGitHubProxy(in.GitHubProxy)
+		if err != nil {
+			return in, err
+		}
+		in.GitHubProxy = normalizedProxy
 	}
 	if in.ExtensionMirror != "" {
 		if !IsPHP(id) || !slices.ContainsFunc(PHPExtensionMirrors(), func(option SourceOption) bool {
@@ -141,6 +189,9 @@ func (m *Manager) repository(id string, selected ...SourceSelection) repository 
 	case "frp":
 		r.label = "Frp 官方源"
 		r.index = "https://api.github.com/repos/fatedier/frp/releases?per_page=30"
+	case "syncthing":
+		r.label = "Syncthing 官方源"
+		r.index = "https://api.github.com/repos/syncthing/syncthing/releases?per_page=30"
 	case "phpmyadmin":
 		r.label = "phpMyAdmin官方源"
 		r.index = "https://www.phpmyadmin.net/home_page/version.json"
@@ -206,16 +257,22 @@ func (m *Manager) repository(id string, selected ...SourceSelection) repository 
 	}
 	return r
 }
-func (m *Manager) fileURL(address string) string {
+func (m *Manager) fileURLWithProxy(address, overrideProxy string) string {
 	u, e := url.Parse(address)
 	if e != nil {
 		return address
 	}
-	prefix := m.cfg.Current().GitHubProxy
+	prefix := strings.TrimSpace(overrideProxy)
+	if prefix == "" {
+		prefix = m.cfg.Current().GitHubProxy
+	}
 	if prefix != "" && (u.Hostname() == "github.com" || u.Hostname() == "raw.githubusercontent.com") {
 		return strings.TrimRight(prefix, "/") + "/" + address
 	}
 	return address
+}
+func (m *Manager) fileURL(address string) string {
+	return m.fileURLWithProxy(address, "")
 }
 
 var sharedSourceTransport = &http.Transport{
@@ -225,7 +282,11 @@ var sharedSourceTransport = &http.Transport{
 }
 
 func (m *Manager) sourceRequest(ctx context.Context, address string, limit int64, downloadTimeout ...time.Duration) ([]byte, error) {
-	req, e := http.NewRequestWithContext(ctx, "GET", m.fileURL(address), nil)
+	return m.sourceRequestWithProxy(ctx, address, limit, "", downloadTimeout...)
+}
+
+func (m *Manager) sourceRequestWithProxy(ctx context.Context, address string, limit int64, githubProxy string, downloadTimeout ...time.Duration) ([]byte, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", m.fileURLWithProxy(address, githubProxy), nil)
 	if e != nil {
 		return nil, e
 	}
@@ -440,7 +501,10 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 	if e == nil && id == "frp" {
 		rows, e = frpReleases(b)
 	}
-	if e == nil && id != "phpmyadmin" && id != "frp" {
+	if e == nil && id == "syncthing" {
+		rows, e = syncthingReleases(b, r.key, r.label, r.base)
+	}
+	if e == nil && id != "phpmyadmin" && id != "frp" && id != "syncthing" {
 		name := id
 		if id == "mysql-client" {
 			name = "mysql"
@@ -534,14 +598,18 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 
 // 只读取所选文件的发布方校验清单；缺少清单时明确记录HTTPS来源模式。
 func (m *Manager) releaseChecksum(ctx context.Context, r Release) string {
+	return m.releaseChecksumWithProxy(ctx, r, "")
+}
+
+func (m *Manager) releaseChecksumWithProxy(ctx context.Context, r Release, githubProxy string) string {
 	if r.SHA256 != "" {
 		return r.SHA256
 	}
 	u, _ := url.Parse(r.URL)
 	base := r.URL[:strings.LastIndex(r.URL, "/")+1]
 	filename := filepath.Base(u.Path)
-	for _, address := range []string{r.URL + ".sha256", base + "sha256sums.txt", base + "sha256sum.txt"} {
-		b, e := m.sourceRequest(ctx, address, 2<<20)
+	for _, address := range []string{r.URL + ".sha256", base + "sha256sums.txt", base + "sha256sum.txt", base + "sha256sum.txt.asc"} {
+		b, e := m.sourceRequestWithProxy(ctx, address, 2<<20, githubProxy)
 		if e != nil {
 			continue
 		}

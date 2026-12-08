@@ -138,8 +138,32 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 
 	// 5. 数据库管理
 	if module == "database" {
-		dbName := firstNonEmpty(name, c.Param("name"), c.Param("table"), c.Param("database"), c.Param("id"))
+		dbName := firstNonEmpty(name, c.Param("name"), c.Param("table"), c.Param("database"), c.Param("id"), c.Param("instance"))
 		switch {
+		case strings.Contains(path, "/replication/pair/create"):
+			return "database", withBracket("audit.create_mysql_replication_pair", firstNonEmpty(name, c.Param("instance"), "default")), false
+		case strings.Contains(path, "/replication/pair/connect-sibling"):
+			return "database", withBracket("audit.connect_mysql_sibling_replication", firstNonEmpty(name, c.Param("instance"), "default")), false
+		case strings.Contains(path, "/replication/pair/inspect"):
+			return "database", localize.Encode(localize.New("audit.inspect_mysql_replication_pair")), false
+		case strings.Contains(path, "/replication/pair/apply"):
+			return "database", withBracket("audit.apply_mysql_replication_pair", firstNonEmpty(name, c.Param("instance"), "default")), false
+		case strings.Contains(path, "/replication/pair/") && method == "DELETE":
+			return "database", withBracket("audit.delete_mysql_replication_pair", firstNonEmpty(name, c.Param("pairId"), "default")), false
+		case strings.Contains(path, "/replication/config"):
+			return "database", withBracket("audit.configure_mysql_replication", firstNonEmpty(c.Param("instance"), "default")), false
+		case strings.Contains(path, "/replication/users") && method == "POST":
+			return "database", withBracket("audit.create_mysql_replication_user", dbName), false
+		case strings.Contains(path, "/replication/users") && method == "DELETE":
+			return "database", withBracket("audit.delete_mysql_replication_user", dbName), false
+		case strings.Contains(path, "/replication/source/test"):
+			return "database", localize.Encode(localize.New("audit.test_mysql_replication_connection")), false
+		case strings.Contains(path, "/replication/source"):
+			return "database", withBracket("audit.configure_mysql_replication_source", firstNonEmpty(name, c.Param("instance"), "default")), false
+		case strings.Contains(path, "/replication/action"):
+			return "database", withBracket("audit.control_mysql_replication", firstNonEmpty(name, c.Param("instance"), "default")), false
+		case strings.Contains(path, "/replication/tls/init"):
+			return "database", withBracket("audit.init_mysql_replication_tls", firstNonEmpty(c.Param("instance"), "default")), false
 		case strings.Contains(path, "/sessions/") && strings.HasSuffix(path, "/kill"):
 			return "database", withBracket("audit.aborting_the_database_session", firstNonEmpty(c.Param("pid"), dbName)), false
 		case strings.HasSuffix(path, "/backup-tables"):
@@ -595,7 +619,7 @@ func isAppConfigRoute(module, path string) bool {
 	for _, seg := range []string{
 		"/settings", "/options", "/port", "/remote-access",
 		"/config", "/extensions", "/php/", "/nginx/",
-		"/frp/", "/ftp/", "/clamav/", "/rsync/", "/supervisor/", "/phpmyadmin/",
+		"/frp/", "/ftp/", "/clamav/", "/rsync/", "/supervisor/", "/phpmyadmin/", "/syncthing/",
 	} {
 		if strings.Contains(path, seg) {
 			return true
