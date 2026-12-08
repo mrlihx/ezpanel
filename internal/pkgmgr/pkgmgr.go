@@ -135,8 +135,9 @@ type Manager struct {
 	detectCached  bool
 	detectSys     System
 	services      map[string]bool
-	syncDBPort    func(context.Context, string, string, int, bool) error
-	systemdDir    string
+	syncDBPort     func(context.Context, string, string, int, bool) error
+	onMySQLStarted func(context.Context, string)
+	systemdDir     string
 }
 
 func (m *Manager) systemdUnitDir() string {
@@ -167,6 +168,9 @@ func (m *Manager) Configure(c config.Config)        { m.cfg = c }
 func (m *Manager) SetCatalog(source *catalog.Store) { m.appCatalog = source }
 func (m *Manager) SetDatabasePortSync(sync func(context.Context, string, string, int, bool) error) {
 	m.syncDBPort = sync
+}
+func (m *Manager) SetMySQLPostStartHook(fn func(context.Context, string)) {
+	m.onMySQLStarted = fn
 }
 func (m *Manager) Detect() (System, error) {
 	m.detectMu.Lock()

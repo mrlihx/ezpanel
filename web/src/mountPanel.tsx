@@ -129,8 +129,8 @@ export async function mountPanel(
 ) {
   const [antdLocale] = await Promise.all([
     language === 'en'
-      ? import('antd/locale/en_US').then((module) => module.default)
-      : import('antd/locale/zh_CN').then((module) => module.default),
+      ? import('antd/es/locale/en_US').then((module) => module.default)
+      : import('antd/es/locale/zh_CN').then((module) => module.default),
     language === 'en' ? Promise.resolve() : import('dayjs/locale/zh-cn'),
   ]);
   dayjs.locale(language === 'en' ? 'en' : 'zh-cn');

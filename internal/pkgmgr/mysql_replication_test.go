@@ -74,17 +74,19 @@ skip-log-bin
 	}
 
 	cfg57 := editMySQLReplicationConfig(original, MySQLReplicationConfig{
-		ServerID:       3,
-		EnableBinlog:   true,
-		EnableGTID:     true,
-		IsMySQL5:       true,
-		ReplicateDoDBs: []string{"ch_a:shop"},
+		ServerID:         3,
+		EnableBinlog:     true,
+		EnableGTID:       true,
+		IsMySQL5:         true,
+		SkipReplicaStart: true,
+		ReplicateDoDBs:   []string{"ch_a:shop"},
 	})
 	for _, want := range []string{
 		"binlog-format = ROW",
 		"log-slave-updates = ON",
 		"master-info-repository = TABLE",
 		"relay-log-info-repository = TABLE",
+		"skip-slave-start",
 		"replicate-wild-do-table = ch_a:shop.%",
 	} {
 		if !strings.Contains(cfg57, want) {
@@ -92,13 +94,26 @@ skip-log-bin
 		}
 	}
 	cfg84 := editMySQLReplicationConfig(cfg57, MySQLReplicationConfig{
-		ServerID:     3,
-		EnableBinlog: true,
-		EnableGTID:   true,
-		IsMySQL5:     false,
+		ServerID:         3,
+		EnableBinlog:     true,
+		EnableGTID:       true,
+		IsMySQL5:         false,
+		SkipReplicaStart: true,
+		UseNewSyntax:     true,
 	})
 	if strings.Contains(cfg84, "master-info-repository") || strings.Contains(cfg84, "relay-log-info-repository") {
 		t.Fatalf("did not expect 5.7 repository directives in 8.x config:\n%s", cfg84)
+	}
+	if !strings.Contains(cfg84, "skip-replica-start") || strings.Contains(cfg84, "skip-slave-start") {
+		t.Fatalf("expected skip-replica-start only in 8.4 config:\n%s", cfg84)
+	}
+	cfgResumed := editMySQLReplicationConfig(cfg84, MySQLReplicationConfig{
+		ServerID:     3,
+		EnableBinlog: true,
+		EnableGTID:   true,
+	})
+	if strings.Contains(cfgResumed, "skip-replica-start") || strings.Contains(cfgResumed, "skip-slave-start") {
+		t.Fatalf("expected skip-*-start to be removed when no channels are stopped:\n%s", cfgResumed)
 	}
 
 	fromEmpty := editMySQLReplicationConfig("", MySQLReplicationConfig{

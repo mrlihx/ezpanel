@@ -47,7 +47,11 @@ type Module struct {
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.Manager, a *auth.Service) *Module {
 	policy, _ := pathsafe.New(cfg.InstallDir)
-	return &Module{db: db, cfg: cfg, tasks: tasks, packages: packages, auth: a, sqlitePolicy: policy}
+	mod := &Module{db: db, cfg: cfg, tasks: tasks, packages: packages, auth: a, sqlitePolicy: policy}
+	if packages != nil {
+		packages.SetMySQLPostStartHook(mod.resumeActiveMySQLReplicas)
+	}
+	return mod
 }
 
 func (m *Module) SetPublicIP(fn func(context.Context) string) { m.publicIP = fn }

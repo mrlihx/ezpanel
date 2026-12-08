@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"sync"
+	"time"
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
@@ -20,6 +21,11 @@ type Module struct {
 	alertMu      sync.Mutex
 	alertSender  AlertSender
 	alertWake    chan struct{}
+	refreshWake  chan struct{}
+	summaryMu    sync.RWMutex
+	summaryCache map[string]SummarySnapshot
+	lastCycleMu  sync.Mutex
+	lastCycleAt  time.Time
 	localSummary func(context.Context) SummarySnapshot
 }
 
@@ -30,12 +36,14 @@ func New(db *gorm.DB, cfg config.Config, a *auth.Service) (*Module, error) {
 		}
 	}
 	return &Module{
-		db:        db,
-		cfg:       cfg,
-		auth:      a,
-		pool:      newTransportPool(),
-		bufPool:   newProxyBufferPool(),
-		alertWake: make(chan struct{}, 1),
+		db:           db,
+		cfg:          cfg,
+		auth:         a,
+		pool:         newTransportPool(),
+		bufPool:      newProxyBufferPool(),
+		alertWake:    make(chan struct{}, 1),
+		refreshWake:  make(chan struct{}, 1),
+		summaryCache: make(map[string]SummarySnapshot),
 	}, nil
 }
 

@@ -54,10 +54,8 @@ import { request } from '../../api/client';
 import {
   deleteNode,
   listNodes,
-  probeNodes,
   testNodeConnection,
   updateNode,
-  type NodeProbeResult,
 } from '../../api/node';
 import { useAuth, useIsAdmin } from '../../stores/auth';
 import {
@@ -110,9 +108,11 @@ function expiryMeta(expiresAt?: string | null): {
   color: 'error' | 'warning' | 'default';
 } | null {
   if (!expiresAt) return null;
-  const days = dayjs(expiresAt)
-    .startOf('day')
-    .diff(dayjs().startOf('day'), 'day');
+  const dateOnly = /^\d{4}-\d{2}-\d{2}/.test(expiresAt)
+    ? expiresAt.slice(0, 10)
+    : expiresAt;
+  const parsed = dayjs(dateOnly);
+  const days = parsed.startOf('day').diff(dayjs().startOf('day'), 'day');
   if (days < 0) {
     return {
       label: translate('ui.node_expired_days', Math.abs(days)),
@@ -129,7 +129,7 @@ function expiryMeta(expiresAt?: string | null): {
     };
   }
   return {
-    label: dayjs(expiresAt).format('YYYY-MM-DD'),
+    label: parsed.format('YYYY-MM-DD'),
     color: 'default',
   };
 }
@@ -168,7 +168,44 @@ function formatUptime(seconds?: number): string {
   return `${Math.max(1, mins)}m`;
 }
 
-const NODE_POLL_INTERVAL_MS = 5000;
+function formatShortOS(raw?: string): string {
+  const s = (raw ?? '').trim();
+  if (!s) return '';
+  if (/^linux\//i.test(s)) {
+    return `Linux ${s.slice(6)}`;
+  }
+  const lower = s.toLowerCase();
+  const verMatch = s.match(/(\d+(?:\.\d+)?)/);
+  const ver = verMatch ? verMatch[1] : '';
+  if (lower.includes('debian')) {
+    const major = ver ? ver.split('.')[0] : '';
+    return major ? `Debian ${major}` : 'Debian';
+  }
+  if (lower.includes('ubuntu')) {
+    return ver ? `Ubuntu ${ver}` : 'Ubuntu';
+  }
+  if (lower.includes('centos')) {
+    const major = ver ? ver.split('.')[0] : '';
+    return major ? `CentOS ${major}` : 'CentOS';
+  }
+  if (lower.includes('rocky')) {
+    return ver ? `Rocky ${ver}` : 'Rocky';
+  }
+  if (lower.includes('alma')) {
+    return ver ? `Alma ${ver}` : 'Alma';
+  }
+  if (lower.includes('alpine')) {
+    return ver ? `Alpine ${ver}` : 'Alpine';
+  }
+  if (lower.includes('fedora')) {
+    const major = ver ? ver.split('.')[0] : '';
+    return major ? `Fedora ${major}` : 'Fedora';
+  }
+  if (lower.includes('arch')) return 'Arch';
+  return s.replace(/\s*\([^)]*\)/g, '').trim();
+}
+
+const NODE_POLL_INTERVAL_MS = 10000;
 
 export default function NodesCenterPage() {
   const { token } = theme.useToken();
@@ -229,10 +266,7 @@ export default function NodesCenterPage() {
   const [batchExecNodes, setBatchExecNodes] = useState<ManagedNode[] | null>(
     null,
   );
-  const [liveProbeMap, setLiveProbeMap] = useState<
-    Record<string, NodeProbeResult>
-  >({});
-  const [probing, setProbing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [pageVisible, setPageVisible] = useState(() =>
     typeof document === 'undefined'
       ? true
@@ -242,37 +276,6 @@ export default function NodesCenterPage() {
   useEffect(() => {
     document.title = `${translate('ui.multi_node_center')} · ${user?.alias || 'ezpanel'}`;
   }, [user?.alias]);
-
-  const nodesQuery = useQuery({
-    queryKey: ['panel-nodes'],
-    queryFn: ({ signal }) => listNodes(signal),
-  });
-
-  useEffect(() => {
-    if (nodesQuery.data) {
-      setCatalog(nodesQuery.data);
-    }
-  }, [nodesQuery.data, setCatalog]);
-
-  const runProbe = useCallback(
-    async (ids?: string[]) => {
-      setProbing(true);
-      try {
-        const res = await probeNodes(ids);
-        setLiveProbeMap((prev) => {
-          const next = { ...prev };
-          for (const item of res) next[item.id] = item;
-          return next;
-        });
-        await nodesQuery.refetch();
-      } catch {
-        // Silent probe errors handled per-node.
-      } finally {
-        setProbing(false);
-      }
-    },
-    [nodesQuery],
-  );
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -284,38 +287,33 @@ export default function NodesCenterPage() {
     };
   }, []);
 
-  const hasCatalog = Boolean(nodesQuery.data);
+  const nodesQuery = useQuery({
+    queryKey: ['panel-nodes'],
+    queryFn: ({ signal }) => listNodes(signal),
+    refetchInterval: pageVisible ? NODE_POLL_INTERVAL_MS : false,
+  });
+
   useEffect(() => {
-    if (!pageVisible || !hasCatalog) return;
-    let cancelled = false;
-    let inFlight = false;
-    const poll = async () => {
-      if (inFlight || document.visibilityState !== 'visible') return;
-      inFlight = true;
-      try {
-        const res = await probeNodes();
-        if (!cancelled) {
-          setLiveProbeMap((prev) => {
-            const next = { ...prev };
-            for (const item of res) next[item.id] = item;
-            return next;
-          });
-        }
-      } catch {
-        // Silent probe errors handled per-node.
-      } finally {
-        inFlight = false;
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => {
-      void poll();
-    }, NODE_POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [pageVisible, hasCatalog]);
+    if (nodesQuery.data) {
+      setCatalog(nodesQuery.data);
+    }
+  }, [nodesQuery.data, setCatalog]);
+
+  const refreshNodes = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const fresh = await listNodes(undefined, true);
+      queryClient.setQueryData(['panel-nodes'], fresh);
+      setCatalog(fresh);
+      window.setTimeout(() => {
+        void nodesQuery.refetch();
+      }, 2500);
+    } catch {
+      await nodesQuery.refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [nodesQuery, queryClient, setCatalog]);
 
   const pinMutation = useMutation({
     mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) =>
@@ -336,22 +334,10 @@ export default function NodesCenterPage() {
     },
   });
 
-  const nodes = useMemo(() => {
-    const base = nodesQuery.data?.nodes ?? [];
-    return base.map((n) => {
-      const probed = liveProbeMap[n.id];
-      if (!probed) return n;
-      return {
-        ...n,
-        lastStatus: probed.status,
-        lastLatencyMs: probed.latencyMs,
-        lastVersion: probed.version || n.lastVersion,
-        lastOS: probed.os || n.lastOS,
-        lastError: probed.error ?? n.lastError,
-        lastSeenAt: probed.lastSeenAt ?? n.lastSeenAt,
-      };
-    });
-  }, [nodesQuery.data?.nodes, liveProbeMap]);
+  const nodes = useMemo(
+    () => nodesQuery.data?.nodes ?? [],
+    [nodesQuery.data?.nodes],
+  );
 
   const groups = useMemo(
     () => nodesQuery.data?.groups ?? [],
@@ -417,7 +403,7 @@ export default function NodesCenterPage() {
         void message.success(
           `${n.name}: ${translate('ui.node_test_success')} (${res.latencyMs ?? 0} ms)`,
         );
-        void runProbe([n.id]);
+        void nodesQuery.refetch();
       } else {
         void message.error(
           `${n.name}: ${res.error || translate('ui.node_test_failed')}`,
@@ -523,7 +509,7 @@ export default function NodesCenterPage() {
   };
 
   const renderMetricBars = (n: ManagedNode) => {
-    const snap = liveProbeMap[n.id]?.summary;
+    const snap = n.lastStatus === 'online' ? n.summary : undefined;
     if (!snap) {
       return (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -827,9 +813,9 @@ export default function NodesCenterPage() {
             <Tooltip title={translate('ui.node_refresh_status')}>
               <Button
                 icon={<RefreshCw size={14} />}
-                loading={probing}
+                loading={refreshing || nodesQuery.isFetching}
                 aria-label={translate('ui.node_refresh_status')}
-                onClick={() => void runProbe()}
+                onClick={() => void refreshNodes()}
               />
             </Tooltip>
           </Space>
@@ -1015,31 +1001,53 @@ export default function NodesCenterPage() {
                           {groupMap.get(n.groupId)}
                         </Tag>
                       )}
+                      {n.lastVersion && (
+                        <Tag
+                          color={behind ? 'orange' : 'default'}
+                          style={{ marginInlineEnd: 0 }}
+                        >
+                          v{n.lastVersion}
+                          {behind
+                            ? ` · ${translate('ui.node_upgradable')}`
+                            : ''}
+                        </Tag>
+                      )}
+                      {!isLocal && (
+                        <Tooltip
+                          title={
+                            isAdmin
+                              ? translate('ui.node_test_connection')
+                              : undefined
+                          }
+                        >
+                          <Tag
+                            color={
+                              n.lastStatus !== 'online'
+                                ? 'error'
+                                : (n.lastLatencyMs ?? 0) >= 200
+                                  ? 'warning'
+                                  : 'green'
+                            }
+                            style={{
+                              marginInlineEnd: 0,
+                              cursor: isAdmin ? 'pointer' : undefined,
+                            }}
+                            onClick={
+                              isAdmin
+                                ? () => void handleTestSingle(n)
+                                : undefined
+                            }
+                          >
+                            {n.lastStatus === 'online'
+                              ? `${n.lastLatencyMs ?? 0} ms`
+                              : statusText(n.lastStatus)}
+                          </Tag>
+                        </Tooltip>
+                      )}
                     </Flex>
                     <Space size={0} style={{ flexShrink: 0 }}>
                       {!isLocal && isAdmin && (
                         <>
-                          <Tooltip title={translate('ui.node_test_connection')}>
-                            <Button
-                              type="text"
-                              size="small"
-                              aria-label={translate('ui.node_test_connection')}
-                              icon={<Wifi size={14} />}
-                              onClick={() => void handleTestSingle(n)}
-                            />
-                          </Tooltip>
-                          <Tooltip title={translate('ui.edit_2')}>
-                            <Button
-                              type="text"
-                              size="small"
-                              aria-label={translate('ui.edit_2')}
-                              icon={<Edit3 size={14} />}
-                              onClick={() => {
-                                setEditingNode(n);
-                                setFormOpen(true);
-                              }}
-                            />
-                          </Tooltip>
                           <Tooltip
                             title={
                               n.pinned
@@ -1074,6 +1082,18 @@ export default function NodesCenterPage() {
                               }
                             />
                           </Tooltip>
+                          <Tooltip title={translate('ui.edit_2')}>
+                            <Button
+                              type="text"
+                              size="small"
+                              aria-label={translate('ui.edit_2')}
+                              icon={<Edit3 size={14} />}
+                              onClick={() => {
+                                setEditingNode(n);
+                                setFormOpen(true);
+                              }}
+                            />
+                          </Tooltip>
                         </>
                       )}
                       {moreMenu.items.length > 0 && (
@@ -1088,69 +1108,87 @@ export default function NodesCenterPage() {
                     </Space>
                   </Flex>
 
-                  <Flex
-                    align="center"
-                    justify="space-between"
-                    gap={8}
-                    style={{ marginTop: 6, marginBottom: 10 }}
-                  >
-                    <Typography.Text
-                      type="secondary"
-                      ellipsis
-                      style={{ fontSize: 12, flex: 1 }}
-                    >
-                      {n.endpoint || '—'}
-                    </Typography.Text>
-                    <Space size={4}>
-                      {n.lastStatus === 'online' && !isLocal && (
-                        <Tag color="green" style={{ marginInlineEnd: 0 }}>
-                          {n.lastLatencyMs ?? 0} ms
-                        </Tag>
-                      )}
-                      {n.lastVersion && (
-                        <Tag
-                          color={behind ? 'orange' : 'default'}
-                          style={{ marginInlineEnd: 0 }}
+                  <div style={{ marginTop: 10 }}>
+                    {(() => {
+                      const snap =
+                        n.lastStatus === 'online' ? n.summary : undefined;
+                      const uptimeText = formatUptime(snap?.uptime);
+                      const shortOS = formatShortOS(n.lastOS);
+                      const hasPills = Boolean(
+                        shortOS || snap?.cpuCores || uptimeText,
+                      );
+                      const urgentExp =
+                        exp &&
+                        (exp.color === 'error' || exp.color === 'warning')
+                          ? exp
+                          : null;
+                      const metaParts = [
+                        n.provider,
+                        n.region,
+                        !urgentExp && exp ? exp.label : '',
+                      ].filter(Boolean);
+                      const metaText = metaParts.join(' · ');
+                      if (!hasPills && !metaText && !urgentExp) {
+                        return null;
+                      }
+                      return (
+                        <Flex
+                          align="center"
+                          gap={4}
+                          wrap="nowrap"
+                          style={{ overflow: 'hidden', marginBottom: 10 }}
                         >
-                          v{n.lastVersion}
-                          {behind
-                            ? ` · ${translate('ui.node_upgradable')}`
-                            : ''}
-                        </Tag>
-                      )}
-                    </Space>
-                  </Flex>
-
-                  {(() => {
-                    const snap = liveProbeMap[n.id]?.summary;
-                    const uptimeText = formatUptime(snap?.uptime);
-                    const hasTags =
-                      n.provider ||
-                      n.region ||
-                      exp ||
-                      n.lastOS ||
-                      snap?.cpuCores ||
-                      uptimeText;
-                    if (!hasTags) return null;
-                    return (
-                      <Flex wrap="wrap" gap={4} style={{ marginBottom: 10 }}>
-                        {n.lastOS && <Tag>{n.lastOS}</Tag>}
-                        {snap?.cpuCores ? (
-                          <Tag>
-                            {snap.cpuCores}C · {formatSize(snap.memTotal)}
-                          </Tag>
-                        ) : null}
-                        {uptimeText && (
-                          <Tag>
-                            {translate('ui.node_uptime')} {uptimeText}
-                          </Tag>
-                        )}
-                        {n.provider && <Tag>{n.provider}</Tag>}
-                        {n.region && <Tag>{n.region}</Tag>}
-                        {exp && <Tag color={exp.color}>{exp.label}</Tag>}
-                      </Flex>
-                    );
-                  })()}
+                          {shortOS && (
+                            <Tooltip title={n.lastOS}>
+                              <Tag
+                                color="geekblue"
+                                style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                              >
+                                {shortOS}
+                              </Tag>
+                            </Tooltip>
+                          )}
+                          {snap?.cpuCores ? (
+                            <Tag
+                              color="cyan"
+                              style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                            >
+                              {snap.cpuCores}C · {formatSize(snap.memTotal)}
+                            </Tag>
+                          ) : null}
+                          {uptimeText && (
+                            <Tag
+                              color="green"
+                              style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                            >
+                              {translate('ui.node_uptime')} {uptimeText}
+                            </Tag>
+                          )}
+                          {metaText && (
+                            <Typography.Text
+                              type="secondary"
+                              ellipsis={{ tooltip: metaText }}
+                              style={{
+                                fontSize: 12,
+                                minWidth: 0,
+                                marginLeft: hasPills ? 2 : 0,
+                              }}
+                            >
+                              {metaText}
+                            </Typography.Text>
+                          )}
+                          {urgentExp && (
+                            <Tag
+                              color={urgentExp.color}
+                              style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                            >
+                              {urgentExp.label}
+                            </Tag>
+                          )}
+                        </Flex>
+                      );
+                    })()}
+                  </div>
 
                   <div
                     style={{
@@ -1288,7 +1326,8 @@ export default function NodesCenterPage() {
                 {
                   title: translate('ui.node_metrics_col'),
                   render: (_, n) => {
-                    const snap = liveProbeMap[n.id]?.summary;
+                    const snap =
+                      n.lastStatus === 'online' ? n.summary : undefined;
                     if (!snap) return '—';
                     return (
                       <Typography.Text style={{ fontSize: 12 }}>
@@ -1302,7 +1341,8 @@ export default function NodesCenterPage() {
                 {
                   title: translate('ui.node_load_col'),
                   render: (_, n) => {
-                    const snap = liveProbeMap[n.id]?.summary;
+                    const snap =
+                      n.lastStatus === 'online' ? n.summary : undefined;
                     if (!snap) return '—';
                     return (
                       <Typography.Text style={{ fontSize: 12 }}>
@@ -1315,7 +1355,8 @@ export default function NodesCenterPage() {
                 {
                   title: translate('ui.node_network_col'),
                   render: (_, n) => {
-                    const snap = liveProbeMap[n.id]?.summary;
+                    const snap =
+                      n.lastStatus === 'online' ? n.summary : undefined;
                     if (!snap) return '—';
                     return (
                       <Space size={8} style={{ fontSize: 12 }}>
@@ -1382,15 +1423,14 @@ export default function NodesCenterPage() {
       <RemoteNodeUpdateModal
         node={updatingNode}
         onClose={() => setUpdatingNode(null)}
-        onUpdated={() => void runProbe()}
+        onUpdated={() => void refreshNodes()}
       />
       <NodeAlertsModal open={alertsOpen} onClose={() => setAlertsOpen(false)} />
       <BatchUpgradeModal
         nodes={batchUpgradeNodes ?? []}
         onClose={() => setBatchUpgradeNodes(null)}
         onCompleted={() => {
-          void nodesQuery.refetch();
-          void runProbe();
+          void refreshNodes();
         }}
       />
       <BatchExecModal

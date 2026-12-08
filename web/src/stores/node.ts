@@ -62,6 +62,7 @@ export type ManagedNode = {
   lastLatencyMs?: number;
   lastError?: string;
   lastSeenAt?: string | null;
+  summary?: NodeSummarySnapshot;
   createdAt?: string;
   updatedAt?: string;
 };

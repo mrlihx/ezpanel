@@ -32,12 +32,14 @@ var safeChannelFilePattern = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // MySQLReplicationConfig describes MySQL my.cnf directives managed for replication.
 type MySQLReplicationConfig struct {
-	ServerID       uint32   `json:"serverId"`
-	EnableBinlog   bool     `json:"enableBinlog"`
-	EnableGTID     bool     `json:"enableGtid"`
-	ReadOnly       bool     `json:"readOnly"`
-	IsMySQL5       bool     `json:"isMySQL5"`
-	ReplicateDoDBs []string `json:"replicateDoDbs,omitempty"`
+	ServerID         uint32   `json:"serverId"`
+	EnableBinlog     bool     `json:"enableBinlog"`
+	EnableGTID       bool     `json:"enableGtid"`
+	ReadOnly         bool     `json:"readOnly"`
+	IsMySQL5         bool     `json:"isMySQL5"`
+	SkipReplicaStart bool     `json:"skipReplicaStart,omitempty"`
+	UseNewSyntax     bool     `json:"useNewSyntax,omitempty"`
+	ReplicateDoDBs   []string `json:"replicateDoDbs,omitempty"`
 }
 
 // UpdateMySQLReplicationConfig updates replication directives in my.cnf and optionally restarts the running container.
@@ -102,6 +104,8 @@ func editMySQLReplicationConfig(content string, cfg MySQLReplicationConfig) stri
 		"enforce_gtid_consistency":   true,
 		"read_only":                  true,
 		"super_read_only":            true,
+		"skip_slave_start":           true,
+		"skip_replica_start":         true,
 		"replicate_do_db":            true,
 		"replicate_wild_do_table":    true,
 	}, func(binlogPath string) []string {
@@ -130,6 +134,13 @@ func editMySQLReplicationConfig(content string, cfg MySQLReplicationConfig) stri
 		}
 		if cfg.ReadOnly {
 			out = append(out, "read-only = 1")
+		}
+		if cfg.SkipReplicaStart {
+			if cfg.UseNewSyntax {
+				out = append(out, "skip-replica-start")
+			} else {
+				out = append(out, "skip-slave-start")
+			}
 		}
 		for _, dbSpec := range cfg.ReplicateDoDBs {
 			if dbSpec == "" {

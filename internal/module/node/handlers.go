@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +28,7 @@ import (
 const (
 	localNodeID        = "local"
 	probeConcurrency   = 6
-	probeTimeout       = 5 * time.Second
+	probeTimeout       = 10 * time.Second
 	statusOnline       = "online"
 	statusOffline      = "offline"
 	statusAuthError    = "auth_error"
@@ -64,9 +63,10 @@ type nodeDTO struct {
 	LastOS          string     `json:"lastOS"`
 	LastLatencyMs   int64      `json:"lastLatencyMs"`
 	LastError       string     `json:"lastError"`
-	LastSeenAt      *time.Time `json:"lastSeenAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
+	LastSeenAt      *time.Time       `json:"lastSeenAt"`
+	Summary         *SummarySnapshot `json:"summary,omitempty"`
+	CreatedAt       time.Time        `json:"createdAt"`
+	UpdatedAt       time.Time        `json:"updatedAt"`
 }
 
 type probeResult struct {
@@ -113,6 +113,7 @@ func (m *Module) localNodeDTO(c *gin.Context) nodeDTO {
 	if origin := m.auth.RequestOrigin(c); origin != nil {
 		endpoint = origin.String()
 	}
+	snap := m.collectLocalSummary(c.Request.Context())
 	now := time.Now().UTC()
 	return nodeDTO{
 		ID:          localNodeID,
@@ -125,9 +126,10 @@ func (m *Module) localNodeDTO(c *gin.Context) nodeDTO {
 		HasToken:    true,
 		Pinned:      true,
 		LastStatus:  statusOnline,
-		LastVersion: version.Version,
-		LastOS:      runtime.GOOS + "/" + runtime.GOARCH,
+		LastVersion: snap.PanelVersion,
+		LastOS:      snap.OS,
 		LastSeenAt:  &now,
+		Summary:     &snap,
 		Remark:      cfg.Alias,
 	}
 }
@@ -201,7 +203,12 @@ func (m *Module) listNodes(c *gin.Context) {
 	nodes := make([]nodeDTO, 0, len(rows)+1)
 	nodes = append(nodes, m.localNodeDTO(c))
 	for _, r := range rows {
-		nodes = append(nodes, toNodeDTO(r))
+		dto := toNodeDTO(r)
+		dto.Summary = m.cachedSummary(r.ID)
+		nodes = append(nodes, dto)
+	}
+	if len(rows) > 0 {
+		m.wakeRefresh(c.Query("refresh") == "1")
 	}
 	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{
@@ -281,7 +288,7 @@ func parseExpiresAtInput(raw *string) (*time.Time, error) {
 		return &utc, nil
 	}
 	if t, err := time.Parse("2006-01-02", trimmed); err == nil {
-		utc := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 0, time.UTC)
+		utc := time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, time.UTC)
 		return &utc, nil
 	}
 	return nil, localize.Error("error.node_expires_at_invalid")
@@ -447,6 +454,7 @@ func (m *Module) createNode(c *gin.Context) {
 		response.Fail(c, response.Internal, "")
 		return
 	}
+	m.wakeRefresh(true)
 	c.Set("panel.auditName", node.Name)
 	c.Set("panel.auditResource", node.ID)
 	response.OK(c, toNodeDTO(node))
@@ -495,6 +503,7 @@ func (m *Module) updateNode(c *gin.Context) {
 	if oldFP != "" && oldFP != updated.CertFingerprint {
 		m.pool.evictPin(oldFP)
 	}
+	m.wakeRefresh(true)
 	c.Set("panel.auditName", updated.Name)
 	c.Set("panel.auditResource", updated.ID)
 	response.OK(c, toNodeDTO(updated))
@@ -530,6 +539,7 @@ func (m *Module) deleteNode(c *gin.Context) {
 	if existing.CertFingerprint != "" {
 		m.pool.evictPin(existing.CertFingerprint)
 	}
+	m.evictSummary(id)
 	c.Set("panel.auditName", existing.Name)
 	c.Set("panel.auditResource", existing.ID)
 	response.OK(c, nil)
@@ -696,6 +706,9 @@ func (m *Module) testNode(c *gin.Context) {
 		}
 	}
 	if probeErr != nil {
+		if savedNode != nil {
+			m.evictSummary(savedNode.ID)
+		}
 		errMsg := response.Summary(locale.RenderError(probeErr))
 		if errMsg == "" {
 			errMsg = response.Summary(probeErr.Error())
@@ -716,6 +729,7 @@ func (m *Module) testNode(c *gin.Context) {
 	}
 	if savedNode != nil && savedNode.Endpoint == endpoint {
 		now := time.Now().UTC()
+		m.cacheSummary(savedNode.ID, snap)
 		_ = m.db.Model(savedNode).Updates(map[string]any{
 			"last_status":     statusOnline,
 			"last_version":    snap.PanelVersion,
@@ -807,6 +821,7 @@ func (m *Module) probeNodes(c *gin.Context) {
 
 				token, decErr := store.Decrypt(aesKey, n.TokenEnc)
 				if decErr != nil {
+					m.evictSummary(n.ID)
 					msg := locale.Render(localize.New("error.node_token_decrypt_failed"))
 					_ = m.db.Model(&Node{}).Where("id = ?", n.ID).Updates(map[string]any{
 						"last_status": statusAuthError,
@@ -822,6 +837,7 @@ func (m *Module) probeNodes(c *gin.Context) {
 				snap, latency, _, status, err := m.probeSummary(c.Request.Context(), n.Endpoint, token, n.TLSMode, n.CertFingerprint, acceptLang)
 				now := time.Now().UTC()
 				if err != nil {
+					m.evictSummary(n.ID)
 					if status == "" {
 						status = statusOffline
 					}
@@ -847,6 +863,7 @@ func (m *Module) probeNodes(c *gin.Context) {
 					}
 					return
 				}
+				m.cacheSummary(n.ID, snap)
 				_ = m.db.Model(&Node{}).Where("id = ?", n.ID).Updates(map[string]any{
 					"last_status":     statusOnline,
 					"last_version":    snap.PanelVersion,

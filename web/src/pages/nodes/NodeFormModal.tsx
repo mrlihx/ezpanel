@@ -115,7 +115,7 @@ function NodeFormModalInner({
         pinned: Boolean(node.pinned),
         provider: node.provider || '',
         region: node.region || '',
-        expiresAt: node.expiresAt ? dayjs(node.expiresAt) : null,
+        expiresAt: node.expiresAt ? dayjs(node.expiresAt.slice(0, 10)) : null,
         remark: node.remark || '',
       }
     : {

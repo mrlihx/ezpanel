@@ -115,6 +115,7 @@ type mysqlReplicaChannelRecord struct {
 	SourceUUID   string   `json:"sourceUuid,omitempty"`
 	Databases    []string `json:"databases,omitempty"`
 	ReadOnly     bool     `json:"readOnly"`
+	Stopped      bool     `json:"stopped,omitempty"`
 	AutoPosition bool     `json:"autoPosition"`
 	SyncPhase    string   `json:"syncPhase,omitempty"`
 	SyncError    string   `json:"syncError,omitempty"`
@@ -283,12 +284,14 @@ func (m *Module) syncReplicaChannelFiltersToConfig(ctx context.Context, row pkgm
 		}
 	}
 	_, _, err = m.packages.UpdateMySQLReplicationConfig(ctx, row.ID, "", pkgmgr.MySQLReplicationConfig{
-		ServerID:       uint32(curSID),
-		EnableBinlog:   curLogBin || curGTID,
-		EnableGTID:     curGTID,
-		ReadOnly:       curReadOnly,
-		IsMySQL5:       !isMaria && major == 5,
-		ReplicateDoDBs: filters,
+		ServerID:         uint32(curSID),
+		EnableBinlog:     curLogBin || curGTID,
+		EnableGTID:       curGTID,
+		ReadOnly:         curReadOnly,
+		IsMySQL5:         !isMaria && major == 5,
+		SkipReplicaStart: hasStoppedReplicaChannel(records),
+		UseNewSyntax:     mysqlSupportsSkipReplicaStart(version),
+		ReplicateDoDBs:   filters,
 	}, false)
 	return err
 }
@@ -944,15 +947,18 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 		existingDoDBs = tmp.ReplicateDoDBs
 	}
 
+	primaryReplicaRecords, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
 	needMySQL5Restart := isMySQL5 && (!strings.EqualFold(vars["binlog_format"], "ROW") || (!strings.EqualFold(vars["log_slave_updates"], "ON") && vars["log_slave_updates"] != "1"))
 	needRestart := !curLogBin || !curGTID || !curSSL || needMySQL5Restart
 	cfgChanged, _, err := m.packages.UpdateMySQLReplicationConfig(ctx, row.ID, "", pkgmgr.MySQLReplicationConfig{
-		ServerID:       uint32(curSID),
-		EnableBinlog:   true,
-		EnableGTID:     true,
-		ReadOnly:       curReadOnly,
-		IsMySQL5:       isMySQL5,
-		ReplicateDoDBs: existingDoDBs,
+		ServerID:         uint32(curSID),
+		EnableBinlog:     true,
+		EnableGTID:       true,
+		ReadOnly:         curReadOnly,
+		IsMySQL5:         isMySQL5,
+		SkipReplicaStart: hasStoppedReplicaChannel(primaryReplicaRecords),
+		UseNewSyntax:     mysqlSupportsSkipReplicaStart(version),
+		ReplicateDoDBs:   existingDoDBs,
 	}, false)
 	if err != nil {
 		return entry, payload, false, err
@@ -1690,12 +1696,14 @@ func (m *Module) applyPairingPayload(
 	needTableRepoRestart := isMySQL5 && (!strings.EqualFold(localVars["master_info_repository"], "TABLE") || !strings.EqualFold(localVars["relay_log_info_repository"], "TABLE"))
 	needRestart := targetSID != uint32(curSID) || !curLogBin || !curGTID || needTableRepoRestart
 	cfgChanged, _, err := m.packages.UpdateMySQLReplicationConfig(ctx, row.ID, "", pkgmgr.MySQLReplicationConfig{
-		ServerID:       targetSID,
-		EnableBinlog:   true,
-		EnableGTID:     true,
-		ReadOnly:       curReadOnly,
-		IsMySQL5:       isMySQL5,
-		ReplicateDoDBs: currentDoDBs,
+		ServerID:         targetSID,
+		EnableBinlog:     true,
+		EnableGTID:       true,
+		ReadOnly:         curReadOnly,
+		IsMySQL5:         isMySQL5,
+		SkipReplicaStart: hasStoppedReplicaChannel(existingRecords),
+		UseNewSyntax:     mysqlSupportsSkipReplicaStart(localVersion),
+		ReplicateDoDBs:   currentDoDBs,
 	}, false)
 	if err != nil {
 		return res, state, err

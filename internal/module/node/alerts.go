@@ -169,12 +169,64 @@ func (m *Module) triggerAlertCheck(c *gin.Context) {
 	response.OK(c, gin.H{"checked": checked, "alertsSent": alerted})
 }
 
+func (m *Module) cacheSummary(id string, snap SummarySnapshot) {
+	if id == "" || id == localNodeID {
+		return
+	}
+	m.summaryMu.Lock()
+	if m.summaryCache == nil {
+		m.summaryCache = make(map[string]SummarySnapshot)
+	}
+	m.summaryCache[id] = snap
+	m.summaryMu.Unlock()
+}
+
+func (m *Module) cachedSummary(id string) *SummarySnapshot {
+	m.summaryMu.RLock()
+	snap, ok := m.summaryCache[id]
+	m.summaryMu.RUnlock()
+	if !ok {
+		return nil
+	}
+	copySnap := snap
+	return &copySnap
+}
+
+func (m *Module) evictSummary(id string) {
+	m.summaryMu.Lock()
+	delete(m.summaryCache, id)
+	m.summaryMu.Unlock()
+}
+
+func (m *Module) wakeRefresh(force bool) {
+	if !force {
+		m.lastCycleMu.Lock()
+		recent := !m.lastCycleAt.IsZero() && time.Since(m.lastCycleAt) < 10*time.Second
+		m.lastCycleMu.Unlock()
+		if recent {
+			return
+		}
+	}
+	select {
+	case m.refreshWake <- struct{}{}:
+	default:
+	}
+}
+
 func (m *Module) RunAlertMonitor(ctx context.Context) {
 	tracker := newNodeAlertTracker()
+	runOnce := func() {
+		cfg, err := m.loadNodeAlertConfig()
+		if err != nil {
+			cfg = defaultNodeAlertConfig()
+		}
+		m.runAlertCycle(ctx, cfg, tracker, false)
+	}
+	runOnce()
 	for {
 		cfg, err := m.loadNodeAlertConfig()
-		interval := 120 * time.Second
-		if err == nil && cfg.IntervalSeconds >= 60 {
+		interval := 30 * time.Second
+		if err == nil && cfg.Enabled && cfg.IntervalSeconds >= 60 {
 			interval = time.Duration(cfg.IntervalSeconds) * time.Second
 		}
 		timer := time.NewTimer(interval)
@@ -185,12 +237,11 @@ func (m *Module) RunAlertMonitor(ctx context.Context) {
 		case <-m.alertWake:
 			timer.Stop()
 			continue
+		case <-m.refreshWake:
+			timer.Stop()
+			runOnce()
 		case <-timer.C:
-			cfg, err = m.loadNodeAlertConfig()
-			if err != nil || !cfg.Enabled {
-				continue
-			}
-			m.runAlertCycle(ctx, cfg, tracker, false)
+			runOnce()
 		}
 	}
 }
@@ -199,9 +250,9 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 	if m.db == nil {
 		return 0, 0
 	}
-	if !forceCheck && !cfg.Enabled {
-		return 0, 0
-	}
+	m.lastCycleMu.Lock()
+	m.lastCycleAt = time.Now()
+	m.lastCycleMu.Unlock()
 	var nodes []Node
 	if err := m.db.Order("sort_order ASC, created_at ASC").Find(&nodes).Error; err != nil || len(nodes) == 0 {
 		return 0, 0
@@ -226,12 +277,14 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 			errText := ""
 			token, decErr := store.Decrypt(aesKey, n.TokenEnc)
 			if decErr != nil {
+				m.evictSummary(n.ID)
 				nextStatus = statusAuthError
 				errText = localize.Chinese.Render(localize.New("error.node_token_decrypt_failed"))
 			} else {
 				snap, latency, _, status, err := m.probeSummary(ctx, n.Endpoint, token, n.TLSMode, n.CertFingerprint, "zh-CN")
 				if err == nil {
 					nextStatus = statusOnline
+					m.cacheSummary(n.ID, snap)
 					_ = m.db.Model(&Node{}).Where("id = ?", n.ID).Updates(map[string]any{
 						"last_status":     statusOnline,
 						"last_version":    snap.PanelVersion,
@@ -241,6 +294,7 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 						"last_seen_at":    &now,
 					}).Error
 				} else {
+					m.evictSummary(n.ID)
 					if status != "" {
 						nextStatus = status
 					}
@@ -253,7 +307,7 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 				}
 			}
 
-			if cfg.NotifyOffline && m.alertSender != nil {
+			if (cfg.Enabled || forceCheck) && cfg.NotifyOffline && m.alertSender != nil {
 				mu.Lock()
 				wasNotified := tracker.offlineNotified[n.ID]
 				if !wasNotified && n.LastStatus == statusOffline {

@@ -465,13 +465,16 @@ func (m *Module) saveMySQLReplicationConfig(c *gin.Context) {
 		parseMySQLReplicationDefaultsFromConfig(settings.Content, &tmp)
 		existingDoDBs = tmp.ReplicateDoDBs
 	}
+	replicaRecords, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
 	cfg := pkgmgr.MySQLReplicationConfig{
-		ServerID:       in.ServerID,
-		EnableBinlog:   in.EnableBinlog,
-		EnableGTID:     in.EnableGTID,
-		ReadOnly:       in.ReadOnly,
-		IsMySQL5:       strings.HasPrefix(strings.TrimSpace(row.Version), "5."),
-		ReplicateDoDBs: existingDoDBs,
+		ServerID:         in.ServerID,
+		EnableBinlog:     in.EnableBinlog,
+		EnableGTID:       in.EnableGTID,
+		ReadOnly:         in.ReadOnly,
+		IsMySQL5:         strings.HasPrefix(strings.TrimSpace(row.Version), "5."),
+		SkipReplicaStart: hasStoppedReplicaChannel(replicaRecords),
+		UseNewSyntax:     mysqlSupportsSkipReplicaStart(row.Version),
+		ReplicateDoDBs:   existingDoDBs,
 	}
 	_, restarted, err := m.packages.UpdateMySQLReplicationConfig(ctx, instance, in.Revision, cfg, in.Restart)
 	if err != nil {
@@ -856,8 +859,32 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 	switch in.Action {
 	case "start":
 		err = startReplica(ctx, db, channel, useNewSyntax)
+		if err == nil {
+			m.mysqlReplMetaMu.Lock()
+			records, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+			if idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
+				return rec.Channel == channel || (channel != "" && rec.ID == channel)
+			}); idx >= 0 && records[idx].Stopped {
+				records[idx].Stopped = false
+				_ = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+			}
+			_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
+			m.mysqlReplMetaMu.Unlock()
+		}
 	case "stop":
 		err = stopReplica(ctx, db, channel, useNewSyntax)
+		if err == nil {
+			m.mysqlReplMetaMu.Lock()
+			records, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+			if idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
+				return rec.Channel == channel || (channel != "" && rec.ID == channel)
+			}); idx >= 0 && !records[idx].Stopped {
+				records[idx].Stopped = true
+				_ = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+			}
+			_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
+			m.mysqlReplMetaMu.Unlock()
+		}
 	case "readonly", "readwrite":
 		wantRO := in.Action == "readonly"
 		records, recErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
@@ -1328,6 +1355,53 @@ func applyGlobalFilter57(ctx context.Context, db *sql.DB, dbs []string, otherCha
 		_, _ = db.ExecContext(ctx, "START SLAVE SQL_THREAD"+channelSQLClause(chName))
 	}
 	return err
+}
+
+func mysqlSupportsSkipReplicaStart(version string) bool {
+	major, minor, patch, isMaria := parseMySQLVersion(version)
+	return !isMaria && (major > 8 || (major == 8 && (minor > 0 || patch >= 26)))
+}
+
+func hasStoppedReplicaChannel(records []mysqlReplicaChannelRecord) bool {
+	for _, rec := range records {
+		if rec.Stopped {
+			return true
+		}
+	}
+	return false
+}
+
+// resumeActiveMySQLReplicas runs after a MySQL container starts or restarts.
+// When any replica channel is explicitly stopped, my.cnf has skip-replica-start / skip-slave-start
+// so stopped channels never auto-start; this helper then starts only the non-stopped channels.
+func (m *Module) resumeActiveMySQLReplicas(parentCtx context.Context, instanceID string) {
+	ctx, cancel := context.WithTimeout(parentCtx, 45*time.Second)
+	defer cancel()
+	records, err := m.loadMySQLReplicaChannelRecords(ctx, instanceID)
+	if err != nil || !hasStoppedReplicaChannel(records) {
+		return
+	}
+	var toStart []string
+	for _, rec := range records {
+		if !rec.Stopped && rec.SyncPhase != "cloning" {
+			toStart = append(toStart, rec.Channel)
+		}
+	}
+	if len(toStart) == 0 {
+		return
+	}
+	_, db, err := m.openMySQLInstanceAfterRestart(ctx, instanceID, true)
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	var version string
+	_ = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
+	major, minor, patch, isMaria := parseMySQLVersion(version)
+	useNewSyntax := !isMaria && (major > 8 || (major == 8 && (minor > 0 || patch >= 23)))
+	for _, ch := range toStart {
+		_ = startReplica(ctx, db, ch, useNewSyntax)
+	}
 }
 
 func startReplica(ctx context.Context, db *sql.DB, channel string, useNewSyntax bool) error {

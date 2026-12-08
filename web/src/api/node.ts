@@ -130,8 +130,11 @@ export const rotateNodeAgentToken = (data?: {
     data: data ?? {},
   });
 
-export const listNodes = (signal?: AbortSignal) =>
-  request<NodeListResponse>('/api/nodes', { signal, silentError: true });
+export const listNodes = (signal?: AbortSignal, refresh = false) =>
+  request<NodeListResponse>(refresh ? '/api/nodes?refresh=1' : '/api/nodes', {
+    signal,
+    silentError: true,
+  });
 
 export const createNode = (data: NodeInput) =>
   request<ManagedNode>('/api/nodes', { method: 'POST', data });

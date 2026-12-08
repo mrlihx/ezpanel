@@ -344,6 +344,9 @@ func (m *Manager) DatabaseInstanceAction(ctx context.Context, id, instanceID, ac
 				_, _ = m.docker(context.WithoutCancel(ctx), 20*time.Second, "stop", info.ID)
 			}
 		}
+		if err == nil && launch && id == "mysql" && m.onMySQLStarted != nil {
+			go m.onMySQLStarted(context.Background(), instanceID)
+		}
 		return err
 	})
 }

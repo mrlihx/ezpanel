@@ -286,7 +286,7 @@ export default function NodeAgentModal({
                           )
                         }
                       >
-                        {translate('ui.copy')}
+                        {translate('ui.copy_2')}
                       </Button>
                     </Space.Compact>
                   </div>
@@ -305,7 +305,7 @@ export default function NodeAgentModal({
                           )
                         }
                       >
-                        {translate('ui.copy')}
+                        {translate('ui.copy_2')}
                       </Button>
                     </Space.Compact>
                   </div>

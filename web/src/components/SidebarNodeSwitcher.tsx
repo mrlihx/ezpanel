@@ -186,7 +186,7 @@ export default function SidebarNodeSwitcher({
             setOpen(false);
             setKeyword('');
             onSelectDone?.();
-            window.open('/nodes', '_blank', 'noopener,noreferrer');
+            void navigate('/nodes');
           }}
           style={{
             display: 'flex',
@@ -197,7 +197,6 @@ export default function SidebarNodeSwitcher({
         >
           <Server size={13} />
           <span>{translate('ui.node_enter_center')}</span>
-          <ExternalLink size={12} />
         </Button>
       </div>
     </div>

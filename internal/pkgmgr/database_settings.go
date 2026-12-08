@@ -118,6 +118,9 @@ func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, inst
 		updated, err = m.DatabaseInstance(ctx, id, instance)
 		return err
 	})
+	if err == nil && id == "mysql" && updated.Running && m.onMySQLStarted != nil {
+		go m.onMySQLStarted(context.Background(), instance)
+	}
 	return updated, err
 }
 

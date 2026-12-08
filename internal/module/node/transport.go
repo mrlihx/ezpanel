@@ -38,11 +38,11 @@ func newBaseTransport(tlsCfg *tls.Config) *http.Transport {
 		DialContext:           (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   4,
-		IdleConnTimeout:       30 * time.Second,
+		IdleConnTimeout:       10 * time.Second,
 		TLSHandshakeTimeout:   8 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2:     false,
 		TLSClientConfig:       tlsCfg,
 	}
 }
