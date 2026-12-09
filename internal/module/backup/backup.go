@@ -219,7 +219,7 @@ type record struct {
 
 func fail(c *gin.Context, err error) {
 	code := response.System
-	if errors.Is(err, gorm.ErrRecordNotFound) || os.IsNotExist(err) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, os.ErrNotExist) {
 		code = response.NotFound
 	}
 	if errors.Is(err, task.ErrBusy) {
@@ -364,7 +364,7 @@ func (m *Module) RemoveFile(ctx context.Context, meta store.BackupFile, path str
 			return localize.Error("error.remote_backup_storage_plugin_not_available_backup")
 		}
 		err = m.remote.Delete(ctx, meta.StorageID, meta.RemoteKey)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errChannelMissing) {
 			return err
 		}
 	}

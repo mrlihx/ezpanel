@@ -3,13 +3,16 @@ package backup
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
@@ -238,5 +241,103 @@ func TestBackupChannelDirectoryFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestChannelDirectorySwitchAndDeleteWithExistingBackups(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, _ := db.DB()
+	defer sql.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			if r.URL.Path == "/new-dir/site/demo/present.tar.gz" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("archive-bytes"))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case http.MethodDelete:
+			// Missing file in new directory returns 404.
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	mod := New(db, config.Config{AESKey: key}, nil, nil, nil)
+	router := gin.New()
+	mod.Routes(router.Group(""))
+
+	secret, _ := store.Encrypt(key, "secret")
+	ch := backupChannel{
+		ID:       store.ID(),
+		Name:     "WebDAV",
+		Protocol: "webdav",
+		Endpoint: server.URL + "/old-dir",
+		Username: "tester",
+		Secret:   secret,
+		Enabled:  true,
+	}
+	if err := db.Create(&ch).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an existing remote backup record referencing the channel.
+	siteID := store.ID()
+	if err := db.Create(&store.Website{ID: siteID, Name: "demo"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldBackup := store.SiteBackup{
+		ID:        store.ID(),
+		WebsiteID: &siteID,
+		CreatedAt: time.Now().UTC(),
+		BackupFile: store.BackupFile{
+			FileName:    "old.tar.gz",
+			StorageType: "remote",
+			StorageID:   ch.ID,
+			RemoteKey:   "site/demo/old.tar.gz",
+		},
+	}
+	if err := db.Create(&oldBackup).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Updating the channel directory while backup records exist must succeed.
+	req := httptest.NewRequest(http.MethodPut, "/api/backups/channels/"+ch.ID, strings.NewReader(`{"name":"WebDAV","protocol":"webdav","endpoint":"`+server.URL+`/new-dir","username":"tester","enabled":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("修改渠道目录失败：%d %s", w.Code, w.Body.String())
+	}
+
+	// Opening missing file in new directory returns os.ErrNotExist.
+	if _, _, err := mod.OpenSiteArchive(context.Background(), siteID, oldBackup.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("预期返回不存在错误，实际：%v", err)
+	}
+
+	// Deleting old backup when file is absent in new directory succeeds cleanly.
+	if err := mod.RemoveFile(context.Background(), oldBackup.BackupFile, ""); err != nil {
+		t.Fatalf("删除新目录中不存在的旧备份失败：%v", err)
+	}
+
+	// Deleting the channel while backup records exist must also succeed.
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/backups/channels/"+ch.ID, nil)
+	delW := httptest.NewRecorder()
+	router.ServeHTTP(delW, delReq)
+	if delW.Code != http.StatusOK {
+		t.Fatalf("存在备份记录时删除渠道失败：%d %s", delW.Code, delW.Body.String())
+	}
+
+	// Deleting backup record after its channel was deleted must also succeed cleanly.
+	if err := mod.RemoveFile(context.Background(), oldBackup.BackupFile, ""); err != nil {
+		t.Fatalf("渠道已删除时清理旧备份失败：%v", err)
 	}
 }

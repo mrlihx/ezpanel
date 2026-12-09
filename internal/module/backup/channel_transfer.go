@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path"
@@ -32,10 +33,12 @@ type channelTarget struct {
 	storage  *channelStorage
 }
 
+var errChannelMissing = localize.Error("error.remote_backup_channel_does_not_exist")
+
 func (s *channelStorage) target(ctx context.Context, id string, uploading bool) (channelTarget, error) {
 	var row backupChannel
 	if err := s.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
-		return channelTarget{}, localize.Error("error.remote_backup_channel_does_not_exist")
+		return channelTarget{}, errChannelMissing
 	}
 	if uploading && !row.Enabled {
 		return channelTarget{}, localize.Error("error.remote_backup_channel_disabled")
@@ -238,10 +241,14 @@ func (target channelTarget) webdav(ctx context.Context, method, key string, body
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		alreadyExists := method == "MKCOL" && res.StatusCode == http.StatusMethodNotAllowed
-		alreadyGone := method == http.MethodDelete && res.StatusCode == http.StatusNotFound
+		alreadyGone := method == http.MethodDelete && (res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone)
 		if !alreadyExists && !alreadyGone {
 			res.Body.Close()
-			return nil, localize.Error("error.webdav_returns_http", fmt.Sprintf("%d", res.StatusCode))
+			httpErr := localize.Error("error.webdav_returns_http", fmt.Sprintf("%d", res.StatusCode))
+			if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone {
+				return nil, fmt.Errorf("%w: %w", os.ErrNotExist, httpErr)
+			}
+			return nil, httpErr
 		}
 	}
 	return res.Body, nil
@@ -412,6 +419,9 @@ func (s *channelStorage) Open(ctx context.Context, id, key string) (reader io.Re
 		file, err := client.Retr(target.remotePath(key))
 		if err != nil {
 			_ = client.Quit()
+			if isFTPNotFound(err) {
+				return nil, fmt.Errorf("%w: %w", os.ErrNotExist, err)
+			}
 			return nil, err
 		}
 		return channelDownload{file, func() { _ = client.Quit(); cancel() }}, nil
@@ -435,6 +445,11 @@ func (s *channelStorage) Open(ctx context.Context, id, key string) (reader io.Re
 	}
 }
 
+func isFTPNotFound(err error) bool {
+	var tpErr *textproto.Error
+	return errors.As(err, &tpErr) && tpErr.Code == 550
+}
+
 func (s *channelStorage) Delete(ctx context.Context, id, key string) error {
 	target, err := s.target(ctx, id, false)
 	if err != nil {
@@ -456,7 +471,11 @@ func (s *channelStorage) Delete(ctx context.Context, id, key string) error {
 			return err
 		}
 		defer client.Quit()
-		return client.Delete(target.remotePath(key))
+		err = client.Delete(target.remotePath(key))
+		if isFTPNotFound(err) {
+			return nil
+		}
+		return err
 	case "sftp":
 		client, err := target.sftp(ctx)
 		if err != nil {

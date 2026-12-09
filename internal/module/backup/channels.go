@@ -58,9 +58,8 @@ type channelInput struct {
 }
 
 var (
-	errChannelBackups = localize.Error("error.there_s_a_remote_backup_on_that")
-	errChannelJobs    = localize.Error("error.the_channel_is_still_being_cited_by")
-	errChannelActive  = localize.Error("error.the_channel_is_being_backed_up_please")
+	errChannelJobs   = localize.Error("error.the_channel_is_still_being_cited_by")
+	errChannelActive = localize.Error("error.the_channel_is_being_backed_up_please")
 )
 
 func sameChannelServer(a, b *url.URL) bool {
@@ -301,9 +300,6 @@ func (m *Module) saveChannel(c *gin.Context) {
 }
 
 func checkChannelLocation(tx *gorm.DB, id string) error {
-	if err := checkBackupChannel(tx, id); err != nil {
-		return err
-	}
 	var count int64
 	if err := tx.Table("cron_jobs").Joins("JOIN tasks ON tasks.cron_job_id = cron_jobs.id").Where(channelJobCondition+" AND tasks.status = ?", id, "running").Count(&count).Error; err != nil {
 		return err
@@ -314,24 +310,11 @@ func checkChannelLocation(tx *gorm.DB, id string) error {
 	return nil
 }
 
-func checkBackupChannel(tx *gorm.DB, id string) error {
-	for _, table := range []string{"site_backups", "db_backups", "mongo_backups"} {
-		var count int64
-		if err := tx.Table(table).Where("storage_id = ?", id).Count(&count).Error; err != nil {
-			return err
-		}
-		if count != 0 {
-			return errChannelBackups
-		}
-	}
-	return nil
-}
-
 func channelFailure(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.FailEvent(c, response.NotFound, "api.backup_channel_does_not_exist")
-	case errors.Is(err, errChannelBackups), errors.Is(err, errChannelJobs), errors.Is(err, errChannelActive):
+	case errors.Is(err, errChannelJobs), errors.Is(err, errChannelActive):
 		response.FailError(c, response.Conflict, err)
 	default:
 		response.FailEvent(c, response.Internal, "api.backup_channel_operation_failed")
@@ -343,9 +326,6 @@ const channelJobCondition = "CASE WHEN json_valid(cron_jobs.config) THEN json_ex
 func (m *Module) deleteChannel(c *gin.Context) {
 	id := c.Param("id")
 	err := m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := checkBackupChannel(tx, id); err != nil {
-			return err
-		}
 		var count int64
 		if err := tx.Model(&store.CronJob{}).Where(channelJobCondition, id).Count(&count).Error; err != nil {
 			return err

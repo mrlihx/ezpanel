@@ -40,7 +40,6 @@ func newBaseTransport(tlsCfg *tls.Config) *http.Transport {
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       10 * time.Second,
 		TLSHandshakeTimeout:   8 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		ForceAttemptHTTP2:     false,
 		TLSClientConfig:       tlsCfg,
