@@ -15,8 +15,10 @@ import {
   Switch,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
+import { Github } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import ContentSizedTable from '../../components/ContentSizedTable';
@@ -357,9 +359,22 @@ export default function SyncthingSettings({
                           }
                         />
                         {(overview.data?.version || app.version) && (
-                          <Tag color="blue">
-                            v{overview.data?.version || app.version}
-                          </Tag>
+                          <>
+                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                              v{overview.data?.version || app.version}
+                            </Tag>
+                            <Tooltip title="https://github.com/syncthing/syncthing">
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<Github size={14} />}
+                                href="https://github.com/syncthing/syncthing"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label="Syncthing GitHub"
+                              />
+                            </Tooltip>
+                          </>
                         )}
                         {isRunning && overview.data && (
                           <>

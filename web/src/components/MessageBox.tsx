@@ -377,7 +377,7 @@ export default function MessageBox({
           open={!!logTaskId}
           onCancel={() => setLogTaskId(undefined)}
           footer={null}
-          width={LAYOUT.messageBoxWidth}
+          width={LAYOUT.logDrawerWidth}
           centered
           destroyOnHidden
         >

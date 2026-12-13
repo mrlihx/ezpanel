@@ -411,6 +411,12 @@ func (m *Module) service(c *gin.Context) {
 		}
 		return
 	}
+	if in.ID == "rsync" {
+		select {
+		case m.rsyncChanged <- struct{}{}:
+		default:
+		}
+	}
 	response.OK(c, gin.H{"running": state.Running})
 }
 

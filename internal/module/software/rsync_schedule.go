@@ -16,6 +16,11 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+func (m *Module) rsyncServiceRunning(ctx context.Context) bool {
+	state, err := m.packages.Status(ctx, "rsync")
+	return err == nil && state.Manageable && state.Running != nil && *state.Running
+}
+
 // 每个发送任务维护独立的监听器，配置变动时替换，退出时统一关闭。
 func (m *Module) RunRsyncSchedule(ctx context.Context) {
 	type worker struct {
@@ -24,6 +29,8 @@ func (m *Module) RunRsyncSchedule(ctx context.Context) {
 		done   chan struct{}
 	}
 	workers := map[string]worker{}
+	poll := time.NewTicker(30 * time.Second)
+	defer poll.Stop()
 	defer func() {
 		for _, job := range workers {
 			job.cancel()
@@ -33,63 +40,66 @@ func (m *Module) RunRsyncSchedule(ctx context.Context) {
 		}
 	}()
 	for {
-		workspace, err := m.readRsyncWorkspace(ctx)
-		if err != nil {
-			slog.Error("runtime.reading_rsync_autosync_configuration_failed", "error", err)
-		} else {
-			active := map[string]bool{}
-			for _, row := range workspace.Senders {
-				if row.Schedule == "interval" && row.CheckMinutes == 0 {
-					continue
-				}
-				active[row.ID] = true
-				var rule rsyncRule
-				for _, candidate := range workspace.Rules {
-					if candidate.ID == row.RuleID {
-						rule = candidate
-						break
+		active := map[string]bool{}
+		if m.rsyncServiceRunning(ctx) {
+			workspace, err := m.readRsyncWorkspace(ctx)
+			if err != nil {
+				slog.Error("runtime.reading_rsync_autosync_configuration_failed", "error", err)
+			} else {
+				for _, row := range workspace.Senders {
+					if row.Schedule == "interval" && row.CheckMinutes == 0 {
+						continue
 					}
-				}
-				config, _ := json.Marshal(struct {
-					Sender rsyncSender
-					Rule   rsyncRule
-					Secret string
-				}{row, rule, workspace.Secrets[row.ID]})
-				job, exists := workers[row.ID]
-				if exists && job.config == string(config) {
-					continue
-				}
-				if exists {
-					job.cancel()
-					<-job.done
-				}
-				workerCtx, cancel := context.WithCancel(ctx)
-				job = worker{config: string(config), cancel: cancel, done: make(chan struct{})}
-				workers[row.ID] = job
-				go func(row rsyncSender, job worker) {
-					defer close(job.done)
-					for workerCtx.Err() == nil {
-						m.runRsyncWatch(workerCtx, workspace, row)
-						select {
-						case <-workerCtx.Done():
-							return
-						case <-time.After(time.Minute):
+					active[row.ID] = true
+					var rule rsyncRule
+					for _, candidate := range workspace.Rules {
+						if candidate.ID == row.RuleID {
+							rule = candidate
+							break
 						}
 					}
-				}(row, job)
-			}
-			for id, job := range workers {
-				if !active[id] {
-					job.cancel()
-					<-job.done
-					delete(workers, id)
+					config, _ := json.Marshal(struct {
+						Sender rsyncSender
+						Rule   rsyncRule
+						Secret string
+					}{row, rule, workspace.Secrets[row.ID]})
+					job, exists := workers[row.ID]
+					if exists && job.config == string(config) {
+						continue
+					}
+					if exists {
+						job.cancel()
+						<-job.done
+					}
+					workerCtx, cancel := context.WithCancel(ctx)
+					job = worker{config: string(config), cancel: cancel, done: make(chan struct{})}
+					workers[row.ID] = job
+					go func(row rsyncSender, job worker) {
+						defer close(job.done)
+						for workerCtx.Err() == nil {
+							m.runRsyncWatch(workerCtx, workspace, row)
+							select {
+							case <-workerCtx.Done():
+								return
+							case <-time.After(time.Minute):
+							}
+						}
+					}(row, job)
 				}
+			}
+		}
+		for id, job := range workers {
+			if !active[id] {
+				job.cancel()
+				<-job.done
+				delete(workers, id)
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-m.rsyncChanged:
+		case <-poll.C:
 		}
 	}
 }

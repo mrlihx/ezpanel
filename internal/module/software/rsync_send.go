@@ -323,6 +323,9 @@ func (m *Module) submitRsyncSender(ctx context.Context, workspace rsyncWorkspace
 	if err != nil || !state.Manageable {
 		return "", pkgmgr.ErrUnsupported
 	}
+	if completed != nil && (state.Running == nil || !*state.Running) {
+		return "", errors.New("rsync service stopped")
+	}
 	bin, err := m.packages.LookPath("rsync")
 	if err != nil {
 		return "", err

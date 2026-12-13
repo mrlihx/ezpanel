@@ -302,8 +302,15 @@ export default function AppStorePage() {
   const upgradeTarget = versions.data?.list.find((release) => {
     const app = operation?.app;
     if (!app?.version) return false;
-    if (release.method === 'package' || app.id === 'frp') {
-      return release.version === app.updateVersion;
+    if (
+      release.method === 'package' ||
+      app.id === 'frp' ||
+      app.id === 'syncthing'
+    ) {
+      return app.updateVersion
+        ? release.version === app.updateVersion
+        : release.version.localeCompare(app.version, 'en', { numeric: true }) >
+            0;
     }
     const current = app.version.split('.');
     // PostgreSQL 10 起首段即主版本，9.x 仍以前两段区分。

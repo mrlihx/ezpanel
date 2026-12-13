@@ -507,8 +507,8 @@ func (m *Manager) Routes(g *gin.RouterGroup, service *auth.Service) {
 			query = query.Where(m.accessibleTaskOrigins(session))
 		}
 		if messageBox {
-			query = query.Where("(module = ? OR (module = ? AND action IN ?))",
-				"software", "website", []string{TomcatStart, TomcatRestart})
+			query = query.Where("((module = ? AND action <> ?) OR (module = ? AND action IN ?))",
+				"software", "rsync-send", "website", []string{TomcatStart, TomcatRestart})
 		}
 		for _, field := range []struct{ param, column string }{{"module", "module"}, {"status", "status"}, {"resourceId", "resource_id"}} {
 			if s := c.Query(field.param); s != "" {
