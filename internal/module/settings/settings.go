@@ -55,6 +55,7 @@ var (
 		"logout":    true,
 	}
 	hideableBuiltinMenuKeys = map[string]bool{
+		"/domains":      true,
 		"/websites":     true,
 		"/databases":    true,
 		"/docker":       true,
@@ -68,6 +69,7 @@ var (
 		"/tools":        true,
 	}
 	orderableBuiltinMenuKeys = map[string]bool{
+		"/domains":      true,
 		"/websites":     true,
 		"/databases":    true,
 		"/docker":       true,

@@ -16,6 +16,7 @@ import (
 
 	"ezpanel/internal/localize"
 	"ezpanel/internal/module/backup"
+	"ezpanel/internal/module/domain"
 
 	"gopkg.in/yaml.v3"
 )
@@ -55,7 +56,7 @@ type Manifest struct {
 	Dashboard            *ExtensionTitle                       `yaml:"dashboard,omitempty" json:"dashboard,omitempty"`
 	BackupProvider       *backup.PluginProvider                `yaml:"backupProvider,omitempty" json:"backupProvider,omitempty"`
 	NotificationProvider *ExtensionTitle                       `yaml:"notificationProvider,omitempty" json:"notificationProvider,omitempty"`
-	DNSProvider          *ExtensionTitle                       `yaml:"dnsProvider,omitempty" json:"dnsProvider,omitempty"`
+	DNSProvider          *DNSProviderExtension                 `yaml:"dnsProvider,omitempty" json:"dnsProvider,omitempty"`
 	SSOProvider          *ExtensionTitle                       `yaml:"ssoProvider,omitempty" json:"ssoProvider,omitempty"`
 	Dependencies         map[string]string                     `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
 	Services             []string                              `yaml:"services,omitempty" json:"services,omitempty"`
@@ -87,6 +88,12 @@ type FileAction struct {
 }
 type ExtensionTitle struct {
 	Title string `yaml:"title" json:"title"`
+}
+type DNSProviderExtension struct {
+	Title        string                       `yaml:"title" json:"title"`
+	Description  string                       `yaml:"description,omitempty" json:"description,omitempty"`
+	Fields       []domain.PluginProviderField `yaml:"fields,omitempty" json:"fields,omitempty"`
+	Capabilities []string                     `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 }
 type MonitorCheck struct {
 	ID    string `yaml:"id" json:"id"`

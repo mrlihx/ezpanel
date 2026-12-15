@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -362,6 +363,12 @@ func (m *Module) saveSSH(c *gin.Context) {
 		}
 		fail(c, errors.Join(err, recoveryErr))
 		return
+	}
+
+	if changed && m.syncFail2banSSHPort != nil {
+		if syncErr := m.syncFail2banSSHPort(ctx, in.Port); syncErr != nil {
+			slog.Warn("runtime.failed_to_sync_fail2ban_ssh_port", "port", in.Port, "error", syncErr)
+		}
 	}
 
 	response.OK(c, gin.H{"saved": true, "port": in.Port, "keyGenerated": keyGenerated})

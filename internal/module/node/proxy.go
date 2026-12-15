@@ -245,6 +245,7 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		module string
 	}{
 		{"/api/websites", "website"},
+		{"/api/domains", "domain"},
 		{"/api/certificates", "certificate"},
 		{"/api/db", "database"},
 		{"/api/database", "database"},

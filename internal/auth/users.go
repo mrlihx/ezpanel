@@ -21,6 +21,7 @@ var validRoles = []string{"admin", "user"}
 
 var validPermissionModules = []string{
 	"website",
+	"domain",
 	"database",
 	"docker",
 	"file",

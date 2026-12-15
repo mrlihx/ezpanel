@@ -50,6 +50,7 @@ const ROLE_LABELS: Record<PanelRole, { label: string; color: string }> = {
 };
 
 export const PERMISSION_MODULES: { value: string; label: string }[] = [
+  { value: 'domain', label: '域名' },
   { value: 'website', label: translate('ui.websites_2') },
   { value: 'certificate', label: translate('ui.ssl_certificate') },
   { value: 'database', label: translate('ui.databases_2') },

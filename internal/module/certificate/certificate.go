@@ -47,7 +47,9 @@ type Module struct {
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service, prepareHTTP func(context.Context, string, []string) (string, func(), error)) *Module {
-	return &Module{db: db, cfg: cfg, tasks: tasks, auth: a, prepareHTTP: prepareHTTP}
+	m := &Module{db: db, cfg: cfg, tasks: tasks, auth: a, prepareHTTP: prepareHTTP}
+	m.ensureBrandTables()
+	return m
 }
 func (m *Module) Name() string { return "certificate" }
 func (m *Module) SetRenewalDeployer(deploy func(context.Context, string) error) {
@@ -63,6 +65,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/certificates")
 	r.GET("", m.list)
 	r.POST("", m.importCertificate)
+	r.GET("/brands", m.listBrands)
+	r.PUT("/brands/:brand", m.saveBrand)
 	r.GET("/orders", m.orders)
 	r.POST("/orders", m.createOrder)
 	r.GET("/orders/:id", m.order)
@@ -255,6 +259,9 @@ func (m *Module) list(c *gin.Context) {
 	}
 	for _, row := range rows {
 		item := view(row)
+		if row.Source == "letsencrypt" {
+			item["brand"] = m.latestOrderBrand(c.Request.Context(), row.ID)
+		}
 		if management {
 			deployed := []string{}
 			for _, site := range sites {
@@ -303,6 +310,9 @@ func (m *Module) detail(c *gin.Context) {
 		return
 	}
 	out := view(row)
+	if row.Source == "letsencrypt" {
+		out["brand"] = m.latestOrderBrand(c.Request.Context(), row.ID)
+	}
 	out["certificate"] = PublicPEM([]byte(row.Certificate))
 	out["keyConfigured"] = row.KeyEnc != ""
 	if row.KeyEnc != "" && auth.Current(c).IsAdminSession() {

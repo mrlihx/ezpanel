@@ -70,10 +70,16 @@ func (m Manifest) presentation(locale localize.Locale) Manifest {
 		action.Title = translate("fileAction.title", action.Title)
 		m.FileAction = &action
 	}
+	if m.DNSProvider != nil {
+		provider := *m.DNSProvider
+		provider.Title = translate("dnsProvider.title", provider.Title)
+		provider.Description = translate("dnsProvider.description", provider.Description)
+		m.DNSProvider = &provider
+	}
 	for _, extension := range []struct {
 		key   string
 		title **ExtensionTitle
-	}{{"dashboard", &m.Dashboard}, {"notificationProvider", &m.NotificationProvider}, {"dnsProvider", &m.DNSProvider}, {"ssoProvider", &m.SSOProvider}} {
+	}{{"dashboard", &m.Dashboard}, {"notificationProvider", &m.NotificationProvider}, {"ssoProvider", &m.SSOProvider}} {
 		if *extension.title != nil {
 			title := **extension.title
 			title.Title = translate(extension.key+".title", title.Title)

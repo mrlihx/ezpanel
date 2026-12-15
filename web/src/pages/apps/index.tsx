@@ -299,28 +299,36 @@ export default function AppStorePage() {
         b.version.localeCompare(a.version, 'en', { numeric: true }),
       )
     : releaseList;
-  const upgradeTarget = versions.data?.list.find((release) => {
+  const upgradeTarget = useMemo(() => {
     const app = operation?.app;
-    if (!app?.version) return false;
-    if (
-      release.method === 'package' ||
-      app.id === 'frp' ||
-      app.id === 'syncthing'
-    ) {
-      return app.updateVersion
-        ? release.version === app.updateVersion
-        : release.version.localeCompare(app.version, 'en', { numeric: true }) >
-            0;
-    }
-    const current = app.version.split('.');
-    // PostgreSQL 10 起首段即主版本，9.x 仍以前两段区分。
-    const branchLength = app.id === 'postgresql' && current[0] !== '9' ? 1 : 2;
-    return (
-      release.version.split('.').slice(0, branchLength).join('.') ===
-        current.slice(0, branchLength).join('.') &&
-      release.version.localeCompare(app.version, 'en', { numeric: true }) > 0
-    );
-  });
+    const appVersion = app?.version;
+    if (!app || !appVersion || !versions.data?.list.length) return undefined;
+    const candidates = versions.data.list.filter((release) => {
+      if (
+        release.method === 'package' ||
+        app.id === 'frp' ||
+        app.id === 'syncthing'
+      ) {
+        return app.updateVersion
+          ? release.version === app.updateVersion
+          : release.version.localeCompare(appVersion, 'en', {
+              numeric: true,
+            }) > 0;
+      }
+      const current = appVersion.split('.');
+      // PostgreSQL 10 起首段即主版本，9.x 仍以前两段区分。
+      const branchLength =
+        app.id === 'postgresql' && current[0] !== '9' ? 1 : 2;
+      return (
+        release.version.split('.').slice(0, branchLength).join('.') ===
+          current.slice(0, branchLength).join('.') &&
+        release.version.localeCompare(appVersion, 'en', { numeric: true }) > 0
+      );
+    });
+    return [...candidates].sort((a, b) =>
+      b.version.localeCompare(a.version, 'en', { numeric: true }),
+    )[0];
+  }, [versions.data, operation]);
   useEffect(() => {
     if (
       !operation ||

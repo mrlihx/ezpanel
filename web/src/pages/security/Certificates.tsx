@@ -13,6 +13,7 @@ import {
 } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import CertificateWorkspace from '../../components/CertificateWorkspace';
+import CertificateBrands from './CertificateBrands';
 import { alertChannels, alertRules, saveAlertRule } from '../../api/alerts';
 import {
   certificateDeployments,
@@ -45,7 +46,7 @@ export default function Certificates() {
     'securityCertificates',
     '/security/certificates',
     view,
-    ['folder', 'request'],
+    ['folder', 'request', 'brands'],
   );
   const [reminderForm] = Form.useForm<ReminderValues>();
   const channels = useQuery({
@@ -171,6 +172,11 @@ export default function Certificates() {
             key: 'request',
             label: t('ui.request_certificate'),
             children: <CertificateWorkspace mode="free" />,
+          },
+          {
+            key: 'brands',
+            label: '证书品牌',
+            children: <CertificateBrands />,
           },
         ]}
       />

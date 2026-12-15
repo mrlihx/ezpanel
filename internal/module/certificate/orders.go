@@ -127,6 +127,7 @@ func (m *Module) createOrder(c *gin.Context) {
 		Email              string   `json:"email"`
 		Method             string   `json:"method"`
 		Algorithm          string   `json:"algorithm"`
+		Brand              string   `json:"brand"`
 		SiteID             string   `json:"siteId"`
 		RenewalID          string   `json:"renewalId"`
 		AcceptTerms        bool     `json:"acceptTerms"`
@@ -138,6 +139,20 @@ func (m *Module) createOrder(c *gin.Context) {
 	}
 	if in.Algorithm == "" {
 		in.Algorithm = "rsa2048"
+	}
+	if in.RenewalID != "" && strings.TrimSpace(in.Brand) == "" {
+		in.Brand = m.latestOrderBrand(c.Request.Context(), in.RenewalID)
+	}
+	spec, ok := findBrandSpec(in.Brand)
+	if !ok {
+		response.Fail(c, response.Invalid, "不支持的证书品牌")
+		return
+	}
+	if spec.RequiresEAB {
+		if _, _, err := m.loadBrandEAB(c.Request.Context(), spec.ID); err != nil {
+			response.Fail(c, response.Invalid, err.Error())
+			return
+		}
 	}
 
 	switch in.Algorithm {
@@ -215,6 +230,10 @@ func (m *Module) createOrder(c *gin.Context) {
 	now := time.Now().UTC()
 	row := store.CertificateOrder{ID: store.ID(), Domains: string(encoded), Email: email, Method: in.Method, Algorithm: in.Algorithm, SiteID: in.SiteID, RenewalID: in.RenewalID, AutoDeploy: autoDeploy, Status: "creating", Challenges: "[]", CreatedAt: now, UpdatedAt: now}
 	if err = m.createOrderRecord(row, in.DNSProvider); err != nil {
+		fail(c, err)
+		return
+	}
+	if err = m.saveOrderBrand(row.ID, spec.ID); err != nil {
 		fail(c, err)
 		return
 	}
@@ -311,12 +330,19 @@ func (m *Module) submitOrder(c *gin.Context, row store.CertificateOrder, complet
 	c.Set("panel.taskSubmitted", true)
 	response.OK(c, gin.H{"taskId": id, "orderId": row.ID})
 }
-func (m *Module) client(ctx context.Context, email string) (*acme.Client, error) {
+func (m *Module) client(ctx context.Context, email, brand string) (*acme.Client, error) {
 	m.accountMu.Lock()
 	defer m.accountMu.Unlock()
+	spec, ok := findBrandSpec(brand)
+	if !ok {
+		spec = supportedBrands[0]
+	}
 	accountKey := strings.TrimSpace(email)
 	if accountKey == "" {
 		accountKey = "__default__"
+	}
+	if spec.ID != BrandLetsEncrypt {
+		accountKey = spec.ID + ":" + accountKey
 	}
 	var account store.ACMEAccount
 	err := m.db.First(&account, "email = ?", accountKey).Error
@@ -356,13 +382,25 @@ func (m *Module) client(ctx context.Context, email string) (*acme.Client, error)
 	if !ok {
 		return nil, localize.Error("error.acme_account_private_key_not_available")
 	}
-	client := &acme.Client{Key: signer, KID: acme.KeyID(account.URI), DirectoryURL: acme.LetsEncryptURL, HTTPClient: &http.Client{Timeout: 45 * time.Second}, UserAgent: "ezpanel"}
+	client := &acme.Client{Key: signer, KID: acme.KeyID(account.URI), DirectoryURL: spec.DirectoryURL, HTTPClient: &http.Client{Timeout: 45 * time.Second}, UserAgent: "ezpanel"}
 	if account.URI == "" {
-		var contact []string
-		if strings.TrimSpace(email) != "" {
-			contact = []string{"mailto:" + strings.TrimSpace(email)}
+		contactEmail := strings.TrimSpace(email)
+		if contactEmail == "" {
+			contactEmail = randomACMEEmail(nil)
 		}
-		registered, e := client.Register(ctx, &acme.Account{Contact: contact}, acme.AcceptTOS)
+		contact := []string{"mailto:" + contactEmail}
+		acct := &acme.Account{Contact: contact}
+		if spec.RequiresEAB {
+			kid, hmacKey, eabErr := m.loadBrandEAB(ctx, spec.ID)
+			if eabErr != nil {
+				return nil, eabErr
+			}
+			acct.ExternalAccountBinding = &acme.ExternalAccountBinding{
+				KID: kid,
+				Key: hmacKey,
+			}
+		}
+		registered, e := client.Register(ctx, acct, acme.AcceptTOS)
 		if e != nil {
 			return nil, e
 		}
@@ -391,7 +429,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 	if provider != "" && (m.dnsProviders == nil || !m.dnsProviders.DNSProviderReady(provider)) {
 		return localize.Error("error.dns_validation_plugin_not_running")
 	}
-	client, err := m.client(ctx, row.Email)
+	client, err := m.client(ctx, row.Email, m.orderBrand(ctx, id))
 	if err != nil {
 		return err
 	}

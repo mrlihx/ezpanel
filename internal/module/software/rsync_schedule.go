@@ -41,11 +41,18 @@ func (m *Module) RunRsyncSchedule(ctx context.Context) {
 	}()
 	for {
 		active := map[string]bool{}
-		if m.rsyncServiceRunning(ctx) {
-			workspace, err := m.readRsyncWorkspace(ctx)
-			if err != nil {
-				slog.Error("runtime.reading_rsync_autosync_configuration_failed", "error", err)
-			} else {
+		workspace, err := m.readRsyncWorkspace(ctx)
+		if err != nil {
+			slog.Error("runtime.reading_rsync_autosync_configuration_failed", "error", err)
+		} else {
+			hasAutoSender := false
+			for _, row := range workspace.Senders {
+				if !(row.Schedule == "interval" && row.CheckMinutes == 0) {
+					hasAutoSender = true
+					break
+				}
+			}
+			if hasAutoSender && m.rsyncServiceRunning(ctx) {
 				for _, row := range workspace.Senders {
 					if row.Schedule == "interval" && row.CheckMinutes == 0 {
 						continue

@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LogOut,
+  Network,
   ScrollText,
   Server,
   Settings,
@@ -133,6 +134,11 @@ export const pages: SidebarPageItem[] = [
     key: '/',
     label: translate('ui.overview_2'),
     icon: <LayoutDashboard size={17} strokeWidth={1.85} />,
+  },
+  {
+    key: '/domains',
+    label: '域名',
+    icon: <Network size={17} strokeWidth={1.85} />,
   },
   {
     key: '/websites',
@@ -315,9 +321,15 @@ export function buildMenuLayout<T extends { key: string }>({
   const shouldInsertSiteMonitorAfterWAF =
     !!siteMonitorNode && !orderSet.has('/site-monitor');
 
+  const domainsNode = topLeafNodes.find((n) => n.key === '/domains');
+  const shouldInsertDomainsBeforeWebsites =
+    !!domainsNode && !orderSet.has('/domains');
+
   const sortableNodes = [
     ...topLeafNodes.filter(
-      (n) => !(shouldInsertSiteMonitorAfterWAF && n.key === '/site-monitor'),
+      (n) =>
+        !(shouldInsertSiteMonitorAfterWAF && n.key === '/site-monitor') &&
+        !(shouldInsertDomainsBeforeWebsites && n.key === '/domains'),
     ),
     ...groupNodes.filter(
       (n) => !(shouldInsertExtAfterApps && n.key === EXTENSIONS_GROUP_KEY),
@@ -325,6 +337,15 @@ export function buildMenuLayout<T extends { key: string }>({
   ];
 
   const sortedNodes = sortByMenuOrder(sortableNodes, menuOrder);
+
+  if (shouldInsertDomainsBeforeWebsites && domainsNode) {
+    const websitesIndex = sortedNodes.findIndex((n) => n.key === '/websites');
+    if (websitesIndex >= 0) {
+      sortedNodes.splice(websitesIndex, 0, domainsNode);
+    } else {
+      sortedNodes.unshift(domainsNode);
+    }
+  }
 
   if (shouldInsertExtAfterApps && extNode) {
     const appsIndex = sortedNodes.findIndex((n) => n.key === '/apps');

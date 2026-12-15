@@ -162,33 +162,13 @@ func (m *Manager) UpdateFail2ban(ctx context.Context, enable bool, update func(*
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	saved, err := json.Marshal(Fail2banSettings{Rules: settings.Rules, Blacklist: settings.Blacklist, Whitelist: settings.Whitelist})
+	_, nftErr := m.LookPath("nft")
+	rendered, err := renderFail2banConfig(settings, nftErr == nil)
 	if err != nil {
 		return err
 	}
-	var config strings.Builder
-	fmt.Fprintf(&config, "# %s\n", saved)
-	if len(settings.Whitelist) > 0 {
-		fmt.Fprintf(&config, "\n[DEFAULT]\nignoreip = 127.0.0.0/8 ::1 %s\n", strings.Join(settings.Whitelist, " "))
-	}
-	for _, name := range []string{"sshd", "ftpd", "mysql"} {
-		rule, exists := settings.Rules[name]
-		if !exists {
-			continue
-		}
-		fmt.Fprintf(&config, "\n[%s]\nenabled = %t\n", fail2banJails[name], rule.Enabled)
-		if !rule.Enabled && rule.MaxRetry == 0 {
-			continue
-		}
-		fmt.Fprintf(&config, "port = %d\nmaxretry = %d\nfindtime = %d\nbantime = %d\nusedns = no\n", rule.Port, rule.MaxRetry, rule.FindTime, rule.BanTime)
-		if name == "mysql" && rule.LogPath != "" {
-			fmt.Fprintf(&config, "backend = auto\nlogpath = %s\naction = nftables[name=mysqld-auth, port=%d]\n         nftables[name=mysqld-forward, chain=ezpanel-forward, chain_hook=forward, type=custom, rule_match-custom=meta l4proto tcp ct original proto-dst %d]\n", rule.LogPath, rule.Port, rule.Port)
-		} else {
-			config.WriteString("backend = systemd\n")
-		}
-	}
 
-	if err = writeHostConfig(fail2banConfig, []byte(config.String())); err != nil {
+	if err = writeHostConfig(fail2banConfig, []byte(rendered)); err != nil {
 		return err
 	}
 	if _, err = m.fail2banClient(ctx, "-t"); err == nil {
@@ -371,6 +351,73 @@ func (m *Manager) Fail2banLogs(ctx context.Context, service string) (Fail2banLog
 	view.Log = strings.Join(lines, "\n")
 	view.IPs = strings.Fields(bans)
 	return view, nil
+}
+
+func renderFail2banConfig(settings Fail2banSettings, hasNFT bool) (string, error) {
+	saved, err := json.Marshal(Fail2banSettings{Rules: settings.Rules, Blacklist: settings.Blacklist, Whitelist: settings.Whitelist})
+	if err != nil {
+		return "", err
+	}
+	var config strings.Builder
+	fmt.Fprintf(&config, "# %s\n", saved)
+	if hasNFT || len(settings.Whitelist) > 0 {
+		config.WriteString("\n[DEFAULT]\n")
+		if hasNFT {
+			config.WriteString("banaction = nftables\nbanaction_allports = nftables[type=allports]\n")
+		}
+		if len(settings.Whitelist) > 0 {
+			fmt.Fprintf(&config, "ignoreip = 127.0.0.0/8 ::1 %s\n", strings.Join(settings.Whitelist, " "))
+		}
+	}
+	for _, name := range []string{"sshd", "ftpd", "mysql"} {
+		rule, exists := settings.Rules[name]
+		if !exists {
+			continue
+		}
+		fmt.Fprintf(&config, "\n[%s]\nenabled = %t\n", fail2banJails[name], rule.Enabled)
+		if !rule.Enabled && rule.MaxRetry == 0 {
+			continue
+		}
+		fmt.Fprintf(&config, "port = %d\nmaxretry = %d\nfindtime = %d\nbantime = %d\nusedns = no\n", rule.Port, rule.MaxRetry, rule.FindTime, rule.BanTime)
+		if name == "mysql" && rule.LogPath != "" {
+			fmt.Fprintf(&config, "backend = auto\nlogpath = %s\naction = nftables[name=mysqld-auth, port=%d]\n         nftables[name=mysqld-forward, chain=ezpanel-forward, chain_hook=forward, type=custom, rule_match-custom=meta l4proto tcp ct original proto-dst %d]\n", rule.LogPath, rule.Port, rule.Port)
+		} else {
+			config.WriteString("backend = systemd\n")
+			if name == "sshd" {
+				// 覆盖发行版默认配置，兼容 OpenSSH 9.8+ 拆分后的 sshd-session 以及 ssh/sshd 单元名。
+				config.WriteString("journalmatch = _SYSTEMD_UNIT=ssh.service + _SYSTEMD_UNIT=sshd.service + _COMM=sshd + _COMM=sshd-session\n")
+			}
+		}
+	}
+	return config.String(), nil
+}
+
+// SyncFail2banSSHPort 在修改 SSH 端口后同步更新已启用的 Fail2ban sshd 规则端口。
+func (m *Manager) SyncFail2banSSHPort(ctx context.Context, port int) error {
+	if port < 1 || port > 65535 {
+		return nil
+	}
+	settings, err := m.Fail2banSettings(ctx)
+	if err != nil || !settings.Installed {
+		return err
+	}
+	rule, ok := settings.Rules["sshd"]
+	if !ok || !rule.Enabled {
+		return nil
+	}
+	if !rule.inherited && rule.Port == port {
+		return nil
+	}
+	return m.UpdateFail2ban(ctx, false, func(s *Fail2banSettings) {
+		current, exists := s.Rules["sshd"]
+		if !exists {
+			current = rule
+		}
+		current.Service = "sshd"
+		current.Port = port
+		current.inherited = false
+		s.Rules["sshd"] = current
+	})
 }
 
 func (m *Manager) UnbanFail2banIP(ctx context.Context, service string, ip netip.Addr) error {

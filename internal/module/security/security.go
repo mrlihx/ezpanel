@@ -20,14 +20,18 @@ import (
 )
 
 type Module struct {
-	cfg       config.Config
-	auth      *auth.Service
-	mu        sync.Mutex
-	hardening *hardening.Manager
+	cfg                config.Config
+	auth               *auth.Service
+	mu                 sync.Mutex
+	hardening          *hardening.Manager
+	syncFail2banSSHPort func(context.Context, int) error
 }
 
 func New(cfg config.Config, a *auth.Service) *Module { return &Module{cfg: cfg, auth: a} }
 func (m *Module) Name() string                       { return "security" }
+func (m *Module) SetFail2banSSHPortSync(fn func(context.Context, int) error) {
+	m.syncFail2banSSHPort = fn
+}
 
 type PluginSecurityStatus struct {
 	FirewallEnabled    bool       `json:"firewallEnabled"`

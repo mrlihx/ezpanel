@@ -5,6 +5,7 @@ import { useNodeStore } from '../stores/node';
 import { request } from '../api/client';
 
 export type Section =
+  | 'domains'
   | 'websites'
   | 'docker'
   | 'dockerImages'

@@ -25,6 +25,7 @@ const SiteMonitorPage = lazy(() => import('../pages/sitemonitor'));
 const FilePage = lazy(() => import('../pages/file'));
 const TerminalPage = lazy(() => import('../pages/terminal'));
 const WebsitePage = lazy(() => import('../pages/website'));
+const DomainsPage = lazy(() => import('../pages/domains'));
 const DatabasePage = lazy(() => import('../pages/database'));
 const DockerPage = lazy(() => import('../pages/docker'));
 const CronPage = lazy(() => import('../pages/cron'));
@@ -154,6 +155,7 @@ export const router = createBrowserRouter(
           <Route path="waf/:section?" element={<WAFPage />} />
           <Route path="site-monitor/:section?" element={<SiteMonitorPage />} />
           <Route path="files" element={<FilePage />} />
+          <Route path="domains/:section?" element={<DomainsPage />} />
           <Route
             path="websites/:section?/:siteId?/:siteTab?"
             element={<WebsitePage />}

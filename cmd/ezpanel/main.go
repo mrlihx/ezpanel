@@ -17,6 +17,7 @@ import (
 	cronmodule "ezpanel/internal/module/cron"
 	"ezpanel/internal/module/database"
 	dockermodule "ezpanel/internal/module/docker"
+	domainmodule "ezpanel/internal/module/domain"
 	filemodule "ezpanel/internal/module/file"
 	mcpmodule "ezpanel/internal/module/mcp"
 	nodemodule "ezpanel/internal/module/node"
@@ -335,10 +336,16 @@ func run(args []string) error {
 		return e
 	}
 	router.RegisterModule(websites)
+	domains, e := domainmodule.New(db, cfg, a)
+	if e != nil {
+		return e
+	}
+	router.RegisterModule(domains)
 	certificates := certificatemodule.New(db, cfg, tasks, a, websites.PrepareACME)
 	router.RegisterModule(certificates)
 	applications := software.New(db, cfg, tasks, packages, a, websites.CheckEnvironment)
 	packages.SetDatabasePortSync(security.SyncDatabasePort)
+	security.SetFail2banSSHPortSync(packages.SyncFail2banSSHPort)
 	router.RegisterModule(applications)
 	go applications.RunClamSchedule(ctx)
 	go applications.RunRsyncSchedule(ctx)
@@ -361,7 +368,8 @@ func run(args []string) error {
 	backups.SetPluginStorage(plugins)
 	a.SetSSOPlugin(plugins.SSOProvider)
 	a.SetPublicIP(metrics.PublicIP)
-	certificates.SetDNSProviders(plugins)
+	certificates.SetDNSProviders(domains.CompositeDNSProviders(plugins))
+	domains.SetPluginDNS(plugins)
 	docker.SetDeploymentHooks(plugins.ComposeDeploymentHook)
 	tasks.SetCompletionHook(plugins.PublishTaskEvent)
 	backups.SetSiteBackupFinished(func(siteID, backupID, taskID string, err error) {
@@ -431,6 +439,8 @@ func run(args []string) error {
 	a.SetAlertSender(alertModule)
 	nodes.SetAlertSender(alertModule)
 	go nodes.RunAlertMonitor(ctx)
+	domains.SetAlertSender(alertModule.SendSystemNotice)
+	go domains.RunExpiryAlertLoop(ctx)
 	crons.SetAlertSender(cronAlertAdapter{alerts: alertModule})
 	files.RegisterPublicRoutes(router.Engine)
 	toolboxMod.SetWAFCleanup(wafMod.CleanupHistory)

@@ -1,5 +1,5 @@
 import { t as translate } from '../i18n';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   App,
@@ -27,12 +27,15 @@ import {
   retryCertificateOrderDeploy,
   type Certificate,
   type CertificateAlgorithm,
+  type CertificateBrandId,
   type CertificateOrder,
 } from '../api/certificate';
+import { listHostedDomains, type HostedDomain } from '../api/domain';
 import { websites, type Website } from '../api/website';
 import { usePluginList } from '../api/plugin';
 import { LAYOUT, SPACING } from '../styles/tokens';
 import { formatTime } from '../utils/format';
+import CertificateBrandCards from './CertificateBrandCards';
 import TaskDrawer from './TaskDrawer';
 
 const orderStates = {
@@ -50,6 +53,7 @@ const orderStates = {
   cancelled: { label: translate('ui.canceled'), color: 'default' },
 };
 type Values = {
+  brand: CertificateBrandId;
   domains: string[];
   algorithm: CertificateAlgorithm;
   method: 'http-01' | 'dns-01';
@@ -58,6 +62,32 @@ type Values = {
   acceptTerms: boolean;
 };
 const inheritDNSProvider = '__inherit__';
+
+function findMatchedHostedDomain(
+  domainList: string[],
+  hosted: HostedDomain[],
+): HostedDomain | undefined {
+  const normalized = domainList
+    .map((raw) =>
+      raw.replace(/:\d+$/, '').replace(/^\*\./, '').trim().toLowerCase(),
+    )
+    .filter(Boolean);
+  if (normalized.length === 0 || hosted.length === 0) return undefined;
+  const sorted = [...hosted].sort((a, b) => b.domain.length - a.domain.length);
+  let common: HostedDomain | undefined;
+  for (const clean of normalized) {
+    const hit = sorted.find(
+      (h) => clean === h.domain || clean.endsWith(`.${h.domain}`),
+    );
+    if (!hit) return undefined;
+    if (!common) {
+      common = hit;
+    } else if (common.id !== hit.id) {
+      return undefined;
+    }
+  }
+  return common;
+}
 
 export default function CertificateRequest({
   defaultDomains,
@@ -79,30 +109,74 @@ export default function CertificateRequest({
   const defaultMethod =
     renewal?.validationMethod || (importing ? 'dns-01' : 'http-01');
   const method = Form.useWatch('method', form) ?? defaultMethod;
-  const domains = Form.useWatch('domains', form) ?? [];
+  const watchedDomains = Form.useWatch('domains', form);
+  const domains = useMemo(() => watchedDomains ?? [], [watchedDomains]);
   const [requestOpen, setRequestOpen] = useState(false);
-  const domainOptions = [
-    ...new Set(
-      (renewal?.domains ?? defaultDomains ?? [])
-        .map((domain) => domain.replace(/:\d+$/, '').trim().toLowerCase())
-        .filter(Boolean),
-    ),
-  ];
+  const domainOptions = useMemo(
+    () => [
+      ...new Set(
+        (renewal?.domains ?? defaultDomains ?? [])
+          .map((domain) => domain.replace(/:\d+$/, '').trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ],
+    [renewal?.domains, defaultDomains],
+  );
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [taskId, setTaskId] = useState<string | null>(null);
   const [taskOpen, setTaskOpen] = useState(false);
   const [orderId, setOrderId] = useState<string>();
+  const methodTouchedRef = useRef(false);
+  const autoMatchedDNSRef = useRef(false);
   const orders = useQuery({
     queryKey: ['certificate-orders', siteId],
     queryFn: () => certificateOrders(siteId),
   });
   const plugins = usePluginList();
-  const dnsProviders = (plugins.data ?? []).flatMap((plugin) =>
+  const hostedDomainsQuery = useQuery({
+    queryKey: ['hosted-domains'],
+    queryFn: ({ signal }) => listHostedDomains(undefined, signal),
+  });
+  const hostedDomains = useMemo(
+    () => hostedDomainsQuery.data ?? [],
+    [hostedDomainsQuery.data],
+  );
+  const hostedDNSOptions = hostedDomains.map((h) => ({
+    value: `domain:${h.id}`,
+    label: `${h.domain}（托管 DNS · ${h.providerName}）`,
+  }));
+  const pluginDNSOptions = (plugins.data ?? []).flatMap((plugin) =>
     plugin.runtimeStatus === 'running' && plugin.dnsProvider
       ? [{ value: plugin.id, label: plugin.dnsProvider.title }]
       : [],
   );
+  const dnsProviders = [...hostedDNSOptions, ...pluginDNSOptions];
+
+  useEffect(() => {
+    if (renewal || methodTouchedRef.current || hostedDomains.length === 0) {
+      return;
+    }
+    const candidates =
+      domains.length > 0
+        ? domains
+        : domainOptions.length > 0
+          ? domainOptions
+          : [];
+    const matched = findMatchedHostedDomain(candidates, hostedDomains);
+    if (matched) {
+      autoMatchedDNSRef.current = true;
+      form.setFieldsValue({
+        method: 'dns-01',
+        dnsProvider: `domain:${matched.id}`,
+      });
+    } else if (autoMatchedDNSRef.current) {
+      autoMatchedDNSRef.current = false;
+      form.setFieldsValue({
+        dnsProvider: undefined,
+      });
+    }
+  }, [renewal, domains, domainOptions, hostedDomains, form]);
   const detail = useQuery({
     queryKey: ['certificate-order', orderId],
     queryFn: () => certificateOrder(orderId!),
@@ -162,6 +236,7 @@ export default function CertificateRequest({
     return run('submit', async () => {
       const result = await createCertificateOrder({
         domains: values.domains.map((value) => value.trim()).filter(Boolean),
+        brand: renewal ? undefined : (values.brand ?? 'letsencrypt'),
         algorithm: values.algorithm,
         email: '',
         method: values.method,
@@ -208,6 +283,7 @@ export default function CertificateRequest({
       colon={!renewal}
       labelAlign="left"
       initialValues={{
+        brand: renewal?.brand ?? ('letsencrypt' as CertificateBrandId),
         domains: [
           ...new Set(
             (renewal?.domains ?? defaultDomains ?? [])
@@ -222,8 +298,8 @@ export default function CertificateRequest({
       }}
       onFinish={(values) => void submit(values)}
     >
-      <Form.Item label={translate('ui.certificate_brand')}>
-        <Radio checked>Let's Encrypt</Radio>
+      <Form.Item label={translate('ui.certificate_brand')} name="brand">
+        <CertificateBrandCards disabled={!!renewal} />
       </Form.Item>
       <Form.Item label={translate('ui.certificate_algorithm')} name="algorithm">
         <Radio.Group
@@ -231,13 +307,16 @@ export default function CertificateRequest({
           options={[
             { value: 'rsa2048', label: 'RSA 2048' },
             { value: 'rsa4096', label: 'RSA 4096' },
-            { value: 'ecdsa256', label: 'ECDSA 256' },
-            { value: 'ecdsa384', label: 'ECDSA 384' },
+            { value: 'ecdsa256', label: 'ECDSA P-256' },
+            { value: 'ecdsa384', label: 'ECDSA P-384' },
           ]}
         />
       </Form.Item>
       <Form.Item label={translate('ui.authentication_method')} name="method">
         <Radio.Group
+          onChange={() => {
+            methodTouchedRef.current = true;
+          }}
           options={[
             { value: 'http-01', label: translate('ui.http_file_validation') },
             { value: 'dns-01', label: translate('ui.dns_authentication') },

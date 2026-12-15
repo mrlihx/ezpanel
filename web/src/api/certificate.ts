@@ -4,10 +4,27 @@ import { request } from './client';
 export type CertificateAlgorithm =
   'rsa2048' | 'rsa4096' | 'ecdsa256' | 'ecdsa384';
 
+export type CertificateBrandId =
+  'letsencrypt' | 'zerossl' | 'litessl' | 'google';
+
+export type CertificateBrand = {
+  id: CertificateBrandId;
+  name: string;
+  directoryUrl: string;
+  requiresEab: boolean;
+  guideUrl: string;
+  description: string;
+  configured: boolean;
+  eabKid: string;
+  eabHmac: string;
+  updatedAt?: string;
+};
+
 export type Certificate = {
   id: string;
   domains: string[];
   algorithm: CertificateAlgorithm;
+  brand?: CertificateBrandId;
   issuer: string;
   notBefore: string;
   notAfter: string;
@@ -48,12 +65,25 @@ export type CertificateOrderInput = Pick<
   CertificateOrder,
   'domains' | 'email' | 'method' | 'algorithm'
 > & {
+  brand?: CertificateBrandId;
   siteId?: string;
   renewalId?: string;
   dnsProvider?: string;
   inheritDNSProvider?: boolean;
   acceptTerms: true;
 };
+
+export const certificateBrands = (signal?: AbortSignal) =>
+  request<CertificateBrand[]>('/api/certificates/brands', { signal });
+
+export const saveCertificateBrand = (
+  brand: CertificateBrandId,
+  data: { eabKid: string; eabHmac: string },
+) =>
+  request<{ brand: CertificateBrandId; configured: boolean }>(
+    `/api/certificates/brands/${encodeURIComponent(brand)}`,
+    { method: 'PUT', data },
+  );
 
 export const certificates = (
   page: number,

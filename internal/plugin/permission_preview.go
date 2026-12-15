@@ -157,11 +157,14 @@ func previewManifestWithDisabled(m Manifest, disabled []string, includeEnabled b
 		label string
 		value *ExtensionTitle
 	}{
-		{"plugin.capability.overview_portal", m.Dashboard}, {"plugin.capability.channel_of_notification", m.NotificationProvider}, {"plugin.capability.acme_dns_authentication_channel", m.DNSProvider}, {"plugin.capability.single_sign_on_provider", m.SSOProvider},
+		{"plugin.capability.overview_portal", m.Dashboard}, {"plugin.capability.channel_of_notification", m.NotificationProvider}, {"plugin.capability.single_sign_on_provider", m.SSOProvider},
 	} {
 		if entry.value != nil {
 			add(entry.label, entry.value.Title)
 		}
+	}
+	if m.DNSProvider != nil {
+		add("plugin.capability.acme_dns_authentication_channel", m.DNSProvider.Title)
 	}
 	if m.BackupProvider != nil {
 		add("plugin.capability.backup_storage_channel", m.BackupProvider.Name)

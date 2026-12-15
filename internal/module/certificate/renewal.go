@@ -138,11 +138,13 @@ func (m *Module) renewCertificate(ctx context.Context, cert store.Certificate, d
 		if err = m.db.Where("certificate_id = ?", cert.ID).Order("created_at DESC,id DESC").First(&prior).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", err
 		}
+		priorBrand := BrandLetsEncrypt
 		if prior.ID != "" {
 			provider, err = m.dnsProvider(ctx, prior.ID)
 			if err != nil {
 				return "", err
 			}
+			priorBrand = m.orderBrand(ctx, prior.ID)
 		}
 		if prior.SiteID == "" {
 			if err = m.db.Model(&store.CertificateOrder{}).Select("site_id").Where("certificate_id = ? AND site_id != ''", cert.ID).Order("created_at DESC,id DESC").Limit(1).Scan(&prior.SiteID).Error; err != nil {
@@ -152,6 +154,9 @@ func (m *Module) renewCertificate(ctx context.Context, cert store.Certificate, d
 		now := time.Now().UTC()
 		order = store.CertificateOrder{ID: store.ID(), Domains: cert.Domains, Email: cert.Email, Method: cert.ValidationMethod, Algorithm: certificateAlgorithm(cert), SiteID: prior.SiteID, RenewalID: cert.ID, AutoDeploy: true, Status: "creating", Challenges: "[]", TaskID: log.TaskID(), CreatedAt: now, UpdatedAt: now}
 		if err = m.createOrderRecord(order, provider); err != nil {
+			return "", err
+		}
+		if err = m.saveOrderBrand(order.ID, priorBrand); err != nil {
 			return "", err
 		}
 	}
