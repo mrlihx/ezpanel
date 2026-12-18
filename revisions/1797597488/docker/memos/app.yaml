@@ -1,0 +1,6 @@
+id: memos
+name: Memos
+category: 效率/工具
+description: 隐私优先的轻量级开源笔记与灵感记录服务，支持 Markdown 与标签检索。
+image: neosmemo/memos:stable
+defaultPort: 5230

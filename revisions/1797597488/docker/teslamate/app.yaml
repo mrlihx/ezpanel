@@ -1,0 +1,26 @@
+id: teslamate
+name: TeslaMate
+category: 效率/工具
+description: Tesla 车辆数据记录器，包含 Grafana 仪表板，使用面板 PostgreSQL。
+image: teslamate/teslamate:latest
+defaultPort: 4000
+envFields:
+- label: 令牌加密密钥
+  key: TESLAMATE_ENCRYPTION_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+- label: Grafana 端口
+  key: TESLAMATE_GRAFANA_PORT
+  defaultValue: '4300'
+- label: Grafana 管理员账号
+  key: TESLAMATE_GRAFANA_USER
+  defaultValue: admin
+  required: true
+- label: Grafana 管理员密码
+  key: TESLAMATE_GRAFANA_PASSWORD
+  secret: true
+  required: true
+databases:
+- postgresql
+requirements: 首次访问需填写 Tesla 访问令牌。建议在可信网络使用，通过反向代理公开时为 TeslaMate 与 Grafana 配置访问保护。

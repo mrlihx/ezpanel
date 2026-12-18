@@ -1,0 +1,24 @@
+id: roundcube
+name: Roundcube
+category: 邮局
+description: 连接现有 IMAP 和 SMTP 邮件服务器的网页邮箱，使用面板 MySQL 保存用户设置。
+image: roundcube/roundcubemail:latest
+defaultPort: 8880
+envFields:
+- label: IMAP 地址（例如 ssl://mail.example.org）
+  key: RC_IMAP_HOST
+  required: true
+- label: IMAP 端口
+  key: RC_IMAP_PORT
+  defaultValue: '993'
+  required: true
+- label: SMTP 地址（例如 tls://mail.example.org）
+  key: RC_SMTP_HOST
+  required: true
+- label: SMTP 端口
+  key: RC_SMTP_PORT
+  defaultValue: '587'
+  required: true
+databases:
+- mysql
+requirements: 准备可访问的 IMAP 和 SMTP 服务及邮箱账号。使用 ssl:// 或 tls:// 前缀选择直接 TLS 或 STARTTLS，按服务商要求填写端口。公开访问时通过 HTTPS 反向代理接入。

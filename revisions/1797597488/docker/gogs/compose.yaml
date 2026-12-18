@@ -1,0 +1,54 @@
+services:
+  gogs:
+    image: gogs/gogs:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:3000"
+      - "${SSH_PORT}:2222"
+    environment:
+      USER: git
+      GOGS_EXTERNAL_URL: ${GOGS_EXTERNAL_URL}
+      GOGS_HOSTNAME: ${GOGS_HOSTNAME}
+      GOGS_SSH_PORT: ${SSH_PORT}
+      GOGS_ADMIN_USER: ${GOGS_ADMIN_USER}
+      GOGS_ADMIN_EMAIL: ${GOGS_ADMIN_EMAIL}
+      GOGS_ADMIN_PASSWORD: ${GOGS_ADMIN_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /data/gogs/conf /data/git
+        config=/data/gogs/conf/app.ini
+        if [ ! -e "$$config" ]; then
+          umask 077
+          key=$$(od -An -v -N 32 -tx1 /dev/urandom | tr -d ' \n')
+          cat > "$$config.bootstrap" <<EOF
+        RUN_USER = git
+        RUN_MODE = prod
+        [server]
+        DOMAIN = $$GOGS_HOSTNAME
+        EXTERNAL_URL = $$GOGS_EXTERNAL_URL
+        APP_DATA_PATH = /data/gogs
+        START_SSH_SERVER = true
+        SSH_PORT = $$GOGS_SSH_PORT
+        SSH_LISTEN_PORT = 2222
+        [repository]
+        ROOT = /data/git/gogs-repositories
+        [database]
+        TYPE = sqlite3
+        PATH = /data/gogs/gogs.db
+        [security]
+        INSTALL_LOCK = true
+        SECRET_KEY = $$key
+        EOF
+          /app/gogs/gogs admin create-user --config "$$config.bootstrap" --admin \
+            --name "$$GOGS_ADMIN_USER" --email "$$GOGS_ADMIN_EMAIL" --password "$$GOGS_ADMIN_PASSWORD"
+          mv "$$config.bootstrap" "$$config"
+        fi
+        unset GOGS_ADMIN_PASSWORD
+        exec /app/gogs/gogs web
+    volumes:
+      - gogs_data:/data
+      - gogs_backup:/backup
+volumes:
+  gogs_data:
+  gogs_backup:

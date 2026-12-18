@@ -1,0 +1,24 @@
+id: gitlab
+name: GitLab
+category: DevOps
+description: 社区版 Git 托管、合并请求和 CI/CD 平台，使用官方镜像自带的 PostgreSQL 和 Redis。
+image: gitlab/gitlab-ce:latest
+defaultPort: 8929
+envFields:
+- label: Git SSH 映射端口
+  key: SSH_PORT
+  defaultValue: '2424'
+  required: true
+- label: 管理员邮箱
+  key: GITLAB_ROOT_EMAIL
+- label: 管理员初始密码
+  key: GITLAB_ROOT_PASSWORD
+  secret: true
+  required: true
+  minLength: 8
+requirements: 建议 8 核、16 GB 内存。首次登录账号为 root。HTTPS 地址须通过反向代理接入。
+publicUrlKey: GITLAB_EXTERNAL_URL
+architectures:
+- amd64
+- arm64
+startupTimeout: 900

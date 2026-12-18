@@ -1,0 +1,15 @@
+services:
+  bitwarden:
+    image: ghcr.io/bitwarden/lite:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8080"
+    environment:
+      BW_DOMAIN: ${BW_DOMAIN}
+      BW_DB_PROVIDER: sqlite
+      BW_INSTALLATION_ID: ${BW_INSTALLATION_ID}
+      BW_INSTALLATION_KEY: ${BW_INSTALLATION_KEY}
+    volumes:
+      - bitwarden_data:/etc/bitwarden
+volumes:
+  bitwarden_data:

@@ -1,0 +1,33 @@
+services:
+  verdaccio-auth:
+    image: httpd:2.4-alpine
+    environment:
+      VERDACCIO_USER: ${VERDACCIO_USER}
+      VERDACCIO_PASSWORD: ${VERDACCIO_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -e /storage/htpasswd ]; then
+          umask 077
+          printf '%s\n' "$$VERDACCIO_PASSWORD" | htpasswd -iBc /storage/.htpasswd.ezpanel "$$VERDACCIO_USER"
+          chown 10001:0 /storage /storage/.htpasswd.ezpanel
+          mv /storage/.htpasswd.ezpanel /storage/htpasswd
+        fi
+    volumes:
+      - verdaccio_storage:/storage
+  verdaccio:
+    image: verdaccio/verdaccio:latest
+    restart: unless-stopped
+    depends_on:
+      verdaccio-auth:
+        condition: service_completed_successfully
+    ports:
+      - "{{PORT}}:4873"
+    volumes:
+      - verdaccio_storage:/verdaccio/storage
+      - verdaccio_config:/verdaccio/conf
+      - verdaccio_plugins:/verdaccio/plugins
+volumes:
+  verdaccio_storage:
+  verdaccio_config:
+  verdaccio_plugins:

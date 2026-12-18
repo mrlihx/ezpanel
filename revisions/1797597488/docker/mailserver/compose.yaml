@@ -1,0 +1,44 @@
+services:
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:latest
+    hostname: ${MAIL_HOSTNAME}
+    restart: unless-stopped
+    stop_grace_period: 1m
+    ports:
+      - "{{PORT}}:25"
+      - "${SMTPS_PORT}:465"
+      - "${SUBMISSION_PORT}:587"
+      - "${IMAPS_PORT}:993"
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      MAIL_ACCOUNT: ${MAIL_ACCOUNT}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      SSL_TYPE: manual
+      SSL_CERT_PATH: /run/mail-tls/fullchain.pem
+      SSL_KEY_PATH: /run/mail-tls/privkey.pem
+    entrypoint: ["/usr/bin/dumb-init", "--", "/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -e /run/mail-tls/fullchain.pem ] && [ ! -e /run/mail-tls/privkey.pem ]; then
+          umask 077
+          openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=$${MAIL_HOSTNAME}" \
+            -addext "subjectAltName=DNS:$${MAIL_HOSTNAME}" \
+            -keyout /run/mail-tls/privkey.pem -out /run/mail-tls/fullchain.pem
+        fi
+        if [ ! -s /tmp/docker-mailserver/postfix-accounts.cf ]; then
+          setup email add "$${MAIL_ACCOUNT}" "$${MAIL_PASSWORD}"
+        fi
+        unset MAIL_PASSWORD
+        exec supervisord -c /etc/supervisor/supervisord.conf
+    volumes:
+      - mailserver_data:/var/mail
+      - mailserver_state:/var/mail-state
+      - mailserver_logs:/var/log/mail
+      - mailserver_config:/tmp/docker-mailserver
+      - mailserver_tls:/run/mail-tls
+volumes:
+  mailserver_data:
+  mailserver_state:
+  mailserver_logs:
+  mailserver_config:
+  mailserver_tls:

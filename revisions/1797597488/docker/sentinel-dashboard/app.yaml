@@ -1,0 +1,17 @@
+id: sentinel-dashboard
+name: Sentinel Dashboard
+category: 中间件
+description: Sentinel 流量治理和熔断降级控制台，支持查看客户端指标和配置规则。
+image: eclipse-temurin:17-jre-noble
+registryUrl: https://github.com/alibaba/Sentinel/blob/1.8/sentinel-dashboard/Dockerfile
+defaultPort: 8858
+envFields:
+- label: 控制台账号
+  key: SENTINEL_USERNAME
+  defaultValue: admin
+  required: true
+- label: 控制台密码
+  key: SENTINEL_PASSWORD
+  secret: true
+  required: true
+requirements: 首次部署需要访问 github.com 下载经过校验的上游 JAR。默认规则存储在内存中，重启后请由应用重新加载规则。

@@ -1,0 +1,20 @@
+services:
+  halo:
+    image: halohub/halo:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8090"
+    environment:
+      SPRING_R2DBC_URL: r2dbc:pool:mysql://${MYSQL_HOST}/${MYSQL_DATABASE}
+      SPRING_R2DBC_USERNAME: ${MYSQL_USER}
+      SPRING_R2DBC_PASSWORD: ${MYSQL_PASSWORD}
+      SPRING_SQL_INIT_PLATFORM: mysql
+      HALO_EXTERNAL_URL: ${HALO_EXTERNAL_URL}
+    volumes:
+      - halo_data:/root/.halo2
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  halo_data:

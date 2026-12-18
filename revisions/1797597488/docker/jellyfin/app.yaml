@@ -1,0 +1,6 @@
+id: jellyfin
+name: Jellyfin
+category: 网盘/文件
+description: 完全免费的开源家庭影音媒体服务器，支持多终端串流。将媒体文件放入项目下的 media 目录。
+image: jellyfin/jellyfin:latest
+defaultPort: 8096
