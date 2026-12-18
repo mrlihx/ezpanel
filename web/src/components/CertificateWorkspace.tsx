@@ -33,10 +33,18 @@ import {
   downloadCertificate,
   importCertificate,
   type Certificate,
+  type CertificateBrandId,
 } from '../api/certificate';
 import { LAYOUT, MONO_FONT, SPACING } from '../styles/tokens';
 import { formatTime } from '../utils/format';
 import CertificateRequest from './CertificateRequest';
+
+const brandLabels: Record<CertificateBrandId, string> = {
+  letsencrypt: "Let's Encrypt",
+  zerossl: 'ZeroSSL',
+  litessl: 'LiteSSL',
+  google: 'Google Trust Services',
+};
 
 type Props = {
   mode: 'free' | 'folder';
@@ -324,12 +332,17 @@ function CertificateFolder({
           {
             title: translate(manage ? 'ui.certificate_brand' : 'ui.issuer'),
             dataIndex: 'issuer',
-            render: (issuer: string, row) =>
-              manage && row.canRenew
+            render: (issuer: string, row) => {
+              const brandName =
+                brandLabels[row.brand ?? 'letsencrypt'] ??
+                row.brand ??
+                "Let's Encrypt";
+              return manage && row.canRenew
                 ? row.source === 'import' && issuer
-                  ? `Let's Encrypt (${issuer})`
-                  : "Let's Encrypt"
-                : issuer,
+                  ? `${brandName} (${issuer})`
+                  : brandName
+                : issuer;
+            },
           },
           ...(manage
             ? [managementColumns[0]]
@@ -615,7 +628,9 @@ function CertificateFolder({
                   label: translate('ui.source'),
                   children:
                     detail.data.source === 'letsencrypt'
-                      ? "Let's Encrypt"
+                      ? (brandLabels[detail.data.brand ?? 'letsencrypt'] ??
+                        detail.data.brand ??
+                        "Let's Encrypt")
                       : translate('ui.manual_import'),
                 },
                 {
@@ -691,7 +706,7 @@ function CertificateFolder({
       <Modal
         open={!!renewal}
         title={translate('ui.certificate_renew_title')}
-        width={960}
+        width={LAYOUT.databaseModalWidth}
         footer={null}
         onCancel={() => setRenewal(undefined)}
         destroyOnHidden

@@ -20,6 +20,7 @@ import {
 } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
+import { alertChannelOptionLabel, alertChannels } from '../../api/alerts';
 import {
   cronTypes,
   backupStorages,
@@ -58,6 +59,23 @@ function scheduleFields(expression?: string) {
   };
   if (!expression) return fields;
   const parts = expression.trim().split(/\s+/);
+  const stepOf = (value: string) =>
+    /^\*\/\d+$/.test(value) ? Number(value.slice(2)) : 0;
+  if (parts.length === 6) {
+    const secStep = stepOf(parts[0]);
+    if (
+      secStep >= 3 &&
+      secStep <= 59 &&
+      parts[1] === '*' &&
+      parts[2] === '*' &&
+      parts[3] === '*' &&
+      parts[4] === '*' &&
+      parts[5] === '*'
+    ) {
+      return { ...fields, cycle: 'seconds', step: secStep };
+    }
+    return fields;
+  }
   if (parts.length !== 5) return fields;
   const [minute, hour, day, month, week] = parts;
   if (
@@ -71,8 +89,6 @@ function scheduleFields(expression?: string) {
   }
   const between = (value: string, min: number, max: number) =>
     /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
-  const stepOf = (value: string) =>
-    /^\*\/\d+$/.test(value) ? Number(value.slice(2)) : 0;
   const minuteStep = stepOf(minute);
   const hourStep = stepOf(hour);
   const dayStep = stepOf(day);
@@ -150,6 +166,71 @@ function parseCronField(
 
 function computeNextRuns(expression: string, count = 5): string[] | null {
   const parts = expression.trim().split(/\s+/);
+  if (parts.length === 6) {
+    const secs = parseCronField(parts[0], 0, 59);
+    const mins = parseCronField(parts[1], 0, 59);
+    const hours = parseCronField(parts[2], 0, 23);
+    const doms = parseCronField(parts[3], 1, 31);
+    const months = parseCronField(parts[4], 1, 12);
+    const dows = parseCronField(parts[5], 0, 7, true);
+    if (!secs || !mins || !hours || !doms || !months || !dows) return null;
+    const domWild = parts[3] === '*';
+    const dowWild = parts[5] === '*';
+    const results: string[] = [];
+    const cursor = new Date();
+    cursor.setMilliseconds(0);
+    cursor.setSeconds(cursor.getSeconds() + 1);
+    const maxYear = cursor.getFullYear() + 4;
+    let guard = 0;
+    while (
+      results.length < count &&
+      cursor.getFullYear() <= maxYear &&
+      guard < 50000
+    ) {
+      guard++;
+      const m = cursor.getMonth() + 1;
+      if (!months.has(m)) {
+        cursor.setMonth(cursor.getMonth() + 1, 1);
+        cursor.setHours(0, 0, 0, 0);
+        continue;
+      }
+      const d = cursor.getDate();
+      const w = cursor.getDay();
+      const domMatch = doms.has(d);
+      const dowMatch = dows.has(w);
+      const dayMatch =
+        domWild && dowWild
+          ? true
+          : domWild
+            ? dowMatch
+            : dowWild
+              ? domMatch
+              : domMatch || dowMatch;
+      if (!dayMatch) {
+        cursor.setDate(d + 1);
+        cursor.setHours(0, 0, 0, 0);
+        continue;
+      }
+      if (!hours.has(cursor.getHours())) {
+        cursor.setHours(cursor.getHours() + 1, 0, 0, 0);
+        continue;
+      }
+      if (!mins.has(cursor.getMinutes())) {
+        cursor.setMinutes(cursor.getMinutes() + 1, 0, 0);
+        continue;
+      }
+      if (!secs.has(cursor.getSeconds())) {
+        cursor.setSeconds(cursor.getSeconds() + 1, 0);
+        continue;
+      }
+      const pad = (n: number) => String(n).padStart(2, '0');
+      results.push(
+        `${cursor.getFullYear()}-${pad(m)}-${pad(d)} ${pad(cursor.getHours())}:${pad(cursor.getMinutes())}:${pad(cursor.getSeconds())}`,
+      );
+      cursor.setSeconds(cursor.getSeconds() + 1, 0);
+    }
+    return results.length > 0 ? results : null;
+  }
   if (parts.length !== 5) return null;
   const mins = parseCronField(parts[0], 0, 59);
   const hours = parseCronField(parts[1], 0, 23);
@@ -242,6 +323,13 @@ export default function CronForm({
     initial?.type ??
     (project ? 'restart_project' : 'shell');
   const target = Form.useWatch('targetId', form);
+  const alertOnFailure =
+    Form.useWatch('alertOnFailure', form) ?? initial?.alertOnFailure ?? false;
+  const alertChannelsQuery = useQuery({
+    queryKey: ['alert-channels'],
+    queryFn: alertChannels,
+    enabled: Boolean(alertOnFailure),
+  });
   const storage =
     Form.useWatch('backupStorageId', form) ??
     initial?.backupStorageId ??
@@ -289,8 +377,15 @@ export default function CronForm({
     queryFn: () => databaseList(target!),
     enabled: type === 'backup_db' && !!target,
   });
+  useEffect(() => {
+    if (type !== 'shell' && cycle === 'seconds') {
+      setCycle('daily');
+    }
+  }, [type, cycle]);
   const expression = useMemo(() => {
     switch (cycle) {
+      case 'seconds':
+        return `*/${Math.max(3, Math.min(59, step))} * * * * *`;
       case 'every_minute':
         return '* * * * *';
       case 'daily':
@@ -321,6 +416,9 @@ export default function CronForm({
         schedule: expression,
         retryCount: values.retryCount ?? 0,
         alertOnFailure: Boolean(values.alertOnFailure),
+        alertChannelIds: values.alertOnFailure
+          ? (values.alertChannelIds ?? [])
+          : [],
       };
       if (type === 'shell') {
         data.script = script;
@@ -396,6 +494,7 @@ export default function CronForm({
               urlParams: initial.urlParams ?? [],
               retryCount: initial.retryCount ?? 0,
               alertOnFailure: initial.alertOnFailure ?? false,
+              alertChannelIds: initial.alertChannelIds ?? [],
               skipDisabledSite: initial.skipDisabledSite ?? false,
               retentionMode: initial.retentionMode ?? 'count',
               keepDaily: initial.keepDaily ?? 7,
@@ -416,6 +515,7 @@ export default function CronForm({
               urlParams: [],
               retryCount: 0,
               alertOnFailure: false,
+              alertChannelIds: [],
               skipDisabledSite: false,
               retentionMode: 'count',
               keepDaily: 7,
@@ -490,6 +590,9 @@ export default function CronForm({
                 aria-label={translate('ui.implementation_cycle')}
                 className="cron-cycle-select"
                 options={[
+                  ...(type === 'shell'
+                    ? [{ value: 'seconds', label: '每 N 秒' }]
+                    : []),
                   {
                     value: 'every_minute',
                     label: translate('ui.every_minute'),
@@ -505,11 +608,24 @@ export default function CronForm({
                 ]}
                 onChange={(value) => {
                   setCycle(value);
-                  if (value === 'days') setStep(3);
+                  if (value === 'seconds') setStep(10);
+                  else if (value === 'days') setStep(3);
                   else if (value === 'hours') setStep(1);
                   else if (value === 'minutes') setStep(5);
                 }}
               />
+              {cycle === 'seconds' && (
+                <InputNumber
+                  aria-label="间隔秒数"
+                  className="cron-cycle-number"
+                  min={3}
+                  max={59}
+                  precision={0}
+                  value={step}
+                  onChange={(value) => setStep(value ?? 10)}
+                  suffix="秒"
+                />
+              )}
               {cycle === 'days' && (
                 <InputNumber
                   aria-label={translate('ui.number_of_days_between')}
@@ -591,6 +707,7 @@ export default function CronForm({
                 />
               )}
               {cycle !== 'custom' &&
+                cycle !== 'seconds' &&
                 cycle !== 'minutes' &&
                 cycle !== 'every_minute' && (
                   <InputNumber
@@ -696,48 +813,50 @@ export default function CronForm({
           </>
         )}
         {type === 'backup_site' && (
-          <>
-            <Form.Item
-              name="targetId"
-              label={translate('ui.static_website')}
-              rules={[{ required: true }]}
-            >
-              <Select
-                placeholder={translate(
-                  'ui.please_select_the_website_to_be_backed_up',
-                )}
-                loading={sites.isFetching}
-                options={[
-                  { value: 'all', label: translate('ui.all_static_websites') },
-                  ...(sites.data ?? []).map((site) => ({
-                    value: site.id,
-                    label: site.name,
-                  })),
-                ]}
-                onChange={(value) =>
-                  form.setFieldValue(
-                    'name',
-                    t(
-                      'ui.back_up_website',
-                      value === 'all'
-                        ? t('ui.all_static_websites')
-                        : (sites.data?.find((s) => s.id === value)?.name ??
-                            value),
-                    ),
-                  )
-                }
-              />
-            </Form.Item>
-            <Form.Item
-              name="skipDisabledSite"
-              label={translate('ui.disable_processing')}
-              valuePropName="checked"
-            >
-              <Checkbox>
-                {translate('ui.stop_backup_when_website_is_disabled')}
-              </Checkbox>
-            </Form.Item>
-          </>
+          <Form.Item label={translate('ui.static_website')} required>
+            <Flex align="center" gap={SPACING.md} wrap="nowrap">
+              <Form.Item name="targetId" rules={[{ required: true }]} noStyle>
+                <Select
+                  style={{ flex: 1, minWidth: 0 }}
+                  placeholder={translate(
+                    'ui.please_select_the_website_to_be_backed_up',
+                  )}
+                  loading={sites.isFetching}
+                  options={[
+                    {
+                      value: 'all',
+                      label: translate('ui.all_static_websites'),
+                    },
+                    ...(sites.data ?? []).map((site) => ({
+                      value: site.id,
+                      label: site.name,
+                    })),
+                  ]}
+                  onChange={(value) =>
+                    form.setFieldValue(
+                      'name',
+                      t(
+                        'ui.back_up_website',
+                        value === 'all'
+                          ? t('ui.all_static_websites')
+                          : (sites.data?.find((s) => s.id === value)?.name ??
+                              value),
+                      ),
+                    )
+                  }
+                />
+              </Form.Item>
+              <Form.Item
+                name="skipDisabledSite"
+                valuePropName="checked"
+                noStyle
+              >
+                <Checkbox style={{ whiteSpace: 'nowrap' }}>
+                  {translate('ui.stop_backup_when_website_is_disabled')}
+                </Checkbox>
+              </Form.Item>
+            </Flex>
+          </Form.Item>
         )}
         {type === 'restart_project' && (
           <Form.Item
@@ -1063,14 +1182,31 @@ export default function CronForm({
           label={translate('ui.failure_to_report')}
           extra={translate('ui.you_can_send_a_warning_and_try_again')}
         >
-          <Flex align="center" gap={SPACING.lg} wrap="nowrap">
+          <Flex align="center" gap={SPACING.md} wrap="nowrap">
             <Form.Item name="alertOnFailure" valuePropName="checked" noStyle>
               <Switch
                 checkedChildren={translate('ui.open_2')}
                 unCheckedChildren={translate('ui.close_2')}
               />
             </Form.Item>
-            <Space size={8} align="center">
+            {alertOnFailure && (
+              <Form.Item name="alertChannelIds" noStyle>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  style={{ flex: 1, minWidth: 180 }}
+                  loading={alertChannelsQuery.isFetching}
+                  optionFilterProp="label"
+                  placeholder="选择告警渠道（留空通知全部）"
+                  options={(alertChannelsQuery.data?.list ?? []).map((ch) => ({
+                    value: ch.id,
+                    label: alertChannelOptionLabel(ch),
+                  }))}
+                />
+              </Form.Item>
+            )}
+            <Space size={8} align="center" style={{ flexShrink: 0 }}>
               <span>{translate('ui.failed_to_try_again')}</span>
               <Form.Item name="retryCount" noStyle>
                 <InputNumber

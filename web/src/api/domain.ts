@@ -218,6 +218,17 @@ export const listDNSRecords = (domainId: string, signal?: AbortSignal) =>
     records: DNSRecord[];
   }>(`/api/domains/${domainId}/records`, { signal });
 
+export const syncDNSRecords = (domainId: string) =>
+  request<{
+    domain: string;
+    providerType: DNSProviderType;
+    providerName: string;
+    capabilities?: string[];
+    records: DNSRecord[];
+  }>(`/api/domains/${domainId}/records/sync`, {
+    method: 'POST',
+  });
+
 export const createDNSRecord = (domainId: string, data: DNSRecordInput) =>
   request<DNSRecord>(`/api/domains/${domainId}/records`, {
     method: 'POST',

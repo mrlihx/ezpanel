@@ -92,13 +92,48 @@ func (m *Module) acmeChangeDNSRecord(ctx context.Context, domainID, action strin
 	host := cfFQDNToHost(record.Name, dom.Domain)
 	switch action {
 	case "present":
-		_, err := client.CreateRecord(ctx, dom, DNSRecordInput{
+		ttl := 120
+		if p.Provider == ProviderAliyun {
+			ttl = 600
+		}
+		input := DNSRecordInput{
 			Host:   host,
 			Type:   "TXT",
 			Value:  record.Value,
-			TTL:    120,
+			TTL:    ttl,
 			Remark: "EzPanel ACME DNS-01",
-		})
+		}
+		if recs, listErr := client.ListRecords(ctx, dom); listErr == nil {
+			targetVal := strings.Trim(record.Value, `"`)
+			orderValues := certificate.ChallengeValuesFromContext(ctx)
+			var stale *DNSRecord
+			for i := range recs {
+				r := &recs[i]
+				if !strings.EqualFold(r.Type, "TXT") || !strings.EqualFold(r.Host, host) {
+					continue
+				}
+				existingVal := strings.Trim(r.Value, `"`)
+				if existingVal == targetVal {
+					if r.Status == "disabled" {
+						return client.SetRecordStatus(ctx, dom, r.ID, true)
+					}
+					return nil
+				}
+				if stale == nil && !orderValues[existingVal] {
+					stale = r
+				}
+			}
+			if stale != nil {
+				if _, err := client.UpdateRecord(ctx, dom, stale.ID, input); err != nil {
+					return err
+				}
+				if stale.Status == "disabled" {
+					return client.SetRecordStatus(ctx, dom, stale.ID, true)
+				}
+				return nil
+			}
+		}
+		_, err := client.CreateRecord(ctx, dom, input)
 		return err
 	case "remove":
 		recs, err := client.ListRecords(ctx, dom)

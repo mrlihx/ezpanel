@@ -17,7 +17,7 @@ type mockAlertSender struct {
 	body  string
 }
 
-func (s *mockAlertSender) SendAlert(_ context.Context, title, message string) error {
+func (s *mockAlertSender) SendAlert(_ context.Context, _ []string, title, message string) error {
 	s.calls++
 	s.title = title
 	s.body = message

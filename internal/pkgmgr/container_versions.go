@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -72,43 +74,106 @@ func containerTagPattern(id string) *regexp.Regexp {
 	}
 }
 
+var registryNextLinkRe = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="?next"?`)
+
+func fetchMirrorTagsPage(ctx context.Context, address string) ([]string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("User-Agent", softwareUserAgent)
+	client := &http.Client{
+		Timeout:   4 * time.Second,
+		Transport: sharedSourceTransport,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) > 5 || r.URL.Scheme != "https" {
+				return localize.Error("error.only_https_is_allowed_to_re_direct")
+			}
+			return nil
+		},
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("http %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	if err != nil || len(data) > 8<<20 {
+		return nil, "", fmt.Errorf("read failed")
+	}
+	var payload struct {
+		Tags []string `json:"tags"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, "", err
+	}
+	nextURL := ""
+	if link := res.Header.Get("Link"); link != "" {
+		if m := registryNextLinkRe.FindStringSubmatch(link); len(m) == 2 {
+			if base, err := url.Parse(address); err == nil {
+				if ref, err := url.Parse(strings.TrimSpace(m[1])); err == nil {
+					nextURL = base.ResolveReference(ref).String()
+				}
+			}
+		}
+	}
+	return payload.Tags, nextURL, nil
+}
+
 func (m *Manager) refreshFromMirrors(ctx context.Context, id, image, namespace, repository string, best map[string]Release) bool {
 	mirrors := m.DockerMirrors()
 	if len(mirrors) == 0 {
 		return false
 	}
 	pattern := containerTagPattern(id)
+	const maxPages = 15
 	for _, mirror := range mirrors {
-		address := strings.TrimRight(mirror, "/") + "/v2/" + namespace + "/" + repository + "/tags/list"
-		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		data, err := m.sourceRequest(probeCtx, address, 8<<20)
-		cancel()
-		if err != nil {
-			continue
-		}
-		var payload struct {
-			Tags []string `json:"tags"`
-		}
-		if err := json.Unmarshal(data, &payload); err != nil || len(payload.Tags) == 0 {
-			continue
-		}
-		for _, tagName := range payload.Tags {
-			match := pattern.FindStringSubmatch(tagName)
-			if match == nil {
-				continue
+		address := strings.TrimRight(mirror, "/") + "/v2/" + namespace + "/" + repository + "/tags/list?n=1000"
+		matchedBranches := make(map[string]bool, len(best))
+		truncated := false
+		pagesFetched := 0
+		for page := 0; page < maxPages && address != ""; page++ {
+			probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			tags, nextURL, err := fetchMirrorTagsPage(probeCtx, address)
+			cancel()
+			if err != nil {
+				if pagesFetched > 0 {
+					truncated = true
+				}
+				break
 			}
-			ver := match[1]
-			branch := containerBranch(id, ver)
-			candidate, exists := best[branch]
-			if !exists {
-				continue
+			pagesFetched++
+			for _, tagName := range tags {
+				match := pattern.FindStringSubmatch(tagName)
+				if match == nil {
+					continue
+				}
+				ver := match[1]
+				branch := containerBranch(id, ver)
+				candidate, exists := best[branch]
+				if !exists {
+					continue
+				}
+				matchedBranches[branch] = true
+				if newerContainerRelease(id, ver, candidate.Version) {
+					candidate.Version, candidate.URL = ver, image+":"+tagName
+					best[branch] = candidate
+				}
 			}
-			if newerContainerRelease(id, ver, candidate.Version) {
-				candidate.Version, candidate.URL = ver, image+":"+tagName
-				best[branch] = candidate
+			if nextURL == "" || nextURL == address {
+				break
+			}
+			address = nextURL
+			if page == maxPages-1 {
+				truncated = true
 			}
 		}
-		return true
+		if len(matchedBranches) > 0 && (!truncated || len(matchedBranches) == len(best)) {
+			return true
+		}
 	}
 	return false
 }
@@ -312,13 +377,13 @@ func (m *Manager) StartDailyUpdateCheck(ctx context.Context) {
 	runOnce := func(interval time.Duration) {
 		for _, app := range applications {
 			id := app.id
-			if !UsesDocker(id) && m.repository(id).index == "" {
+			if !UsesDocker(id) && !isHostTool(id) && m.repository(id).index == "" {
 				continue
 			}
 			if ctx.Err() != nil {
 				return
 			}
-			if info := m.VersionInfo(id); !info.SyncedAt.IsZero() && time.Since(info.SyncedAt) < 20*time.Hour {
+			if info := m.VersionInfo(id); !info.SyncedAt.IsZero() && time.Since(info.SyncedAt) < 3*time.Hour {
 				continue
 			}
 			reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -334,7 +399,7 @@ func (m *Manager) StartDailyUpdateCheck(ctx context.Context) {
 
 	runOnce(2 * time.Second)
 
-	ticker := time.NewTicker(24 * time.Hour)
+	ticker := time.NewTicker(4 * time.Hour)
 	defer ticker.Stop()
 	for {
 		select {

@@ -419,6 +419,7 @@ CREATE TABLE IF NOT EXISTS alert_rules (
   interval_seconds INTEGER NOT NULL,
   max_daily INTEGER NOT NULL,
   days INTEGER NOT NULL,
+  threshold REAL NOT NULL DEFAULT 0,
   state TEXT NOT NULL,
   last_checked_at DATETIME,
   next_check_at DATETIME NOT NULL,

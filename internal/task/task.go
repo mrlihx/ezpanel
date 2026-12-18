@@ -42,6 +42,7 @@ type moduleTaskState struct {
 
 type Meta struct {
 	Module, Action, Target, ResourceID, CronJobID, Username, IP, LockKey string
+	MaxHistory                                                           int
 	TargetEvent                                                          localize.Event
 }
 type ItemResult struct {
@@ -66,6 +67,7 @@ type Manager struct {
 	wg           sync.WaitGroup
 	secrets      []string
 	eventMu      sync.Mutex
+	historyMu    sync.Mutex
 	listeners    map[string]map[chan struct{}]struct{}
 	moduleStates map[string]moduleTaskState
 	completed    func(store.Task)
@@ -125,6 +127,7 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Manager, error) 
 				if e := tx.Model(&store.CronJob{}).Where("id = ?", *r.CronJobID).Updates(map[string]any{"last_status": "interrupted"}).Error; e != nil {
 					return e
 				}
+				return nil
 			}
 			return store.QueueTaskAudit(tx, store.OpLog{Module: r.Module, Action: r.Action, Target: r.Target, ResourceID: r.ResourceID, TaskID: &r.ID, Phase: "completed", ErrorCode: r.ErrorCode, ErrorMsg: r.ErrorMsg, CreatedAt: now})
 		}); e != nil {
@@ -278,6 +281,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 	if meta.Username != "" {
 		username = &meta.Username
 	}
+	skipAutoCronAudit := row.CronJobID != nil && username == nil
 	audit := func(phase string, success bool) store.OpLog {
 		return store.OpLog{Username: username, IP: meta.IP, Module: row.Module, Action: row.Action, Target: row.Target, ResourceID: row.ResourceID, TaskID: &id, Phase: phase, Success: success, ErrorCode: row.ErrorCode, ErrorMsg: row.ErrorMsg, CreatedAt: time.Now().UTC()}
 	}
@@ -289,6 +293,9 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 			if e := tx.Model(&store.CronJob{}).Where("id = ?", *row.CronJobID).Updates(map[string]any{"last_status": "running", "last_run_at": row.StartedAt}).Error; e != nil {
 				return e
 			}
+		}
+		if skipAutoCronAudit {
+			return nil
 		}
 		return store.QueueTaskAudit(tx, audit("submitted", true))
 	})
@@ -425,17 +432,33 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		}
 		now := time.Now().UTC()
 		row.FinishedAt = &now
+		cronArchived := false
+		if row.CronJobID != nil {
+			cronArchived = m.archiveCronRun(row, meta.MaxHistory) == nil
+		}
 		e := m.db.Transaction(func(tx *gorm.DB) error {
-			if e := tx.Save(&row).Error; e != nil {
-				return e
-			}
 			if row.CronJobID != nil {
 				if e := tx.Model(&store.CronJob{}).Where("id = ?", *row.CronJobID).Update("last_status", row.Status).Error; e != nil {
 					return e
 				}
+				if cronArchived {
+					if delErr := tx.Delete(&store.Task{}, "id = ?", row.ID).Error; delErr != nil {
+						return delErr
+					}
+				} else if e := tx.Save(&row).Error; e != nil {
+					return e
+				}
+			} else if e := tx.Save(&row).Error; e != nil {
+				return e
+			}
+			if skipAutoCronAudit {
+				return nil
 			}
 			return store.QueueTaskAudit(tx, audit("completed", row.Status == "success"))
 		})
+		if e == nil && row.CronJobID == nil {
+			m.pruneNonCronTasks()
+		}
 		if e != nil {
 			slog.Error("runtime.end_of_task_saving_failed", "taskId", id)
 		} else {
@@ -638,13 +661,19 @@ func (m *Manager) accessibleTaskOrigins(session auth.Session) *gorm.DB {
 
 func (m *Manager) taskForRequest(c *gin.Context) (store.Task, bool) {
 	var row store.Task
-	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", c.Param("taskId")).Error; err != nil {
+	taskID := c.Param("taskId")
+	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", taskID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.FailEvent(c, response.NotFound, "api.task_not_found")
+			if archived, ok := m.findArchivedTaskByID(taskID); ok {
+				row = archived
+			} else {
+				response.FailEvent(c, response.NotFound, "api.task_not_found")
+				return row, false
+			}
 		} else {
 			response.Fail(c, response.Internal, "")
+			return row, false
 		}
-		return row, false
 	}
 	if row.Module == "file" && !auth.RequireFileSession(c) {
 		return row, false

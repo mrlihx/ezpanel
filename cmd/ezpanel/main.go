@@ -214,7 +214,7 @@ func run(args []string) error {
 		debug.SetGCPercent(50)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(48 << 20)
+		debug.SetMemoryLimit(32 << 20)
 	}
 	a, e := auth.New(db, cfg)
 	if e != nil {
@@ -432,11 +432,14 @@ func run(args []string) error {
 	crons.SetBlockedPorts(func() []int { return append(managementPorts(), cfg.Current().Port) })
 	alertModule := alerts.New(db, cfg, packages, managementPorts)
 	defer alertModule.StopUptime()
+	alertModule.SetPublicIP(metrics.PublicIP)
 	alertModule.SetNotificationProviders(plugins)
 	alertModule.SetPluginChecks(plugins)
 	certificates.SetAlertCleanup(alertModule.RemoveCertificateAlerts)
 	wafMod.SetAlertSender(alertModule)
 	a.SetAlertSender(alertModule)
+	security.SetAlertSender(alertModule)
+	go security.RunSSHLoginAlertMonitor(ctx)
 	nodes.SetAlertSender(alertModule)
 	go nodes.RunAlertMonitor(ctx)
 	domains.SetAlertSender(alertModule.SendSystemNotice)
@@ -485,6 +488,7 @@ func run(args []string) error {
 		slog.Warn("runtime.upgrading_of_website_configuration_failed", "error", err)
 	}
 	go websites.StartProjectsOnBoot(ctx)
+	go websites.RunSiteLogRotation(ctx)
 	go packages.RunDatabaseLogRotation(ctx)
 	go alertModule.Run(ctx)
 	go wafMod.Run(ctx)
@@ -615,9 +619,9 @@ type cronAlertAdapter struct {
 	alerts *alerts.Module
 }
 
-func (c cronAlertAdapter) SendAlert(ctx context.Context, title, message string) error {
+func (c cronAlertAdapter) SendAlert(ctx context.Context, channelIDs []string, title, message string) error {
 	if c.alerts == nil {
 		return nil
 	}
-	return c.alerts.SendSystemNotice(ctx, "cron-failure", nil, title, message)
+	return c.alerts.SendSystemNotice(ctx, "cron-failure", channelIDs, title, message)
 }

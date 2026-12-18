@@ -57,6 +57,7 @@ import {
   testNodeConnection,
   updateNode,
 } from '../../api/node';
+import { panelStatus } from '../../api/sysinfo';
 import { useAuth, useIsAdmin } from '../../stores/auth';
 import {
   LOCAL_NODE_ID,
@@ -344,6 +345,19 @@ export default function NodesCenterPage() {
     [nodesQuery.data?.groups],
   );
   const masterVersion = nodesQuery.data?.masterVersion ?? '';
+  const panelStatusQuery = useQuery({
+    queryKey: ['panel-status'],
+    queryFn: ({ signal }) => panelStatus(signal),
+    staleTime: 60_000,
+  });
+  const latestTargetVersion = useMemo(() => {
+    const latest = panelStatusQuery.data?.latestVersion ?? '';
+    if (!latest || latest.includes('dev')) return masterVersion;
+    if (!masterVersion || masterVersion.includes('dev')) return latest;
+    return compareSemverLoose(latest, masterVersion) > 0
+      ? latest
+      : masterVersion;
+  }, [masterVersion, panelStatusQuery.data?.latestVersion]);
 
   const stats = useMemo(() => {
     let online = 0;
@@ -861,7 +875,7 @@ export default function NodesCenterPage() {
                   !nodes.some(
                     (n) =>
                       n.id !== LOCAL_NODE_ID &&
-                      isBehindMaster(n.lastVersion, masterVersion),
+                      isBehindMaster(n.lastVersion, latestTargetVersion),
                   )
                 }
                 onClick={() =>
@@ -870,7 +884,7 @@ export default function NodesCenterPage() {
                       .filter(
                         (n) =>
                           n.id !== LOCAL_NODE_ID &&
-                          isBehindMaster(n.lastVersion, masterVersion),
+                          isBehindMaster(n.lastVersion, latestTargetVersion),
                       )
                       .map((n) => n.id),
                   )
@@ -946,8 +960,7 @@ export default function NodesCenterPage() {
             {filteredNodes.map((n) => {
               const isLocal = n.id === LOCAL_NODE_ID;
               const exp = expiryMeta(n.expiresAt);
-              const behind =
-                !isLocal && isBehindMaster(n.lastVersion, masterVersion);
+              const behind = isBehindMaster(n.lastVersion, latestTargetVersion);
               const moreMenu = cardActionsMenu(n);
               return (
                 <Card
@@ -1002,15 +1015,35 @@ export default function NodesCenterPage() {
                         </Tag>
                       )}
                       {n.lastVersion && (
-                        <Tag
-                          color={behind ? 'orange' : 'default'}
-                          style={{ marginInlineEnd: 0 }}
+                        <Tooltip
+                          title={
+                            behind && latestTargetVersion
+                              ? translate('ui.node_upgrade_available_tip', latestTargetVersion)
+                              : undefined
+                          }
                         >
-                          v{n.lastVersion}
-                          {behind
-                            ? ` · ${translate('ui.node_upgradable')}`
-                            : ''}
-                        </Tag>
+                          <Tag
+                            color={behind ? 'red' : 'default'}
+                            style={{
+                              marginInlineEnd: 0,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              cursor:
+                                behind && !isLocal && isAdmin
+                                  ? 'pointer'
+                                  : undefined,
+                            }}
+                            onClick={
+                              behind && !isLocal && isAdmin
+                                ? () => setUpdatingNode(n)
+                                : undefined
+                            }
+                          >
+                            {behind && <ArrowUp size={12} />}
+                            <span>v{n.lastVersion}</span>
+                          </Tag>
+                        </Tooltip>
                       )}
                       {!isLocal && (
                         <Tooltip
@@ -1310,14 +1343,37 @@ export default function NodesCenterPage() {
                   title: translate('ui.node_version_col'),
                   dataIndex: 'lastVersion',
                   render: (v: string, n) => {
-                    const behind =
-                      n.id !== LOCAL_NODE_ID &&
-                      isBehindMaster(v, masterVersion);
+                    const isLocal = n.id === LOCAL_NODE_ID;
+                    const behind = isBehindMaster(v, latestTargetVersion);
                     return v ? (
-                      <Tag color={behind ? 'orange' : 'default'}>
-                        v{v}
-                        {behind ? ` · ${translate('ui.node_upgradable')}` : ''}
-                      </Tag>
+                      <Tooltip
+                        title={
+                          behind && latestTargetVersion
+                            ? translate('ui.node_upgrade_available_tip', latestTargetVersion)
+                            : undefined
+                        }
+                      >
+                        <Tag
+                          color={behind ? 'red' : 'default'}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 3,
+                            cursor:
+                              behind && !isLocal && isAdmin
+                                ? 'pointer'
+                                : undefined,
+                          }}
+                          onClick={
+                            behind && !isLocal && isAdmin
+                              ? () => setUpdatingNode(n)
+                              : undefined
+                          }
+                        >
+                          {behind && <ArrowUp size={12} />}
+                          <span>v{v}</span>
+                        </Tag>
+                      </Tooltip>
                     ) : (
                       '—'
                     );

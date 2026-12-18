@@ -17,6 +17,7 @@ import {
 } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  alertChannelOptionLabel,
   alertChannels,
   alertRules,
   alertTargets,
@@ -33,15 +34,29 @@ import ContentSizedTable from '../../components/ContentSizedTable';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import { formatTime } from '../../utils/format';
 
-const kinds = {
+const kinds: Record<AlertRuleKind, string> = {
+  resource: '主机资源阈值',
+  docker: 'Docker 容器异常',
   service: translate('ui.the_service_is_abnormal'),
   project: translate('ui.project_anomaly'),
-  certificate: translate('ui.certificate_expiration'),
+  port: '端口 / 进程存活',
+  bandwidth: '网络带宽突增',
   plugin: translate('ui.plugin_test'),
+  certificate: translate('ui.certificate_expiration'),
 };
-const kindOptions = Object.entries(kinds).map(([value, label]) => ({
+const kindOptions = (
+  [
+    'resource',
+    'docker',
+    'service',
+    'project',
+    'port',
+    'bandwidth',
+    'plugin',
+  ] as AlertRuleKind[]
+).map((value) => ({
   value,
-  label,
+  label: kinds[value],
 }));
 const states = {
   pending: { label: translate('ui.pending_examination'), color: 'default' },
@@ -67,28 +82,29 @@ function AlertRuleEditor({
   openChannels: () => void;
 }) {
   const [form] = Form.useForm<AlertRuleInput>();
-  const kind = Form.useWatch('kind', form) ?? rule?.kind ?? 'service';
+  const kind = Form.useWatch('kind', form) ?? rule?.kind ?? 'resource';
+  const targetVal = Form.useWatch('target', form) ?? rule?.target ?? '';
   const targets = useQuery({
     queryKey: ['settings-alerts', 'targets', kind],
     queryFn: () => alertTargets(kind),
+    enabled: kind !== 'port',
   });
   const channelOptions = channels.map((channel) => ({
     value: channel.id,
-    label: channel.enabled
-      ? channel.name
-      : translate('ui.disable', channel.name),
+    label: alertChannelOptionLabel(channel),
   }));
   const initialValues: Partial<AlertRuleInput> = rule
-    ? { ...rule, days: rule.days || 7 }
+    ? { ...rule, days: rule.days || 7, threshold: rule.threshold || 85 }
     : {
         enabled: true,
-        kind: 'service',
+        kind: 'resource',
         channelIds: channels
           .filter((channel) => channel.enabled && channel.isDefault)
           .map((channel) => channel.id),
-        intervalSeconds: 600,
-        maxDaily: 1,
+        intervalSeconds: 300,
+        maxDaily: 3,
         days: 7,
+        threshold: 85,
       };
   return (
     <Modal
@@ -107,10 +123,23 @@ function AlertRuleEditor({
       <ApplicationSettingsForm<AlertRuleInput>
         form={form}
         initialValues={initialValues}
-        onValuesChange={(values) => {
-          if (values.kind) form.setFieldValue('target', undefined);
+        onValuesChange={(values, all) => {
+          if (values.kind) {
+            form.setFieldValue('target', undefined);
+            if (values.kind === 'resource') form.setFieldValue('threshold', 85);
+            else if (values.kind === 'bandwidth')
+              form.setFieldValue('threshold', 50);
+          } else if (values.target && all.kind === 'resource') {
+            form.setFieldValue('threshold', values.target === 'load' ? 4 : 85);
+          }
         }}
-        onFinish={(data) => onSave({ ...data, days: data.days ?? 7 })}
+        onFinish={(data) =>
+          onSave({
+            ...data,
+            days: data.days ?? 7,
+            threshold: data.threshold ?? 0,
+          })
+        }
       >
         <Form.Item
           name="title"
@@ -129,51 +158,82 @@ function AlertRuleEditor({
         <Form.Item
           name="target"
           label={
-            kind === 'certificate'
-              ? translate('ui.https_website')
+            kind === 'port'
+              ? '端口或进程名'
               : translate('ui.check_object')
           }
-          rules={[{ required: true }]}
+          rules={[{ required: true, whitespace: kind === 'port' }]}
           extra={
-            targets.error && (
-              <Button
-                type="link"
-                size="small"
-                onClick={() => void targets.refetch()}
-              >
-                {targets.error.message}
-                {translate('ui.click_to_try_again')}
-              </Button>
+            kind === 'port' ? (
+              '支持 tcp:端口号（如 tcp:6379 或直接填 6379）或 proc:进程名（如 proc:nginx）'
+            ) : (
+              targets.error && (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => void targets.refetch()}
+                >
+                  {targets.error.message}
+                  {translate('ui.click_to_try_again')}
+                </Button>
+              )
             )
           }
         >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            loading={targets.isFetching}
-            placeholder={translate('ui.select_the_object_to_check')}
-            notFoundContent={
-              targets.isFetching
-                ? translate('ui.loading_2')
-                : translate('ui.no_available_targets')
-            }
-            options={targets.data?.list.map(({ id, name }) => ({
-              value: id,
-              label: name,
-            }))}
-          />
+          {kind === 'port' ? (
+            <Input placeholder="tcp:6379 或 proc:nginx" maxLength={128} />
+          ) : (
+            <Select
+              showSearch
+              optionFilterProp="label"
+              loading={targets.isFetching}
+              placeholder={translate('ui.select_the_object_to_check')}
+              notFoundContent={
+                targets.isFetching
+                  ? translate('ui.loading_2')
+                  : translate('ui.no_available_targets')
+              }
+              options={targets.data?.list.map(({ id, name }) => ({
+                value: id,
+                label: name,
+              }))}
+            />
+          )}
         </Form.Item>
-        {kind === 'certificate' && (
+        {kind === 'resource' && (
           <Form.Item
-            name="days"
-            label={translate('ui.expiry_threshold')}
-            rules={[{ required: true, type: 'integer', min: 1, max: 365 }]}
+            name="threshold"
+            label="触发阈值"
+            rules={[
+              {
+                required: true,
+                type: 'number',
+                min: 0.1,
+                max: targetVal === 'load' ? 1000 : 100,
+              },
+            ]}
           >
             <InputNumber
-              min={1}
-              max={365}
-              precision={0}
-              addonAfter={translate('ui.days_3')}
+              min={0.1}
+              max={targetVal === 'load' ? 1000 : 100}
+              step={targetVal === 'load' ? 0.5 : 5}
+              addonAfter={targetVal === 'load' ? 'Load1' : '%'}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
+        )}
+        {kind === 'bandwidth' && (
+          <Form.Item
+            name="threshold"
+            label="带宽阈值"
+            rules={[{ required: true, type: 'number', min: 0.1, max: 100000 }]}
+          >
+            <InputNumber
+              min={0.1}
+              max={100000}
+              step={5}
+              addonAfter="MB/s"
+              style={{ width: '100%' }}
             />
           </Form.Item>
         )}
@@ -253,7 +313,14 @@ export default function AlertRules({
     queryKey: ['settings-alerts', 'rules', page, size, kind, status, keyword],
     queryFn: ({ signal }) =>
       alertRules(
-        { page, page_size: size, kind, state: status, keyword },
+        {
+          page,
+          page_size: size,
+          kind,
+          excludeKind: 'certificate',
+          state: status,
+          keyword,
+        },
         signal,
       ),
     enabled: active,
@@ -264,7 +331,9 @@ export default function AlertRules({
     queryFn: alertChannels,
   });
   const channelList = channels.data?.list ?? [];
-  const channelNames = new Map(channelList.map(({ id, name }) => [id, name]));
+  const channelNames = new Map(
+    channelList.map((ch) => [ch.id, alertChannelOptionLabel(ch)]),
+  );
   const refresh = () =>
     client.invalidateQueries({ queryKey: ['settings-alerts', 'rules'] });
   const save = useMutation({
@@ -404,8 +473,17 @@ export default function AlertRules({
           {
             title: translate('ui.trigger_condition'),
             key: 'condition',
-            render: (_, row) =>
-              `${row.targetName || row.target} · ${row.kind === 'certificate' ? translate('ui.expires_in_days_or_less', row.days) : kinds[row.kind]}`,
+            render: (_, row) => {
+              const targetLabel = row.targetName || row.target;
+              if (row.kind === 'resource') {
+                const unit = row.target === 'load' ? '' : '%';
+                return `${targetLabel} ≥ ${row.threshold ?? 0}${unit}`;
+              }
+              if (row.kind === 'bandwidth') {
+                return `${targetLabel} ≥ ${row.threshold ?? 0} MB/s`;
+              }
+              return `${targetLabel} · ${kinds[row.kind] ?? row.kind}`;
+            },
           },
           {
             title: translate('ui.enable'),

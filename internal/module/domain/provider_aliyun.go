@@ -234,7 +234,7 @@ func (c *aliyunClient) CreateRecord(ctx context.Context, zone HostedDomain, rec 
 		host = "@"
 	}
 	ttl := rec.TTL
-	if ttl <= 0 {
+	if ttl < 600 {
 		ttl = 600
 	}
 	line := strings.TrimSpace(rec.Line)
@@ -291,7 +291,7 @@ func (c *aliyunClient) UpdateRecord(ctx context.Context, _ HostedDomain, recordI
 		host = "@"
 	}
 	ttl := rec.TTL
-	if ttl <= 0 {
+	if ttl < 600 {
 		ttl = 600
 	}
 	line := strings.TrimSpace(rec.Line)

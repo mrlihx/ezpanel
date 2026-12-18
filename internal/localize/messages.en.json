@@ -3877,7 +3877,7 @@
   "error.webhook_connection_failed_check_the_target_address": "Webhook connection failed, check the target address, certificate or network",
   "error.webhook_is_not_valid_for_header_name": "Webhook is not valid for header name or value",
   "error.webhook_jobs_require_jobs_webhook_permissions_and": "Webhook jobs require jobs.webhook permissions and mandatory secret fields without default WEBHOOK_SECRET",
-  "error.webhook_parameter_should_be_a_json_object": "Webhook parameter should be a JSON object",
+  "error.webhook_parameter_should_be_a_json_object": "Webhook parameters must be a JSON object or key=value lines",
   "error.webhook_request_header_contains_reserved_fields": "Webhook Request Header contains reserved fields",
   "error.webhook_request_must_be_formatted_as_json": "Webhook request must be formatted as JSON or form",
   "error.webhook_requested_header_duplicate": "Webhook requested header duplicate",
@@ -4909,5 +4909,8 @@
   "website.delete_files.directory_referenced": "Another website still uses this directory.",
   "website.delete_files.proxy_has_no_directory": "Reverse proxy sites have no site directory.",
   "website.maintenance.message": "This site is undergoing scheduled maintenance. Please try again shortly.",
-  "website.maintenance.title": "Site maintenance"
+  "website.maintenance.title": "Site maintenance",
+  "error.node_alert_offline_minutes_invalid": "Offline duration threshold must be between 1 and 1440 minutes",
+  "error.cron_second_interval_min": "Second-level cron interval cannot be less than 3 seconds",
+  "cron.schedule.every_seconds": "Every %s seconds"
 }

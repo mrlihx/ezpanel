@@ -3877,7 +3877,7 @@
   "error.webhook_connection_failed_check_the_target_address": "Webhook 连接失败，请检查目标地址、证书或网络",
   "error.webhook_is_not_valid_for_header_name": "Webhook 请求头名称或值无效",
   "error.webhook_jobs_require_jobs_webhook_permissions_and": "Webhook 任务需要 jobs.webhook 权限及无默认值的必填秘密字段 WEBHOOK_SECRET",
-  "error.webhook_parameter_should_be_a_json_object": "Webhook 参数须为 JSON 对象",
+  "error.webhook_parameter_should_be_a_json_object": "Webhook 参数须为 JSON 对象或每行 key=value 格式",
   "error.webhook_request_header_contains_reserved_fields": "Webhook 请求头包含保留字段",
   "error.webhook_request_must_be_formatted_as_json": "Webhook 请求格式须为 JSON 或表单",
   "error.webhook_requested_header_duplicate": "Webhook 请求头名称重复",
@@ -4909,5 +4909,8 @@
   "website.delete_files.directory_referenced": "目录仍被其他站点引用",
   "website.delete_files.proxy_has_no_directory": "反向代理没有站点目录",
   "website.maintenance.message": "系统正在进行例行维护升级，预计很快恢复访问，请稍后再试。",
-  "website.maintenance.title": "站点维护中"
+  "website.maintenance.title": "站点维护中",
+  "error.node_alert_offline_minutes_invalid": "离线时长阈值须在 1 到 1440 分钟之间",
+  "error.cron_second_interval_min": "秒级计划任务执行间隔不能小于 3 秒",
+  "cron.schedule.every_seconds": "每 %s 秒"
 }

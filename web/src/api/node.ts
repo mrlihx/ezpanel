@@ -207,8 +207,10 @@ export const saveUserNodeGrants = (userId: number, nodeIds: string[]) =>
 export type NodeAlertConfig = {
   enabled: boolean;
   intervalSeconds: number;
+  nodeIds: string[];
   channelIds: string[];
   notifyOffline: boolean;
+  offlineMinutes: number;
   notifyExpiry: boolean;
   expiryDays: number;
 };

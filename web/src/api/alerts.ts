@@ -3,11 +3,35 @@ import { request } from './client';
 
 const alerts = '/api/settings/alerts';
 
-export type AlertChannelKind = 'email' | 'webhook' | `plugin:${string}`;
+export type AlertChannelKind =
+  | 'email'
+  | 'webhook'
+  | 'telegram'
+  | `plugin:${string}`;
 
 export function alertChannelName(kind: AlertChannelKind) {
   if (kind === 'email') return translate('ui.email_address');
+  if (kind === 'telegram') return 'Telegram';
   return kind === 'webhook' ? 'Webhook' : kind.slice(7);
+}
+
+export function alertChannelOptionLabel(channel: {
+  kind: AlertChannelKind | string;
+  name: string;
+  enabled?: boolean;
+}) {
+  const typeLabel =
+    channel.kind === 'email'
+      ? translate('ui.email_address')
+      : channel.kind === 'webhook'
+        ? 'Webhook'
+        : channel.kind === 'telegram'
+          ? 'Telegram'
+          : channel.kind.startsWith('plugin:')
+            ? channel.kind.slice(7)
+            : channel.kind;
+  const full = `[${typeLabel}] ${channel.name}`;
+  return channel.enabled === false ? translate('ui.disable', full) : full;
 }
 
 export type AlertChannelInput = {
@@ -29,12 +53,15 @@ export type AlertChannelInput = {
   verifyTLS?: boolean;
   params?: string;
   headers?: string;
+  botToken?: string;
+  chatId?: string;
+  apiBase?: string;
   target?: string;
 };
 
 export type AlertChannel = Omit<
   AlertChannelInput,
-  'password' | 'clearPassword' | 'url' | 'params' | 'headers'
+  'password' | 'clearPassword' | 'url'
 > & {
   id: string;
   hasPassword?: boolean;
@@ -42,9 +69,18 @@ export type AlertChannel = Omit<
   webhookAddress?: string;
   hasParams?: boolean;
   hasHeaders?: boolean;
+  hasBotToken?: boolean;
 };
 
-export type AlertRuleKind = 'service' | 'project' | 'certificate' | 'plugin';
+export type AlertRuleKind =
+  | 'service'
+  | 'project'
+  | 'certificate'
+  | 'plugin'
+  | 'resource'
+  | 'docker'
+  | 'port'
+  | 'bandwidth';
 
 export type AlertRuleInput = {
   title: string;
@@ -55,6 +91,7 @@ export type AlertRuleInput = {
   intervalSeconds: number;
   maxDaily: number;
   days: number;
+  threshold?: number;
 };
 
 export type AlertRule = AlertRuleInput & {
@@ -104,11 +141,54 @@ export function testAlertChannel(id: string) {
   );
 }
 
+export type AlertTemplateKind = 'email' | 'webhook' | 'telegram';
+
+export type AlertTemplate = {
+  kind: AlertTemplateKind;
+  title: string;
+  body: string;
+  updatedAt?: string;
+};
+
+export type AlertTemplatesResponse = {
+  email: AlertTemplate;
+  webhook: AlertTemplate;
+  telegram: AlertTemplate;
+  defaults: {
+    email: AlertTemplate;
+    webhook: AlertTemplate;
+    telegram: AlertTemplate;
+  };
+};
+
+export function alertTemplates() {
+  return request<AlertTemplatesResponse>(`${alerts}/templates`, {
+    silentError: true,
+  });
+}
+
+export function saveAlertTemplate(
+  kind: AlertTemplateKind,
+  data: { title: string; body: string },
+) {
+  return request<AlertTemplate>(`${alerts}/templates/${kind}`, {
+    method: 'PUT',
+    data,
+  });
+}
+
+export function resetAlertTemplate(kind: AlertTemplateKind) {
+  return request<AlertTemplate>(`${alerts}/templates/${kind}/reset`, {
+    method: 'POST',
+  });
+}
+
 export function alertRules(
   params: {
     page?: number;
     page_size?: number;
     kind?: AlertRuleKind;
+    excludeKind?: AlertRuleKind;
     state?: string;
     keyword?: string;
     id?: string;

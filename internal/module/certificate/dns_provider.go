@@ -2,8 +2,10 @@ package certificate
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"ezpanel/internal/localize"
@@ -68,7 +70,29 @@ func (m *Module) DNSProviderInUse(id string) error {
 	return nil
 }
 
+type acmeChallengeValuesKey struct{}
+
+func withACMEOrderChallenges(ctx context.Context, challenges []challenge) context.Context {
+	values := make(map[string]bool, len(challenges))
+	for _, item := range challenges {
+		if v := strings.Trim(item.Value, `"`); v != "" {
+			values[v] = true
+		}
+	}
+	return context.WithValue(ctx, acmeChallengeValuesKey{}, values)
+}
+
+// ChallengeValuesFromContext 返回当前 ACME 订单中所有待校验的 TXT 记录值集合。
+func ChallengeValuesFromContext(ctx context.Context) map[string]bool {
+	if ctx == nil {
+		return nil
+	}
+	values, _ := ctx.Value(acmeChallengeValuesKey{}).(map[string]bool)
+	return values
+}
+
 func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []challenge, log *task.Log) (func(), error) {
+	ctx = withACMEOrderChallenges(ctx, challenges)
 	records := make([]DNSRecord, 0, len(challenges))
 	cleanup := func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -76,12 +100,15 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 		for _, record := range records {
 			if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "remove", record); err != nil {
 				log.Event(localize.New("task.could_not_clear_dns_validation_record", record.Name))
+			} else {
+				log.Line(fmt.Sprintf("已清理临时 DNS TXT 记录: %s = %s", record.Name, record.Value))
 			}
 		}
 	}
 	for _, item := range challenges {
 		record := DNSRecord{Name: item.RecordName, Value: item.Value}
 		records = append(records, record)
+		log.Line(fmt.Sprintf("正在提交 DNS TXT 记录 (%s): %s = %s", pluginID, record.Name, record.Value))
 		if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "present", record); err != nil {
 			return cleanup, err
 		}
@@ -89,15 +116,16 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 	if len(records) == 0 {
 		return cleanup, nil
 	}
-	log.Event(localize.New("task.dns_plugin_has_been_submitted_to_txt"))
+	log.Line(fmt.Sprintf("已提交 %d 条 DNS TXT 记录，开始等待 DNS 解析生效...", len(records)))
 	wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for _, record := range records {
+		authServers := findAuthoritativeNS(wait, record.Name)
 		for {
-			values, err := net.DefaultResolver.LookupTXT(wait, record.Name+".")
-			if err == nil && slices.Contains(values, record.Value) {
+			if lookupTXTMatched(wait, record.Name, record.Value, authServers) {
+				log.Line(fmt.Sprintf("DNS TXT 记录已生效: %s = %s", record.Name, record.Value))
 				break
 			}
 			select {
@@ -108,4 +136,73 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 		}
 	}
 	return cleanup, nil
+}
+
+func findAuthoritativeNS(ctx context.Context, fqdn string) []string {
+	name := strings.TrimSuffix(strings.TrimSpace(fqdn), ".")
+	parts := strings.Split(name, ".")
+	for i := 0; i < len(parts)-1; i++ {
+		zone := strings.Join(parts[i:], ".")
+		subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		nss, err := net.DefaultResolver.LookupNS(subCtx, zone+".")
+		cancel()
+		if err == nil && len(nss) > 0 {
+			out := make([]string, 0, len(nss))
+			for _, ns := range nss {
+				if host := strings.TrimSuffix(strings.TrimSpace(ns.Host), "."); host != "" {
+					out = append(out, net.JoinHostPort(host, "53"))
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+func lookupTXTOnServer(ctx context.Context, addr, fqdn string) ([]string, error) {
+	subCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	r := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 4 * time.Second}).DialContext(ctx, network, addr)
+		},
+	}
+	return r.LookupTXT(subCtx, strings.TrimSuffix(fqdn, ".")+".")
+}
+
+func lookupTXTMatched(ctx context.Context, fqdn, expected string, authServers []string) bool {
+	servers := make([]string, 0, len(authServers)+4)
+	for _, addr := range authServers {
+		if !slices.Contains(servers, addr) {
+			servers = append(servers, addr)
+		}
+	}
+	for _, addr := range []string{"223.5.5.5:53", "1.1.1.1:53", "8.8.8.8:53"} {
+		if !slices.Contains(servers, addr) {
+			servers = append(servers, addr)
+		}
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	found := make(chan bool, len(servers)+1)
+	for _, addr := range servers {
+		go func(server string) {
+			values, err := lookupTXTOnServer(queryCtx, server, fqdn)
+			found <- (err == nil && slices.Contains(values, expected))
+		}(addr)
+	}
+	go func() {
+		values, err := net.DefaultResolver.LookupTXT(queryCtx, strings.TrimSuffix(fqdn, ".")+".")
+		found <- (err == nil && slices.Contains(values, expected))
+	}()
+	for range len(servers) + 1 {
+		if <-found {
+			cancel()
+			return true
+		}
+	}
+	return false
 }

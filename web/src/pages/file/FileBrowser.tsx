@@ -48,6 +48,7 @@ import TransferConflictModal, {
 } from './TransferConflictModal';
 import {
   canPreviewFile,
+  isSQLiteFile,
   files,
   fileTask,
   previewTransfer,
@@ -71,6 +72,7 @@ import FileTable, { isArchive, type FileAction } from './FileList';
 import { useNavigate } from 'react-router-dom';
 import { usePluginList } from '../../api/plugin';
 import FilePreview from './FilePreview';
+import SQLiteViewerModal from './SQLiteViewerModal';
 import FileBatchToolbar from './FileBatchToolbar';
 import DiskUsageModal from './DiskUsageModal';
 import WebDAVModal from './WebDAVModal';
@@ -173,6 +175,7 @@ export default function FileBrowser({
   const [pasteConflict, setPasteConflict] = useState<PasteConflict>();
   const [permission, setPermission] = useState<FileEntry | null>(null);
   const [preview, setPreview] = useState<FileEntry>();
+  const [sqliteEntry, setSqliteEntry] = useState<FileEntry>();
   const [diskUsageOpen, setDiskUsageOpen] = useState(false);
   const [diffTarget, setDiffTarget] = useState<{
     pathA?: string;
@@ -433,6 +436,7 @@ export default function FileBrowser({
     if (entry.protected) return;
     if (entry.isDir || entry.linkIsDir) go(entry.path);
     else if (isArchive(entry)) showOperation('extract', [entry.path]);
+    else if (isSQLiteFile(entry)) setSqliteEntry(entry);
     else if (canPreviewFile(entry)) setPreview(entry);
     else onEditFile(entry.path, entry.match?.line);
   }
@@ -674,6 +678,11 @@ export default function FileBrowser({
             pasteConflict ||
             importing ||
             preview ||
+            sqliteEntry ||
+            diskUsageOpen ||
+            diffTarget ||
+            shareModal.open ||
+            webDAVOpen ||
             trashOpen ||
             taskOpen ||
             opLogsOpen ||
@@ -695,6 +704,7 @@ export default function FileBrowser({
             (key === 'c' || key === 'x') &&
             selection.length
           ) {
+            if (key === 'c' && window.getSelection()?.toString()) return;
             event.preventDefault();
             stageClipboard(
               key === 'c' ? 'copy' : 'move',
@@ -1276,6 +1286,13 @@ export default function FileBrowser({
           entry={preview}
           onClose={() => setPreview(undefined)}
           onEdit={(targetPath) => onEditFile(targetPath)}
+        />
+      )}
+      {sqliteEntry && (
+        <SQLiteViewerModal
+          key={sqliteEntry.path}
+          entry={sqliteEntry}
+          onClose={() => setSqliteEntry(undefined)}
         />
       )}
       {diskUsageOpen && (

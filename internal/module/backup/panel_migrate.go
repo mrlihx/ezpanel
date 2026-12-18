@@ -147,6 +147,7 @@ type panelAlertRuleRecord struct {
 	IntervalSeconds int        `json:"intervalSeconds" gorm:"column:interval_seconds"`
 	MaxDaily        int        `json:"maxDaily" gorm:"column:max_daily"`
 	Days            int        `json:"days" gorm:"column:days"`
+	Threshold       float64    `json:"threshold" gorm:"column:threshold"`
 	State           string     `json:"state" gorm:"column:state"`
 	LastCheckedAt   *time.Time `json:"lastCheckedAt" gorm:"column:last_checked_at"`
 	NextCheckAt     time.Time  `json:"nextCheckAt" gorm:"column:next_check_at"`

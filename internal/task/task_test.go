@@ -135,8 +135,7 @@ func TestShutdownAndAudit(t *testing.T) {
 	}
 	<-started
 	m.Close()
-	var row store.Task
-	db.First(&row, "id = ?", id)
+	row, _ := m.FindCronRun(cron.ID, id)
 	db.First(&cron, "id = ?", cron.ID)
 	if row.Status != "interrupted" || cron.LastStatus == nil || *cron.LastStatus != "interrupted" {
 		t.Fatal(row, cron)

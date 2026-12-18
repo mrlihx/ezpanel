@@ -52,6 +52,12 @@ func Open(path string) (*gorm.DB, error) {
 	if e = db.Exec("PRAGMA busy_timeout=5000").Error; e != nil {
 		return fail(e)
 	}
+	if e = db.Exec("PRAGMA cache_size=-1000").Error; e != nil {
+		return fail(e)
+	}
+	if e = db.Exec("PRAGMA temp_store=FILE").Error; e != nil {
+		return fail(e)
+	}
 	if e = db.Exec(schema).Error; e != nil {
 		return fail(e)
 	}

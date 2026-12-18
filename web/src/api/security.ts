@@ -54,6 +54,39 @@ export type FirewallState = {
   listenersKnown: boolean;
   externalFirewalls: string[];
 };
+export type SSHLoginAlertConfig = {
+  enabled: boolean;
+  channelIds: string[];
+  whitelist: string[];
+};
+
+export type SSHLoginAlertLog = {
+  id: string;
+  time: string;
+  user: string;
+  ip: string;
+  location?: string;
+  method?: string;
+  detail: string;
+  notified: boolean;
+  whitelisted: boolean;
+};
+
+export const sshLoginAlert = (signal?: AbortSignal) =>
+  request<{ config: SSHLoginAlertConfig; logs: SSHLoginAlertLog[] }>(
+    '/api/security/ssh/login-alert',
+    { signal, silentError: true },
+  );
+
+export const saveSSHLoginAlert = (data: SSHLoginAlertConfig) =>
+  request<{ config: SSHLoginAlertConfig }>('/api/security/ssh/login-alert', {
+    method: 'PUT',
+    data,
+  });
+
+export const clearSSHLoginAlertLogs = () =>
+  request('/api/security/ssh/login-alert/logs', { method: 'DELETE' });
+
 export const firewall = (params?: URLSearchParams, signal?: AbortSignal) =>
   request<FirewallState>('/api/security/firewall', {
     params,

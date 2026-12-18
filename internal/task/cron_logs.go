@@ -13,8 +13,14 @@ import (
 	"ezpanel/internal/store"
 )
 
+var ErrLogTrimmed = errors.New("shared log trimmed")
+
 const logHeaderPrefix = "# log offset: "
 const logHeaderSize = len(logHeaderPrefix) + 20 + 1
+const (
+	maxCronLogBytes  = 10 << 20 // 单计划任务共享日志超过 10 MiB 时自动裁剪
+	keepCronLogBytes = 2 << 20  // 裁剪后保留尾部最近 2 MiB
+)
 
 func (m *Manager) CronLogPath(id string) string {
 	return filepath.Join(m.cfg.DataDir(), "task-logs", "cron-"+id+".log")
@@ -46,11 +52,68 @@ func openCronLog(path string) (*os.File, int64, error) {
 	} else if err == nil {
 		var base int64
 		if base, err = logBase(file); err == nil {
+			if end > maxCronLogBytes {
+				if trimmedEnd, trimmedBase, ok := trimCronLogFile(path, file, base, end); ok {
+					file.Close()
+					reopened, reopenErr := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
+					if reopenErr == nil {
+						return reopened, trimmedBase + trimmedEnd - int64(logHeaderSize), nil
+					}
+					return nil, 0, reopenErr
+				}
+			}
 			return file, base + end - int64(logHeaderSize), nil
 		}
 	}
 	file.Close()
 	return nil, 0, err
+}
+
+func trimCronLogFile(path string, src *os.File, base, end int64) (int64, int64, bool) {
+	if end <= keepCronLogBytes+int64(logHeaderSize) {
+		return 0, 0, false
+	}
+	startOffset := end - keepCronLogBytes
+	if startOffset < int64(logHeaderSize) {
+		startOffset = int64(logHeaderSize)
+	}
+	if _, err := src.Seek(startOffset, io.SeekStart); err != nil {
+		return 0, 0, false
+	}
+	// 对齐到下一行换行符，避免日志首行被从中间截断。
+	var probe [4096]byte
+	if n, _ := src.Read(probe[:]); n > 0 {
+		if idx := strings.IndexByte(string(probe[:n]), '\n'); idx >= 0 && startOffset+int64(idx+1) < end {
+			startOffset += int64(idx + 1)
+		}
+	}
+	newBase := base + (startOffset - int64(logHeaderSize))
+	if _, err := src.Seek(startOffset, io.SeekStart); err != nil {
+		return 0, 0, false
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".cron-log-trim-")
+	if err != nil {
+		return 0, 0, false
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	_ = tmp.Chmod(0600)
+	if _, err := fmt.Fprintf(tmp, logHeaderPrefix+"%020d\n", newBase); err != nil {
+		_ = tmp.Close()
+		return 0, 0, false
+	}
+	if _, err := io.Copy(tmp, src); err != nil {
+		_ = tmp.Close()
+		return 0, 0, false
+	}
+	newEnd, err := tmp.Seek(0, io.SeekEnd)
+	if err != nil || tmp.Close() != nil {
+		return 0, 0, false
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return 0, 0, false
+	}
+	return newEnd, newBase, true
 }
 
 // 删除任务记录后按文件回收。调用方持有计划任务锁，整理期间不会开始新的执行。
@@ -67,6 +130,24 @@ func (m *Manager) CleanupLogFile(path string) error {
 		Select("COUNT(*) AS total, COALESCE(MIN(log_start), 0) AS log_start, COUNT(CASE WHEN status = 'running' THEN 1 END) AS running").
 		Scan(&remaining).Error; err != nil {
 		return err
+	}
+	baseName := filepath.Base(path)
+	if strings.HasPrefix(baseName, "cron-") && strings.HasSuffix(baseName, ".log") {
+		cronID := strings.TrimSuffix(strings.TrimPrefix(baseName, "cron-"), ".log")
+		if cronID != "" {
+			m.historyMu.Lock()
+			archived := m.readCronHistoryFile(cronID)
+			m.historyMu.Unlock()
+			for _, item := range archived {
+				if item.LogPath != path {
+					continue
+				}
+				if remaining.Total == 0 || item.LogStart < remaining.LogStart {
+					remaining.LogStart = item.LogStart
+				}
+				remaining.Total++
+			}
+		}
 	}
 	if remaining.Total == 0 {
 		if err := os.Remove(path); !os.IsNotExist(err) {

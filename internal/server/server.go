@@ -45,12 +45,9 @@ func New(options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	var etags map[string]string
+	var etags *assetETagCache
 	if !options.Dev {
-		etags, err = buildAssetETags(files)
-		if err != nil {
-			return nil, err
-		}
+		etags = newAssetETagCache(files)
 	}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
@@ -114,7 +111,7 @@ func New(options Options) (*Server, error) {
 					assetOrigin(c)
 				}
 				if !options.Dev {
-					if assetNotModified(c, name, etags[name]) {
+					if assetNotModified(c, name, etags.get(name)) {
 						return
 					}
 				} else {

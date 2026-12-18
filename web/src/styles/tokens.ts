@@ -22,6 +22,7 @@ export const LAYOUT = {
   cardGap: 16,
   shellWidth: 720,
   modalWidth: 560,
+  alertChannelModalWidth: 720,
   drawerWidth: 640,
   databaseModalWidth: 720,
   formLabelWidth: '132px',

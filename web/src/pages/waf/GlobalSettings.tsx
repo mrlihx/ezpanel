@@ -1,4 +1,5 @@
 import { t as translate } from '../../i18n';
+import { alertChannelOptionLabel } from '../../api/alerts';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -2221,7 +2222,7 @@ export default function GlobalSettings({
                     )}
                     options={(channelsQuery.data?.list ?? []).map((ch) => ({
                       value: ch.id,
-                      label: `${ch.name} (${ch.kind})${ch.enabled ? '' : translate('ui.disabled')}`,
+                      label: alertChannelOptionLabel(ch),
                     }))}
                   />
                 </Form.Item>

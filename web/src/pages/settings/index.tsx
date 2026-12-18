@@ -18,6 +18,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
   Select,
   Skeleton,
   Space,
@@ -28,11 +29,14 @@ import { FolderOpenOutlined } from '@ant-design/icons';
 import {
   listUsers,
   me,
+  panelLoginAlertConfig,
   saveLanguage,
+  savePanelLoginAlertConfig,
   saveSSOConfig,
   ssoConfig,
   totpStatus,
 } from '../../api/auth';
+import { alertChannelOptionLabel, alertChannels } from '../../api/alerts';
 import { usePluginList } from '../../api/plugin';
 import {
   panelSettings,
@@ -167,6 +171,27 @@ function PanelSettingsPage() {
     queryKey: ['panel-sso', activeNodeId],
     queryFn: ssoConfig,
     enabled: isAdmin,
+  });
+  const loginAlertQuery = useQuery({
+    queryKey: ['panel-login-alert', activeNodeId],
+    queryFn: panelLoginAlertConfig,
+    enabled: isAdmin,
+  });
+  const [loginAlertModalOpen, setLoginAlertModalOpen] = useState(false);
+  const [loginAlertPendingEnable, setLoginAlertPendingEnable] = useState(false);
+  const [loginAlertSaving, setLoginAlertSaving] = useState(false);
+  const [loginAlertForm] = Form.useForm<{ channelIds: string[] }>();
+  useEffect(() => {
+    if (loginAlertModalOpen) {
+      loginAlertForm.setFieldsValue({
+        channelIds: loginAlertQuery.data?.channelIds ?? [],
+      });
+    }
+  }, [loginAlertModalOpen, loginAlertQuery.data?.channelIds, loginAlertForm]);
+  const alertChannelsQuery = useQuery({
+    queryKey: ['alert-channels'],
+    queryFn: alertChannels,
+    enabled: isAdmin && loginAlertModalOpen,
   });
   const client = useQueryClient();
   const { message, modal } = App.useApp();
@@ -353,7 +378,10 @@ function PanelSettingsPage() {
     setMenuSaving(true);
     try {
       const updated = await savePanelMenus(payload);
-      client.setQueryData(['panel-settings', currentUser?.id], updated);
+      client.setQueryData(
+        ['panel-settings', currentUser?.id, activeNodeId],
+        updated,
+      );
       message.success(translate('ui.menu_settings_saved'));
       setMenuModalOpen(false);
     } finally {
@@ -596,6 +624,53 @@ function PanelSettingsPage() {
                         </Button>
                       </Space.Compact>
                     </Form.Item>
+                    <Form.Item label={translate('ui.panel_login_alert')}>
+                      <Flex align="center" gap={12}>
+                        <Switch
+                          checked={!!loginAlertQuery.data?.enabled}
+                          loading={
+                            loginAlertQuery.isPending || loginAlertSaving
+                          }
+                          aria-label={translate('ui.panel_login_alert')}
+                          onChange={async (checked) => {
+                            if (checked) {
+                              setLoginAlertPendingEnable(true);
+                              setLoginAlertModalOpen(true);
+                              return;
+                            }
+                            setLoginAlertSaving(true);
+                            try {
+                              const updated = await savePanelLoginAlertConfig({
+                                enabled: false,
+                                channelIds:
+                                  loginAlertQuery.data?.channelIds ?? [],
+                              });
+                              client.setQueryData(
+                                ['panel-login-alert', activeNodeId],
+                                updated,
+                              );
+                              message.success(
+                                translate('ui.panel_login_alert_disabled'),
+                              );
+                            } catch {
+                              // 全局请求拦截器已弹出错误提示
+                            } finally {
+                              setLoginAlertSaving(false);
+                            }
+                          }}
+                        />
+                        {loginAlertQuery.data?.enabled && (
+                          <Typography.Link
+                            onClick={() => {
+                              setLoginAlertPendingEnable(false);
+                              setLoginAlertModalOpen(true);
+                            }}
+                          >
+                            {translate('ui.settings_2')}
+                          </Typography.Link>
+                        )}
+                      </Flex>
+                    </Form.Item>
                   </>
                 )}
                 {!isAdmin && isLocalNode && (
@@ -603,18 +678,6 @@ function PanelSettingsPage() {
                     username={currentUser?.username ?? data.username}
                   />
                 )}
-                <Form.Item label={translate('ui.api_tokens')}>
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Input
-                      value={t('ui.authenticates_automated_openapi_requests')}
-                      readOnly
-                      aria-label={translate('ui.api_tokens')}
-                    />
-                    <Button onClick={() => setTokensModalOpen(true)}>
-                      {translate('ui.settings_2')}
-                    </Button>
-                  </Space.Compact>
-                </Form.Item>
                 {isAdmin && (
                   <>
                     <Form.Item
@@ -901,7 +964,6 @@ function PanelSettingsPage() {
                     </Form.Item>
                     <Form.Item
                       label={translate('ui.uncertified_response_status')}
-                      style={{ marginBottom: 0 }}
                     >
                       <Space.Compact style={{ width: '100%' }}>
                         <Input
@@ -921,6 +983,21 @@ function PanelSettingsPage() {
                     </Form.Item>
                   </>
                 )}
+                <Form.Item
+                  label={translate('ui.api_tokens')}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Space.Compact style={{ width: '100%' }}>
+                    <Input
+                      value={t('ui.authenticates_automated_openapi_requests')}
+                      readOnly
+                      aria-label={translate('ui.api_tokens')}
+                    />
+                    <Button onClick={() => setTokensModalOpen(true)}>
+                      {translate('ui.settings_2')}
+                    </Button>
+                  </Space.Compact>
+                </Form.Item>
               </Form>
             ),
           },
@@ -1062,6 +1139,77 @@ function PanelSettingsPage() {
           }}
           onClose={() => setUnauthModalOpen(false)}
         />
+      )}
+      {isAdmin && (
+        <Modal
+          title={translate('ui.panel_login_alert_settings')}
+          open={loginAlertModalOpen}
+          width={LAYOUT.modalWidth}
+          confirmLoading={loginAlertSaving}
+          onCancel={() => setLoginAlertModalOpen(false)}
+          onOk={async () => {
+            let values: { channelIds?: string[] };
+            try {
+              values = await loginAlertForm.validateFields();
+            } catch {
+              return;
+            }
+            setLoginAlertSaving(true);
+            try {
+              const updated = await savePanelLoginAlertConfig({
+                enabled: loginAlertPendingEnable
+                  ? true
+                  : !!loginAlertQuery.data?.enabled,
+                channelIds: values.channelIds ?? [],
+              });
+              client.setQueryData(['panel-login-alert', activeNodeId], updated);
+              setLoginAlertModalOpen(false);
+              message.success(
+                loginAlertPendingEnable
+                  ? translate('ui.panel_login_alert_enabled')
+                  : translate('ui.panel_login_alert_channels_saved'),
+              );
+            } catch {
+              // 全局请求拦截器已弹出错误提示
+            } finally {
+              setLoginAlertSaving(false);
+            }
+          }}
+          okText={translate('ui.save_2')}
+        >
+          <Form
+            form={loginAlertForm}
+            layout="horizontal"
+            labelCol={{ flex: '88px' }}
+            wrapperCol={{ flex: 1 }}
+          >
+            <Form.Item
+              name="channelIds"
+              label={translate('ui.node_alerts_channels')}
+              rules={[
+                {
+                  required: true,
+                  type: 'array',
+                  min: 1,
+                  message: translate('ui.select_at_least_one_channel'),
+                },
+              ]}
+              extra={translate('ui.panel_login_alert_extra')}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                loading={alertChannelsQuery.isFetching}
+                optionFilterProp="label"
+                placeholder={translate('ui.select_alert_channels_placeholder')}
+                options={(alertChannelsQuery.data?.list ?? []).map((ch) => ({
+                  value: ch.id,
+                  label: alertChannelOptionLabel(ch),
+                }))}
+              />
+            </Form.Item>
+          </Form>
+        </Modal>
       )}
       {isAdmin && isLocalNode && (
         <NodeAgentModal

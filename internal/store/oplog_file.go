@@ -288,6 +288,9 @@ func matchOpLog(item OpLog, f OpLogFilter) bool {
 		if item.Module == "auth" && item.Action == "login" {
 			return false
 		}
+		if item.Module == "cron" && (item.Username == nil || strings.TrimSpace(*item.Username) == "") {
+			return false
+		}
 	}
 	if f.ResourceID != "" {
 		inResource := item.ResourceID == f.ResourceID

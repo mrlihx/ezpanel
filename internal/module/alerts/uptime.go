@@ -395,6 +395,10 @@ func (m *Module) executeUptimeCheck(ctx context.Context, t UptimeTarget) (Uptime
 			return err
 		}
 		if check.CheckedAt.Unix()%16 == 0 {
+			cutoff := now.AddDate(0, 0, -7)
+			if err := tx.Where("target_id = ? AND checked_at < ?", t.ID, cutoff).Delete(&UptimeCheck{}).Error; err != nil {
+				return err
+			}
 			stale := tx.Model(&UptimeCheck{}).Select("id").Where("target_id = ?", t.ID).
 				Order("checked_at DESC, id DESC").Offset(uptimeHistoryLimit)
 			return tx.Where("id IN (?)", stale).Delete(&UptimeCheck{}).Error

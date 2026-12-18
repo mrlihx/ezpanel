@@ -453,7 +453,11 @@ export default function SiteSslPanel({
           children: (
             <CertificateWorkspace
               mode={mode}
-              defaultDomains={targetDomains}
+              defaultDomains={
+                mode === 'free' && !editing && uncovered.length
+                  ? uncovered
+                  : targetDomains
+              }
               siteId={id}
               onDeploy={(certificateId) =>
                 deploy({

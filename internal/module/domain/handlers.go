@@ -430,6 +430,7 @@ func (m *Module) createDomain(c *gin.Context) {
 		UpdatedAt:   now,
 	}
 	// 尝试从服务商拉取该域名的远程 ID 与记录数（失败不阻断添加）。
+	var initialRecords []DNSRecord
 	if creds, derr := m.decryptCredentials(p.CredentialsEnc); derr == nil {
 		if client, cerr := m.newDNSClient(c.Request.Context(), p.Provider, creds); cerr == nil {
 			if zones, zerr := client.ListZones(c.Request.Context()); zerr == nil {
@@ -444,12 +445,16 @@ func (m *Module) createDomain(c *gin.Context) {
 			}
 			if recs, rerr := client.ListRecords(c.Request.Context(), row); rerr == nil {
 				row.RecordCount = len(recs)
+				initialRecords = recs
 			}
 		}
 	}
 	if err := m.db.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
 		response.Fail(c, response.Internal, "添加域名失败")
 		return
+	}
+	if initialRecords != nil {
+		_ = m.replaceDomainRecords(c.Request.Context(), row.ID, initialRecords)
 	}
 	response.OK(c, domainView{
 		HostedDomain: row,
@@ -597,6 +602,7 @@ func (m *Module) batchCreateDomains(c *gin.Context) {
 
 	now := time.Now().UTC()
 	rows := make([]HostedDomain, len(candidates))
+	recordsByIdx := make([][]DNSRecord, len(candidates))
 	sem := make(chan struct{}, 5)
 	var wg sync.WaitGroup
 	for i, cand := range candidates {
@@ -619,6 +625,7 @@ func (m *Module) batchCreateDomains(c *gin.Context) {
 			if client != nil && (row.RecordCount == 0 || p.Provider == ProviderCloudflare) {
 				if recs, rerr := client.ListRecords(c.Request.Context(), row); rerr == nil {
 					row.RecordCount = len(recs)
+					recordsByIdx[idx] = recs
 				}
 			}
 			if exp, werr := m.LookupDomainExpiry(c.Request.Context(), cnd.name); werr == nil && exp != nil {
@@ -631,11 +638,14 @@ func (m *Module) batchCreateDomains(c *gin.Context) {
 	wg.Wait()
 
 	added := make([]domainView, 0, len(rows))
-	for _, row := range rows {
+	for i, row := range rows {
 		if row.ID == "" {
 			continue
 		}
 		if err := m.db.WithContext(c.Request.Context()).Create(&row).Error; err == nil {
+			if recordsByIdx[i] != nil {
+				_ = m.replaceDomainRecords(c.Request.Context(), row.ID, recordsByIdx[i])
+			}
 			added = append(added, domainView{
 				HostedDomain: row,
 				ProviderName: p.Name,
@@ -654,7 +664,7 @@ func (m *Module) syncDomainWHOIS(c *gin.Context) {
 	}
 	exp, err := m.LookupDomainExpiry(c.Request.Context(), row.Domain)
 	if err != nil || exp == nil {
-		response.Fail(c, response.System, "未能通过 WHOIS 获取到域名到期时间，可在编辑时手动设置")
+		response.Fail(c, response.System, "未能通过 WHOIS 获取到域名到期时间，请稍后重试或检查服务器出站网络")
 		return
 	}
 	row.ExpiresAt = exp
@@ -727,6 +737,7 @@ func (m *Module) deleteDomain(c *gin.Context) {
 		response.Fail(c, response.NotFound, "域名不存在")
 		return
 	}
+	_ = m.db.WithContext(c.Request.Context()).Delete(&HostedDNSRecord{}, "domain_id = ?", c.Param("id")).Error
 	_ = m.db.WithContext(c.Request.Context()).Delete(&store.Setting{}, "key = ?", "domain.expiry_notified."+c.Param("id")).Error
 	response.OK(c, nil)
 }
@@ -755,7 +766,105 @@ func (m *Module) loadDomainClient(c *gin.Context) (HostedDomain, DNSProvider, dn
 	return dom, p, client, true
 }
 
+func (m *Module) replaceDomainRecords(ctx context.Context, domainID string, records []DNSRecord) error {
+	now := time.Now().UTC()
+	return m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&HostedDNSRecord{}, "domain_id = ?", domainID).Error; err != nil {
+			return err
+		}
+		if len(records) > 0 {
+			rows := make([]HostedDNSRecord, 0, len(records))
+			for _, r := range records {
+				rows = append(rows, HostedDNSRecord{
+					ID:        store.ID(),
+					DomainID:  domainID,
+					RemoteID:  r.ID,
+					Host:      r.Host,
+					Type:      r.Type,
+					Line:      r.Line,
+					Proxied:   r.Proxied,
+					Value:     r.Value,
+					MX:        r.MX,
+					TTL:       r.TTL,
+					Remark:    r.Remark,
+					Status:    r.Status,
+					UpdatedAt: r.UpdatedAt,
+					CreatedAt: now,
+				})
+			}
+			if err := tx.CreateInBatches(&rows, 200).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&HostedDomain{}).Where("id = ?", domainID).
+			Updates(map[string]any{"record_count": len(records), "updated_at": now}).Error
+	})
+}
+
+func (m *Module) loadDomainRecordsFromDB(ctx context.Context, domainID string) ([]DNSRecord, error) {
+	var rows []HostedDNSRecord
+	if err := m.db.WithContext(ctx).Where("domain_id = ?", domainID).Order("host, type, id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]DNSRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, DNSRecord{
+			ID:        r.RemoteID,
+			Host:      r.Host,
+			Type:      r.Type,
+			Line:      r.Line,
+			Proxied:   r.Proxied,
+			Value:     r.Value,
+			MX:        r.MX,
+			TTL:       r.TTL,
+			Remark:    r.Remark,
+			Status:    r.Status,
+			UpdatedAt: r.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
 func (m *Module) listRecords(c *gin.Context) {
+	var dom HostedDomain
+	if err := m.db.WithContext(c.Request.Context()).First(&dom, "id = ?", c.Param("id")).Error; err != nil {
+		response.Fail(c, response.NotFound, "域名不存在")
+		return
+	}
+	var p DNSProvider
+	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", dom.ProviderID).Error; err != nil {
+		response.Fail(c, response.NotFound, "关联服务商不存在")
+		return
+	}
+	records, err := m.loadDomainRecordsFromDB(c.Request.Context(), dom.ID)
+	if err != nil {
+		response.Fail(c, response.Internal, "读取解析记录失败")
+		return
+	}
+	// 兼容升级前已导入的域名：若数据库尚未缓存解析记录且远端记录数 > 0，首次自动回填一次。
+	if len(records) == 0 && dom.RecordCount > 0 {
+		if creds, derr := m.decryptCredentials(p.CredentialsEnc); derr == nil {
+			if client, cerr := m.newDNSClient(c.Request.Context(), p.Provider, creds); cerr == nil {
+				if remoteRecs, rerr := client.ListRecords(c.Request.Context(), dom); rerr == nil {
+					if remoteRecs == nil {
+						remoteRecs = []DNSRecord{}
+					}
+					_ = m.replaceDomainRecords(c.Request.Context(), dom.ID, remoteRecs)
+					records = remoteRecs
+				}
+			}
+		}
+	}
+	response.OK(c, gin.H{
+		"domain":       dom.Domain,
+		"providerType": p.Provider,
+		"providerName": p.Name,
+		"capabilities": m.providerCapabilities(c.Request.Context(), p.Provider),
+		"records":      records,
+	})
+}
+
+func (m *Module) syncRecords(c *gin.Context) {
 	dom, p, client, ok := m.loadDomainClient(c)
 	if !ok {
 		return
@@ -768,9 +877,9 @@ func (m *Module) listRecords(c *gin.Context) {
 	if records == nil {
 		records = []DNSRecord{}
 	}
-	if dom.RecordCount != len(records) {
-		_ = m.db.WithContext(c.Request.Context()).Model(&dom).
-			Updates(map[string]any{"record_count": len(records), "updated_at": time.Now().UTC()}).Error
+	if err := m.replaceDomainRecords(c.Request.Context(), dom.ID, records); err != nil {
+		response.Fail(c, response.Internal, "保存解析记录失败")
+		return
 	}
 	response.OK(c, gin.H{
 		"domain":       dom.Domain,
@@ -818,8 +927,42 @@ func (m *Module) createRecord(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
+	now := time.Now().UTC()
+	// 若此前未缓存过该域名的远端记录（如批量导入后未先打开解析列表），先回填远端全量记录避免 record_count 被覆盖为 1。
+	var localCount int64
+	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).Where("domain_id = ?", dom.ID).Count(&localCount).Error
+	if localCount == 0 && dom.RecordCount > 0 {
+		if remoteRecs, rerr := client.ListRecords(c.Request.Context(), dom); rerr == nil {
+			if remoteRecs == nil {
+				remoteRecs = []DNSRecord{}
+			}
+			_ = m.replaceDomainRecords(c.Request.Context(), dom.ID, remoteRecs)
+			_ = m.db.WithContext(c.Request.Context()).Model(&dom).
+				Updates(map[string]any{"record_count": len(remoteRecs), "updated_at": now}).Error
+			response.OK(c, rec)
+			return
+		}
+	}
+	_ = m.db.WithContext(c.Request.Context()).Create(&HostedDNSRecord{
+		ID:        store.ID(),
+		DomainID:  dom.ID,
+		RemoteID:  rec.ID,
+		Host:      rec.Host,
+		Type:      rec.Type,
+		Line:      rec.Line,
+		Proxied:   rec.Proxied,
+		Value:     rec.Value,
+		MX:        rec.MX,
+		TTL:       rec.TTL,
+		Remark:    rec.Remark,
+		Status:    rec.Status,
+		UpdatedAt: rec.UpdatedAt,
+		CreatedAt: now,
+	}).Error
+	var total int64
+	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).Where("domain_id = ?", dom.ID).Count(&total).Error
 	_ = m.db.WithContext(c.Request.Context()).Model(&dom).
-		Updates(map[string]any{"record_count": dom.RecordCount + 1, "updated_at": time.Now().UTC()}).Error
+		Updates(map[string]any{"record_count": int(total), "updated_at": now}).Error
 	response.OK(c, rec)
 }
 
@@ -846,6 +989,21 @@ func (m *Module) updateRecord(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
+	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).
+		Where("domain_id = ? AND remote_id = ?", dom.ID, recordID).
+		Updates(map[string]any{
+			"remote_id":  rec.ID,
+			"host":       rec.Host,
+			"type":       rec.Type,
+			"line":       rec.Line,
+			"proxied":    rec.Proxied,
+			"value":      rec.Value,
+			"mx":         rec.MX,
+			"ttl":        rec.TTL,
+			"remark":     rec.Remark,
+			"status":     rec.Status,
+			"updated_at": rec.UpdatedAt,
+		}).Error
 	response.OK(c, rec)
 }
 
@@ -863,12 +1021,11 @@ func (m *Module) deleteRecord(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
-	nextCount := dom.RecordCount - 1
-	if nextCount < 0 {
-		nextCount = 0
-	}
+	_ = m.db.WithContext(c.Request.Context()).Delete(&HostedDNSRecord{}, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
+	var total int64
+	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).Where("domain_id = ?", dom.ID).Count(&total).Error
 	_ = m.db.WithContext(c.Request.Context()).Model(&dom).
-		Updates(map[string]any{"record_count": nextCount, "updated_at": time.Now().UTC()}).Error
+		Updates(map[string]any{"record_count": int(total), "updated_at": time.Now().UTC()}).Error
 	response.OK(c, nil)
 }
 
@@ -934,13 +1091,18 @@ func (m *Module) RunExpiryAlertLoop(ctx context.Context) {
 	}
 	m.checkDomainExpiryAlerts(ctx)
 
-	ticker := time.NewTicker(6 * time.Hour)
-	defer ticker.Stop()
 	for {
+		now := time.Now()
+		next := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location())
+		if !next.After(now) {
+			next = next.AddDate(0, 0, 1)
+		}
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			m.checkDomainExpiryAlerts(ctx)
 		}
 	}
@@ -966,6 +1128,10 @@ func (m *Module) checkDomainExpiryAlerts(ctx context.Context) {
 		return
 	}
 	now := time.Now()
+	// 仅在服务器本地时间 09:00 之后发送域名到期提醒，避免夜间打扰。
+	if now.Hour() < 9 {
+		return
+	}
 	today := now.Format("2006-01-02")
 	cutoff := now.Add(time.Duration(cfg.Days) * 24 * time.Hour)
 	var expiring []HostedDomain
@@ -1021,5 +1187,12 @@ func (m *Module) setRecordStatus(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
+	nextStatus := "disabled"
+	if in.Enabled {
+		nextStatus = "enabled"
+	}
+	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).
+		Where("domain_id = ? AND remote_id = ?", dom.ID, recordID).
+		Updates(map[string]any{"status": nextStatus, "updated_at": time.Now().UTC().Format(time.RFC3339)}).Error
 	response.OK(c, gin.H{"enabled": in.Enabled})
 }

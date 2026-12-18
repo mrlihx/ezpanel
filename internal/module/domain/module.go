@@ -33,7 +33,7 @@ func (m *Module) SetAlertSender(fn func(ctx context.Context, ruleID string, chan
 
 func New(db *gorm.DB, cfg config.Config, a *auth.Service) (*Module, error) {
 	if db != nil {
-		if err := db.AutoMigrate(&DNSProvider{}, &HostedDomain{}); err != nil {
+		if err := db.AutoMigrate(&DNSProvider{}, &HostedDomain{}, &HostedDNSRecord{}); err != nil {
 			return nil, err
 		}
 	}
@@ -72,6 +72,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/:id/whois", m.syncDomainWHOIS)
 
 	r.GET("/:id/records", m.listRecords)
+	r.POST("/:id/records/sync", m.syncRecords)
 	r.POST("/:id/records", m.createRecord)
 	r.PUT("/:id/records/:recordId", m.updateRecord)
 	r.DELETE("/:id/records/:recordId", m.deleteRecord)

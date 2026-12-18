@@ -71,7 +71,7 @@ func (m *Module) executeWithRetryAndAlert(ctx context.Context, r store.CronJob, 
 			locale := localize.InContext(ctx)
 			title := locale.Render(localize.New("cron.alert.failed_title", r.Name))
 			body := locale.Render(localize.New("cron.alert.failed", r.Name, r.Type, retries+1, err))
-			if alertErr := sender.SendAlert(ctx, title, body); alertErr != nil {
+			if alertErr := sender.SendAlert(ctx, cfg.AlertChannelIDs, title, body); alertErr != nil {
 				log.Event(localize.New("task.failed_alarm_failed", alertErr))
 			} else {
 				log.Event(localize.New("task.sended_failed_alarm_notification"))

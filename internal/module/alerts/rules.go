@@ -24,6 +24,7 @@ type RuleInput struct {
 	IntervalSeconds int      `json:"intervalSeconds"`
 	MaxDaily        int      `json:"maxDaily"`
 	Days            int      `json:"days"`
+	Threshold       float64  `json:"threshold"`
 }
 
 type rule struct {
@@ -53,7 +54,7 @@ func (in *RuleInput) Validate() error {
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 64 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
 		return localize.Error("error.please_enter_a_single_line_title_for")
 	}
-	if !slices.Contains([]string{"service", "project", "certificate", "plugin"}, in.Kind) || in.Target == "" || len(in.Target) > 128 {
+	if !slices.Contains([]string{"service", "project", "certificate", "plugin", "resource", "docker", "port", "bandwidth"}, in.Kind) || in.Target == "" || len(in.Target) > 128 {
 		return localize.Error("error.please_select_a_valid_informant")
 	}
 	if in.IntervalSeconds < 60 || in.IntervalSeconds > 86400 {
@@ -68,6 +69,22 @@ func (in *RuleInput) Validate() error {
 		}
 	} else {
 		in.Days = 0
+	}
+	switch in.Kind {
+	case "resource":
+		if in.Target == "load" {
+			if in.Threshold <= 0 || in.Threshold > 1000 {
+				return localize.Error("error.please_select_a_valid_informant")
+			}
+		} else if in.Threshold <= 0 || in.Threshold > 100 {
+			return localize.Error("error.please_select_a_valid_informant")
+		}
+	case "bandwidth":
+		if in.Threshold <= 0 || in.Threshold > 100000 {
+			return localize.Error("error.please_select_a_valid_informant")
+		}
+	default:
+		in.Threshold = 0
 	}
 	if len(in.ChannelIDs) == 0 {
 		return localize.Error("error.at_least_choose_a_channel_for_the")
@@ -90,6 +107,9 @@ func (m *Module) listRules(c *gin.Context) {
 	}
 	if kind := c.Query("kind"); kind != "" {
 		query = query.Where("kind = ?", kind)
+	}
+	if excludeKind := c.Query("excludeKind"); excludeKind != "" {
+		query = query.Where("kind <> ?", excludeKind)
 	}
 	if state := c.Query("state"); state == "disabled" {
 		query = query.Where("enabled = ?", false)
@@ -167,7 +187,7 @@ func (m *Module) saveRule(c *gin.Context) {
 		} else {
 			changed := tx.Model(&rule{}).Where("id = ?", row.ID).Updates(map[string]any{
 				"title": in.Title, "enabled": in.Enabled, "kind": in.Kind, "target": in.Target, "target_name": name,
-				"interval_seconds": in.IntervalSeconds, "max_daily": in.MaxDaily, "days": in.Days,
+				"interval_seconds": in.IntervalSeconds, "max_daily": in.MaxDaily, "days": in.Days, "threshold": in.Threshold,
 				"state": row.State, "last_checked_at": nil, "next_check_at": row.NextCheckAt,
 			})
 			if changed.Error != nil {

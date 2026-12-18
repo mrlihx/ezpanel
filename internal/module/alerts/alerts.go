@@ -21,24 +21,33 @@ type Module struct {
 	db           *gorm.DB
 	cfg          config.Config
 	packages     *pkgmgr.Manager
-	blockedPorts func() []int
-	uptimeOnce   sync.Once
+	blockedPorts        func() []int
+	publicIP            func(context.Context) string
+	certNotifyAfterHour int
+	uptimeOnce          sync.Once
 	uptimeCancel context.CancelFunc
 	uptimeDone   chan struct{}
 	uptimeActive sync.Map
 }
 
 func New(db *gorm.DB, cfg config.Config, packages *pkgmgr.Manager, blockedPorts func() []int) *Module {
-	m := &Module{db: db, cfg: cfg, packages: packages, blockedPorts: blockedPorts}
+	m := &Module{db: db, cfg: cfg, packages: packages, blockedPorts: blockedPorts, certNotifyAfterHour: 9}
+	if db != nil && db.Migrator().HasTable("alert_rules") && !db.Migrator().HasColumn("alert_rules", "threshold") {
+		_ = db.Exec("ALTER TABLE alert_rules ADD COLUMN threshold REAL NOT NULL DEFAULT 0").Error
+	}
+	m.initTemplates()
 	m.initUptime()
 	return m
 }
+
+func (m *Module) SetPublicIP(fn func(context.Context) string) { m.publicIP = fn }
 
 func (m *Module) Name() string { return "alerts" }
 
 func (m *Module) Routes(group *gin.RouterGroup) {
 	r := group.Group("/api/settings/alerts")
 	m.channelRoutes(r)
+	m.templateRoutes(r)
 	r.GET("/rules", m.listRules)
 	r.POST("/rules", m.saveRule)
 	r.PUT("/rules/:id", m.saveRule)

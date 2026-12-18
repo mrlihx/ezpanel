@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button, Form, InputNumber, Modal, Select, Space, Switch } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  alertChannelOptionLabel,
   alertChannels,
   alertRules,
   saveAlertRule,
@@ -183,7 +184,10 @@ export default function SiteCertificateReminder({
                 .filter(
                   (item) => item.enabled || rule?.channelIds.includes(item.id),
                 )
-                .map((item) => ({ value: item.id, label: item.name }))}
+                .map((item) => ({
+                  value: item.id,
+                  label: alertChannelOptionLabel(item),
+                }))}
             />
           </Form.Item>
         </Form>

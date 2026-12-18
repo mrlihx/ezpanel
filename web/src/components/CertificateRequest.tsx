@@ -13,6 +13,7 @@ import {
   Select,
   Radio,
   Space,
+  Switch,
   Tag,
   Typography,
 } from 'antd';
@@ -57,11 +58,87 @@ type Values = {
   domains: string[];
   algorithm: CertificateAlgorithm;
   method: 'http-01' | 'dns-01';
+  autoWildcard?: boolean;
   dnsProvider?: string;
   siteId?: string;
   acceptTerms: boolean;
 };
 const inheritDNSProvider = '__inherit__';
+
+const brandLabels: Record<CertificateBrandId, string> = {
+  letsencrypt: "Let's Encrypt",
+  zerossl: 'ZeroSSL',
+  litessl: 'LiteSSL',
+  google: 'Google Trust Services',
+};
+
+const brandTermsUrls: Record<CertificateBrandId, string> = {
+  letsencrypt: 'https://letsencrypt.org/repository/',
+  zerossl: 'https://zerossl.com/terms/',
+  litessl: 'https://litessl.com/',
+  google: 'https://pki.goog/repository/',
+};
+
+const MULTI_PART_SUFFIXES = new Set([
+  'com.cn',
+  'net.cn',
+  'org.cn',
+  'gov.cn',
+  'edu.cn',
+  'ac.cn',
+  'co.uk',
+  'org.uk',
+  'gov.uk',
+  'ac.uk',
+  'com.hk',
+  'org.hk',
+  'com.tw',
+  'org.tw',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'com.au',
+  'net.au',
+  'org.au',
+  'com.sg',
+  'com.my',
+  'co.kr',
+]);
+
+function combineWildcardDomains(
+  selected: string[],
+  knownRoot?: string,
+): string[] {
+  const normalizedRoot = knownRoot?.trim().toLowerCase() ?? '';
+  const result = new Set<string>();
+  for (const raw of selected) {
+    const d = raw.replace(/:\d+$/, '').trim().toLowerCase();
+    if (!d) continue;
+    if (d.startsWith('*.')) {
+      result.add(d);
+      continue;
+    }
+    if (normalizedRoot && d === normalizedRoot) {
+      result.add(`*.${d}`);
+      result.add(d);
+      continue;
+    }
+    const parts = d.split('.').filter(Boolean);
+    const isApexMultiSuffix =
+      parts.length === 3 &&
+      MULTI_PART_SUFFIXES.has(`${parts[1]}.${parts[2]}`);
+    if (parts.length === 2 || isApexMultiSuffix) {
+      result.add(`*.${d}`);
+      result.add(d);
+    } else if (parts.length >= 3) {
+      const parent = parts.slice(1).join('.');
+      result.add(`*.${parent}`);
+    } else {
+      result.add(d);
+    }
+  }
+  return [...result];
+}
 
 function findMatchedHostedDomain(
   domainList: string[],
@@ -108,7 +185,14 @@ export default function CertificateRequest({
   const importing = renewal?.source === 'import';
   const defaultMethod =
     renewal?.validationMethod || (importing ? 'dns-01' : 'http-01');
+  const brand =
+    Form.useWatch('brand', form) ?? ('letsencrypt' as CertificateBrandId);
+  const activeBrand = renewal?.brand ?? brand;
+  const activeBrandName = brandLabels[activeBrand] ?? "Let's Encrypt";
+  const activeBrandTermsUrl =
+    brandTermsUrls[activeBrand] ?? brandTermsUrls.letsencrypt;
   const method = Form.useWatch('method', form) ?? defaultMethod;
+  const autoWildcard = Form.useWatch('autoWildcard', form) ?? true;
   const watchedDomains = Form.useWatch('domains', form);
   const domains = useMemo(() => watchedDomains ?? [], [watchedDomains]);
   const [requestOpen, setRequestOpen] = useState(false);
@@ -132,6 +216,7 @@ export default function CertificateRequest({
   const orders = useQuery({
     queryKey: ['certificate-orders', siteId],
     queryFn: () => certificateOrders(siteId),
+    enabled: !renewal,
   });
   const plugins = usePluginList();
   const hostedDomainsQuery = useQuery({
@@ -173,7 +258,7 @@ export default function CertificateRequest({
     } else if (autoMatchedDNSRef.current) {
       autoMatchedDNSRef.current = false;
       form.setFieldsValue({
-        dnsProvider: undefined,
+        dnsProvider: '',
       });
     }
   }, [renewal, domains, domainOptions, hostedDomains, form]);
@@ -207,9 +292,12 @@ export default function CertificateRequest({
         ),
       ),
   );
+  const pendingDeployRef = useRef<{ taskId: string; orderId: string } | null>(
+    null,
+  );
   const refresh = async () => {
     await Promise.all([
-      orders.refetch(),
+      ...(renewal ? [] : [orders.refetch()]),
       client.invalidateQueries({ queryKey: ['certificates'] }),
       ...(orderId ? [detail.refetch()] : []),
     ]);
@@ -233,9 +321,17 @@ export default function CertificateRequest({
   };
   const submit = (values: Values) => {
     if (busy) return;
+    const rawDomains = values.domains
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const matchedHosted = findMatchedHostedDomain(rawDomains, hostedDomains);
+    const submitDomains =
+      !renewal && values.method === 'dns-01' && values.autoWildcard !== false
+        ? combineWildcardDomains(rawDomains, matchedHosted?.domain)
+        : rawDomains;
     return run('submit', async () => {
       const result = await createCertificateOrder({
-        domains: values.domains.map((value) => value.trim()).filter(Boolean),
+        domains: submitDomains,
         brand: renewal ? undefined : (values.brand ?? 'letsencrypt'),
         algorithm: values.algorithm,
         email: '',
@@ -243,7 +339,7 @@ export default function CertificateRequest({
         dnsProvider:
           values.method === 'dns-01' &&
           values.dnsProvider !== inheritDNSProvider
-            ? values.dnsProvider
+            ? values.dnsProvider || undefined
             : undefined,
         inheritDNSProvider:
           values.method === 'dns-01' &&
@@ -257,8 +353,16 @@ export default function CertificateRequest({
       form.setFieldValue('acceptTerms', false);
       setRequestOpen(false);
       setOrderId(result.orderId);
+      if (onDeploy) {
+        pendingDeployRef.current = {
+          taskId: result.taskId,
+          orderId: result.orderId,
+        };
+      }
       showTask(result.taskId);
-      await orders.refetch();
+      if (!renewal) {
+        await orders.refetch();
+      }
     });
   };
   const deployOrder = (order: CertificateOrder) =>
@@ -277,10 +381,10 @@ export default function CertificateRequest({
     <Form
       form={form}
       layout="horizontal"
-      labelCol={renewal ? { flex: LAYOUT.formLabelWidth } : { sm: { span: 5 } }}
-      wrapperCol={renewal ? { flex: 1 } : { sm: { span: 19 } }}
+      labelCol={{ sm: { span: 5 } }}
+      wrapperCol={{ sm: { span: 19 } }}
       labelWrap
-      colon={!renewal}
+      colon={false}
       labelAlign="left"
       initialValues={{
         brand: renewal?.brand ?? ('letsencrypt' as CertificateBrandId),
@@ -293,7 +397,8 @@ export default function CertificateRequest({
         ],
         algorithm: renewal?.algorithm ?? 'rsa2048',
         method: defaultMethod,
-        dnsProvider: renewal && !importing ? inheritDNSProvider : undefined,
+        autoWildcard: true,
+        dnsProvider: renewal && !importing ? inheritDNSProvider : '',
         acceptTerms: false,
       }}
       onFinish={(values) => void submit(values)}
@@ -323,30 +428,29 @@ export default function CertificateRequest({
           ]}
         />
       </Form.Item>
-      {method === 'dns-01' &&
-        ((renewal && !importing) || dnsProviders.length > 0) && (
-          <Form.Item label={translate('ui.dns_channel')} name="dnsProvider">
-            <Select
-              allowClear
-              options={
-                renewal && !importing
-                  ? [
-                      {
-                        value: inheritDNSProvider,
-                        label: translate(
-                          'ui.continue_the_original_authentication_channel',
-                        ),
-                      },
-                      ...dnsProviders,
-                    ]
-                  : dnsProviders
-              }
-              placeholder={translate(
-                'ui.manually_add_txt_records_while_leaving_space',
-              )}
-            />
-          </Form.Item>
-        )}
+      {method === 'dns-01' && (
+        <Form.Item label={translate('ui.dns_channel')} name="dnsProvider">
+          <Select
+            options={
+              renewal && !importing
+                ? [
+                    {
+                      value: inheritDNSProvider,
+                      label: translate(
+                        'ui.continue_the_original_authentication_channel',
+                      ),
+                    },
+                    { value: '', label: translate('ui.manual_dns') },
+                    ...dnsProviders,
+                  ]
+                : [
+                    { value: '', label: translate('ui.manual_dns') },
+                    ...dnsProviders,
+                  ]
+            }
+          />
+        </Form.Item>
+      )}
       <Form.Item label={translate('ui.application_for_domain_name')} required>
         {domainOptions.length > 0 && (
           <Checkbox
@@ -395,6 +499,29 @@ export default function CertificateRequest({
           )}
         </Form.Item>
       </Form.Item>
+      {!renewal && method === 'dns-01' && (
+        <Form.Item
+          label="自动组合泛域名"
+          extra={
+            domains.length > 0 ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                覆盖范围：
+                {(autoWildcard
+                  ? combineWildcardDomains(
+                      domains,
+                      findMatchedHostedDomain(domains, hostedDomains)?.domain,
+                    )
+                  : domains
+                ).join(' , ')}
+              </Typography.Text>
+            ) : undefined
+          }
+        >
+          <Form.Item name="autoWildcard" valuePropName="checked" noStyle>
+            <Switch />
+          </Form.Item>
+        </Form.Item>
+      )}
       {!siteId && !autoTempSite && method === 'http-01' && (
         <Form.Item
           label={translate('ui.validation_of_website')}
@@ -463,16 +590,16 @@ export default function CertificateRequest({
         <Checkbox>
           {translate('ui.agreed')}{' '}
           <Typography.Link
-            href="https://letsencrypt.org/repository/"
+            href={activeBrandTermsUrl}
             target="_blank"
             rel="noopener noreferrer"
           >
-            {translate('ui.let_s_encrypt_service_terms')}
+            {activeBrandName} 服务条款
           </Typography.Link>
         </Checkbox>
       </Form.Item>
       {renewal && (
-        <Form.Item label=" ">
+        <Flex justify="flex-end">
           <Button
             type="primary"
             htmlType="submit"
@@ -481,7 +608,7 @@ export default function CertificateRequest({
           >
             {translate('ui.request_for_renewal')}
           </Button>
-        </Form.Item>
+        </Flex>
       )}
     </Form>
   );
@@ -497,7 +624,17 @@ export default function CertificateRequest({
         />
       )}
       {renewal ? (
-        requestForm
+        <Flex vertical gap={SPACING.lg}>
+          <Alert
+            type="info"
+            showIcon
+            message={`${activeBrandName} 免费证书`}
+            description={translate(
+              'ui.http_authentication_requires_domain_name_pointing_to_the',
+            )}
+          />
+          {requestForm}
+        </Flex>
       ) : (
         <Modal
           title={translate('ui.applying_for_a_free_certificate')}
@@ -519,7 +656,7 @@ export default function CertificateRequest({
             <Alert
               type="info"
               showIcon
-              message={translate('ui.let_s_encrypt_free_certificate')}
+              message={`${activeBrandName} 免费证书`}
               description={translate(
                 'ui.http_authentication_requires_domain_name_pointing_to_the',
               )}
@@ -537,104 +674,117 @@ export default function CertificateRequest({
           </Flex>
         </Modal>
       )}
-      <Flex justify="space-between" align="center">
-        <Typography.Text strong>
-          {translate('ui.record_of_applications')}
-        </Typography.Text>
-        <Space>
-          {!renewal && (
-            <Button
-              type="primary"
-              onClick={() => {
-                setError('');
-                form.resetFields();
-                setRequestOpen(true);
-              }}
-            >
-              {translate('ui.request_certificate')}
-            </Button>
+      {!renewal && (
+        <>
+          <Flex justify="space-between" align="center">
+            <Typography.Text strong>
+              {translate('ui.record_of_applications')}
+            </Typography.Text>
+            <Space>
+              <Button
+                type="primary"
+                onClick={() => {
+                  setError('');
+                  form.resetFields();
+                  setRequestOpen(true);
+                }}
+              >
+                {translate('ui.request_certificate')}
+              </Button>
+              <Button
+                loading={orders.isFetching}
+                onClick={() => void orders.refetch()}
+              >
+                {translate('ui.refresh_2')}
+              </Button>
+            </Space>
+          </Flex>
+          {orders.isError && (
+            <Alert type="error" message={orders.error.message} />
           )}
-          <Button
-            loading={orders.isFetching}
-            onClick={() => void orders.refetch()}
-          >
-            {translate('ui.refresh_2')}
-          </Button>
-        </Space>
-      </Flex>
-      {orders.isError && <Alert type="error" message={orders.error.message} />}
-      <ContentSizedTable<CertificateOrder>
-        fillColumn="domains"
-        size="small"
-        rowKey="id"
-        loading={orders.isPending}
-        dataSource={orders.data?.list ?? []}
-        pagination={{ pageSize: 5, hideOnSinglePage: true }}
-        columns={[
-          {
-            title: translate('ui.domain_name'),
-            dataIndex: 'domains',
-            render: (items: string[]) => items.join('、'),
-          },
-          { title: translate('ui.altitude'), dataIndex: 'algorithm' },
-          {
-            title: translate('ui.authentication_method'),
-            dataIndex: 'method',
-            render: (value: string) =>
-              value === 'dns-01'
-                ? translate('ui.manual_dns')
-                : translate('ui.http_file'),
-          },
-          {
-            title: translate('ui.status_3'),
-            dataIndex: 'status',
-            render: (value: CertificateOrder['status'], row) => (
-              <Tag color={orderStates[value].color}>
-                {value === 'failed' && row.certificateId
-                  ? translate('ui.deployment_failed')
-                  : orderStates[value].label}
-              </Tag>
-            ),
-          },
-          {
-            title: translate('ui.timing_of_application'),
-            dataIndex: 'createdAt',
-            render: formatTime,
-          },
-          {
-            title: translate('ui.actions_2'),
-            render: (_, row) => (
-              <Space>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => setOrderId(row.id)}
-                >
-                  {row.status === 'pending'
-                    ? translate('ui.configure_dns')
-                    : translate('ui.details_2')}
-                </Button>
-                {row.certificateId &&
-                  ((onDeploy &&
-                    (row.status === 'valid' || row.status === 'failed')) ||
-                    (row.autoDeploy && row.status === 'failed')) && (
+          <ContentSizedTable<CertificateOrder>
+            fillColumn="domains"
+            size="small"
+            rowKey="id"
+            loading={orders.isPending}
+            dataSource={orders.data?.list ?? []}
+            pagination={{ pageSize: 5, hideOnSinglePage: true }}
+            columns={[
+              {
+                title: translate('ui.domain_name'),
+                dataIndex: 'domains',
+                render: (items: string[]) => items.join('、'),
+              },
+              {
+                title: translate('ui.certificate_brand'),
+                dataIndex: 'brand',
+                render: (value?: CertificateBrandId) =>
+                  brandLabels[value ?? 'letsencrypt'] ??
+                  value ??
+                  "Let's Encrypt",
+              },
+              {
+                title: translate('ui.authentication_method'),
+                dataIndex: 'method',
+                render: (value: string, row: CertificateOrder) =>
+                  value === 'dns-01'
+                    ? row.dnsProvider
+                      ? '自动'
+                      : translate('ui.manual_dns')
+                    : 'HTTP 验证',
+              },
+              {
+                title: translate('ui.status_3'),
+                dataIndex: 'status',
+                render: (value: CertificateOrder['status'], row) => (
+                  <Tag color={orderStates[value].color}>
+                    {value === 'failed' && row.certificateId
+                      ? translate('ui.deployment_failed')
+                      : orderStates[value].label}
+                  </Tag>
+                ),
+              },
+              {
+                title: translate('ui.timing_of_application'),
+                dataIndex: 'createdAt',
+                render: formatTime,
+              },
+              {
+                title: translate('ui.actions_2'),
+                render: (_, row) => (
+                  <Space>
                     <Button
                       type="link"
                       size="small"
-                      disabled={!!busy}
-                      loading={busy === `deploy-${row.id}`}
-                      onClick={() => void deployOrder(row)}
+                      onClick={() => setOrderId(row.id)}
                     >
-                      {row.status === 'failed'
-                        ? translate('ui.retry_deployment')
-                        : translate('ui.deployment')}
+                      {row.status === 'pending'
+                        ? translate('ui.configure_dns')
+                        : translate('ui.details_2')}
                     </Button>
-                  )}
-              </Space>
-            ),
-          },
-        ]}
-      />
+                    {row.certificateId &&
+                      ((onDeploy &&
+                        (row.status === 'valid' || row.status === 'failed')) ||
+                        (row.autoDeploy && row.status === 'failed')) && (
+                        <Button
+                          type="link"
+                          size="small"
+                          disabled={!!busy}
+                          loading={busy === `deploy-${row.id}`}
+                          onClick={() => void deployOrder(row)}
+                        >
+                          {row.status === 'failed'
+                            ? translate('ui.retry_deployment')
+                            : translate('ui.deployment')}
+                        </Button>
+                      )}
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </>
+      )}
       <Modal
         open={!!orderId}
         title={translate('ui.details_of_certificate_application')}
@@ -666,6 +816,14 @@ export default function CertificateRequest({
               column={1}
               size="small"
               items={[
+                {
+                  key: 'brand',
+                  label: translate('ui.certificate_brand'),
+                  children:
+                    brandLabels[activeOrder.brand ?? 'letsencrypt'] ??
+                    activeOrder.brand ??
+                    "Let's Encrypt",
+                },
                 {
                   key: 'domains',
                   label: translate('ui.domain_name'),
@@ -766,6 +924,12 @@ export default function CertificateRequest({
                         const result = await completeCertificateOrder(
                           activeOrder.id,
                         );
+                        if (onDeploy) {
+                          pendingDeployRef.current = {
+                            taskId: result.taskId,
+                            orderId: activeOrder.id,
+                          };
+                        }
                         showTask(result.taskId);
                         await refresh();
                       })
@@ -848,9 +1012,28 @@ export default function CertificateRequest({
         taskId={taskId}
         title={translate('ui.request_certificate')}
         open={taskOpen}
+        watchWhenClosed={!!onDeploy}
         onClose={() => {
           setTaskOpen(false);
           void refresh();
+        }}
+        onSuccess={() => {
+          const pending = pendingDeployRef.current;
+          if (!onDeploy || !pending || pending.taskId !== taskId) return;
+          pendingDeployRef.current = null;
+          void certificateOrder(pending.orderId)
+            .then((order) => {
+              if (
+                order.status === 'valid' &&
+                order.certificateId &&
+                !order.autoDeploy
+              ) {
+                return deployOrder(order);
+              }
+            })
+            .catch(() => {
+              // 忽略拉取失败，用户可在订单详情页手动部署
+            });
         }}
         onSettled={() => void refresh()}
       />

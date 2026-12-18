@@ -27,8 +27,10 @@ type AlertSender interface {
 type NodeAlertConfig struct {
 	Enabled         bool     `json:"enabled"`
 	IntervalSeconds int      `json:"intervalSeconds"`
+	NodeIDs         []string `json:"nodeIds"`
 	ChannelIDs      []string `json:"channelIds"`
 	NotifyOffline   bool     `json:"notifyOffline"`
+	OfflineMinutes  int      `json:"offlineMinutes"`
 	NotifyExpiry    bool     `json:"notifyExpiry"`
 	ExpiryDays      int      `json:"expiryDays"`
 }
@@ -37,8 +39,10 @@ func defaultNodeAlertConfig() NodeAlertConfig {
 	return NodeAlertConfig{
 		Enabled:         false,
 		IntervalSeconds: 120,
+		NodeIDs:         []string{},
 		ChannelIDs:      []string{},
 		NotifyOffline:   true,
+		OfflineMinutes:  5,
 		NotifyExpiry:    true,
 		ExpiryDays:      14,
 	}
@@ -51,12 +55,26 @@ func normalizeNodeAlertConfig(cfg NodeAlertConfig) (NodeAlertConfig, error) {
 	if cfg.IntervalSeconds < 60 || cfg.IntervalSeconds > 3600 {
 		return cfg, localize.Error("error.node_alert_interval_invalid")
 	}
+	if cfg.OfflineMinutes == 0 {
+		cfg.OfflineMinutes = 5
+	}
+	if cfg.OfflineMinutes < 1 || cfg.OfflineMinutes > 1440 {
+		return cfg, localize.Error("error.node_alert_offline_minutes_invalid")
+	}
 	if cfg.ExpiryDays == 0 {
 		cfg.ExpiryDays = 14
 	}
 	if cfg.ExpiryDays < 1 || cfg.ExpiryDays > 90 {
 		return cfg, localize.Error("error.node_alert_expiry_days_invalid")
 	}
+	cleanedNodes := make([]string, 0, len(cfg.NodeIDs))
+	for _, id := range cfg.NodeIDs {
+		id = strings.TrimSpace(id)
+		if id != "" && id != localNodeID && !slices.Contains(cleanedNodes, id) {
+			cleanedNodes = append(cleanedNodes, id)
+		}
+	}
+	cfg.NodeIDs = cleanedNodes
 	cleaned := make([]string, 0, len(cfg.ChannelIDs))
 	for _, id := range cfg.ChannelIDs {
 		id = strings.TrimSpace(id)
@@ -66,6 +84,13 @@ func normalizeNodeAlertConfig(cfg NodeAlertConfig) (NodeAlertConfig, error) {
 	}
 	cfg.ChannelIDs = cleaned
 	return cfg, nil
+}
+
+func nodeAlertSelected(cfg NodeAlertConfig, nodeID string) bool {
+	if len(cfg.NodeIDs) == 0 {
+		return true
+	}
+	return slices.Contains(cfg.NodeIDs, nodeID)
 }
 
 func (m *Module) loadNodeAlertConfig() (NodeAlertConfig, error) {
@@ -144,12 +169,14 @@ func (m *Module) saveAlertConfig(c *gin.Context) {
 }
 
 type nodeAlertTracker struct {
+	offlineSince     map[string]time.Time
 	offlineNotified  map[string]bool
 	expiryNotifiedOn map[string]string
 }
 
 func newNodeAlertTracker() *nodeAlertTracker {
 	return &nodeAlertTracker{
+		offlineSince:     make(map[string]time.Time),
 		offlineNotified:  make(map[string]bool),
 		expiryNotifiedOn: make(map[string]string),
 	}
@@ -307,28 +334,49 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 				}
 			}
 
-			if (cfg.Enabled || forceCheck) && cfg.NotifyOffline && m.alertSender != nil {
+			selected := nodeAlertSelected(cfg, n.ID)
+			if (cfg.Enabled || forceCheck) && selected && cfg.NotifyOffline && m.alertSender != nil {
+				threshold := time.Duration(cfg.OfflineMinutes) * time.Minute
+				var offlineDuration time.Duration
 				mu.Lock()
 				wasNotified := tracker.offlineNotified[n.ID]
-				if !wasNotified && n.LastStatus == statusOffline {
+				_, trackingOffline := tracker.offlineSince[n.ID]
+				if !wasNotified && !trackingOffline && n.LastStatus == statusOffline {
 					// 若启动时库内已是离线，仅当状态变化或主动触发时补记。
 					wasNotified = !forceCheck && n.LastStatus == nextStatus
 					if wasNotified {
 						tracker.offlineNotified[n.ID] = true
 					}
 				}
-				shouldNotifyOffline := nextStatus != statusOnline && !wasNotified
-				shouldNotifyRecover := nextStatus == statusOnline && wasNotified
-				if shouldNotifyOffline {
-					tracker.offlineNotified[n.ID] = true
-				} else if shouldNotifyRecover {
-					delete(tracker.offlineNotified, n.ID)
+				shouldNotifyOffline := false
+				shouldNotifyRecover := false
+				if nextStatus != statusOnline {
+					since, ok := tracker.offlineSince[n.ID]
+					if !ok {
+						since = now
+						tracker.offlineSince[n.ID] = since
+					}
+					offlineDuration = now.Sub(since)
+					if !wasNotified && (forceCheck || offlineDuration >= threshold) {
+						shouldNotifyOffline = true
+						tracker.offlineNotified[n.ID] = true
+					}
+				} else {
+					delete(tracker.offlineSince, n.ID)
+					if wasNotified {
+						shouldNotifyRecover = true
+						delete(tracker.offlineNotified, n.ID)
+					}
 				}
 				mu.Unlock()
 
 				if shouldNotifyOffline {
 					title := localize.Chinese.Render(localize.New("node.alert.offline_title", n.Name))
 					msg := localize.Chinese.Render(localize.New("node.alert.offline_body", n.Name, n.Endpoint, nextStatus, errText))
+					if !forceCheck && cfg.OfflineMinutes > 0 {
+						mins := max(cfg.OfflineMinutes, int(offlineDuration.Minutes()))
+						msg = fmt.Sprintf("%s\n持续离线时长：约 %d 分钟（阈值：%d 分钟）", msg, mins, cfg.OfflineMinutes)
+					}
 					if m.alertSender.SendSystemNotice(ctx, "node.offline."+n.ID, cfg.ChannelIDs, title, msg) == nil {
 						mu.Lock()
 						alertsSent++
@@ -343,9 +391,13 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 						mu.Unlock()
 					}
 				}
+			} else if nextStatus == statusOnline {
+				mu.Lock()
+				delete(tracker.offlineSince, n.ID)
+				mu.Unlock()
 			}
 
-			if cfg.NotifyExpiry && n.ExpiresAt != nil && m.alertSender != nil {
+			if (cfg.Enabled || forceCheck) && selected && cfg.NotifyExpiry && n.ExpiresAt != nil && m.alertSender != nil {
 				daysLeft := int(math.Ceil(n.ExpiresAt.Sub(now).Hours() / 24))
 				if daysLeft <= cfg.ExpiryDays {
 					mu.Lock()

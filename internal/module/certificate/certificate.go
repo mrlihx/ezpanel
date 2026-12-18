@@ -232,7 +232,7 @@ func (m *Module) list(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if err := q.Order("created_at DESC,id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
+	if err := q.Order("updated_at DESC, created_at DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
 	}

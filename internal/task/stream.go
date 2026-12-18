@@ -3,6 +3,7 @@ package task
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func (m *Manager) subscribe(key string) (<-chan struct{}, func()) {
@@ -103,8 +105,17 @@ func (m *Manager) stream(c *gin.Context, service *auth.Service) {
 		first = false
 		if !initial {
 			if err := m.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
-				s.Send("stream-error", "", localize.New("api.failed_to_read_task_status"))
-				return false
+				if errors.Is(err, gorm.ErrRecordNotFound) && row.CronJobID != nil {
+					if archived, findErr := m.FindCronRun(*row.CronJobID, id); findErr == nil {
+						row = archived
+					} else {
+						s.Send("stream-error", "", localize.New("api.failed_to_read_task_status"))
+						return false
+					}
+				} else {
+					s.Send("stream-error", "", localize.New("api.failed_to_read_task_status"))
+					return false
+				}
 			}
 		}
 		data := view(row, locale)
@@ -152,9 +163,13 @@ func logSection(row store.Task) (*os.File, *io.SectionReader, error) {
 	size := info.Size()
 	if sharedLog(row) {
 		base, err := logBase(f)
-		if err != nil || row.LogStart < base {
+		if err != nil {
 			f.Close()
 			return nil, nil, localize.Error("error.shared_log_position_is_invalid")
+		}
+		if row.LogStart < base {
+			f.Close()
+			return nil, nil, ErrLogTrimmed
 		}
 		start = row.LogStart - base + int64(logHeaderSize)
 		size = max(0, size-start)

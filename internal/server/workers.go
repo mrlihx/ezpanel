@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"ezpanel/internal/auth"
 	"github.com/gin-gonic/gin"
@@ -19,25 +20,45 @@ import (
 
 var hashedAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$`)
 
-func buildAssetETags(files fs.FS) (map[string]string, error) {
-	tags := make(map[string]string)
-	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || strings.HasSuffix(name, ".html") {
-			return err
-		}
-		file, err := files.Open(name)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		digest := sha256.New()
-		if _, err := io.Copy(digest, file); err != nil {
-			return err
-		}
-		tags[name] = hex.EncodeToString(digest.Sum(nil))
-		return nil
-	})
-	return tags, err
+type assetETagCache struct {
+	files fs.FS
+	mu    sync.RWMutex
+	tags  map[string]string
+}
+
+func newAssetETagCache(files fs.FS) *assetETagCache {
+	return &assetETagCache{files: files, tags: make(map[string]string)}
+}
+
+// 按需计算并缓存静态资源 ETag，避免启动时把全部嵌入前端资源提前读入常驻内存。
+func (c *assetETagCache) get(name string) string {
+	if c == nil || name == "" || strings.HasSuffix(name, ".html") {
+		return ""
+	}
+	c.mu.RLock()
+	tag, ok := c.tags[name]
+	c.mu.RUnlock()
+	if ok {
+		return tag
+	}
+	file, err := c.files.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return ""
+	}
+	tag = hex.EncodeToString(digest.Sum(nil))
+	c.mu.Lock()
+	c.tags[name] = tag
+	c.mu.Unlock()
+	return tag
 }
 
 func assetNotModified(c *gin.Context, name, digest string) bool {
@@ -96,7 +117,7 @@ func packedContentType(name string) string {
 }
 
 // 构建时预压缩静态资源，浏览器继续使用原来的脚本和样式 URL。
-func servePackedAsset(c *gin.Context, files fs.FS, etags map[string]string, name string, cacheable bool) bool {
+func servePackedAsset(c *gin.Context, files fs.FS, etags *assetETagCache, name string, cacheable bool) bool {
 	if strings.HasSuffix(name, ".gz") {
 		return false
 	}
@@ -115,7 +136,7 @@ func servePackedAsset(c *gin.Context, files fs.FS, etags map[string]string, name
 		c.Header("Cache-Control", "no-store")
 	} else {
 		// 两种编码不能共用强 ETag，同一个压缩文件可同时派生这两个验证值。
-		digest := etags[name+".gz"]
+		digest := etags.get(name + ".gz")
 		if compressed {
 			digest += "-gzip"
 		}

@@ -520,9 +520,75 @@ func (m *Module) evaluateAttackAlert(ctx context.Context, targets map[siteIPKey]
 				}
 			}
 		}
+		var uniqueIPs int64
+		_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+			Where("site_id = ? AND occurred_at >= ? AND action != 'observe' AND client_ip != ''", siteID, since).
+			Distinct("client_ip").Count(&uniqueIPs).Error
+
+		type ipStat struct {
+			ClientIP string
+			Count    int64
+		}
+		var topIPs []ipStat
+		_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+			Select("client_ip, COUNT(*) AS count").
+			Where("site_id = ? AND occurred_at >= ? AND action != 'observe' AND client_ip != ''", siteID, since).
+			Group("client_ip").Order("count DESC").Limit(3).Scan(&topIPs).Error
+
+		type groupStat struct {
+			RuleGroup string
+			Count     int64
+		}
+		var topGroups []groupStat
+		_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+			Select("rule_group, COUNT(*) AS count").
+			Where("site_id = ? AND occurred_at >= ? AND action != 'observe' AND rule_group != ''", siteID, since).
+			Group("rule_group").Order("count DESC").Limit(3).Scan(&topGroups).Error
+
+		type uriStat struct {
+			URI   string
+			Count int64
+		}
+		var topURIs []uriStat
+		_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+			Select("uri, COUNT(*) AS count").
+			Where("site_id = ? AND occurred_at >= ? AND action != 'observe' AND uri != ''", siteID, since).
+			Group("uri").Order("count DESC").Limit(3).Scan(&topURIs).Error
+
 		title := fmt.Sprintf("WAF 攻击告警 [%s]：近 %d 秒拦截 %d 次恶意请求", siteLabel, alertCfg.WindowSeconds, count)
-		msg := fmt.Sprintf("站点 %s 的 WAF 防火墙在最近 %d 秒内已触发 %d 次拦截（告警阈值 %d 次），请及时登录面板查看攻击日志与封禁状态。", siteLabel, alertCfg.WindowSeconds, count, alertCfg.Threshold)
-		if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-alert", alertCfg.ChannelIDs, title, msg); err != nil {
+		var b strings.Builder
+		fmt.Fprintf(&b, "受攻击站点：%s\n", siteLabel)
+		fmt.Fprintf(&b, "统计窗口：近 %d 秒（告警阈值 %d 次）\n", alertCfg.WindowSeconds, alertCfg.Threshold)
+		fmt.Fprintf(&b, "拦截次数：%d 次（涉及 %d 个来源 IP）", count, uniqueIPs)
+		if len(topGroups) > 0 {
+			b.WriteString("\n\n主要攻击类型：")
+			for i, g := range topGroups {
+				fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, g.RuleGroup, g.Count)
+			}
+		}
+		if len(topIPs) > 0 {
+			b.WriteString("\n\n高频攻击来源 IP：")
+			for i, item := range topIPs {
+				loc := strings.TrimSpace(geoip.Location(item.ClientIP))
+				if loc != "" {
+					fmt.Fprintf(&b, "\n  %d. %s [%s]（%d 次）", i+1, item.ClientIP, loc, item.Count)
+				} else {
+					fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, item.ClientIP, item.Count)
+				}
+			}
+		}
+		if len(topURIs) > 0 {
+			b.WriteString("\n\n高频受攻击路径：")
+			for i, u := range topURIs {
+				uri := u.URI
+				if runes := []rune(uri); len(runes) > 80 {
+					uri = string(runes[:80]) + "..."
+				}
+				fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, uri, u.Count)
+			}
+		}
+		b.WriteString("\n\n请及时登录面板查看 WAF 攻击日志与自动封禁状态。")
+		if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-alert", alertCfg.ChannelIDs, title, b.String()); err != nil {
 			slog.Warn("runtime.send_waf_attack_alarm_failed", "siteId", siteID, "error", err)
 		}
 	}

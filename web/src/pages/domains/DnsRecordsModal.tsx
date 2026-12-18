@@ -24,6 +24,7 @@ import {
   deleteDNSRecord,
   listDNSRecords,
   setDNSRecordStatus,
+  syncDNSRecords,
   updateDNSRecord,
   type DNSProviderType,
   type DNSRecord,
@@ -227,6 +228,20 @@ export default function DnsRecordsModal({
       setEditingId(null);
       setDraft(null);
       await invalidateAll();
+    },
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: async () => {
+      if (!domain) return null;
+      return syncDNSRecords(domain.id);
+    },
+    onSuccess: async (data) => {
+      if (domain && data) {
+        queryClient.setQueryData(['domain-records', domain.id], data);
+      }
+      await queryClient.invalidateQueries({ queryKey: ['hosted-domains'] });
+      message.success('解析记录已同步');
     },
   });
 
@@ -726,10 +741,10 @@ export default function DnsRecordsModal({
           </Button>
           <Button
             icon={<RotateCw size={14} />}
-            loading={recordsQuery.isFetching}
-            onClick={() => void recordsQuery.refetch()}
+            loading={syncMutation.isPending}
+            onClick={() => syncMutation.mutate()}
           >
-            刷新
+            同步解析记录
           </Button>
         </Space>
         <Space wrap>

@@ -152,6 +152,26 @@ type DNSRecord struct {
 	UpdatedAt string `json:"updatedAt"`
 }
 
+// HostedDNSRecord 保存在面板数据库中的域名解析记录，避免每次打开列表都实时请求服务商。
+type HostedDNSRecord struct {
+	ID        string    `gorm:"primaryKey;size:64" json:"id"`
+	DomainID  string    `gorm:"size:64;index;not null" json:"domainId"`
+	RemoteID  string    `gorm:"size:128;index;not null" json:"remoteId"`
+	Host      string    `gorm:"size:255;not null" json:"host"`
+	Type      string    `gorm:"size:16;not null" json:"type"`
+	Line      string    `gorm:"size:64" json:"line"`
+	Proxied   bool      `json:"proxied"`
+	Value     string    `gorm:"type:text;not null" json:"value"`
+	MX        int       `json:"mx"`
+	TTL       int       `json:"ttl"`
+	Remark    string    `gorm:"size:512" json:"remark"`
+	Status    string    `gorm:"size:16;not null" json:"status"`
+	UpdatedAt string    `gorm:"size:64" json:"updatedAt"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (HostedDNSRecord) TableName() string { return "hosted_dns_records" }
+
 // DNSRecordInput 为新增/更新解析记录的入参。
 type DNSRecordInput struct {
 	Host    string `json:"host"`

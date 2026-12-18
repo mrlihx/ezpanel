@@ -2,9 +2,7 @@ package certificate
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -120,21 +118,6 @@ func decodeEABKey(raw string) ([]byte, error) {
 		return b, nil
 	}
 	return nil, errors.New("EAB HMAC Key 格式无效（需为 Base64 / Base64URL 编码）")
-}
-
-func randomACMEEmail(domains []string) string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	tag := hex.EncodeToString(b[:])
-	host := "ezpanel.local"
-	for _, d := range domains {
-		d = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), "*.")
-		if d != "" && strings.Contains(d, ".") {
-			host = d
-			break
-		}
-	}
-	return "ssl-" + tag + "@" + host
 }
 
 func (m *Module) ensureBrandTables() {

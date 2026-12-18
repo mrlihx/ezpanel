@@ -77,6 +77,19 @@ export type PanelUser = {
   createdAt: string;
 };
 
+export type PanelLoginAlertConfig = {
+  enabled: boolean;
+  channelIds: string[];
+};
+
+export const panelLoginAlertConfig = () =>
+  request<PanelLoginAlertConfig>('/api/auth/login-alert');
+export const savePanelLoginAlertConfig = (data: PanelLoginAlertConfig) =>
+  request<PanelLoginAlertConfig>('/api/auth/login-alert', {
+    method: 'PUT',
+    data,
+  });
+
 export const listUsers = () => request<PanelUser[]>('/api/auth/users');
 export const createUser = (data: {
   username: string;

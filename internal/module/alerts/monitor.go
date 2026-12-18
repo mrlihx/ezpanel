@@ -97,6 +97,8 @@ func (m *Module) targets(c *gin.Context) {
 				rows = append(rows, target(check))
 			}
 		}
+	case "resource", "docker", "port", "bandwidth":
+		rows, err = m.extendedTargets(ctx, c.Query("kind"))
 	default:
 		response.FailEvent(c, response.Invalid, "api.the_type_of_alarm_is_invalid")
 		return
@@ -157,6 +159,8 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 			return m.checks.RunMonitorCheck(ctx, in.Target)
 		}
 		return "", "", localize.Error("error.unconfigured_plugin_detection")
+	case "resource", "docker", "port", "bandwidth":
+		return m.checkExtendedTarget(ctx, in)
 	default:
 		return "", "", localize.Error("error.the_type_of_alarm_is_invalid")
 	}
@@ -201,9 +205,11 @@ func (m *Module) checkDue(ctx context.Context) error {
 	if err := m.db.WithContext(ctx).Where("enabled = ? AND next_check_at <= ?", true, time.Now().UTC()).Order("next_check_at, id").Limit(20).Find(&rules).Error; err != nil {
 		return err
 	}
-	zone, err := time.LoadLocation(m.cfg.Current().Timezone)
-	if err != nil {
-		zone = time.UTC
+	zone := time.Local
+	if tz := m.cfg.Current().Timezone; tz != "" {
+		if loaded, err := time.LoadLocation(tz); err == nil {
+			zone = loaded
+		}
 	}
 	for _, row := range rules {
 		if ctx.Err() != nil {
@@ -235,9 +241,27 @@ func (m *Module) checkRule(ctx context.Context, row rule, now time.Time, date st
 	if row.SentDate != date {
 		row.SentToday = 0
 	}
+	canNotify := problem != "" && row.SentToday < row.MaxDaily
+	if row.Kind == "certificate" && m.certNotifyAfterHour > 0 {
+		zone := time.Local
+		if tz := m.cfg.Current().Timezone; tz != "" {
+			if loaded, err := time.LoadLocation(tz); err == nil {
+				zone = loaded
+			}
+		}
+		localNow := now.In(zone)
+		todayTarget := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), m.certNotifyAfterHour, 0, 0, 0, zone)
+		if localNow.Hour() < m.certNotifyAfterHour {
+			canNotify = false
+			updates["next_check_at"] = todayTarget.UTC()
+		} else if probeErr == nil {
+			// SSL 证书到期提醒每天 09:00 检测一次，当天检测完成后直接排到次日 09:00。
+			updates["next_check_at"] = todayTarget.AddDate(0, 0, 1).UTC()
+		}
+	}
 	var channels []channel
 	db := m.db.WithContext(ctx)
-	if problem != "" && row.SentToday < row.MaxDaily {
+	if canNotify {
 		selected := db.Model(&ruleChannel{}).Select("channel_id").Where("rule_id = ?", row.ID)
 		if err := db.Where("enabled = ? AND id IN (?)", true, selected).Order("id").Find(&channels).Error; err != nil {
 			return err

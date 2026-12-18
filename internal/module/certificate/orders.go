@@ -41,7 +41,7 @@ type challenge struct {
 var acmeDomainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var acmeHTTPToken = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
-func orderView(row store.CertificateOrder) gin.H {
+func orderView(row store.CertificateOrder, brand, dnsProvider string) gin.H {
 	var domains []string
 	var challenges []challenge
 	_ = json.Unmarshal([]byte(row.Domains), &domains)
@@ -49,7 +49,7 @@ func orderView(row store.CertificateOrder) gin.H {
 	if challenges == nil {
 		challenges = []challenge{}
 	}
-	return gin.H{"id": row.ID, "domains": domains, "email": row.Email, "method": row.Method, "algorithm": row.Algorithm, "autoDeploy": row.AutoDeploy, "siteId": row.SiteID, "status": row.Status, "error": row.Error, "certificateId": row.CertificateID, "taskId": row.TaskID, "challenges": challenges, "createdAt": row.CreatedAt}
+	return gin.H{"id": row.ID, "domains": domains, "email": row.Email, "method": row.Method, "algorithm": row.Algorithm, "brand": brand, "dnsProvider": dnsProvider, "autoDeploy": row.AutoDeploy, "siteId": row.SiteID, "status": row.Status, "error": row.Error, "certificateId": row.CertificateID, "taskId": row.TaskID, "challenges": challenges, "createdAt": row.CreatedAt}
 }
 func (m *Module) orders(c *gin.Context) {
 	q := m.db.Model(&store.CertificateOrder{})
@@ -66,9 +66,37 @@ func (m *Module) orders(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	out := []gin.H{}
+	orderIDs := make([]string, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, orderView(row))
+		orderIDs = append(orderIDs, row.ID)
+	}
+	dnsMap := make(map[string]string, len(orderIDs))
+	brandMap := make(map[string]string, len(orderIDs))
+	if len(orderIDs) > 0 {
+		var dnsRows []struct {
+			OrderID  string `gorm:"column:order_id"`
+			PluginID string `gorm:"column:plugin_id"`
+		}
+		_ = m.db.WithContext(c.Request.Context()).Table("certificate_order_dns_providers").
+			Select("order_id, plugin_id").Where("order_id IN ?", orderIDs).Find(&dnsRows).Error
+		for _, r := range dnsRows {
+			dnsMap[r.OrderID] = r.PluginID
+		}
+		var brandRows []CertificateOrderBrand
+		_ = m.db.WithContext(c.Request.Context()).Where("order_id IN ?", orderIDs).Find(&brandRows).Error
+		for _, r := range brandRows {
+			if r.Brand != "" {
+				brandMap[r.OrderID] = r.Brand
+			}
+		}
+	}
+	out := make([]gin.H, 0, len(rows))
+	for _, row := range rows {
+		brand := brandMap[row.ID]
+		if brand == "" {
+			brand = BrandLetsEncrypt
+		}
+		out = append(out, orderView(row, brand, dnsMap[row.ID]))
 	}
 	response.OK(c, gin.H{"list": out})
 }
@@ -78,7 +106,8 @@ func (m *Module) order(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	response.OK(c, orderView(row))
+	dnsProv, _ := m.dnsProvider(c.Request.Context(), row.ID)
+	response.OK(c, orderView(row, m.orderBrand(c.Request.Context(), row.ID), dnsProv))
 }
 func validateOrder(domains []string, email, method, site string, terms bool) ([]string, string, error) {
 	if !terms {
@@ -384,11 +413,10 @@ func (m *Module) client(ctx context.Context, email, brand string) (*acme.Client,
 	}
 	client := &acme.Client{Key: signer, KID: acme.KeyID(account.URI), DirectoryURL: spec.DirectoryURL, HTTPClient: &http.Client{Timeout: 45 * time.Second}, UserAgent: "ezpanel"}
 	if account.URI == "" {
-		contactEmail := strings.TrimSpace(email)
-		if contactEmail == "" {
-			contactEmail = randomACMEEmail(nil)
+		var contact []string
+		if trimmed := strings.TrimSpace(email); trimmed != "" {
+			contact = []string{"mailto:" + trimmed}
 		}
-		contact := []string{"mailto:" + contactEmail}
 		acct := &acme.Account{Contact: contact}
 		if spec.RequiresEAB {
 			kid, hmacKey, eabErr := m.loadBrandEAB(ctx, spec.ID)
@@ -429,7 +457,13 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 	if provider != "" && (m.dnsProviders == nil || !m.dnsProviders.DNSProviderReady(provider)) {
 		return localize.Error("error.dns_validation_plugin_not_running")
 	}
-	client, err := m.client(ctx, row.Email, m.orderBrand(ctx, id))
+	brandID := m.orderBrand(ctx, id)
+	spec, _ := findBrandSpec(brandID)
+	brandName := spec.Name
+	if brandName == "" {
+		brandName = "Let's Encrypt"
+	}
+	client, err := m.client(ctx, row.Email, brandID)
 	if err != nil {
 		return err
 	}
@@ -448,12 +482,13 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 		}
 	}
 	var order *acme.Order
+	log.Line(fmt.Sprintf("开始 %s 证书申请（域名: %s，验证方式: %s，算法: %s）", brandName, strings.Join(domains, ", "), row.Method, row.Algorithm))
 	if row.OrderURI == "" {
-		log.Event(localize.New("task.start_let_s_encrypt_application"))
 		order, err = client.AuthorizeOrder(ctx, acme.DomainIDs(domains...))
 		if err != nil {
 			return err
 		}
+		log.Line(fmt.Sprintf("已向 %s 创建 ACME 订单（OrderURI: %s）", brandName, order.URI))
 		var key crypto.Signer
 		var e error
 		switch row.Algorithm {
@@ -483,6 +518,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			return err
 		}
 	} else {
+		log.Line(fmt.Sprintf("继续 %s 证书订单（OrderURI: %s）", brandName, row.OrderURI))
 		order, err = client.GetOrder(ctx, row.OrderURI)
 		if err != nil {
 			return err
@@ -528,7 +564,9 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			if e != nil {
 				return e
 			}
-			records = append(records, challenge{Domain: domain, Type: "dns-01", RecordName: "_acme-challenge." + strings.TrimPrefix(domain, "*."), Value: value})
+			recordName := "_acme-challenge." + strings.TrimPrefix(domain, "*.")
+			log.Line(fmt.Sprintf("生成 DNS-01 验证记录: 域名=%s, 记录名=%s, TXT记录值=%s", domain, recordName, value))
+			records = append(records, challenge{Domain: domain, Type: "dns-01", RecordName: recordName, Value: value})
 		} else {
 			if !acmeHTTPToken.MatchString(token) {
 				return localize.Error("error.ca_returned_invalid_authentication_file_name")
@@ -550,8 +588,10 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			if e = os.Chmod(path, 0644); e != nil {
 				return e
 			}
+			challengeURL := "http://" + domain + client.HTTP01ChallengePath(token)
+			log.Line(fmt.Sprintf("写入 HTTP-01 验证文件: 域名=%s, URL=%s, 文件路径=%s", domain, challengeURL, path))
 			paths = append(paths, path)
-			records = append(records, challenge{Domain: domain, Type: "http-01", RecordName: "http://" + domain + client.HTTP01ChallengePath(token), Value: value})
+			records = append(records, challenge{Domain: domain, Type: "http-01", RecordName: challengeURL, Value: value})
 		}
 		selected = append(selected, authChallenge{address, selectedChallenge})
 	}
@@ -574,19 +614,27 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 			return err
 		}
 	}
-	// 泛域名与根域可能使用同名的两条TXT记录，逐个等待授权完成。
+	// 泛域名与根域可能使用同名的两条TXT记录，先统一触发所有待校验授权，再逐个等待完成。
+	log.Line(fmt.Sprintf("已向 %s 提交验证请求，等待 CA 校验...", brandName))
 	for _, authorization := range selected {
 		if _, err = client.Accept(ctx, authorization.selected); err != nil {
 			return err
 		}
-		if _, err = client.WaitAuthorization(ctx, authorization.url); err != nil {
+	}
+	waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer waitCancel()
+	for _, authorization := range selected {
+		authz, err := client.WaitAuthorization(waitCtx, authorization.url)
+		if err != nil {
 			return err
 		}
+		log.Line(fmt.Sprintf("域名 %s 校验通过", authz.Identifier.Value))
 	}
-	order, err = client.WaitOrder(ctx, order.URI)
+	order, err = client.WaitOrder(waitCtx, order.URI)
 	if err != nil {
 		return err
 	}
+	log.Line("CA 校验通过，正在生成 CSR 并签发证书...")
 	private, err := store.Decrypt(m.cfg.AESKey, row.KeyEnc)
 	if err != nil {
 		return err
@@ -627,8 +675,10 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 		return err
 	}
 	if row.AutoDeploy {
+		log.Line(fmt.Sprintf("%s 证书签发成功（证书 ID: %s），正在自动部署...", brandName, row.CertificateID))
 		return m.deployIssued(ctx, row, log)
 	}
+	log.Line(fmt.Sprintf("%s 证书签发成功（证书 ID: %s）", brandName, row.CertificateID))
 	log.Event(localize.New("task.certificate_issued_completed_and_saved_to_certificate"))
 	return nil
 }

@@ -91,6 +91,10 @@ type Module struct {
 	bound       listenerConfig
 	listenErr   string
 	initErr     error
+	logMu       sync.Mutex
+	logLoaded   bool
+	logSeq      uint
+	logMem      []MCPLog
 }
 
 // SetFirewallPortSync 在启动监听前接入面板管理的防火墙。

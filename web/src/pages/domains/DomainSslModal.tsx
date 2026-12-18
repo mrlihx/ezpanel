@@ -328,6 +328,34 @@ export default function DomainSslModal({
                   gap: '8px 12px',
                 }}
               >
+                <Checkbox
+                  checked={
+                    candidateDomains.length > 0 &&
+                    effectiveSelected.length ===
+                      Math.min(candidateDomains.length, 50)
+                  }
+                  indeterminate={
+                    effectiveSelected.length > 0 &&
+                    effectiveSelected.length <
+                      Math.min(candidateDomains.length, 50)
+                  }
+                  onChange={(e) => {
+                    setSelectionTouched(true);
+                    if (e.target.checked) {
+                      if (candidateDomains.length > 50) {
+                        void message.warning('每次最多选择 50 个域名，已自动选取前 50 个');
+                      }
+                      setSelectedDomains(candidateDomains.slice(0, 50));
+                    } else {
+                      setSelectedDomains([]);
+                    }
+                  }}
+                  style={{ marginInlineStart: 0 }}
+                >
+                  <Typography.Text strong style={{ fontSize: 13 }}>
+                    全选
+                  </Typography.Text>
+                </Checkbox>
                 {candidateDomains.map((d) => (
                   <Checkbox
                     key={d}

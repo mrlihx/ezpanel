@@ -151,11 +151,15 @@ export const router = createBrowserRouter(
         />
         <Route element={<MainLayout />}>
           <Route index element={<Dashboard />} />
+          <Route
+            path="security/certificates/*"
+            element={<Navigate to="/domains/certificates" replace />}
+          />
           <Route path="security/:section?/:view?" element={<SecurityPage />} />
           <Route path="waf/:section?" element={<WAFPage />} />
           <Route path="site-monitor/:section?" element={<SiteMonitorPage />} />
           <Route path="files" element={<FilePage />} />
-          <Route path="domains/:section?" element={<DomainsPage />} />
+          <Route path="domains/:section?/:view?" element={<DomainsPage />} />
           <Route
             path="websites/:section?/:siteId?/:siteTab?"
             element={<WebsitePage />}

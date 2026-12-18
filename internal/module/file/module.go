@@ -90,6 +90,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.HEAD("/download", m.download)
 	r.GET("/preview", m.previewFile)
 	r.HEAD("/preview", m.previewFile)
+	r.GET("/sqlite/tables", m.sqliteTables)
+	r.GET("/sqlite/rows", m.sqliteRows)
 	r.POST("/compress", m.compress)
 	r.POST("/extract", m.extract)
 	r.GET("/search", m.search)

@@ -6,11 +6,11 @@ import { request } from '../api/client';
 
 export type Section =
   | 'domains'
+  | 'domainCertificates'
   | 'websites'
   | 'docker'
   | 'dockerImages'
   | 'security'
-  | 'securityCertificates'
   | 'waf'
   | 'site-monitor'
   | 'databases'

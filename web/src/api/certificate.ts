@@ -45,8 +45,10 @@ export type CertificateOrder = {
   id: string;
   domains: string[];
   algorithm: CertificateAlgorithm;
+  brand?: CertificateBrandId;
   email: string;
   method: 'http-01' | 'dns-01';
+  dnsProvider?: string;
   siteId: string;
   status: 'creating' | 'pending' | 'issuing' | 'valid' | 'failed' | 'cancelled';
   error: string;

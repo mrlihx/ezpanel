@@ -5,25 +5,14 @@ import { Skeleton } from 'antd';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
 import Firewall from './Firewall';
-import Certificates from './Certificates';
-import { useAuth } from '../../stores/auth';
 import SSH from './SSH';
 import Hardening from './Hardening';
 import './security.css';
 export default function SecurityPage() {
   const { section: requested, view } = useParams();
-  const user = useAuth((state) => state.user);
-  const canAccessCertificates =
-    user?.role === 'admin' ||
-    user?.permissions
-      ?.split(',')
-      .some((permission) => permission === '*' || permission === 'certificate');
   const tabs = [
     { key: 'firewall', label: translate('ui.system_firewall') },
     { key: 'ssh', label: translate('ui.ssh_management') },
-    ...(canAccessCertificates
-      ? [{ key: 'certificates', label: translate('ui.ssl_certificate') }]
-      : []),
     { key: 'hardening', label: translate('ui.system_hardening') },
   ];
   const {
@@ -37,7 +26,7 @@ export default function SecurityPage() {
     requested,
     tabs.map(({ key }) => key),
   );
-  if (invalid || (view && requested !== 'ssh' && requested !== 'certificates'))
+  if (invalid || (view && requested !== 'ssh'))
     return <RouteNotFound back="/security" />;
   if (loading) return <Skeleton active />;
   return (
@@ -47,8 +36,6 @@ export default function SecurityPage() {
         <Firewall />
       ) : section === 'ssh' ? (
         <SSH />
-      ) : section === 'certificates' ? (
-        <Certificates />
       ) : (
         <Hardening />
       )}

@@ -51,7 +51,12 @@ type channelSettings struct {
 	Format    string
 	VerifyTLS bool
 	Params    map[string]any
+	RawParams string `json:",omitempty"`
 	Headers   map[string]string
+
+	BotToken string `json:",omitempty"`
+	ChatID   string `json:",omitempty"`
+	APIBase  string `json:",omitempty"`
 }
 
 type channelDTO struct {
@@ -81,6 +86,11 @@ type channelDTO struct {
 	HasHeaders    bool     `json:"hasHeaders,omitempty"`
 
 	WebhookAddress string `json:"webhookAddress,omitempty"`
+
+	BotToken    string `json:"botToken,omitempty"`
+	HasBotToken bool   `json:"hasBotToken,omitempty"`
+	ChatID      string `json:"chatId,omitempty"`
+	APIBase     string `json:"apiBase,omitempty"`
 }
 
 func (item channel) dto(settings channelSettings) channelDTO {
@@ -94,6 +104,11 @@ func (item channel) dto(settings channelSettings) channelDTO {
 		dto.HasURL = settings.URL != ""
 		dto.HasParams = settings.Params != nil
 		dto.HasHeaders = len(settings.Headers) > 0
+	} else if item.Kind == "telegram" {
+		dto.ChatID = settings.ChatID
+		dto.APIBase = settings.APIBase
+		dto.VerifyTLS = &settings.VerifyTLS
+		dto.HasBotToken = settings.BotToken != ""
 	} else {
 		dto.Target = settings.Target
 	}
@@ -175,7 +190,7 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		}
 		return s, nil
 	case "webhook":
-		s := channelSettings{URL: old.URL, Params: old.Params, Headers: old.Headers, VerifyTLS: true}
+		s := channelSettings{URL: old.URL, Params: old.Params, RawParams: old.RawParams, Headers: old.Headers, VerifyTLS: true}
 		if old.URL != "" {
 			s.VerifyTLS = old.VerifyTLS
 		}
@@ -214,12 +229,12 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		}
 
 		if raw := strings.TrimSpace(in.Params); raw != "" {
-			dec := json.NewDecoder(strings.NewReader(raw))
-			dec.UseNumber()
-			s.Params = nil
-			if err := dec.Decode(&s.Params); err != nil || s.Params == nil || dec.Decode(new(any)) != io.EOF {
-				return s, localize.Error("error.webhook_parameter_should_be_a_json_object")
+			params, err := parseWebhookParams(raw)
+			if err != nil {
+				return s, err
 			}
+			s.Params = params
+			s.RawParams = raw
 		}
 		if raw := strings.TrimSpace(in.Headers); raw != "" {
 			var headers map[string]*string
@@ -244,9 +259,75 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			}
 		}
 		return s, nil
+	case "telegram":
+		s := channelSettings{BotToken: old.BotToken, ChatID: old.ChatID, APIBase: old.APIBase, VerifyTLS: true}
+		if old.BotToken != "" {
+			s.VerifyTLS = old.VerifyTLS
+		}
+		if in.VerifyTLS != nil {
+			s.VerifyTLS = *in.VerifyTLS
+		}
+		if value := strings.TrimSpace(in.BotToken); value != "" {
+			s.BotToken = value
+		}
+		if value := strings.TrimSpace(in.ChatID); value != "" {
+			s.ChatID = value
+		}
+		if s.BotToken == "" || strings.ContainsAny(s.BotToken, " \t\r\n/?#") {
+			return s, localize.Error("error.please_enter_a_valid_informant")
+		}
+		if s.ChatID == "" || len(s.ChatID) > 128 {
+			return s, localize.Error("error.please_enter_a_valid_informant")
+		}
+		apiBase := strings.TrimRight(strings.TrimSpace(in.APIBase), "/")
+		if apiBase == "" {
+			apiBase = "https://api.telegram.org"
+		}
+		u, err := url.Parse(apiBase)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+			(u.Scheme != "http" && u.Scheme != "https") || strings.Contains(u.Hostname(), "%") {
+			return s, localize.Error("error.webhook_addresses_should_be_http_or_https")
+		}
+		if rawPort := u.Port(); rawPort != "" {
+			port, err := strconv.Atoi(rawPort)
+			if err != nil || port < 1 || port > 65535 {
+				return s, localize.Error("error.webhook_addresses_should_be_http_or_https")
+			}
+		}
+		s.APIBase = apiBase
+		return s, nil
 	default:
 		return channelSettings{}, localize.Error("error.the_type_of_alarm_channel_is_not")
 	}
+}
+
+func parseWebhookParams(raw string) (map[string]any, error) {
+	if strings.HasPrefix(raw, "{") {
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.UseNumber()
+		var params map[string]any
+		if err := dec.Decode(&params); err != nil || params == nil || dec.Decode(new(any)) != io.EOF {
+			return nil, localize.Error("error.webhook_parameter_should_be_a_json_object")
+		}
+		return params, nil
+	}
+	params := make(map[string]any)
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, localize.Error("error.webhook_parameter_should_be_a_json_object")
+		}
+		params[key] = strings.TrimSpace(value)
+	}
+	if len(params) == 0 {
+		return nil, localize.Error("error.webhook_parameter_should_be_a_json_object")
+	}
+	return params, nil
 }
 
 func smtpMailbox(raw string) (string, error) {
@@ -283,9 +364,24 @@ func (m *Module) listChannels(c *gin.Context) {
 			return
 		}
 		dto := item.dto(settings)
-		// Webhook 的路径或查询参数可能带令牌，只在管理员列表中显示。
+		// Webhook 的地址、请求参数与请求头可能包含令牌，仅向管理员返回以便列表展示和编辑回显。
 		if showWebhookAddress && item.Kind == "webhook" {
 			dto.WebhookAddress = settings.URL
+			if settings.RawParams != "" {
+				dto.Params = settings.RawParams
+			} else if settings.Params != nil {
+				if formatted, err := json.MarshalIndent(settings.Params, "", "  "); err == nil {
+					dto.Params = string(formatted)
+				}
+			}
+			if len(settings.Headers) > 0 {
+				if formatted, err := json.MarshalIndent(settings.Headers, "", "  "); err == nil {
+					dto.Headers = string(formatted)
+				}
+			}
+		}
+		if showWebhookAddress && item.Kind == "telegram" {
+			dto.BotToken = settings.BotToken
 		}
 		list = append(list, dto)
 	}

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"ezpanel/internal/localize"
 )
@@ -38,9 +39,14 @@ func (m *Module) send(ctx context.Context, item channel, title, message string) 
 	}
 	switch item.Kind {
 	case "email":
-		return m.sendEmail(ctx, settings, title, message)
+		renderedTitle, renderedBody, isHTML := m.renderNotification(ctx, "email", title, message)
+		return m.sendEmail(ctx, settings, renderedTitle, renderedBody, isHTML)
 	case "webhook":
-		return m.sendWebhook(ctx, settings, title, message)
+		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "webhook", title, message)
+		return m.sendWebhook(ctx, settings, renderedTitle, renderedBody)
+	case "telegram":
+		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "telegram", title, message)
+		return m.sendTelegram(ctx, settings, renderedTitle, renderedBody)
 	default:
 		return localize.Error("error.the_type_of_alarm_channel_is_not")
 	}
@@ -211,7 +217,65 @@ func renderWebhookParams(value any, replacer *strings.Replacer) any {
 	}
 }
 
-func (m *Module) sendEmail(parent context.Context, s channelSettings, title, message string) error {
+func (m *Module) sendTelegram(ctx context.Context, s channelSettings, title, message string) error {
+	apiBase := strings.TrimRight(strings.TrimSpace(s.APIBase), "/")
+	if apiBase == "" {
+		apiBase = "https://api.telegram.org"
+	}
+	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", apiBase, s.BotToken)
+	title = strings.TrimSpace(title)
+	if title != "" && !strings.HasPrefix(strings.TrimSpace(message), title) {
+		message = title + "\n\n" + message
+	}
+	if utf8.RuneCountInString(message) > 4096 {
+		runes := []rune(message)
+		message = string(runes[:4093]) + "..."
+	}
+	payload, err := json.Marshal(map[string]any{
+		"chat_id":                  s.ChatID,
+		"text":                     message,
+		"disable_web_page_preview": true,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(payload)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	transport := &http.Transport{
+		DialContext:       m.dialDelivery,
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: !s.VerifyTLS},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   deliveryTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		switch {
+		case errors.Is(err, errDeliveryPanel):
+			return errDeliveryPanel
+		case errors.Is(err, errDeliveryMetadata):
+			return errDeliveryMetadata
+		default:
+			return fmt.Errorf("Telegram 连接失败，请检查网络或 API 地址")
+		}
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return fmt.Errorf("Telegram 返回 HTTP %d，请检查 Bot Token 与 Chat ID", res.StatusCode)
+	}
+	return nil
+}
+
+func (m *Module) sendEmail(parent context.Context, s channelSettings, title, message string, isHTML bool) error {
 	ctx, cancel := context.WithTimeout(parent, deliveryTimeout)
 	defer cancel()
 	conn, err := m.dialDelivery(ctx, "tcp", net.JoinHostPort(s.SMTPHost, strconv.Itoa(s.SMTPPort)))
@@ -277,8 +341,12 @@ func (m *Module) sendEmail(parent context.Context, s channelSettings, title, mes
 	}
 
 	subject := mime.BEncoding.Encode("UTF-8", strings.NewReplacer("\r", " ", "\n", " ").Replace(title))
-	if _, err := fmt.Fprintf(writer, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
-		s.From, strings.Join(s.Recipients, ",\r\n "), subject, time.Now().Format(time.RFC1123Z)); err != nil {
+	contentType := "text/plain; charset=UTF-8"
+	if isHTML {
+		contentType = "text/html; charset=UTF-8"
+	}
+	if _, err := fmt.Fprintf(writer, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: %s\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
+		s.From, strings.Join(s.Recipients, ",\r\n "), subject, time.Now().Format(time.RFC1123Z), contentType); err != nil {
 		return smtpFailure("alert.smtp.write_failed", err)
 	}
 	content := quotedprintable.NewWriter(writer)

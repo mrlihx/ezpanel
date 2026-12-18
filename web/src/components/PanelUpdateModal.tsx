@@ -581,7 +581,7 @@ function renderMarkdownBlocks(notes: string): ReactNode[] {
   return blocks;
 }
 
-function ReleaseNotes({ notes }: { notes: string }) {
+export function ReleaseNotes({ notes }: { notes: string }) {
   const content = (
     <div
       style={{

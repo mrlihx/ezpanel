@@ -129,9 +129,9 @@ func (m *Manager) frpStatus(ctx context.Context) (State, error) {
 	info := m.VersionInfo("frp")
 	state.UpdateNotice = info.Notice
 	for _, release := range info.List {
-		if state.Version != nil && newer(release.Version, *state.Version) {
+		if state.Version != nil && newer(release.Version, *state.Version) &&
+			(state.UpdateVersion == "" || newer(release.Version, state.UpdateVersion)) {
 			state.UpdateVersion = release.Version
-			break
 		}
 	}
 	return state, nil

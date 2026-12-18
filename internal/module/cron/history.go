@@ -29,12 +29,17 @@ func (m *Module) runs(c *gin.Context) {
 	if !ok {
 		return
 	}
-	q := m.db.Model(&store.Task{}).Where("cron_job_id = ?", c.Param("id"))
-	var total int64
-	var rows []store.Task
-	if q.Count(&total).Error != nil || q.Omit("result").Order("started_at DESC,id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
+	allRows, err := m.tasks.ListCronRuns(c.Param("id"))
+	if err != nil {
 		failure(c, localize.Error("error.failed_to_execute_history_reading"))
 		return
+	}
+	total := int64(len(allRows))
+	start := (page - 1) * size
+	var rows []store.Task
+	if start < len(allRows) {
+		end := min(start+size, len(allRows))
+		rows = allRows[start:end]
 	}
 	out := make([]map[string]any, 0, len(rows))
 	locale := localize.FromRequest(c.Request)
@@ -50,12 +55,7 @@ func (m *Module) logs(c *gin.Context) {
 		failure(c, e)
 		return
 	}
-	var r store.Task
-	q := m.db.Where("cron_job_id = ?", c.Param("id"))
-	if runID := c.Query("runId"); runID != "" {
-		q = q.Where("id = ?", runID)
-	}
-	e := q.Order("started_at DESC,id DESC").First(&r).Error
+	r, e := m.tasks.FindCronRun(c.Param("id"), c.Query("runId"))
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		response.OK(c, nil)
 		return
@@ -64,8 +64,7 @@ func (m *Module) logs(c *gin.Context) {
 		failure(c, localize.Error("error.execution_record_reading_failed"))
 		return
 	}
-	c.Params = append(c.Params, gin.Param{Key: "taskId", Value: r.ID})
-	m.tasks.Detail(c, "cron")
+	m.tasks.RenderDetail(c, r)
 }
 
 type cronLogView struct {
@@ -97,7 +96,7 @@ func (m *Module) logView(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	query := m.db.WithContext(c.Request.Context()).Where("cron_job_id = ?", job.ID)
+	var startBound, endBound time.Time
 	if from, to := c.Query("from"), c.Query("to"); from != "" || to != "" {
 		start, startErr := time.ParseInLocation(time.DateOnly, from, m.location)
 		end, endErr := time.ParseInLocation(time.DateOnly, to, m.location)
@@ -105,19 +104,19 @@ func (m *Module) logView(c *gin.Context) {
 			response.FailEvent(c, response.Invalid, "api.date_range_invalid")
 			return
 		}
-		query = query.Where("started_at >= ? AND started_at < ?", start.UTC(), end.AddDate(0, 0, 1).UTC())
+		startBound, endBound = start.UTC(), end.AddDate(0, 0, 1).UTC()
 	} else {
 		switch days := c.DefaultQuery("days", "3"); days {
 		case "3", "7", "30":
 			n, _ := strconv.Atoi(days)
-			query = query.Where("started_at >= ?", time.Now().UTC().AddDate(0, 0, -n))
+			startBound = time.Now().UTC().AddDate(0, 0, -n)
 		case "0":
 		default:
 			response.FailEvent(c, response.Invalid, "api.date_range_invalid")
 			return
 		}
 	}
-	view, err := m.readLogView(query, job)
+	view, err := m.readLogView(job, startBound, endBound)
 	if err != nil {
 		failure(c, err)
 		return
@@ -150,7 +149,7 @@ func (m *Module) logView(c *gin.Context) {
 			s.Send("stream-error", "", localize.New("api.could_not_read_the_scheduled_task"))
 			return false
 		}
-		next, err := m.readLogView(query, job)
+		next, err := m.readLogView(job, startBound, endBound)
 		if err != nil {
 			s.Send("stream-error", "", localize.New("api.could_not_read_task_logs"))
 			return false
@@ -168,11 +167,24 @@ func (m *Module) logView(c *gin.Context) {
 	})
 }
 
-func (m *Module) readLogView(query *gorm.DB, job store.CronJob) (cronLogView, error) {
+func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) (cronLogView, error) {
 	const maxRows = 1000
-	var rows []store.Task
-	if err := query.Session(&gorm.Session{}).Select("id", "status", "log_path", "log_start", "log_size", "log_truncated").Order("started_at DESC,id DESC").Limit(maxRows + 1).Find(&rows).Error; err != nil {
+	allRows, err := m.tasks.ListCronRuns(job.ID)
+	if err != nil {
 		return cronLogView{}, err
+	}
+	rows := make([]store.Task, 0, min(len(allRows), maxRows+1))
+	for _, r := range allRows {
+		if !startBound.IsZero() && r.StartedAt.Before(startBound) {
+			continue
+		}
+		if !endBound.IsZero() && !r.StartedAt.Before(endBound) {
+			continue
+		}
+		rows = append(rows, r)
+		if len(rows) > maxRows {
+			break
+		}
 	}
 	remaining := int64(1 << 20)
 	truncated := len(rows) > maxRows
@@ -181,6 +193,10 @@ func (m *Module) readLogView(query *gorm.DB, job store.CronJob) (cronLogView, er
 		log, err := task.ReadLogTail(row, remaining)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if errors.Is(err, task.ErrLogTrimmed) {
+			truncated = true
+			break
 		}
 		if err != nil {
 			return cronLogView{}, localize.Error("error.could_not_read_task_logs")
@@ -219,6 +235,9 @@ func (m *Module) removeRuns(cronID string) error {
 		return completed.Delete(&store.Task{}).Error
 	}); err != nil {
 		return err
+	}
+	if err := m.tasks.ClearCronHistory(cronID); err != nil {
+		slog.Warn("runtime.failed_to_collate_planned_task_log", "error", err)
 	}
 	// 清理上次未能回收的共享日志，即使本次没有剩余历史记录。
 	path := m.tasks.CronLogPath(cronID)

@@ -42,6 +42,13 @@ export default function TaskDrawer(props: Props) {
       width={LAYOUT.drawerWidth}
       open={props.open}
       onClose={props.onClose}
+      styles={{
+        body: {
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        },
+      }}
     >
       {(props.open || props.watchWhenClosed) && props.taskId && (
         <TaskContent
@@ -49,6 +56,7 @@ export default function TaskDrawer(props: Props) {
           {...props}
           taskId={props.taskId}
           notified={notified}
+          fit
         />
       )}
     </Drawer>
@@ -259,7 +267,11 @@ export function TaskContent({
   }
   const status = task ? states[task.status] : undefined;
   return (
-    <Flex vertical gap={SPACING.lg}>
+    <Flex
+      vertical
+      gap={SPACING.lg}
+      style={fit ? { flex: 1, minHeight: 0 } : undefined}
+    >
       <Flex align="center" justify="space-between" wrap="wrap" gap={8}>
         <Typography.Text type="secondary">
           {translate('ui.continue_task_after_closing_window')}

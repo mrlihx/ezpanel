@@ -9,6 +9,7 @@ import (
 	"ezpanel/internal/store"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,12 +29,13 @@ func TestCertificateAlertDeliveryAndQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := New(db, cfg, pkgmgr.New(), nil)
+	m.certNotifyAfterHour = 0
 	router := gin.New()
 	m.Routes(router.Group(""))
 	var requests atomic.Int32
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		var payload map[string]string
-		if err := json.NewDecoder(req.Body).Decode(&payload); req.Method != "PATCH" || err != nil || payload["title"] != "证书检查" || payload["message"] == "" {
+		if err := json.NewDecoder(req.Body).Decode(&payload); req.Method != "PATCH" || err != nil || !strings.Contains(payload["title"], "证书检查") || payload["message"] == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

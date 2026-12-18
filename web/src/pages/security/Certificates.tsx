@@ -14,7 +14,12 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import CertificateWorkspace from '../../components/CertificateWorkspace';
 import CertificateBrands from './CertificateBrands';
-import { alertChannels, alertRules, saveAlertRule } from '../../api/alerts';
+import {
+  alertChannelOptionLabel,
+  alertChannels,
+  alertRules,
+  saveAlertRule,
+} from '../../api/alerts';
 import {
   certificateDeployments,
   saveSSLBinding,
@@ -43,8 +48,8 @@ export default function Certificates() {
   const [deployment, setDeployment] = useState<CertificateDeployment>();
   const { view } = useParams();
   const route = useRoutedTab(
-    'securityCertificates',
-    '/security/certificates',
+    'domainCertificates',
+    '/domains/certificates',
     view,
     ['folder', 'request', 'brands'],
   );
@@ -116,8 +121,7 @@ export default function Certificates() {
   const options = matching.map((target) => ({
     target,
     value: target.siteId + ':' + target.bindingId,
-    label:
-      target.domains.join('、') + (target.issuer ? ' – ' + target.issuer : ''),
+    label: target.domains.join('、'),
   }));
   const deploy = useMutation({
     mutationFn: (target: CertificateDeployment) =>
@@ -137,7 +141,7 @@ export default function Certificates() {
     onError: (error) => void message.error(error.message),
   });
 
-  if (route.invalid) return <RouteNotFound back="/security/certificates" />;
+  if (route.invalid) return <RouteNotFound back="/domains/certificates" />;
   if (route.loading) return <Skeleton active />;
 
   return (
@@ -238,7 +242,10 @@ export default function Certificates() {
                 loading={channels.isFetching}
                 options={channels.data?.list
                   .filter((item) => item.enabled)
-                  .map((item) => ({ value: item.id, label: item.name }))}
+                  .map((item) => ({
+                    value: item.id,
+                    label: alertChannelOptionLabel(item),
+                  }))}
               />
             </Form.Item>
           </Form>
@@ -254,7 +261,7 @@ export default function Certificates() {
       <Modal
         open={!!deployID}
         title={t('ui.deploy_certificate')}
-        width={LAYOUT.databaseModalWidth}
+        width={540}
         confirmLoading={deploy.isPending}
         onCancel={() => {
           if (!deploy.isPending) setDeployID(undefined);
@@ -279,9 +286,7 @@ export default function Certificates() {
               value={
                 selected && {
                   value: selected.siteId + ':' + selected.bindingId,
-                  label:
-                    selected.domains.join('、') +
-                    (selected.issuer ? ' – ' + selected.issuer : ''),
+                  label: selected.domains.join('、'),
                 }
               }
               labelInValue

@@ -165,9 +165,10 @@ func (m *Module) ensureTables() error {
 	if m.db == nil {
 		return nil
 	}
-	if err := m.db.AutoMigrate(&MCPCredential{}, &MCPLog{}); err != nil {
+	if err := m.db.AutoMigrate(&MCPCredential{}); err != nil {
 		return err
 	}
+	m.migrateLegacyMCPLogsTable()
 	return m.db.Transaction(m.clearLegacyToken)
 }
 
@@ -217,9 +218,6 @@ func (m *Module) clearLegacyToken(tx *gorm.DB) error {
 }
 
 func (m *Module) recordCallLog(credID, credName, clientIP, method, toolName string, success bool, durationMs int64, errMsg string) {
-	if m.db == nil {
-		return
-	}
 	entry := MCPLog{
 		CredentialID:   credID,
 		CredentialName: credName,
@@ -231,13 +229,7 @@ func (m *Module) recordCallLog(credID, credName, clientIP, method, toolName stri
 		ErrorMsg:       strings.TrimSpace(errMsg),
 		CreatedAt:      time.Now().UTC(),
 	}
-	if err := m.db.Create(&entry).Error; err != nil || entry.ID%128 != 0 {
-		return
-	}
-	var cutoff MCPLog
-	if err := m.db.Select("id").Order("id DESC").Offset(maxMCPLogRows).Take(&cutoff).Error; err == nil {
-		_ = m.db.Where("id <= ?", cutoff.ID).Delete(&MCPLog{}).Error
-	}
+	m.appendMCPLog(entry)
 }
 
 // authenticateCredential verifies the MCP service is enabled and validates the Bearer token
@@ -349,9 +341,7 @@ func (m *Module) handleGetStatus(c *gin.Context) {
 	_ = m.db.Model(&MCPCredential{}).
 		Where("enabled = ? AND (expires_at IS NULL OR expires_at > ?)", true, now).
 		Count(&activeCreds).Error
-	_ = m.db.Model(&MCPLog{}).
-		Where("created_at >= ?", now.Add(-24*time.Hour).UTC()).
-		Count(&calls24h).Error
+	calls24h = m.countMCPLogsSince(now.Add(-24 * time.Hour).UTC())
 
 	cur := m.cfg.Current()
 	scheme := "http"
@@ -636,11 +626,8 @@ func (m *Module) handleGetCredentialSecret(c *gin.Context) {
 }
 
 func (m *Module) handleListLogs(c *gin.Context) {
-	query := m.db.WithContext(c.Request.Context()).Model(&MCPLog{})
-	if id := strings.TrimSpace(c.Query("credentialId")); id != "" {
-		query = query.Where("credential_id = ?", id)
-	}
-	rows := []MCPLog{}
+	credID := strings.TrimSpace(c.Query("credentialId"))
+	var rows []MCPLog
 	out := gin.H{}
 	if response.PageRequested(c) {
 		page, size, ok := response.Page(c, 500, 20)
@@ -648,10 +635,7 @@ func (m *Module) handleListLogs(c *gin.Context) {
 			return
 		}
 		var total int64
-		if query.Count(&total).Error != nil || query.Order("id DESC").Offset((page-1)*size).Limit(size).Find(&rows).Error != nil {
-			response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_log")
-			return
-		}
+		rows, total = m.queryMCPLogs(credID, (page-1)*size, size)
 		out["total"] = total
 	} else {
 		limit := 100
@@ -660,10 +644,7 @@ func (m *Module) handleListLogs(c *gin.Context) {
 				limit = v
 			}
 		}
-		if err := query.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
-			response.FailEvent(c, response.Internal, "api.failed_to_read_mcp_log")
-			return
-		}
+		rows, _ = m.queryMCPLogs(credID, 0, limit)
 	}
 	locale := localize.FromRequest(c.Request)
 	for i := range rows {
@@ -677,7 +658,7 @@ func (m *Module) handleListLogs(c *gin.Context) {
 }
 
 func (m *Module) handleClearLogs(c *gin.Context) {
-	if err := m.db.Exec("DELETE FROM mcp_logs").Error; err != nil {
+	if err := m.clearMCPLogs(); err != nil {
 		response.FailEvent(c, response.Internal, "api.emptying_mcp_log_failed")
 		return
 	}

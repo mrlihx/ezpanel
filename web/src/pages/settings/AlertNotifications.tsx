@@ -7,6 +7,7 @@ import RouteNotFound from '../../router/RouteNotFound';
 import AlertChannels from './AlertChannels';
 import AlertLogs from './AlertLogs';
 import AlertRules from './AlertRules';
+import AlertTemplates from './AlertTemplates';
 import AlertUptime from './AlertUptime';
 
 export default function AlertNotifications({ active }: { active: boolean }) {
@@ -17,7 +18,7 @@ export default function AlertNotifications({ active }: { active: boolean }) {
     'alerts',
     '/settings/alerts',
     active ? alertTab : undefined,
-    ['rules', 'uptime', 'channels', 'logs'],
+    ['rules', 'uptime', 'channels', 'templates', 'logs'],
     { keys: ['alertTab'], tab: active ? params.get('alertTab') : null },
     !active,
   );
@@ -55,6 +56,11 @@ export default function AlertNotifications({ active }: { active: boolean }) {
           key: 'channels',
           label: translate('ui.police_settings'),
           children: <AlertChannels />,
+        },
+        {
+          key: 'templates',
+          label: translate('ui.alert_templates_tab'),
+          children: <AlertTemplates />,
         },
         {
           key: 'logs',

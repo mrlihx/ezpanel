@@ -90,7 +90,7 @@ func (m *Module) startPanelMetaLoop(ctx context.Context) {
 		m.refreshPublicIP(ctx)
 		_, _ = m.checkPanelUpdate(ctx)
 
-		daily := time.NewTicker(24 * time.Hour)
+		daily := time.NewTicker(4 * time.Hour)
 		defer daily.Stop()
 		for {
 			select {

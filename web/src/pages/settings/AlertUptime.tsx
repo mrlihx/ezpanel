@@ -24,6 +24,7 @@ import {
 } from 'antd';
 import { Activity, Plus, RotateCw } from 'lucide-react';
 import {
+  alertChannelOptionLabel,
   alertChannels,
   checkUptimeTarget,
   deleteUptimeTarget,
@@ -185,7 +186,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
 
   const channelOptions = (channelsQuery.data?.list ?? []).map((ch) => ({
     value: ch.id,
-    label: ch.enabled ? ch.name : translate('ui.disable_2', ch.name),
+    label: alertChannelOptionLabel(ch),
   }));
 
   return (
@@ -230,6 +231,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
 
       <Table<UptimeTarget>
         size="middle"
+        tableLayout="fixed"
         rowKey="id"
         loading={listQuery.isPending}
         dataSource={listQuery.data?.list ?? []}
@@ -251,69 +253,94 @@ export default function AlertUptime({ active }: { active: boolean }) {
         }}
         columns={[
           {
-            title: translate('ui.name'),
+            title: `${translate('ui.name')} / ${translate('ui.objective')}`,
             dataIndex: 'name',
-            width: 180,
+            width: '32%',
             ellipsis: true,
-            render: (name: string, row) => (
-              <Space size={6}>
-                <Typography.Text strong>{name}</Typography.Text>
-                {!row.enabled && <Tag>{translate('ui.paused')}</Tag>}
-              </Space>
-            ),
-          },
-          {
-            title: translate('ui.type'),
-            dataIndex: 'type',
-            width: 110,
-            render: (type: UptimeTargetType) => {
-              const info = TYPE_LABELS[type] ?? {
-                label: type,
+            render: (name: string, row) => {
+              const info = TYPE_LABELS[row.type] ?? {
+                label: row.type,
                 color: 'default',
               };
-              return <Tag color={info.color}>{info.label}</Tag>;
+              return (
+                <div style={{ minWidth: 0 }}>
+                  <Flex align="center" gap={6} style={{ minWidth: 0 }}>
+                    <Typography.Text
+                      strong
+                      ellipsis={{ tooltip: name }}
+                      style={{ minWidth: 0 }}
+                    >
+                      {name}
+                    </Typography.Text>
+                    <Tag
+                      color={info.color}
+                      style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                    >
+                      {info.label}
+                    </Tag>
+                    {!row.enabled && (
+                      <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                        {translate('ui.paused')}
+                      </Tag>
+                    )}
+                  </Flex>
+                  <div style={{ marginTop: 2 }}>
+                    <Typography.Text
+                      type="secondary"
+                      ellipsis={{ tooltip: row.target }}
+                      style={{
+                        fontSize: 12,
+                        fontFamily:
+                          'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        display: 'block',
+                      }}
+                    >
+                      {row.target}
+                    </Typography.Text>
+                  </div>
+                </div>
+              );
             },
           },
           {
-            title: translate('ui.objective'),
-            dataIndex: 'target',
-            ellipsis: true,
-            render: (val: string) => (
-              <Typography.Text code style={{ fontSize: 12 }}>
-                {val}
-              </Typography.Text>
-            ),
-          },
-          {
-            title: translate('ui.status_3'),
+            title: `${translate('ui.status_3')} / ${translate('ui.delay')}`,
             dataIndex: 'lastStatus',
             width: 96,
             render: (status: UptimeTarget['lastStatus'], row) => {
               const tag =
                 status === 'up' ? (
-                  <Tag color="success">{translate('ui.online')}</Tag>
+                  <Tag color="success" style={{ marginInlineEnd: 0 }}>
+                    {translate('ui.online')}
+                  </Tag>
                 ) : status === 'down' ? (
-                  <Tag color="error">{translate('ui.offline')}</Tag>
+                  <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                    {translate('ui.offline')}
+                  </Tag>
                 ) : (
-                  <Tag>{translate('ui.pending_check')}</Tag>
+                  <Tag style={{ marginInlineEnd: 0 }}>
+                    {translate('ui.pending_check')}
+                  </Tag>
                 );
-              return row.lastError ? (
-                <Tooltip title={row.lastError}>{tag}</Tooltip>
-              ) : (
-                tag
+              return (
+                <div>
+                  <div>
+                    {row.lastError ? (
+                      <Tooltip title={row.lastError}>{tag}</Tooltip>
+                    ) : (
+                      tag
+                    )}
+                  </div>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {row.lastCheckedAt ? `${row.lastLatencyMs} ms` : '—'}
+                  </Typography.Text>
+                </div>
               );
             },
           },
           {
-            title: translate('ui.delay'),
-            dataIndex: 'lastLatencyMs',
-            width: 92,
-            render: (ms: number, row) => (row.lastCheckedAt ? `${ms} ms` : '—'),
-          },
-          {
-            title: translate('ui.days_until_certificate_expiration'),
+            title: '证书',
             dataIndex: 'lastCertDays',
-            width: 120,
+            width: 72,
             render: (days: number | null, row) => {
               if (days === null || days === undefined) return '—';
               const color =
@@ -323,7 +350,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
                     ? 'warning'
                     : 'success';
               return (
-                <Tag color={color}>
+                <Tag color={color} style={{ marginInlineEnd: 0 }}>
                   {days}
                   {translate('ui.days')}
                 </Tag>
@@ -333,25 +360,31 @@ export default function AlertUptime({ active }: { active: boolean }) {
           {
             title: translate('ui.recent_test_time'),
             dataIndex: 'lastCheckedAt',
-            width: 170,
-            render: (val: string | null) => (val ? formatTime(val) : '—'),
+            width: 148,
+            render: (val: string | null) => (
+              <Typography.Text style={{ fontSize: 12 }}>
+                {val ? formatTime(val) : '—'}
+              </Typography.Text>
+            ),
           },
           {
             title: translate('ui.actions_2'),
             key: 'actions',
-            width: 220,
+            width: 210,
             render: (_, row) => (
-              <Space size={10}>
+              <Space size={6} style={{ whiteSpace: 'nowrap' }}>
                 {isAdmin && (
-                  <Button
-                    type="link"
-                    size="small"
-                    style={{ padding: 0 }}
-                    loading={checkingId === row.id}
-                    onClick={() => void handleCheck(row)}
-                  >
-                    {translate('ui.check_now')}
-                  </Button>
+                  <Tooltip title={translate('ui.check_now')}>
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0 }}
+                      loading={checkingId === row.id}
+                      onClick={() => void handleCheck(row)}
+                    >
+                      检测
+                    </Button>
+                  </Tooltip>
                 )}
                 <Button
                   type="link"

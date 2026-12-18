@@ -14,7 +14,7 @@ import {
   Grid,
 } from 'antd';
 import { Share2, Star } from 'lucide-react';
-import { canPreviewFile, type FileEntry } from '../../api/file';
+import { canPreviewFile, isSQLiteFile, type FileEntry } from '../../api/file';
 import { formatSize, formatTime } from '../../utils/format';
 import { LAYOUT } from '../../styles/tokens';
 import FileIcon from './FileIcon';
@@ -91,9 +91,11 @@ export default function FileList(props: Props) {
             label:
               entry.isDir || entry.linkIsDir || isArchive(entry)
                 ? translate('ui.open_3')
-                : canPreviewFile(entry)
-                  ? translate('ui.preview')
-                  : translate('ui.edit_3'),
+                : isSQLiteFile(entry)
+                  ? translate('ui.browse_sqlite_db')
+                  : canPreviewFile(entry)
+                    ? translate('ui.preview')
+                    : translate('ui.edit_3'),
           },
           ...(props.search
             ? [

@@ -867,17 +867,24 @@ func TestNodeAlertMonitorAndExpiry(t *testing.T) {
 		t.Fatalf("expected 1 expiry alert on cycle 1, got %d (%+v)", sent, sender.notices)
 	}
 
-	// Shut down agent -> Cycle 2: offline alert (expiry already sent today, not repeated).
+	// Shut down agent -> Cycle 2: offline detected, but duration < offlineMinutes (5m), so no alert yet.
 	agentHTTP.Close()
 	_, sent = master.mod.runAlertCycle(t.Context(), cfg, tracker, false)
-	if sent != 1 {
-		t.Fatalf("expected 1 offline alert on cycle 2, got %d (%+v)", sent, sender.notices)
+	if sent != 0 {
+		t.Fatalf("expected 0 offline alerts before threshold on cycle 2, got %d (%+v)", sent, sender.notices)
 	}
 
-	// Cycle 3: still offline -> no duplicate offline alert.
+	// Simulate node offline for 6 minutes (> 5m threshold) -> Cycle 3: sends 1 offline alert.
+	tracker.offlineSince[n.ID] = time.Now().UTC().Add(-6 * time.Minute)
+	_, sent = master.mod.runAlertCycle(t.Context(), cfg, tracker, false)
+	if sent != 1 {
+		t.Fatalf("expected 1 offline alert after threshold on cycle 3, got %d (%+v)", sent, sender.notices)
+	}
+
+	// Cycle 4: still offline -> no duplicate offline alert.
 	_, sent = master.mod.runAlertCycle(t.Context(), cfg, tracker, false)
 	if sent != 0 {
-		t.Fatalf("expected 0 duplicate offline alerts on cycle 3, got %d", sent)
+		t.Fatalf("expected 0 duplicate offline alerts on cycle 4, got %d", sent)
 	}
 }
 

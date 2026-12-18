@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
 import { SSHProtection } from './Fail2banProtection';
+import { SSHLoginAlert } from './SSHLoginAlert';
 import { useRef, useState, type ComponentRef } from 'react';
 import {
   Alert,
@@ -502,6 +503,7 @@ function BasicSettings({
           </>
         )}
       </Card>
+      <SSHLoginAlert />
       <SSHProtection port={Number(data.values.port.split(',')[0]) || 22} />
     </Space>
   );

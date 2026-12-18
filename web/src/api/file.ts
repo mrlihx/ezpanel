@@ -107,6 +107,59 @@ export const canPreviewFile = (entry: FileEntry) =>
 
 export const isMarkdownFile = (name: string) => /\.(md|markdown)$/i.test(name);
 
+export const isSQLiteFile = (entry: FileEntry) =>
+  !entry.isDir &&
+  !entry.linkIsDir &&
+  /\.(db|db3|s3db|sqlite|sqlite3)$/i.test(entry.name);
+
+export type SQLiteTableInfo = {
+  name: string;
+  type: 'table' | 'view' | string;
+  sql: string;
+  rowCount: number;
+};
+
+export type SQLiteColumnInfo = {
+  cid: number;
+  name: string;
+  type: string;
+  notNull: boolean;
+  defaultValue: string | null;
+  pk: number;
+};
+
+export type SQLiteTablesResult = {
+  path: string;
+  name: string;
+  size: number;
+  tables: SQLiteTableInfo[];
+};
+
+export type SQLiteRowsResult = {
+  table: string;
+  type: string;
+  ddl: string;
+  columns: SQLiteColumnInfo[];
+  rows: Record<string, unknown>[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+export const getSQLiteTables = (path: string, signal?: AbortSignal) =>
+  files<SQLiteTablesResult>('/sqlite/tables', { params: { path }, signal });
+
+export const getSQLiteRows = (
+  params: {
+    path: string;
+    table: string;
+    page?: number;
+    page_size?: number;
+    keyword?: string;
+  },
+  signal?: AbortSignal,
+) => files<SQLiteRowsResult>('/sqlite/rows', { params, signal });
+
 export const filePreviewUrl = (path: string) =>
   withNodeQuery(`/api/files/preview?path=${encodeURIComponent(path)}`);
 

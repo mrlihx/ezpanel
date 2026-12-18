@@ -52,6 +52,7 @@ function AlertChannelEditor({
 }) {
   const [form] = Form.useForm<AlertChannelInput>();
   const method = Form.useWatch('method', form) ?? channel?.method ?? 'POST';
+  const format = Form.useWatch('format', form) ?? channel?.format ?? 'json';
   const clearPassword = Form.useWatch('clearPassword', form);
   return (
     <Modal
@@ -61,7 +62,11 @@ function AlertChannelEditor({
         label,
       )}
       open
-      width={LAYOUT.modalWidth}
+      width={
+        kind === 'email' || kind === 'webhook' || kind === 'telegram'
+          ? LAYOUT.alertChannelModalWidth
+          : LAYOUT.modalWidth
+      }
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
@@ -70,15 +75,23 @@ function AlertChannelEditor({
       <ApplicationSettingsForm<AlertChannelInput>
         form={form}
         initialValues={
-          channel ?? {
-            enabled: true,
-            isDefault: defaultChannel,
-            smtpPort: 587,
-            smtpMode: 'starttls',
-            method: 'POST',
-            format: 'json',
-            verifyTLS: true,
-          }
+          channel
+            ? {
+                ...channel,
+                ...(channel.webhookAddress
+                  ? { url: channel.webhookAddress }
+                  : {}),
+              }
+            : {
+                enabled: true,
+                isDefault: defaultChannel,
+                smtpPort: 587,
+                smtpMode: 'starttls',
+                method: 'POST',
+                format: 'json',
+                apiBase: 'https://api.telegram.org',
+                verifyTLS: true,
+              }
         }
         onFinish={(values) => onSave({ ...values, kind })}
       >
@@ -186,8 +199,8 @@ function AlertChannelEditor({
               label={translate('ui.webhook_address')}
               rules={[{ required: !channel?.hasURL, whitespace: true }]}
             >
-              <Input.Password
-                autoComplete="new-password"
+              <Input
+                autoComplete="off"
                 placeholder={
                   channel?.hasURL
                     ? translate(
@@ -235,8 +248,13 @@ function AlertChannelEditor({
               }
             >
               <Input.TextArea
-                autoSize={{ minRows: 2, maxRows: 5 }}
-                placeholder={'{"title":"{{title}}","message":"{{message}}"}'}
+                rows={4}
+                style={{ resize: 'vertical' }}
+                placeholder={
+                  method === 'GET' || format === 'form'
+                    ? 'title={{title}}\nbody={{message}}'
+                    : '{"title":"{{title}}","message":"{{message}}"}'
+                }
               />
             </Form.Item>
             <Form.Item
@@ -251,8 +269,59 @@ function AlertChannelEditor({
               }
             >
               <Input.TextArea
-                autoSize={{ minRows: 2, maxRows: 5 }}
+                rows={4}
+                style={{ resize: 'vertical' }}
                 placeholder={'{"Authorization":"Bearer …"}'}
+              />
+            </Form.Item>
+            <Form.Item
+              name="verifyTLS"
+              label={translate('ui.validation')}
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </>
+        ) : kind === 'telegram' ? (
+          <>
+            <Form.Item
+              name="botToken"
+              label="Bot Token"
+              rules={[
+                {
+                  required: !channel?.hasBotToken,
+                  whitespace: true,
+                  message: '请输入 Telegram Bot Token',
+                },
+              ]}
+            >
+              <Input
+                autoComplete="off"
+                placeholder="从 @BotFather 获取，例如 123456:ABC-DEF..."
+              />
+            </Form.Item>
+            <Form.Item
+              name="chatId"
+              label="Chat ID"
+              rules={[
+                {
+                  required: true,
+                  whitespace: true,
+                  message: '请输入接收通知的 Chat ID',
+                },
+              ]}
+              extra="个人账号或群组/频道的 Chat ID（群组通常为负数，如 -1001234567890）"
+            >
+              <Input autoComplete="off" placeholder="例如 123456789 或 -1001234567890" />
+            </Form.Item>
+            <Form.Item
+              name="apiBase"
+              label="API 地址"
+              extra="默认 https://api.telegram.org；若服务器无法直连可填写自建反代地址"
+            >
+              <Input
+                autoComplete="off"
+                placeholder="https://api.telegram.org"
               />
             </Form.Item>
             <Form.Item
@@ -308,7 +377,10 @@ export default function AlertChannels() {
   });
   const plugins = usePluginList(true);
   const refresh = () =>
-    client.invalidateQueries({ queryKey: ['settings-alerts', 'channels'] });
+    Promise.all([
+      client.invalidateQueries({ queryKey: ['settings-alerts', 'channels'] }),
+      client.invalidateQueries({ queryKey: ['alert-channels'] }),
+    ]);
   const save = useMutation({
     mutationFn: (data: AlertChannelInput) =>
       saveAlertChannel(editing?.channel?.id, data),
@@ -336,6 +408,7 @@ export default function AlertChannels() {
   >([
     ['email', { label: alertChannelName('email'), available: true }],
     ['webhook', { label: alertChannelName('webhook'), available: true }],
+    ['telegram', { label: alertChannelName('telegram'), available: true }],
   ]);
   for (const plugin of plugins.data ?? []) {
     if (plugin.notificationProvider) {
@@ -429,12 +502,26 @@ export default function AlertChannels() {
                           dataIndex: 'method',
                         },
                       ]
-                    : [
-                        {
-                          title: translate('ui.notification_of_targets'),
-                          dataIndex: 'target',
-                        },
-                      ]),
+                      : kind === 'telegram'
+                        ? [
+                            {
+                              title: 'Chat ID',
+                              dataIndex: 'chatId',
+                              render: (value?: string) => value || '—',
+                            },
+                            {
+                              title: 'API 地址',
+                              dataIndex: 'apiBase',
+                              render: (value?: string) =>
+                                value || 'https://api.telegram.org',
+                            },
+                          ]
+                        : [
+                            {
+                              title: translate('ui.notification_of_targets'),
+                              dataIndex: 'target',
+                            },
+                          ]),
                 {
                   title: translate('ui.status_3'),
                   dataIndex: 'enabled',

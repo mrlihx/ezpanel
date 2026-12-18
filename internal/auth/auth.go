@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"ezpanel/internal/config"
+	"ezpanel/internal/geoip"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
@@ -91,10 +92,29 @@ func (s *Service) sendLoginAlert(eventKey string, title, message localize.Event)
 	if sender == nil {
 		return
 	}
+	var channelIDs []string
+	if cfg, configured := s.readLoginAlertConfig(); configured {
+		if !cfg.Enabled {
+			return
+		}
+		channelIDs = cfg.ChannelIDs
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = sender.SendSystemNotice(ctx, eventKey, nil, localize.Chinese.Render(title), localize.Chinese.Render(message))
+		_ = sender.SendSystemNotice(ctx, eventKey, channelIDs, localize.Chinese.Render(title), localize.Chinese.Render(message))
+	}()
+}
+
+func (s *Service) sendLoginAlertText(eventKey string, channelIDs []string, title, message string) {
+	sender := s.alertSender
+	if sender == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = sender.SendSystemNotice(ctx, eventKey, channelIDs, title, message)
 	}()
 }
 
@@ -105,7 +125,21 @@ func (s *Service) trackLoginIP(u store.User, ip string) {
 	key := fmt.Sprintf("auth_last_login_ip_%d", u.ID)
 	var prev store.Setting
 	err := s.db.Take(&prev, "key = ?", key).Error
-	if err == nil && prev.Value != "" && prev.Value != ip {
+	cfg, configured := s.readLoginAlertConfig()
+	if configured {
+		if cfg.Enabled && len(cfg.ChannelIDs) > 0 {
+			loc := strings.TrimSpace(geoip.Location(ip))
+			ipDisplay := ip
+			if loc != "" {
+				ipDisplay = fmt.Sprintf("%s (%s)", ip, loc)
+			}
+			msg := fmt.Sprintf("面板账号 %s 已从 %s 登录面板（时间：%s）", u.Username, ipDisplay, s.now().Format("2006-01-02 15:04:05"))
+			if err == nil && prev.Value != "" && prev.Value != ip {
+				msg += fmt.Sprintf("，上次登录 IP：%s", prev.Value)
+			}
+			s.sendLoginAlertText(fmt.Sprintf("auth.login.%d", u.ID), cfg.ChannelIDs, fmt.Sprintf("面板登录告警：%s", u.Username), msg)
+		}
+	} else if err == nil && prev.Value != "" && prev.Value != ip {
 		s.sendLoginAlert(
 			fmt.Sprintf("auth.login.new_ip.%d", u.ID),
 			localize.New("auth.notice.login_new_ip_title"),
@@ -589,6 +623,8 @@ func (s *Service) Routes(g *gin.RouterGroup) {
 	g.GET(ssoPath+"start", s.startSSO)
 	g.GET(ssoCallbackPath, s.finishSSO)
 	admin := g.Group("/api/auth", adminSession)
+	admin.GET("/login-alert", s.getLoginAlertConfig)
+	admin.PUT("/login-alert", s.saveLoginAlertConfig)
 	admin.GET("/sso/config", s.getSSOConfig)
 	admin.PUT("/sso/config", s.saveSSOConfig)
 	admin.GET("/totp", s.getTOTPStatus)

@@ -242,14 +242,12 @@ func TestServiceStartsWithoutProvisioningCredentials(t *testing.T) {
 }
 
 func TestCredentialCallLogFilter(t *testing.T) {
-	_, r, db, _ := setupTestEnv(t)
+	m, r, _, _ := setupTestEnv(t)
 	for _, entry := range []MCPLog{
 		{CredentialID: "first", Method: "initialize"},
 		{CredentialID: "second", Method: "tools/call"},
 	} {
-		if err := db.Create(&entry).Error; err != nil {
-			t.Fatal(err)
-		}
+		m.recordCallLog(entry.CredentialID, "", "127.0.0.1", entry.Method, "", true, 1, "")
 	}
 	for path, want := range map[string]string{
 		"/api/mcp/logs?limit=1":                    "second",

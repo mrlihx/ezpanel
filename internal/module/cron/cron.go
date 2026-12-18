@@ -29,7 +29,7 @@ import (
 )
 
 type AlertSender interface {
-	SendAlert(ctx context.Context, title, message string) error
+	SendAlert(ctx context.Context, channelIDs []string, title, message string) error
 }
 
 type Module struct {
@@ -66,9 +66,10 @@ type jobConfig struct {
 	BackupDirectory string `json:"backupDirectory,omitempty"`
 	KeepLocal       bool   `json:"keepLocal,omitempty"`
 	ExcludeRules    string `json:"excludeRules,omitempty"`
-	RetryCount      int    `json:"retryCount,omitempty"`
-	AlertOnFailure  bool   `json:"alertOnFailure,omitempty"`
-	RetentionMode   string `json:"retentionMode,omitempty"`
+	RetryCount      int      `json:"retryCount,omitempty"`
+	AlertOnFailure  bool     `json:"alertOnFailure,omitempty"`
+	AlertChannelIDs []string `json:"alertChannelIds,omitempty"`
+	RetentionMode   string   `json:"retentionMode,omitempty"`
 	KeepDaily       int    `json:"keepDaily,omitempty"`
 	KeepWeekly      int    `json:"keepWeekly,omitempty"`
 	KeepMonthly     int    `json:"keepMonthly,omitempty"`
@@ -92,9 +93,10 @@ type input struct {
 	BackupDirectory string `json:"backupDirectory"`
 	KeepLocal       bool   `json:"keepLocal"`
 	ExcludeRules    string `json:"excludeRules"`
-	RetryCount      int    `json:"retryCount"`
-	AlertOnFailure  bool   `json:"alertOnFailure"`
-	RetentionMode   string `json:"retentionMode"`
+	RetryCount      int      `json:"retryCount"`
+	AlertOnFailure  bool     `json:"alertOnFailure"`
+	AlertChannelIDs []string `json:"alertChannelIds"`
+	RetentionMode   string   `json:"retentionMode"`
 	KeepDaily       int    `json:"keepDaily"`
 	KeepWeekly      int    `json:"keepWeekly"`
 	KeepMonthly     int    `json:"keepMonthly"`
@@ -102,7 +104,10 @@ type input struct {
 
 const invalidScheduleReason = "cron.schedule.invalid"
 
-var parser = robcron.NewParser(robcron.Minute | robcron.Hour | robcron.Dom | robcron.Month | robcron.Dow)
+var (
+	parser            = robcron.NewParser(robcron.Minute | robcron.Hour | robcron.Dom | robcron.Month | robcron.Dow)
+	parserWithSeconds = robcron.NewParser(robcron.Second | robcron.Minute | robcron.Hour | robcron.Dom | robcron.Month | robcron.Dow)
+)
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, databases *database.Module, a *auth.Service, backups ...*backupmodule.Module) (*Module, error) {
 	loc, e := time.LoadLocation(cfg.Timezone)
@@ -126,7 +131,7 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, databases *databas
 		return nil, e
 	}
 	for _, r := range rows {
-		if _, _, e = m.preview(r.Schedule); e != nil {
+		if _, _, e = m.previewForType(r.Type, r.Schedule); e != nil {
 			slog.Warn("runtime.skip_invalid_scheduled_tasks", "id", r.ID, "name", r.Name, "error", e)
 			if err := db.Model(&r).Updates(map[string]any{
 				"enabled": false, "disabled_reason": invalidScheduleReason,
@@ -217,26 +222,53 @@ func (m *Module) requireJobHistory(c *gin.Context) {
 		auth.RequireAdminSession(c)
 		return
 	}
-	var matches int64
-	err = m.db.Model(&store.Task{}).Where("cron_job_id = ? AND action IN ?", id, auth.AdminCronTypes()).Count(&matches).Error
+	runs, err := m.tasks.ListCronRuns(id)
 	if err != nil {
 		failure(c, err)
-	} else if matches > 0 {
-		auth.RequireAdminSession(c)
+		return
+	}
+	for _, r := range runs {
+		if auth.CronRequiresAdmin(r.Action) {
+			auth.RequireAdminSession(c)
+			return
+		}
 	}
 }
 
 func (m *Module) preview(expression string) (robcron.Schedule, []time.Time, error) {
-	if len(strings.Fields(expression)) != 5 || strings.Contains(expression, "CRON_TZ") || strings.Contains(expression, "TZ=") || strings.Contains(expression, "@") {
+	return m.previewForType("", expression)
+}
+
+func (m *Module) previewForType(jobType, expression string) (robcron.Schedule, []time.Time, error) {
+	fields := strings.Fields(expression)
+	if strings.Contains(expression, "CRON_TZ") || strings.Contains(expression, "TZ=") || strings.Contains(expression, "@") {
 		return nil, nil, localize.Error("error.only_five_cron_segments_are_supported")
 	}
-	s, e := parser.Parse(expression)
+	var (
+		s robcron.Schedule
+		e error
+	)
+	switch len(fields) {
+	case 5:
+		s, e = parser.Parse(expression)
+	case 6:
+		if jobType != "" && jobType != "shell" {
+			return nil, nil, localize.Error("error.only_five_cron_segments_are_supported")
+		}
+		s, e = parserWithSeconds.Parse(expression)
+	default:
+		return nil, nil, localize.Error("error.only_five_cron_segments_are_supported")
+	}
 	if e != nil {
 		return nil, nil, localize.Error("error.cron_expression_invalid")
 	}
+	sampleCount := 3
+	if len(fields) == 6 {
+		sampleCount = 6
+	}
 	times := []time.Time{}
 	next := time.Now().In(m.location)
-	for range 3 {
+	for range sampleCount {
 		next = s.Next(next)
 		if next.IsZero() {
 			break
@@ -246,10 +278,26 @@ func (m *Module) preview(expression string) (robcron.Schedule, []time.Time, erro
 	if len(times) == 0 {
 		return nil, nil, localize.Error("error.cron_expression_does_not_have_the_next")
 	}
+	if len(fields) == 6 {
+		for i := 1; i < len(times); i++ {
+			if times[i].Sub(times[i-1]) < 3*time.Second {
+				return nil, nil, localize.Error("error.cron_second_interval_min")
+			}
+		}
+	}
+	if len(times) > 3 {
+		times = times[:3]
+	}
 	return s, times, nil
 }
 func description(expression string, locale localize.Locale) string {
 	p := strings.Fields(expression)
+	if len(p) == 6 {
+		if strings.HasPrefix(p[0], "*/") && p[1] == "*" && p[2] == "*" && p[3] == "*" && p[4] == "*" && p[5] == "*" {
+			return locale.Render(localize.New("cron.schedule.every_seconds", strings.TrimPrefix(p[0], "*/")))
+		}
+		return locale.Render(localize.New("cron.schedule.custom", expression))
+	}
 	if len(p) != 5 {
 		return expression
 	}
@@ -275,12 +323,13 @@ func description(expression string, locale localize.Locale) string {
 }
 func (m *Module) previewHandler(c *gin.Context) {
 	var p struct {
+		Type     string `json:"type"`
 		Schedule string `json:"schedule"`
 	}
 	if !response.Bind(c, &p) {
 		return
 	}
-	_, times, e := m.preview(p.Schedule)
+	_, times, e := m.previewForType(p.Type, p.Schedule)
 	if e != nil {
 		response.FailError(c, response.Invalid, e)
 		return
@@ -295,11 +344,13 @@ func (m *Module) schedule(r store.CronJob) error {
 	if !r.Enabled {
 		return nil
 	}
-	id, e := m.engine.AddFunc(r.Schedule, func() { _, _ = m.submit(r.ID, "", "", true, true) })
-	if e == nil {
-		m.entries[r.ID] = id
+	sched, _, e := m.previewForType(r.Type, r.Schedule)
+	if e != nil {
+		return e
 	}
-	return e
+	id := m.engine.Schedule(sched, robcron.FuncJob(func() { _, _ = m.submit(r.ID, "", "", true, true) }))
+	m.entries[r.ID] = id
+	return nil
 }
 func failure(c *gin.Context, e error) {
 	switch {
@@ -365,7 +416,7 @@ func (m *Module) view(r store.CronJob, locale localize.Locale) gin.H {
 	if retentionMode == "" {
 		retentionMode = "count"
 	}
-	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule, locale), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": locale.Label(r.DisabledReason, r.DisabledReason), "scheduleInvalid": r.DisabledReason == invalidScheduleReason || r.DisabledReason == localize.Chinese.Label(invalidScheduleReason, ""), "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
+	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule, locale), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "alertChannelIds": cfg.AlertChannelIDs, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": locale.Label(r.DisabledReason, r.DisabledReason), "scheduleInvalid": r.DisabledReason == invalidScheduleReason || r.DisabledReason == localize.Chinese.Label(invalidScheduleReason, ""), "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
 }
 func (m *Module) list(c *gin.Context) {
 	page, size, ok := response.Page(c, 100, 20)
@@ -449,7 +500,7 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 	if p.Name == "" || len([]rune(p.Name)) > 64 {
 		return cfg, localize.Error("error.task_name_must_be_1_to_64")
 	}
-	if _, _, e := m.preview(p.Schedule); e != nil {
+	if _, _, e := m.previewForType(p.Type, p.Schedule); e != nil {
 		return cfg, e
 	}
 	switch p.Type {
@@ -620,6 +671,20 @@ func (m *Module) validate(p *input) (jobConfig, error) {
 	}
 	cfg.RetryCount = p.RetryCount
 	cfg.AlertOnFailure = p.AlertOnFailure
+	if len(p.AlertChannelIDs) > 0 {
+		seen := make(map[string]struct{}, len(p.AlertChannelIDs))
+		for _, id := range p.AlertChannelIDs {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			cfg.AlertChannelIDs = append(cfg.AlertChannelIDs, id)
+		}
+	}
 	return cfg, nil
 }
 
@@ -762,7 +827,7 @@ func (m *Module) toggle(c *gin.Context) {
 			TimeoutSec: cfg.TimeoutSec, RenewBeforeDays: cfg.RenewBeforeDays,
 			DirectoryPath: cfg.DirectoryPath, BackupStorageID: cfg.BackupStorageID,
 			BackupDirectory: cfg.BackupDirectory, KeepLocal: cfg.KeepLocal, ExcludeRules: cfg.ExcludeRules,
-			RetryCount: cfg.RetryCount, AlertOnFailure: cfg.AlertOnFailure,
+			RetryCount: cfg.RetryCount, AlertOnFailure: cfg.AlertOnFailure, AlertChannelIDs: cfg.AlertChannelIDs,
 			RetentionMode: cfg.RetentionMode, KeepDaily: cfg.KeepDaily, KeepWeekly: cfg.KeepWeekly, KeepMonthly: cfg.KeepMonthly,
 		}
 		if cfg.ScriptPath != "" {
@@ -876,7 +941,11 @@ func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 	}
 	m.running[id] = true
 	target, targetEvent := cronTarget(r, cfg)
-	taskID, e := m.tasks.Submit(task.Meta{Module: "cron", Action: r.Type, Target: target, TargetEvent: targetEvent, ResourceID: r.ID, CronJobID: r.ID, Username: user, IP: ip, LockKey: lock}, func(ctx context.Context, log *task.Log) (any, error) {
+	maxHistory := 200
+	if len(strings.Fields(r.Schedule)) == 6 {
+		maxHistory = 50
+	}
+	taskID, e := m.tasks.Submit(task.Meta{Module: "cron", Action: r.Type, Target: target, TargetEvent: targetEvent, ResourceID: r.ID, CronJobID: r.ID, MaxHistory: maxHistory, Username: user, IP: ip, LockKey: lock}, func(ctx context.Context, log *task.Log) (any, error) {
 		defer func() { m.mu.Lock(); delete(m.running, id); m.mu.Unlock() }()
 		started := time.Now()
 		location, locErr := time.LoadLocation(m.cfg.Current().Timezone)

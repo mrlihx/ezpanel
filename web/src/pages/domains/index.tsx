@@ -24,7 +24,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { Bell, Plus, RotateCw } from 'lucide-react';
 import { useParams } from 'react-router-dom';
-import { alertChannels } from '../../api/alerts';
+import { alertChannelOptionLabel, alertChannels } from '../../api/alerts';
+import { useAuth } from '../../stores/auth';
+import Certificates from '../security/Certificates';
 import {
   createDNSProvider,
   deleteDNSProvider,
@@ -146,10 +148,25 @@ type ProviderFormValues = {
 
 export default function DomainsPage() {
   const { section } = useParams();
-  const route = useRoutedTab('domains', '/domains', section, [
-    'hosting',
-    'providers',
-  ]);
+  const user = useAuth((state) => state.user);
+  const canAccessCertificates =
+    user?.role === 'admin' ||
+    user?.permissions
+      ?.split(',')
+      .some((permission) => permission === '*' || permission === 'certificate');
+  const tabs = [
+    { key: 'hosting', label: '域名托管' },
+    { key: 'providers', label: '服务商' },
+    ...(canAccessCertificates
+      ? [{ key: 'certificates', label: 'SSL 证书' }]
+      : []),
+  ];
+  const route = useRoutedTab(
+    'domains',
+    '/domains',
+    section,
+    tabs.map((item) => item.key),
+  );
   const { message } = App.useApp();
   const queryClient = useQueryClient();
 
@@ -641,13 +658,12 @@ export default function DomainsPage() {
         onChange={(key) => {
           void route.selectTab(key);
         }}
-        items={[
-          { key: 'hosting', label: '域名托管' },
-          { key: 'providers', label: '服务商' },
-        ]}
+        items={tabs}
       />
 
-      {route.tab === 'hosting' ? (
+      {route.tab === 'certificates' ? (
+        <Certificates />
+      ) : route.tab === 'hosting' ? (
         <Card>
           {providers.length === 0 && !providersQuery.isLoading && (
             <Alert
@@ -834,7 +850,10 @@ export default function DomainsPage() {
                 loading={channelsQuery.isFetching}
                 options={(channelsQuery.data?.list ?? [])
                   .filter((item) => item.enabled)
-                  .map((item) => ({ value: item.id, label: item.name }))}
+                  .map((item) => ({
+                    value: item.id,
+                    label: alertChannelOptionLabel(item),
+                  }))}
               />
             </Form.Item>
           </Form>

@@ -11,11 +11,11 @@ import {
   Folder,
   FolderOpen,
   Globe,
+  GlobeLock,
   Layers,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
-  Network,
   ScrollText,
   Server,
   Settings,
@@ -136,11 +136,6 @@ export const pages: SidebarPageItem[] = [
     icon: <LayoutDashboard size={17} strokeWidth={1.85} />,
   },
   {
-    key: '/domains',
-    label: '域名',
-    icon: <Network size={17} strokeWidth={1.85} />,
-  },
-  {
     key: '/websites',
     label: translate('ui.websites'),
     icon: <Globe size={17} strokeWidth={1.85} />,
@@ -169,6 +164,11 @@ export const pages: SidebarPageItem[] = [
     key: '/site-monitor',
     label: translate('ui.website_monitoring'),
     icon: <Activity size={17} strokeWidth={1.85} />,
+  },
+  {
+    key: '/domains',
+    label: translate('ui.menu_domain_certificates'),
+    icon: <GlobeLock size={17} strokeWidth={1.85} />,
   },
   {
     key: '/files',
@@ -322,14 +322,14 @@ export function buildMenuLayout<T extends { key: string }>({
     !!siteMonitorNode && !orderSet.has('/site-monitor');
 
   const domainsNode = topLeafNodes.find((n) => n.key === '/domains');
-  const shouldInsertDomainsBeforeWebsites =
+  const shouldInsertDomainsAfterSiteMonitor =
     !!domainsNode && !orderSet.has('/domains');
 
   const sortableNodes = [
     ...topLeafNodes.filter(
       (n) =>
         !(shouldInsertSiteMonitorAfterWAF && n.key === '/site-monitor') &&
-        !(shouldInsertDomainsBeforeWebsites && n.key === '/domains'),
+        !(shouldInsertDomainsAfterSiteMonitor && n.key === '/domains'),
     ),
     ...groupNodes.filter(
       (n) => !(shouldInsertExtAfterApps && n.key === EXTENSIONS_GROUP_KEY),
@@ -337,15 +337,6 @@ export function buildMenuLayout<T extends { key: string }>({
   ];
 
   const sortedNodes = sortByMenuOrder(sortableNodes, menuOrder);
-
-  if (shouldInsertDomainsBeforeWebsites && domainsNode) {
-    const websitesIndex = sortedNodes.findIndex((n) => n.key === '/websites');
-    if (websitesIndex >= 0) {
-      sortedNodes.splice(websitesIndex, 0, domainsNode);
-    } else {
-      sortedNodes.unshift(domainsNode);
-    }
-  }
 
   if (shouldInsertExtAfterApps && extNode) {
     const appsIndex = sortedNodes.findIndex((n) => n.key === '/apps');
@@ -362,6 +353,17 @@ export function buildMenuLayout<T extends { key: string }>({
       sortedNodes.splice(wafIndex + 1, 0, siteMonitorNode);
     } else {
       sortedNodes.push(siteMonitorNode);
+    }
+  }
+
+  if (shouldInsertDomainsAfterSiteMonitor && domainsNode) {
+    const siteMonitorIndex = sortedNodes.findIndex(
+      (n) => n.key === '/site-monitor',
+    );
+    if (siteMonitorIndex >= 0) {
+      sortedNodes.splice(siteMonitorIndex + 1, 0, domainsNode);
+    } else {
+      sortedNodes.push(domainsNode);
     }
   }
 

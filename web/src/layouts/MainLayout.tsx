@@ -603,17 +603,23 @@ export default function MainLayout() {
       )
       .sort((a, b) => b.key.length - a.key.length)[0]?.key ?? location.pathname;
 
-  const currentPageTitle =
-    pages.find((p) => p.key === selectedKey)?.label ||
-    pluginLinks.find((p) => p.key === selectedKey)?.label ||
+  const brandTitle =
+    settingsQuery.data?.alias ||
+    (activeNodeId !== LOCAL_NODE_ID ? activeNode?.name : undefined) ||
     user?.alias ||
     'ezpanel';
 
+  const currentPageTitle =
+    pages.find((p) => p.key === selectedKey)?.label ||
+    pluginLinks.find((p) => p.key === selectedKey)?.label ||
+    brandTitle;
+
   useEffect(() => {
-    const brand = user?.alias || 'ezpanel';
     document.title =
-      currentPageTitle === brand ? brand : `${currentPageTitle} · ${brand}`;
-  }, [currentPageTitle, user?.alias]);
+      currentPageTitle === brandTitle
+        ? brandTitle
+        : `${currentPageTitle} · ${brandTitle}`;
+  }, [currentPageTitle, brandTitle]);
 
   const activeDockIndex = visibleMobileDockItems.findIndex(
     (item) => item.key === selectedKey,
@@ -839,7 +845,7 @@ export default function MainLayout() {
             }}
             ellipsis
           >
-            {user?.alias || 'ezpanel'}
+            {brandTitle}
           </Typography.Text>
         )}
         <Tooltip title={translate('ui.message_center')}>

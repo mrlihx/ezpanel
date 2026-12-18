@@ -20,10 +20,13 @@ import (
 )
 
 type Module struct {
-	cfg                config.Config
-	auth               *auth.Service
-	mu                 sync.Mutex
-	hardening          *hardening.Manager
+	cfg                 config.Config
+	auth                *auth.Service
+	mu                  sync.Mutex
+	sshAlertMu          sync.Mutex
+	sshAlertCfg         *SSHLoginAlertConfig
+	alertSender         AlertSender
+	hardening           *hardening.Manager
 	syncFail2banSSHPort func(context.Context, int) error
 }
 
@@ -78,6 +81,9 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/ssh", m.ssh)
 	r.PUT("/ssh", m.saveSSH)
 	r.POST("/ssh/service", m.sshService)
+	r.GET("/ssh/login-alert", m.getSSHLoginAlert)
+	r.PUT("/ssh/login-alert", m.saveSSHLoginAlert)
+	r.DELETE("/ssh/login-alert/logs", m.clearSSHLoginAlertLogs)
 	r.GET("/ssh/users", m.sshUsers)
 	r.POST("/ssh/users", m.createSSHUser)
 	r.DELETE("/ssh/users/:name", m.deleteSSHUser)

@@ -37,6 +37,7 @@ export type CronInput = URLSettings & {
   excludeRules?: string;
   retryCount?: number;
   alertOnFailure?: boolean;
+  alertChannelIds?: string[];
   retentionMode?: 'count' | 'gfs';
   keepDaily?: number;
   keepWeekly?: number;

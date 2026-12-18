@@ -152,8 +152,8 @@ export default function CertificateBrandCards({
         <div style={{ marginTop: 8 }}>
           <Typography.Text type="warning" style={{ fontSize: 12 }}>
             尚未配置 {selectedMeta.name} 的 EAB 凭据，请先前往{' '}
-            <Link to="/security/certificates/brands" onClick={onNavigateBrands}>
-              安全 → SSL 证书 → 证书品牌
+            <Link to="/domains/certificates/brands" onClick={onNavigateBrands}>
+              域名证书 → SSL 证书 → 证书品牌
             </Link>{' '}
             完成配置。
           </Typography.Text>

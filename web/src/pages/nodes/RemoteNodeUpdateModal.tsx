@@ -14,6 +14,7 @@ import { t as translate } from '../../i18n';
 import { request } from '../../api/client';
 import { probeNodes } from '../../api/node';
 import type { PanelStatus } from '../../api/sysinfo';
+import { ReleaseNotes } from '../../components/PanelUpdateModal';
 import type { ManagedNode } from '../../stores/node';
 
 export default function RemoteNodeUpdateModal({
@@ -189,7 +190,7 @@ function RemoteNodeUpdateBody({
       maskClosable={!updating && !restarting}
       keyboard={!updating && !restarting}
       title={translate('ui.node_remote_upgrade_title', node.name)}
-      width={540}
+      width={560}
       footer={
         <Space>
           <Button
@@ -233,25 +234,95 @@ function RemoteNodeUpdateBody({
           </div>
         ) : (
           status && (
-            <Descriptions size="small" bordered column={1}>
-              <Descriptions.Item label={translate('ui.current_version')}>
-                <Tag>{status.currentTag || `v${status.panelVersion}`}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label={translate('ui.latest_version')}>
-                {status.hasUpdate ? (
-                  <Tag color="processing">
-                    {status.latestTag || `v${status.latestVersion}`}
-                  </Tag>
-                ) : (
-                  <Tag color="success">
-                    {translate(
-                      'ui.current_is_the_latest_version_v',
-                      status.panelVersion,
-                    )}
-                  </Tag>
-                )}
-              </Descriptions.Item>
-            </Descriptions>
+            <>
+              {status.lastUpdateError && (
+                <Alert
+                  type="error"
+                  showIcon
+                  closable={!updating && !restarting}
+                  onClose={() => {
+                    void request('/api/sysinfo/panel-update/error', {
+                      method: 'DELETE',
+                      headers: { 'X-Panel-Node': node.id },
+                      silentError: true,
+                    });
+                    setStatus((old) =>
+                      old ? { ...old, lastUpdateError: '' } : old,
+                    );
+                  }}
+                  message={translate(
+                    'ui.last_update_failed_auto_retrieval_protection',
+                  )}
+                  description={status.lastUpdateError}
+                />
+              )}
+              <Descriptions
+                size="small"
+                bordered
+                column={1}
+                items={[
+                  {
+                    key: 'current',
+                    label: translate('ui.current_version'),
+                    children: (
+                      <Typography.Text code>
+                        {status.currentTag || `v${status.panelVersion || '--'}`}
+                      </Typography.Text>
+                    ),
+                  },
+                  {
+                    key: 'latest',
+                    label: translate('ui.latest_version'),
+                    children: status.latestVersion ? (
+                      <Space size={8} wrap>
+                        <Typography.Text code>
+                          v{status.latestVersion}
+                        </Typography.Text>
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          ({status.latestTag})
+                        </Typography.Text>
+                        {status.hasUpdate ? (
+                          <Tag color="red">{translate('ui.updateable')}</Tag>
+                        ) : (
+                          <Tag color="success">
+                            {translate('ui.it_s_the_latest')}
+                          </Tag>
+                        )}
+                      </Space>
+                    ) : (
+                      <Typography.Text type="secondary">
+                        {translate(
+                          'ui.version_information_is_unavailable_select_check_again',
+                        )}
+                      </Typography.Text>
+                    ),
+                  },
+                  ...(status.releaseUrl
+                    ? [
+                        {
+                          key: 'release',
+                          label: translate('ui.release_notes'),
+                          children: (
+                            <a
+                              href={status.releaseUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {translate('ui.view_release_details')}
+                            </a>
+                          ),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+              {status.releaseNotes && (
+                <ReleaseNotes notes={status.releaseNotes} />
+              )}
+            </>
           )
         )}
       </Space>

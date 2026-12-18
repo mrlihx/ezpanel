@@ -176,8 +176,8 @@ func TestChannelSavesEncryptedConfigurationAndLogsTest(t *testing.T) {
 	router.ServeHTTP(channels, admin)
 	if channels.Code != http.StatusOK ||
 		!strings.Contains(channels.Body.String(), fmt.Sprintf(`"webhookAddress":%q`, webhook.URL)) ||
-		strings.Contains(channels.Body.String(), "token-fixture") {
-		t.Fatal("管理员列表应显示 Webhook 地址并隐藏自定义请求头")
+		!strings.Contains(channels.Body.String(), "token-fixture") {
+		t.Fatal("管理员列表应回显 Webhook 地址与自定义请求头以便编辑")
 	}
 	result := request(http.MethodPost, "/channels/"+first.ID+"/test", "", http.StatusOK)
 	if string(result) != `{"success":true}` {
@@ -201,6 +201,42 @@ func TestChannelSavesEncryptedConfigurationAndLogsTest(t *testing.T) {
 	request(http.MethodDelete, "/channels/"+second.ID, "", http.StatusOK)
 }
 
+func TestWebhookKeyValueParams(t *testing.T) {
+	var gotBody string
+	var gotContentType string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = string(raw)
+		gotContentType = r.Header.Get("Content-Type")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	settings, err := (channelDTO{
+		URL:    server.URL,
+		Method: http.MethodPost,
+		Format: "json",
+		Params: "title={{title}}\r\n\r\nbody={{message}}\nurl=https://example.com/?a=1&b=2",
+	}).settings("webhook", channelSettings{})
+	if err != nil {
+		t.Fatalf("settings failed for key=value params: %v", err)
+	}
+	m := &Module{}
+	if err := m.sendWebhook(t.Context(), settings, "CPU Alert", "Usage 95%"); err != nil {
+		t.Fatalf("sendWebhook failed: %v", err)
+	}
+	if gotContentType != "application/json" {
+		t.Fatalf("unexpected content type: %s", gotContentType)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(gotBody), &payload); err != nil {
+		t.Fatalf("unmarshal webhook json body: %v (%s)", err, gotBody)
+	}
+	if payload["title"] != "CPU Alert" || payload["body"] != "Usage 95%" || payload["url"] != "https://example.com/?a=1&b=2" {
+		t.Fatalf("unexpected webhook payload: %+v", payload)
+	}
+}
+
 func TestWebhookValidation(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -210,6 +246,8 @@ func TestWebhookValidation(t *testing.T) {
 		{"unsupported scheme", channelDTO{URL: "file:///etc/passwd"}},
 		{"unsupported method", channelDTO{Method: http.MethodDelete}},
 		{"invalid json parameters", channelDTO{Params: "[]"}},
+		{"invalid key value parameters", channelDTO{Params: "title"}},
+		{"empty key in key value parameters", channelDTO{Params: "=value"}},
 		{"header injection", channelDTO{Headers: `{"X-Token":"value\r\nInjected: yes"}`}},
 		{"non-string header", channelDTO{Headers: `{"X-Token":null}`}},
 	} {
@@ -389,7 +427,7 @@ func TestSMTPDeliversToAllRecipients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.sendEmail(t.Context(), settings, "磁盘告警", "磁盘即将耗尽"); err != nil {
+	if err := m.sendEmail(t.Context(), settings, "磁盘告警", "磁盘即将耗尽", false); err != nil {
 		t.Fatal(err)
 	}
 	data := <-session
