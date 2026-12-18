@@ -47,7 +47,10 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
     retry: false,
   });
 
-  const tables = tablesQuery.data?.tables ?? [];
+  const tables = useMemo(
+    () => tablesQuery.data?.tables ?? [],
+    [tablesQuery.data?.tables],
+  );
   const filteredTables = useMemo(() => {
     const q = tableFilter.trim().toLowerCase();
     if (!q) return tables;
@@ -114,8 +117,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
             </Typography.Text>
           );
         }
-        const text =
-          typeof value === 'string' ? value : JSON.stringify(value);
+        const text = typeof value === 'string' ? value : JSON.stringify(value);
         if (text.length > 80) {
           return (
             <Tooltip
@@ -232,7 +234,10 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
               ({formatSize(tablesQuery.data.size)})
             </Typography.Text>
           )}
-          <Tag color="blue" icon={<Eye size={12} style={{ verticalAlign: -2 }} />}>
+          <Tag
+            color="blue"
+            icon={<Eye size={12} style={{ verticalAlign: -2 }} />}
+          >
             只读浏览
           </Tag>
         </Space>

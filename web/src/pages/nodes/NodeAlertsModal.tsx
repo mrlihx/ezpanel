@@ -100,9 +100,7 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
       await saveNodeAlertConfig({
         enabled: Boolean(vals.enabled),
         intervalSeconds: vals.intervalSeconds || 120,
-        nodeIds: isAll
-          ? []
-          : selected.filter((id) => id !== ALL_NODES_OPTION),
+        nodeIds: isAll ? [] : selected.filter((id) => id !== ALL_NODES_OPTION),
         channelIds: vals.channelIds ?? [],
         notifyOffline: Boolean(vals.notifyOffline),
         offlineMinutes: vals.offlineMinutes || 5,
@@ -266,7 +264,9 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
                 allowClear
                 loading={nodesQuery.isFetching}
                 optionFilterProp="label"
-                placeholder={translate('ui.node_alerts_select_nodes_placeholder')}
+                placeholder={translate(
+                  'ui.node_alerts_select_nodes_placeholder',
+                )}
                 options={nodeOptions}
                 onChange={handleNodeSelectChange}
               />

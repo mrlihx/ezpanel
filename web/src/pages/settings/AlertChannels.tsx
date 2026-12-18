@@ -312,7 +312,10 @@ function AlertChannelEditor({
               ]}
               extra="个人账号或群组/频道的 Chat ID（群组通常为负数，如 -1001234567890）"
             >
-              <Input autoComplete="off" placeholder="例如 123456789 或 -1001234567890" />
+              <Input
+                autoComplete="off"
+                placeholder="例如 123456789 或 -1001234567890"
+              />
             </Form.Item>
             <Form.Item
               name="apiBase"
@@ -502,26 +505,26 @@ export default function AlertChannels() {
                           dataIndex: 'method',
                         },
                       ]
-                      : kind === 'telegram'
-                        ? [
-                            {
-                              title: 'Chat ID',
-                              dataIndex: 'chatId',
-                              render: (value?: string) => value || '—',
-                            },
-                            {
-                              title: 'API 地址',
-                              dataIndex: 'apiBase',
-                              render: (value?: string) =>
-                                value || 'https://api.telegram.org',
-                            },
-                          ]
-                        : [
-                            {
-                              title: translate('ui.notification_of_targets'),
-                              dataIndex: 'target',
-                            },
-                          ]),
+                    : kind === 'telegram'
+                      ? [
+                          {
+                            title: 'Chat ID',
+                            dataIndex: 'chatId',
+                            render: (value?: string) => value || '—',
+                          },
+                          {
+                            title: 'API 地址',
+                            dataIndex: 'apiBase',
+                            render: (value?: string) =>
+                              value || 'https://api.telegram.org',
+                          },
+                        ]
+                      : [
+                          {
+                            title: translate('ui.notification_of_targets'),
+                            dataIndex: 'target',
+                          },
+                        ]),
                 {
                   title: translate('ui.status_3'),
                   dataIndex: 'enabled',

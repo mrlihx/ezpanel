@@ -75,11 +75,12 @@ export default function IPSettings({
   }
   const values = family === 4 ? device.ipv4 : device.ipv6;
   const busy = start.isPending || finish.isPending;
+  const formDisabled = !editable || busy || !!data.trial;
   const backendLabel = data.backend
-    ? backendLabels[data.backend] ?? data.backend
+    ? (backendLabels[data.backend] ?? data.backend)
     : '';
   return (
-    <Space direction="vertical" size={SPACING.lg} style={{ width: '100%' }}>
+    <Space direction="vertical" size={SPACING.md} style={{ width: '100%' }}>
       {!editable && (
         <Alert
           showIcon
@@ -87,45 +88,12 @@ export default function IPSettings({
           message={translate('ui.ip_backend_readonly_notice')}
         />
       )}
-      <Space wrap align="center">
-        <Select
-          aria-label={translate('ui.network_interface')}
-          style={{ minWidth: 160 }}
-          value={device.id}
-          onChange={setSelected}
-          options={devices.map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
-        />
-        <Segmented<4 | 6>
-          aria-label={translate('ui.ip_protocol')}
-          value={family}
-          onChange={setFamily}
-          options={[
-            { label: 'IPv4', value: 4 },
-            { label: 'IPv6', value: 6 },
-          ]}
-        />
-        {backendLabel && (
-          <Tag color={editable ? 'blue' : 'default'}>
-            {translate('ui.ip_network_backend')}: {backendLabel}
-          </Tag>
-        )}
-      </Space>
-      <Space wrap>
-        {translate('ui.current_address')}
-        {device.current.length
-          ? device.current.map((address) => <Tag key={address}>{address}</Tag>)
-          : translate('ui.not_yet')}
-      </Space>
       <Form<IPForm>
         key={`${device.id}:${family}:${JSON.stringify(values)}`}
         layout="horizontal"
         labelCol={{ flex: LAYOUT.formLabelWidth }}
         wrapperCol={{ flex: 1, style: { minWidth: 0 } }}
         colon={false}
-        disabled={!editable || busy || !!data.trial}
         initialValues={{
           ...values,
           enabled: values.enabled ?? true,
@@ -159,13 +127,52 @@ export default function IPSettings({
           });
         }}
       >
+        <Form.Item label={translate('ui.network_interface')}>
+          <Space wrap align="center">
+            <Select
+              aria-label={translate('ui.network_interface')}
+              style={{ minWidth: 160 }}
+              value={device.id}
+              onChange={setSelected}
+              options={devices.map((item) => ({
+                value: item.id,
+                label: item.name,
+              }))}
+            />
+            <Segmented<4 | 6>
+              aria-label={translate('ui.ip_protocol')}
+              value={family}
+              onChange={setFamily}
+              options={[
+                { label: 'IPv4', value: 4 },
+                { label: 'IPv6', value: 6 },
+              ]}
+            />
+            {backendLabel && (
+              <Tag color={editable ? 'blue' : 'default'} style={{ margin: 0 }}>
+                {translate('ui.ip_network_backend')}: {backendLabel}
+              </Tag>
+            )}
+          </Space>
+        </Form.Item>
+        <Form.Item label={translate('ui.current_address')}>
+          <Space wrap size={[6, 6]}>
+            {device.current.length
+              ? device.current.map((address) => (
+                  <Tag key={address} style={{ margin: 0 }}>
+                    {address}
+                  </Tag>
+                ))
+              : translate('ui.not_yet')}
+          </Space>
+        </Form.Item>
         {family === 6 && (
           <Form.Item
             name="enabled"
             label={translate('ui.enable_ipv6')}
             valuePropName="checked"
           >
-            <Switch />
+            <Switch disabled={formDisabled} />
           </Form.Item>
         )}
         <Form.Item
@@ -174,12 +181,14 @@ export default function IPSettings({
         >
           {({ getFieldValue }) =>
             family === 6 && !getFieldValue('enabled') ? (
-              <Alert
-                type="info"
-                message={translate(
-                  'ui.the_ipv6_address_and_default_gateway_of_the',
-                )}
-              />
+              <Form.Item label=" ">
+                <Alert
+                  type="info"
+                  message={translate(
+                    'ui.the_ipv6_address_and_default_gateway_of_the',
+                  )}
+                />
+              </Form.Item>
             ) : (
               <>
                 <Form.Item
@@ -187,7 +196,7 @@ export default function IPSettings({
                   label={family === 4 ? 'DHCP' : 'DHCPv6'}
                   valuePropName="checked"
                 >
-                  <Switch />
+                  <Switch disabled={formDisabled} />
                 </Form.Item>
                 {family === 6 && (
                   <Form.Item
@@ -195,6 +204,8 @@ export default function IPSettings({
                     label={translate('ui.ipv6_route_announcement')}
                   >
                     <Select
+                      disabled={formDisabled}
+                      style={{ width: '100%', maxWidth: 320 }}
                       options={[
                         {
                           label: translate('ui.system_default'),
@@ -212,7 +223,9 @@ export default function IPSettings({
                   extra={translate('ui.fill_in_the_ip_and_prefix_length_one')}
                 >
                   <Input.TextArea
+                    disabled={formDisabled}
                     rows={3}
+                    style={{ width: '100%', maxWidth: 360 }}
                     placeholder={
                       family === 4 ? '192.0.2.10/24' : '2001:db8::10/64'
                     }
@@ -222,15 +235,24 @@ export default function IPSettings({
                   name="gateway"
                   label={translate('ui.static_gateway')}
                 >
-                  <Input placeholder={translate('ui.can_leave_a_space')} />
+                  <Input
+                    disabled={formDisabled}
+                    style={{ width: '100%', maxWidth: 360 }}
+                    placeholder={translate('ui.can_leave_a_space')}
+                  />
                 </Form.Item>
               </>
             )
           }
         </Form.Item>
         {editable && (
-          <Form.Item label=" ">
-            <Button type="primary" htmlType="submit" loading={start.isPending}>
+          <Form.Item label=" " style={{ marginBottom: 0 }}>
+            <Button
+              type="primary"
+              htmlType="submit"
+              disabled={formDisabled}
+              loading={start.isPending}
+            >
               {translate('ui.trial_settings')}
             </Button>
           </Form.Item>

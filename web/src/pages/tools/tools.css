@@ -63,3 +63,67 @@
     gap: 16px;
   }
 }
+
+.system-monitor,
+.system-monitor-trend {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.system-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .system-monitor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.system-monitor-settings {
+  align-items: start;
+  column-gap: 20px;
+  row-gap: 8px;
+}
+
+.system-monitor-settings.ant-form-inline .ant-form-item {
+  margin-inline-end: 0;
+}
+
+.system-monitor-refresh {
+  margin-inline-start: auto;
+}
+
+.system-monitor-filters {
+  margin-inline-start: auto;
+}
+
+.system-monitor-device {
+  min-width: 90px;
+  max-width: 200px;
+}
+
+.system-monitor-trend {
+  align-content: start;
+}
+
+.system-monitor-chart-body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+}
+
+.system-monitor-range-panel {
+  width: min(24rem, calc(100vw - 2.5rem));
+}
+
+.system-monitor-network-option {
+  display: block;
+  max-width: min(44rem, calc(100vw - 4rem));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -1018,7 +1018,10 @@ export default function NodesCenterPage() {
                         <Tooltip
                           title={
                             behind && latestTargetVersion
-                              ? translate('ui.node_upgrade_available_tip', latestTargetVersion)
+                              ? translate(
+                                  'ui.node_upgrade_available_tip',
+                                  latestTargetVersion,
+                                )
                               : undefined
                           }
                         >
@@ -1349,7 +1352,10 @@ export default function NodesCenterPage() {
                       <Tooltip
                         title={
                           behind && latestTargetVersion
-                            ? translate('ui.node_upgrade_available_tip', latestTargetVersion)
+                            ? translate(
+                                'ui.node_upgrade_available_tip',
+                                latestTargetVersion,
+                              )
                             : undefined
                         }
                       >

@@ -1288,7 +1288,8 @@ function PHPText({
   });
   const logData =
     kind === 'logs'
-      ? (query.data as { path?: string; size?: number; content?: string } | undefined)
+      ? (query.data as
+          { path?: string; size?: number; content?: string } | undefined)
       : undefined;
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="middle">

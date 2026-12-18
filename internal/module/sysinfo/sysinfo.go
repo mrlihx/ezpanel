@@ -94,6 +94,7 @@ type Overview struct {
 }
 type Network struct {
 	Name string   `json:"name"`
+	IP   string   `json:"ip,omitempty"`
 	Up   *float64 `json:"up"`
 	Down *float64 `json:"down"`
 	Sent uint64   `json:"sent"`
@@ -123,6 +124,9 @@ type Point struct {
 	CPU              *float64  `json:"cpu"`
 	MemPercent       *float64  `json:"memPercent"`
 	Load1            *float64  `json:"load1"`
+	Load5            *float64  `json:"load5"`
+	Load15           *float64  `json:"load15"`
+	RootPercent      *float64  `json:"rootPercent"`
 	NetUp            *float64  `json:"netUp"`
 	NetDown          *float64  `json:"netDown"`
 	DiskRead         *float64  `json:"diskRead"`
@@ -159,6 +163,8 @@ type Module struct {
 	overview       Overview
 	point          Point
 	history        compactHistory
+	monitor        monitorLog
+	monitorReports monitorReporter
 	processMu      sync.Mutex
 	processes      map[string][]Process
 	processAt      time.Time
@@ -185,6 +191,7 @@ type Module struct {
 	slowSampleAt   time.Time
 	cachedDisks    []Disk
 	cachedIfaces   netstat.InterfaceStatList
+	cachedIfaceIPs map[string]string
 }
 
 func New(ctx context.Context, a *auth.Service) *Module {
@@ -237,6 +244,7 @@ func parseQuery(raw string) (string, int, error) {
 func (m *Module) Routes(g *gin.RouterGroup) {
 	g.GET("/api/sysinfo/summary", m.summary)
 	g.GET("/api/sysinfo/history", m.HistoryPoints)
+	m.monitorRoutes(g)
 	g.GET("/api/sysinfo/network", m.networkList)
 	admin := g.Group("/api/sysinfo", func(c *gin.Context) { auth.RequireAdminSession(c) })
 	admin.GET("/network/:pid", m.networkDetail)
@@ -497,7 +505,7 @@ func (m *Module) sample(ctx context.Context) {
 			ProcsRunning: running,
 			ProcsTotal:   total,
 		}
-		p.Load1 = &v.Load1
+		p.Load1, p.Load5, p.Load15 = &v.Load1, &v.Load5, &v.Load15
 	}
 	if v, e := mem.VirtualMemoryWithContext(ctx); e == nil {
 		o.Mem = &Memory{Total: v.Total, Used: v.Used, Free: v.Free, Available: v.Available, Shared: v.Shared, Cached: v.Cached, UsedPercent: v.UsedPercent}
@@ -526,9 +534,24 @@ func (m *Module) sample(ctx context.Context) {
 		ifaces, _ := netstat.InterfacesWithContext(ctx)
 		m.cachedDisks = disks
 		m.cachedIfaces = ifaces
+		m.cachedIfaceIPs = make(map[string]string, len(ifaces))
+		for _, iface := range ifaces {
+			var ips []string
+			for _, addr := range iface.Addrs {
+				ip, _, _ := strings.Cut(addr.Addr, "/")
+				ips = append(ips, ip)
+			}
+			m.cachedIfaceIPs[iface.Name] = strings.Join(ips, ", ")
+		}
 		m.slowSampleAt = now
 	}
 	o.Disks = append(o.Disks, m.cachedDisks...)
+	for _, item := range o.Disks {
+		if item.Mount == "/" {
+			p.RootPercent = &item.UsedPercent
+			break
+		}
+	}
 	m.panelMeta.mu.RLock()
 	publicIP := m.panelMeta.publicIP
 	m.panelMeta.mu.RUnlock()
@@ -539,7 +562,7 @@ func (m *Module) sample(ctx context.Context) {
 		valid := elapsed > 0
 		for _, v := range stats {
 			next.net[v.Name] = v
-			network := Network{Name: v.Name, Sent: v.BytesSent, Recv: v.BytesRecv}
+			network := Network{Name: v.Name, IP: m.cachedIfaceIPs[v.Name], Sent: v.BytesSent, Recv: v.BytesRecv}
 			sent += v.BytesSent
 			recv += v.BytesRecv
 			if b, ok := prev.net[v.Name]; ok {
@@ -648,6 +671,7 @@ func (m *Module) sample(ctx context.Context) {
 		}
 	}
 	m.mu.Unlock()
+	m.monitor.record(p)
 }
 
 // HTTP 和概览 WebSocket 共用一份按需采集的快照。

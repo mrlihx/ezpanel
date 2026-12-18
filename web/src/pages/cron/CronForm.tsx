@@ -377,11 +377,9 @@ export default function CronForm({
     queryFn: () => databaseList(target!),
     enabled: type === 'backup_db' && !!target,
   });
-  useEffect(() => {
-    if (type !== 'shell' && cycle === 'seconds') {
-      setCycle('daily');
-    }
-  }, [type, cycle]);
+  if (type !== 'shell' && cycle === 'seconds') {
+    setCycle('daily');
+  }
   const expression = useMemo(() => {
     switch (cycle) {
       case 'seconds':

@@ -18,6 +18,7 @@ import { LAYOUT, SPACING } from '../../styles/tokens';
 import TaskDrawer from '../../components/TaskDrawer';
 import './tools.css';
 const sections = [
+  ['monitor', translate('ui.system_monitor')],
   ['cleanup', translate('ui.disk_cleanup')],
   ['systemd', translate('ui.systemstemd_service')],
   ['hosts', 'hosts'],
@@ -28,6 +29,7 @@ const sections = [
   ['audit', translate('ui.command_auditing')],
   ['swap', translate('ui.swap_viral_memory')],
 ] as const;
+const SystemMonitor = lazy(() => import('./SystemMonitor'));
 const ToolIpPanel = lazy(() => import('./ToolIpPanel'));
 const ToolSwapPanel = lazy(() => import('./ToolSwapPanel'));
 const ToolTimePanel = lazy(() => import('./ToolTimePanel'));
@@ -345,6 +347,7 @@ export default function ToolsPage() {
         }}
       />
     ),
+    monitor: <SystemMonitor />,
     systemd: <ToolSystemdPanel active={section === 'systemd'} />,
   };
   return (
@@ -396,7 +399,7 @@ export default function ToolsPage() {
             key,
             label,
             children:
-              key === 'ip' || key === 'cleanup' ? (
+              key === 'monitor' || key === 'ip' || key === 'cleanup' ? (
                 content
               ) : (
                 <Card>{content}</Card>

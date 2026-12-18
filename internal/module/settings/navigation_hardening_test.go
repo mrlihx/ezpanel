@@ -23,3 +23,9 @@ func TestApplicationLogNavigation(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemMonitorNavigation(t *testing.T) {
+	if !validNavigation("tools", "monitor") {
+		t.Fatal("system monitor tab cannot be remembered")
+	}
+}

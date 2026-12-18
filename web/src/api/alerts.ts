@@ -4,10 +4,7 @@ import { request } from './client';
 const alerts = '/api/settings/alerts';
 
 export type AlertChannelKind =
-  | 'email'
-  | 'webhook'
-  | 'telegram'
-  | `plugin:${string}`;
+  'email' | 'webhook' | 'telegram' | `plugin:${string}`;
 
 export function alertChannelName(kind: AlertChannelKind) {
   if (kind === 'email') return translate('ui.email_address');

@@ -163,11 +163,7 @@ export function SSHLoginAlert() {
 
   return (
     <>
-      <Card
-        size="small"
-        title="SSH 登录告警"
-        loading={query.isLoading}
-      >
+      <Card size="small" title="SSH 登录告警" loading={query.isLoading}>
         {query.isError ? (
           <Alert
             type="error"
@@ -180,30 +176,31 @@ export function SSHLoginAlert() {
             }
           />
         ) : (
-        <Flex align="center" gap={SPACING.md} wrap>
-          {cfg.enabled ? (
-            <Tag color="success" style={{ marginInlineEnd: 0 }}>
-              已开启
-            </Tag>
-          ) : (
-            <Typography.Text
-              type={configured ? 'secondary' : 'warning'}
-              style={{ fontWeight: 500 }}
+          <Flex align="center" gap={SPACING.md} wrap>
+            {cfg.enabled ? (
+              <Tag color="success" style={{ marginInlineEnd: 0 }}>
+                已开启
+              </Tag>
+            ) : (
+              <Typography.Text
+                type={configured ? 'secondary' : 'warning'}
+                style={{ fontWeight: 500 }}
+              >
+                {configured ? '未开启' : '告警通知未配置'}
+              </Typography.Text>
+            )}
+            <Button
+              type="primary"
+              disabled={!query.data}
+              onClick={() => setOpen(true)}
             >
-              {configured ? '未开启' : '告警通知未配置'}
+              设置登录告警
+            </Button>
+            <Typography.Text type="secondary">
+              检测到非白名单 IP 通过 SSH 登录服务器时立即发送告警通知，白名单 IP
+              不触发告警。
             </Typography.Text>
-          )}
-          <Button
-            type="primary"
-            disabled={!query.data}
-            onClick={() => setOpen(true)}
-          >
-            设置登录告警
-          </Button>
-          <Typography.Text type="secondary">
-            检测到非白名单 IP 通过 SSH 登录服务器时立即发送告警通知，白名单 IP 不触发告警。
-          </Typography.Text>
-        </Flex>
+          </Flex>
         )}
       </Card>
 
@@ -225,7 +222,12 @@ export function SSHLoginAlert() {
               label: '登录日志',
               children: (
                 <Flex vertical gap={SPACING.md}>
-                  <Flex align="center" justify="space-between" wrap gap={SPACING.sm}>
+                  <Flex
+                    align="center"
+                    justify="space-between"
+                    wrap
+                    gap={SPACING.sm}
+                  >
                     <Space size={SPACING.md}>
                       <span>登录告警</span>
                       <Switch
@@ -300,7 +302,8 @@ export function SSHLoginAlert() {
                   />
 
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    • 仅监控 SSH 登录成功记录；IP 白名单中的地址不会发送告警通知。
+                    • 仅监控 SSH 登录成功记录；IP
+                    白名单中的地址不会发送告警通知。
                   </Typography.Text>
                 </Flex>
               ),
@@ -381,7 +384,14 @@ export function SSHLoginAlert() {
           <Form.Item
             name="channelIds"
             label="告警渠道"
-            rules={[{ required: true, type: 'array', min: 1, message: '请至少选择一个告警渠道' }]}
+            rules={[
+              {
+                required: true,
+                type: 'array',
+                min: 1,
+                message: '请至少选择一个告警渠道',
+              },
+            ]}
             extra="渠道名称前已标注渠道类型（如 [邮箱]、[Webhook]），发送时将自动套用对应通知模板。"
           >
             <Select

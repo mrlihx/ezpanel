@@ -64,7 +64,7 @@ export default function ToolIpPanel({
           )}
           {dns.isPending && <Skeleton active />}
           {dns.data && (
-            <>
+            <Space direction="vertical" size={16} style={{ width: '100%' }}>
               <Form
                 {...formProps}
                 form={dnsForm}
@@ -90,16 +90,17 @@ export default function ToolIpPanel({
                   name="primary"
                   rules={[{ required: true }]}
                 >
-                  <Input />
+                  <Input style={{ width: '100%', maxWidth: 360 }} />
                 </Form.Item>
                 <Form.Item
                   label={translate('ui.stand_by_dns')}
                   name="secondary"
                 >
-                  <Input />
+                  <Input style={{ width: '100%', maxWidth: 360 }} />
                 </Form.Item>
                 <Form.Item label={translate('ui.quick_selection')}>
                   <Select
+                    style={{ width: '100%', maxWidth: 360 }}
                     placeholder={translate('ui.please_select_public_dns')}
                     options={dns.data.providers.map((p) => ({
                       value: p.id,
@@ -114,7 +115,7 @@ export default function ToolIpPanel({
                     }}
                   />
                 </Form.Item>
-                <Form.Item label=" ">
+                <Form.Item label=" " style={{ marginBottom: 0 }}>
                   <Space wrap>
                     <Button
                       loading={busy}
@@ -230,12 +231,13 @@ export default function ToolIpPanel({
                 />
               )}
               <Alert
+                showIcon
                 type="info"
                 message={translate(
                   'ui.the_server_ranks_resolvers_by_success_rate_and',
                 )}
               />
-            </>
+            </Space>
           )}
         </Card>
       }

@@ -108,8 +108,7 @@ export default function AlertTemplates() {
   };
 
   const isHtmlPreview =
-    kind === 'email' &&
-    /(<html|<body|<table|<div)/i.test(watchedBody.trim());
+    kind === 'email' && /(<html|<body|<table|<div)/i.test(watchedBody.trim());
   const previewTitle = renderPreview(watchedTitle, false);
   const previewBody = renderPreview(watchedBody, isHtmlPreview);
 
@@ -184,14 +183,26 @@ export default function AlertTemplates() {
               <Form.Item
                 name="title"
                 label="通知标题模板"
-                rules={[{ required: true, whitespace: true, message: '请输入标题模板' }]}
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: '请输入标题模板',
+                  },
+                ]}
               >
                 <Input maxLength={200} />
               </Form.Item>
               <Form.Item
                 name="body"
                 label="通知正文模板"
-                rules={[{ required: true, whitespace: true, message: '请输入正文模板' }]}
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: '请输入正文模板',
+                  },
+                ]}
                 extra={
                   <Space size={[6, 6]} wrap style={{ marginTop: 8 }}>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -214,7 +225,8 @@ export default function AlertTemplates() {
                   rows={14}
                   style={{
                     resize: 'vertical',
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontFamily:
+                      'ui-monospace, SFMono-Regular, Menlo, monospace',
                     fontSize: 12,
                   }}
                 />

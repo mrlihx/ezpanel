@@ -343,7 +343,9 @@ export default function DomainSslModal({
                     setSelectionTouched(true);
                     if (e.target.checked) {
                       if (candidateDomains.length > 50) {
-                        void message.warning('每次最多选择 50 个域名，已自动选取前 50 个');
+                        void message.warning(
+                          '每次最多选择 50 个域名，已自动选取前 50 个',
+                        );
                       }
                       setSelectedDomains(candidateDomains.slice(0, 50));
                     } else {

@@ -15,7 +15,7 @@ const (
 )
 
 const (
-	ptCPU uint16 = 1 << iota
+	ptCPU uint32 = 1 << iota
 	ptMemPercent
 	ptLoad1
 	ptNetUp
@@ -29,6 +29,9 @@ const (
 	ptDiskLatency
 	ptDiskReadLatency
 	ptDiskWriteLatency
+	ptLoad5
+	ptLoad15
+	ptRootPercent
 )
 
 const (
@@ -48,6 +51,7 @@ const (
 
 type compactNetwork struct {
 	nameID uint16
+	ipID   uint16
 	valid  uint8
 	up     float64
 	down   float64
@@ -69,10 +73,13 @@ type compactDiskIO struct {
 
 type compactPoint struct {
 	ts               time.Time
-	valid            uint16
+	valid            uint32
 	cpu              float64
 	memPercent       float64
 	load1            float64
+	load5            float64
+	load15           float64
+	rootPercent      float64
 	netUp            float64
 	netDown          float64
 	netSent          uint64
@@ -100,12 +107,21 @@ type compactHistory struct {
 	nameID map[string]uint16
 }
 
+const internCompactThreshold = 4096
+
 func (h *compactHistory) internName(name string) uint16 {
 	if h.nameID == nil {
-		h.nameID = make(map[string]uint16, 8)
+		h.names = []string{""}
+		h.nameID = map[string]uint16{"": 0}
 	}
 	if id, ok := h.nameID[name]; ok {
 		return id
+	}
+	if len(h.names) >= internCompactThreshold {
+		h.compactNames()
+		if id, ok := h.nameID[name]; ok {
+			return id
+		}
 	}
 	if len(h.names) >= 65535 {
 		return 0
@@ -114,6 +130,49 @@ func (h *compactHistory) internName(name string) uint16 {
 	h.names = append(h.names, name)
 	h.nameID[name] = id
 	return id
+}
+
+func (h *compactHistory) compactNames() {
+	oldNames := h.names
+	newNames := []string{""}
+	newID := map[string]uint16{"": 0}
+	remap := func(old uint16) uint16 {
+		if old == 0 || int(old) >= len(oldNames) {
+			return 0
+		}
+		s := oldNames[old]
+		if id, ok := newID[s]; ok {
+			return id
+		}
+		if len(newNames) >= 65535 {
+			return 0
+		}
+		id := uint16(len(newNames))
+		newNames = append(newNames, s)
+		newID[s] = id
+		return id
+	}
+	for i := 0; i < h.count; i++ {
+		cp := &h.slots[(h.head+i)%historyCapacity]
+		netInlineN := min(int(cp.netCount), len(cp.netInline))
+		for j := 0; j < netInlineN; j++ {
+			cp.netInline[j].nameID = remap(cp.netInline[j].nameID)
+			cp.netInline[j].ipID = remap(cp.netInline[j].ipID)
+		}
+		for j := range cp.netExtra {
+			cp.netExtra[j].nameID = remap(cp.netExtra[j].nameID)
+			cp.netExtra[j].ipID = remap(cp.netExtra[j].ipID)
+		}
+		diskInlineN := min(int(cp.diskCount), len(cp.diskInline))
+		for j := 0; j < diskInlineN; j++ {
+			cp.diskInline[j].nameID = remap(cp.diskInline[j].nameID)
+		}
+		for j := range cp.diskExtra {
+			cp.diskExtra[j].nameID = remap(cp.diskExtra[j].nameID)
+		}
+	}
+	h.names = newNames
+	h.nameID = newID
 }
 
 func (h *compactHistory) nameOf(id uint16) string {
@@ -140,21 +199,21 @@ func (h *compactHistory) push(point Point) {
 	h.count++
 }
 
-func setOptF64(mask *uint16, bit uint16, src *float64, dst *float64) {
+func setOptF64(mask *uint32, bit uint32, src *float64, dst *float64) {
 	if src != nil {
 		*mask |= bit
 		*dst = *src
 	}
 }
 
-func setOptU64(mask *uint16, bit uint16, src *uint64, dst *uint64) {
+func setOptU64(mask *uint32, bit uint32, src *uint64, dst *uint64) {
 	if src != nil {
 		*mask |= bit
 		*dst = *src
 	}
 }
 
-func optF64(mask, bit uint16, val float64) *float64 {
+func optF64(mask, bit uint32, val float64) *float64 {
 	if mask&bit == 0 {
 		return nil
 	}
@@ -162,7 +221,7 @@ func optF64(mask, bit uint16, val float64) *float64 {
 	return &v
 }
 
-func optU64(mask, bit uint16, val uint64) *uint64 {
+func optU64(mask, bit uint32, val uint64) *uint64 {
 	if mask&bit == 0 {
 		return nil
 	}
@@ -175,6 +234,9 @@ func (h *compactHistory) pack(p Point) compactPoint {
 	setOptF64(&cp.valid, ptCPU, p.CPU, &cp.cpu)
 	setOptF64(&cp.valid, ptMemPercent, p.MemPercent, &cp.memPercent)
 	setOptF64(&cp.valid, ptLoad1, p.Load1, &cp.load1)
+	setOptF64(&cp.valid, ptLoad5, p.Load5, &cp.load5)
+	setOptF64(&cp.valid, ptLoad15, p.Load15, &cp.load15)
+	setOptF64(&cp.valid, ptRootPercent, p.RootPercent, &cp.rootPercent)
 	setOptF64(&cp.valid, ptNetUp, p.NetUp, &cp.netUp)
 	setOptF64(&cp.valid, ptNetDown, p.NetDown, &cp.netDown)
 	setOptU64(&cp.valid, ptNetSent, p.NetSent, &cp.netSent)
@@ -190,6 +252,7 @@ func (h *compactHistory) pack(p Point) compactPoint {
 	for i, n := range p.Networks {
 		cn := compactNetwork{
 			nameID: h.internName(n.Name),
+			ipID:   h.internName(n.IP),
 			sent:   n.Sent,
 			recv:   n.Recv,
 		}
@@ -255,6 +318,9 @@ func (h *compactHistory) unpack(cp compactPoint) Point {
 		CPU:              optF64(cp.valid, ptCPU, cp.cpu),
 		MemPercent:       optF64(cp.valid, ptMemPercent, cp.memPercent),
 		Load1:            optF64(cp.valid, ptLoad1, cp.load1),
+		Load5:            optF64(cp.valid, ptLoad5, cp.load5),
+		Load15:           optF64(cp.valid, ptLoad15, cp.load15),
+		RootPercent:      optF64(cp.valid, ptRootPercent, cp.rootPercent),
 		NetUp:            optF64(cp.valid, ptNetUp, cp.netUp),
 		NetDown:          optF64(cp.valid, ptNetDown, cp.netDown),
 		NetSent:          optU64(cp.valid, ptNetSent, cp.netSent),
@@ -271,7 +337,7 @@ func (h *compactHistory) unpack(cp compactPoint) Point {
 	if totalNets > 0 {
 		p.Networks = make([]Network, 0, totalNets)
 		unpackNet := func(cn compactNetwork) Network {
-			net := Network{Name: h.nameOf(cn.nameID), Sent: cn.sent, Recv: cn.recv}
+			net := Network{Name: h.nameOf(cn.nameID), IP: h.nameOf(cn.ipID), Sent: cn.sent, Recv: cn.recv}
 			if cn.valid&netValidUp != 0 {
 				v := cn.up
 				net.Up = &v
@@ -351,26 +417,39 @@ func (m *Module) HistoryPoints(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.the_time_frame_is_invalid")
 		return
 	}
+	response.OK(c, m.recentPoints(start, end))
+}
+
+func (m *Module) recentPoints(start, end int64) []Point {
 	points := []Point{}
-	m.mu.RLock()
-	start = max(start, m.point.TS.Add(-historySpan).UnixMilli())
-	end = min(end, m.point.TS.UnixMilli())
 	// 大区间抽样返回，避免用户拖动选区时传输整段原始数据。
-	if start <= end {
-		step := max(int64(1), (end-start)/360)
-		next := start
-		for i := 0; i < m.history.count; i++ {
-			cp := m.history.slots[(m.history.head+i)%historyCapacity]
-			ts := cp.ts.UnixMilli()
-			if ts > end {
-				break
-			}
-			if ts >= next {
-				points = append(points, m.history.unpack(cp))
-				next = ts + step
-			}
+	m.visitRecentPoints(start, end, true, func(p Point) {
+		points = append(points, p)
+	})
+	return points
+}
+
+func (m *Module) visitRecentPoints(start, end int64, downsample bool, visit func(Point)) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	next := max(start, m.point.TS.Add(-historySpan).UnixMilli())
+	end = min(end, m.point.TS.UnixMilli())
+	if next > end {
+		return
+	}
+	step := int64(1)
+	if downsample {
+		step = max(step, (end-next)/360)
+	}
+	for i := 0; i < m.history.count; i++ {
+		cp := m.history.slots[(m.history.head+i)%historyCapacity]
+		ts := cp.ts.UnixMilli()
+		if ts > end {
+			break
+		}
+		if ts >= next {
+			visit(m.history.unpack(cp))
+			next = ts + step
 		}
 	}
-	m.mu.RUnlock()
-	response.OK(c, points)
 }

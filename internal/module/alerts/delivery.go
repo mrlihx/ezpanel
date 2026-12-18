@@ -471,16 +471,41 @@ func (m *Module) dialDelivery(ctx context.Context, network, address string) (net
 
 // SendSystemNotice sends a system alert (such as WAF attack alerts) to enabled panel notification channels.
 func (m *Module) SendSystemNotice(ctx context.Context, ruleID string, channelIDs []string, title, message string) error {
+	return m.sendSystemNotice(ctx, ruleID, channelIDs, title, message, false)
+}
+
+// SendSelectedSystemNotice 只投递给显式选择且仍启用的渠道。
+func (m *Module) SendSelectedSystemNotice(ctx context.Context, ruleID string, channelIDs []string, title, message string) error {
+	return m.sendSystemNotice(ctx, ruleID, channelIDs, title, message, true)
+}
+
+func (m *Module) sendSystemNotice(ctx context.Context, ruleID string, channelIDs []string, title, message string, requireSelected bool) error {
+	uniqueIDs := make([]string, 0, len(channelIDs))
+	seen := make(map[string]struct{}, len(channelIDs))
+	for _, id := range channelIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if requireSelected && len(uniqueIDs) == 0 {
+		return localize.Error("error.at_least_choose_a_channel_for_the")
+	}
 	q := m.db.WithContext(ctx).Where("enabled = ?", true)
-	if len(channelIDs) > 0 {
-		q = q.Where("id IN ?", channelIDs)
+	if len(uniqueIDs) > 0 {
+		q = q.Where("id IN ?", uniqueIDs)
 	}
 	var items []channel
 	if err := q.Order("name, id").Find(&items).Error; err != nil {
 		return err
 	}
-	if len(items) == 0 {
-		return nil
+	if requireSelected && len(items) != len(uniqueIDs) {
+		return localize.Error("error.monitor_report_channels_unavailable")
 	}
 	var errs []error
 	for _, item := range items {

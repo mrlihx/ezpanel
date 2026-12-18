@@ -158,26 +158,22 @@ function AlertRuleEditor({
         <Form.Item
           name="target"
           label={
-            kind === 'port'
-              ? '端口或进程名'
-              : translate('ui.check_object')
+            kind === 'port' ? '端口或进程名' : translate('ui.check_object')
           }
           rules={[{ required: true, whitespace: kind === 'port' }]}
           extra={
-            kind === 'port' ? (
-              '支持 tcp:端口号（如 tcp:6379 或直接填 6379）或 proc:进程名（如 proc:nginx）'
-            ) : (
-              targets.error && (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => void targets.refetch()}
-                >
-                  {targets.error.message}
-                  {translate('ui.click_to_try_again')}
-                </Button>
-              )
-            )
+            kind === 'port'
+              ? '支持 tcp:端口号（如 tcp:6379 或直接填 6379）或 proc:进程名（如 proc:nginx）'
+              : targets.error && (
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => void targets.refetch()}
+                  >
+                    {targets.error.message}
+                    {translate('ui.click_to_try_again')}
+                  </Button>
+                )
           }
         >
           {kind === 'port' ? (

@@ -241,6 +241,7 @@ func run(args []string) error {
 		return e
 	}
 	metrics := sysinfo.New(ctx, a)
+	metrics.SetMonitorStorage(filepath.Join(cfg.DataDir(), "system-monitor"))
 	geoip.SetServerPublicIP(metrics.PublicIP)
 	defer metrics.Close()
 	nodes.SetLocalSummary(func(context.Context) nodemodule.SummarySnapshot {
@@ -435,6 +436,7 @@ func run(args []string) error {
 	alertModule := alerts.New(db, cfg, packages, managementPorts)
 	defer alertModule.StopUptime()
 	alertModule.SetPublicIP(metrics.PublicIP)
+	metrics.SetMonitorReporter(func() string { return pkgmgr.HostTimezone("") }, alertModule.SendSelectedSystemNotice)
 	alertModule.SetNotificationProviders(plugins)
 	alertModule.SetPluginChecks(plugins)
 	certificates.SetAlertCleanup(alertModule.RemoveCertificateAlerts)
@@ -495,6 +497,7 @@ func run(args []string) error {
 	go alertModule.Run(ctx)
 	go wafMod.Run(ctx)
 	go toolboxMod.RunCleanupScheduler(ctx)
+	go metrics.RunMonitorReports(ctx)
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	slog.Info("runtime.panel_started", "listen", addr, "dev", *dev)

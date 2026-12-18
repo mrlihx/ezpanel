@@ -1,6 +1,14 @@
-import { t as translate } from '../../i18n';
-import { t } from '../../i18n';
-import { Button, Descriptions, Form, InputNumber, Typography } from 'antd';
+import { t as translate, t } from '../../i18n';
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Form,
+  InputNumber,
+  Space,
+  Typography,
+  theme,
+} from 'antd';
 import { formatSize } from '../../utils/format';
 import type { ToolboxPageState } from './index';
 
@@ -11,11 +19,18 @@ export default function ToolSwapPanel({
   save,
   swap,
 }: Pick<ToolboxPageState, 'busy' | 'confirm' | 'formProps' | 'save' | 'swap'>) {
+  const { token } = theme.useToken();
+  const savePathLabel = translate('ui.save_path').replace(/[：:]\s*$/, '');
+  const entries = swap.data?.entries?.trim() ?? '';
+
   return (
     <>
       {swap.data && (
-        <>
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Descriptions
+            size="small"
+            bordered
+            column={{ xs: 1, sm: 3 }}
             items={[
               {
                 key: 'total',
@@ -46,6 +61,9 @@ export default function ToolSwapPanel({
               )
             }
           >
+            <Form.Item label={savePathLabel}>
+              <Typography.Text code>{swap.data.path}</Typography.Text>
+            </Form.Item>
             <Form.Item
               label={translate('ui.swap_capacity')}
               name="sizeMB"
@@ -56,25 +74,42 @@ export default function ToolSwapPanel({
                 },
               ]}
             >
-              <InputNumber min={0} max={16384} precision={0} addonAfter="MB" />
+              <InputNumber
+                min={0}
+                max={16384}
+                precision={0}
+                addonAfter="MB"
+                style={{ width: 220 }}
+              />
             </Form.Item>
-            <Form.Item label=" ">
+            <Form.Item label=" " style={{ marginBottom: 0 }}>
               <Button htmlType="submit" type="primary" loading={busy}>
                 {translate('ui.ok_2')}
               </Button>
             </Form.Item>
           </Form>
-          <Typography.Text type="secondary">
-            {translate('ui.save_path')}
-            {swap.data.path}
-            {translate(
-              'ui.sufficient_disk_space_is_required_and_sufficient_memory',
-            )}
-          </Typography.Text>
-          <Typography.Paragraph>
-            <pre style={{ overflowX: 'auto' }}>{swap.data.entries}</pre>
-          </Typography.Paragraph>
-        </>
+          <Alert
+            showIcon
+            type="info"
+            message={`${translate('ui.save_path')}${swap.data.path}${translate('ui.sufficient_disk_space_is_required_and_sufficient_memory')}`}
+          />
+          {entries && (
+            <pre
+              style={{
+                margin: 0,
+                padding: '12px 14px',
+                overflowX: 'auto',
+                borderRadius: token.borderRadiusLG,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                background: token.colorFillAlter,
+                fontSize: 12,
+                lineHeight: 1.6,
+              }}
+            >
+              {entries}
+            </pre>
+          )}
+        </Space>
       )}
     </>
   );

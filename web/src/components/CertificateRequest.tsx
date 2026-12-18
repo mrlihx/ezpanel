@@ -125,8 +125,7 @@ function combineWildcardDomains(
     }
     const parts = d.split('.').filter(Boolean);
     const isApexMultiSuffix =
-      parts.length === 3 &&
-      MULTI_PART_SUFFIXES.has(`${parts[1]}.${parts[2]}`);
+      parts.length === 3 && MULTI_PART_SUFFIXES.has(`${parts[1]}.${parts[2]}`);
     if (parts.length === 2 || isApexMultiSuffix) {
       result.add(`*.${d}`);
       result.add(d);

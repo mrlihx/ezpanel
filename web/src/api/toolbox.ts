@@ -46,11 +46,7 @@ export type IPSettingsData = {
   supported: boolean;
   editable?: boolean;
   backend?:
-    | 'netplan'
-    | 'networkmanager'
-    | 'systemd-networkd'
-    | 'ifupdown'
-    | 'readonly';
+    'netplan' | 'networkmanager' | 'systemd-networkd' | 'ifupdown' | 'readonly';
   list?: {
     id: string;
     name: string;

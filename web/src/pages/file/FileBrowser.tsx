@@ -1,5 +1,11 @@
 import { t as translate } from '../../i18n';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import {
   Alert,
   App,
@@ -608,28 +614,32 @@ export default function FileBrowser({
     else showOperation(action, targets);
   }
   // 搜索接口返回完整的限额结果，搜索排序仅处理这份结果，不把单页当完整目录。
-  const entries = search
-    ? [...(list.data?.list ?? [])].sort((a, b) => {
-        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        const difference =
-          sort === 'size'
-            ? (a.size ?? 0) - (b.size ?? 0)
-            : sort === 'mtime'
-              ? Date.parse(a.modTime) - Date.parse(b.modTime)
-              : 0;
-        const value = difference || a.name.localeCompare(b.name);
-        return order === 'desc' ? -value : value;
-      })
-    : (list.data?.list ?? []);
+  const entries = useMemo(
+    () =>
+      search
+        ? [...(list.data?.list ?? [])].sort((a, b) => {
+            if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+            const difference =
+              sort === 'size'
+                ? (a.size ?? 0) - (b.size ?? 0)
+                : sort === 'mtime'
+                  ? Date.parse(a.modTime) - Date.parse(b.modTime)
+                  : 0;
+            const value = difference || a.name.localeCompare(b.name);
+            return order === 'desc' ? -value : value;
+          })
+        : (list.data?.list ?? []),
+    [list.data?.list, order, search, sort],
+  );
   const segments = path.split('/').filter(Boolean);
   const selectable = entries.filter((entry) => !entry.protected);
   useEffect(() => {
     if (!active || !focusName || !entries.length) return;
     const target = entries.find((entry) => entry.name === focusName);
     if (!target) return;
-    setSelection([target.path]);
-    onFocused?.();
-    window.requestAnimationFrame(() => {
+    const frame = window.requestAnimationFrame(() => {
+      setSelection([target.path]);
+      onFocused?.();
       const escaped =
         typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
           ? CSS.escape(target.path)
@@ -638,6 +648,7 @@ export default function FileBrowser({
         .querySelector<HTMLElement>(`tr[data-row-key="${escaped}"]`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
+    return () => window.cancelAnimationFrame(frame);
   }, [active, entries, focusName, onFocused]);
   const selectedEntries = selectable.filter((entry) =>
     selection.includes(entry.path),

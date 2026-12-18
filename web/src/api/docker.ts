@@ -399,6 +399,34 @@ export const retryDockerApp = (appId: string, projectName: string) =>
     data: { appId, projectName },
   });
 
+export type ComposeUpgradePreviewRow = {
+  service: string;
+  image?: string;
+  current?: string[];
+  target?: string;
+  action:
+    | 'keep'
+    | 'start'
+    | 'create'
+    | 'recreate'
+    | 'remove'
+    | 'restart'
+    | 'scale'
+    | 'unknown';
+  changes?: {
+    kind: 'ports' | 'mounts' | 'replicas';
+    before: string[] | null;
+    after: string[] | null;
+  }[];
+  reasons?: ('image' | 'config')[];
+};
+
+export const composeUpgradePreview = (project: string, signal?: AbortSignal) =>
+  request<{ supported: boolean; list: ComposeUpgradePreviewRow[] }>(
+    `/api/docker/compose/projects/${encodeURIComponent(project)}/upgrade-preview`,
+    { signal, silentError: true },
+  );
+
 export const upgradeComposeProject = (project: string) =>
   request<{ taskId: string }>(
     `/api/docker/compose/${encodeURIComponent(project)}/upgrade`,

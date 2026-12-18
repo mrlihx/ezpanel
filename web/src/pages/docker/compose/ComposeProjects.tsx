@@ -44,7 +44,7 @@ import {
   type ComposeProject,
   type ComposeProjectAction,
 } from '../../../api/composeProjects';
-import { upgradeComposeProject } from '../../../api/docker';
+import ComposeUpgradePreview from './ComposeUpgradePreview';
 import { formatTime } from '../../../utils/format';
 import { ComposeSaveTemplateModal } from '../ComposeTemplates';
 import ComposeCreateModal from './ComposeCreateModal';
@@ -128,6 +128,7 @@ export default function ComposeProjects({
     [],
   );
   const [busy, setBusy] = useState(false);
+  const [upgradeProject, setUpgradeProject] = useState<string>();
   const query = useQuery({
     queryKey: ['compose-projects'],
     queryFn: ({ signal }) => listComposeProjects(signal),
@@ -585,26 +586,7 @@ export default function ComposeProjects({
                   </Button>
                   <Button
                     disabled={!online || busy || row.missingComposeFile}
-                    onClick={() =>
-                      modal.confirm({
-                        title: translate('ui.rip_and_rebuild_2', row.name),
-                        content: translate(
-                          'ui.the_service_will_be_temporarily_interrupted_by_executing',
-                        ),
-                        onOk: async () => {
-                          setBusy(true);
-                          try {
-                            const { taskId } = await upgradeComposeProject(
-                              row.name,
-                            );
-                            onTask(taskId);
-                            onChanged();
-                          } finally {
-                            setBusy(false);
-                          }
-                        },
-                      })
-                    }
+                    onClick={() => setUpgradeProject(row.name)}
                   >
                     {translate('ui.rip_and_rebuild')}
                   </Button>
@@ -734,6 +716,18 @@ export default function ComposeProjects({
         <ComposeSaveTemplateModal
           project={template}
           onClose={() => setTemplate(undefined)}
+        />
+      )}
+      {upgradeProject && (
+        <ComposeUpgradePreview
+          key={upgradeProject}
+          project={upgradeProject}
+          onClose={() => setUpgradeProject(undefined)}
+          onSubmitted={(taskId) => {
+            setUpgradeProject(undefined);
+            onTask(taskId);
+            onChanged();
+          }}
         />
       )}
       {destructive && (

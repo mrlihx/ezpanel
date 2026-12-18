@@ -201,6 +201,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.PUT("/compose/projects/:name/files", m.updateComposeFiles)
 	r.POST("/compose/projects/:name/action", m.composeProjectAction)
 	r.POST("/compose/projects/:name/upgrade", m.upgradeComposeProject)
+	r.GET("/compose/projects/:name/upgrade-preview", m.composeUpgradePreview)
 	r.DELETE("/compose/projects/:name", m.deleteComposeProject)
 	r.GET("/compose/projects/:name/logs", m.composeProjectLogs)
 	r.GET("/compose/projects/:name/logs/stream", m.streamComposeProjectLogs)
