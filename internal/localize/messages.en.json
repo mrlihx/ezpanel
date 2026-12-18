@@ -4912,7 +4912,7 @@
   "website.maintenance.title": "Site maintenance",
   "error.node_alert_offline_minutes_invalid": "Offline duration threshold must be between 1 and 1440 minutes",
   "error.cron_second_interval_min": "Second-level cron interval cannot be less than 3 seconds",
-  "cron.schedule.every_seconds": "Every %s seconds",
+  "cron.schedule.every_seconds": "Every {0} seconds",
   "audit.domain.add_provider": "Add DNS provider {0}",
   "audit.domain.edit_provider": "Edit DNS provider {0}",
   "audit.domain.delete_provider": "Delete DNS provider {0}",

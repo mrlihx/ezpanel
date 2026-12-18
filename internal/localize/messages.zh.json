@@ -4912,7 +4912,7 @@
   "website.maintenance.title": "站点维护中",
   "error.node_alert_offline_minutes_invalid": "离线时长阈值须在 1 到 1440 分钟之间",
   "error.cron_second_interval_min": "秒级计划任务执行间隔不能小于 3 秒",
-  "cron.schedule.every_seconds": "每 %s 秒",
+  "cron.schedule.every_seconds": "每 {0} 秒",
   "audit.domain.add_provider": "添加 DNS 服务商 {0}",
   "audit.domain.edit_provider": "修改 DNS 服务商 {0}",
   "audit.domain.delete_provider": "删除 DNS 服务商 {0}",
