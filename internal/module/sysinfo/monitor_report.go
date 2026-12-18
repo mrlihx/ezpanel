@@ -129,6 +129,11 @@ func (m *Module) saveMonitorReport(c *gin.Context) {
 	if prev.Cycle != cfg.Cycle || prev.Time != cfg.Time {
 		_ = m.db.WithContext(ctx).Delete(&store.Setting{}, "key = ?", monitorReportSlot).Error
 	}
+	if cfg.Enabled {
+		c.Set("panel.auditName", fmt.Sprintf("开启 · %s %s", cfg.Cycle, cfg.Time))
+	} else {
+		c.Set("panel.auditName", "关闭")
+	}
 	response.OK(c, cfg)
 }
 

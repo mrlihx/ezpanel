@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -259,6 +260,11 @@ func (m *Module) saveMonitorSettings(c *gin.Context) {
 		a.pruneDay = ""
 	}
 	a.settings = next
+	if next.Enabled {
+		c.Set("panel.auditName", fmt.Sprintf("开启 · 保留 %d 天", next.RetentionDays))
+	} else {
+		c.Set("panel.auditName", fmt.Sprintf("关闭 · 保留 %d 天", next.RetentionDays))
+	}
 	response.OK(c, next)
 }
 

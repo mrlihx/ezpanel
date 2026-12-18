@@ -4970,5 +4970,14 @@
   "monitor.report.root": "根分区使用率 平均 {0}，峰值 {1}",
   "monitor.report.disk_ops": "磁盘 IOPS（平均 / 峰值） 读取 {0} / {1}，写入 {2} / {3}",
   "monitor.report.disk_latency": "磁盘延迟（平均 / 峰值，ms） 读取 {0} / {1}，写入 {2} / {3}",
-  "monitor.report.network_rate": "网络速率（平均 / 峰值） 上行 {0} / {1}，下行 {2} / {3}"
+  "monitor.report.network_rate": "网络速率（平均 / 峰值） 上行 {0} / {1}，下行 {2} / {3}",
+  "audit.sysinfo.monitor_settings": "修改系统监控设置",
+  "audit.sysinfo.monitor_clear": "清空系统监控历史记录",
+  "audit.sysinfo.monitor_report_save": "保存系统监控定时报告设置",
+  "audit.sysinfo.monitor_report_test": "测试发送系统监控报告",
+  "audit.sysinfo.panel_update_check": "检查面板更新",
+  "audit.sysinfo.panel_update_source": "切换面板更新源",
+  "audit.sysinfo.panel_update_apply": "执行面板在线升级",
+  "audit.sysinfo.terminate_process": "终止进程",
+  "audit.sysinfo.restart_panel": "重启面板服务"
 }

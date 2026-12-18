@@ -4970,5 +4970,14 @@
   "monitor.report.root": "Root filesystem usage: average {0}, peak {1}",
   "monitor.report.disk_ops": "Disk IOPS (average / peak): read {0} / {1}, write {2} / {3}",
   "monitor.report.disk_latency": "Disk latency (average / peak, ms): read {0} / {1}, write {2} / {3}",
-  "monitor.report.network_rate": "Network rate (average / peak): outbound {0} / {1}, inbound {2} / {3}"
+  "monitor.report.network_rate": "Network rate (average / peak): outbound {0} / {1}, inbound {2} / {3}",
+  "audit.sysinfo.monitor_settings": "Update system monitor settings",
+  "audit.sysinfo.monitor_clear": "Clear system monitor history",
+  "audit.sysinfo.monitor_report_save": "Save scheduled monitor report settings",
+  "audit.sysinfo.monitor_report_test": "Send test monitor report",
+  "audit.sysinfo.panel_update_check": "Check panel updates",
+  "audit.sysinfo.panel_update_source": "Switch panel update source",
+  "audit.sysinfo.panel_update_apply": "Apply panel update",
+  "audit.sysinfo.terminate_process": "Terminate process",
+  "audit.sysinfo.restart_panel": "Restart panel service"
 }

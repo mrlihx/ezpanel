@@ -504,7 +504,7 @@
   "ui.backup_files_are_kept_and_running_jobs_are": "Backup files are kept and running jobs are not deleted.",
   "ui.backup_is_saved_in_turn_to_the_backup": "Backup is saved in turn to the backup list of the databases.",
   "ui.backup_location": "Backup Location",
-  "ui.backup_management": "Backup Management",
+  "ui.backup_management": "Backup",
   "ui.backup_method": "Backup Method",
   "ui.backup_mongodb_database": "Backup MongoDB database",
   "ui.backup_path": "Backup Path",
@@ -5921,5 +5921,7 @@
   "ui.monitor_report_system_timezone": "System timezone {0}",
   "ui.last_1_hour": "Last 1h",
   "ui.last_6_hours": "Last 6h",
-  "ui.last_24_hours": "Last 24h"
+  "ui.last_24_hours": "Last 24h",
+  "ui.system_info": "System Info",
+  "ui.site_monitor": "Site Monitor"
 }

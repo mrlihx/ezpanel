@@ -650,6 +650,32 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		}
 	}
 
+	// 14.5 系统信息与监控
+	if module == "sysinfo" {
+		switch {
+		case path == "/api/toolbox/monitor" && method == "PUT":
+			return "toolbox", withBracket("audit.sysinfo.monitor_settings", name), false
+		case path == "/api/toolbox/monitor/history" && method == "DELETE":
+			return "toolbox", localize.Encode(localize.New("audit.sysinfo.monitor_clear")), false
+		case path == "/api/toolbox/monitor/report" && method == "PUT":
+			return "toolbox", withBracket("audit.sysinfo.monitor_report_save", name), false
+		case path == "/api/toolbox/monitor/report/test" && method == "POST":
+			return "toolbox", localize.Encode(localize.New("audit.sysinfo.monitor_report_test")), false
+		case path == "/api/sysinfo/panel-update/check":
+			return "settings", localize.Encode(localize.New("audit.sysinfo.panel_update_check")), false
+		case path == "/api/sysinfo/panel-update/source":
+			return "settings", withBracket("audit.sysinfo.panel_update_source", name), false
+		case path == "/api/sysinfo/panel-update/apply":
+			return "settings", localize.Encode(localize.New("audit.sysinfo.panel_update_apply")), false
+		case path == "/api/sysinfo/panel-update/error":
+			return "settings", "", true
+		case strings.Contains(path, "/processes/") && strings.HasSuffix(path, "/terminate"):
+			return "process", withBracket("audit.sysinfo.terminate_process", firstNonEmpty(name, c.Param("pid"))), false
+		case path == "/api/sysinfo/restart":
+			return "settings", localize.Encode(localize.New("audit.sysinfo.restart_panel")), false
+		}
+	}
+
 	// 15. 默认回退
 	if !isHTTPMethod(action) && action != "" && name != "" {
 		return auditModule, withBracket(action, name), false

@@ -5921,5 +5921,7 @@
   "ui.monitor_report_system_timezone": "系统时区 {0}",
   "ui.last_1_hour": "近 1 小时",
   "ui.last_6_hours": "近 6 小时",
-  "ui.last_24_hours": "近 24 小时"
+  "ui.last_24_hours": "近 24 小时",
+  "ui.system_info": "系统信息",
+  "ui.site_monitor": "网站监控"
 }
