@@ -77,7 +77,27 @@ const PROVIDER_META: Record<
   dnspod: {
     label: '腾讯云',
     color: 'geekblue',
-    desc: '使用腾讯云 DNSPod Token（ID + Token）对接，非腾讯云 API 密钥',
+    desc: '支持腾讯云 API 密钥（SecretId + SecretKey）与 DNSPod Token 两种接入方式',
+  },
+  tencentcloud: {
+    label: '腾讯云',
+    color: 'geekblue',
+    desc: '使用腾讯云访问管理 API 密钥（SecretId + SecretKey）对接，需具备 QcloudDNSPodFullAccess 权限',
+  },
+  huaweicloud: {
+    label: '华为云',
+    color: 'red',
+    desc: '使用华为云访问密钥（AK / SK）对接公网域名解析（需 DNS FullAccess 权限）',
+  },
+  volcengine: {
+    label: '火山引擎',
+    color: 'cyan',
+    desc: '使用火山引擎访问密钥（AccessKey ID / Secret Access Key）对接云解析 DNS',
+  },
+  baiduyun: {
+    label: '百度云',
+    color: 'blue',
+    desc: '使用百度智能云访问密钥（Access Key / Secret Key）对接云解析 DNS',
   },
 };
 
@@ -137,11 +157,14 @@ function renderExpiry(expiresAt?: string | null) {
 type ProviderFormValues = {
   name: string;
   provider: DNSProviderType;
+  authMode?: 'api_key' | 'token';
   apiToken?: string;
   accessKeyId?: string;
   accessKeySecret?: string;
   tokenId?: string;
   token?: string;
+  secretId?: string;
+  secretKey?: string;
   pluginFields?: Record<string, string>;
   remark?: string;
 };
@@ -187,6 +210,7 @@ export default function DomainsPage() {
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const selectedProviderType =
     Form.useWatch('provider', providerForm) ?? 'cloudflare';
+  const selectedAuthMode = Form.useWatch('authMode', providerForm) ?? 'api_key';
 
   const providerTypesQuery = useQuery({
     queryKey: ['dns-provider-types'],
@@ -280,14 +304,31 @@ export default function DomainsPage() {
       case 'cloudflare':
         return { apiToken: v.apiToken?.trim() };
       case 'aliyun':
+      case 'huaweicloud':
+      case 'volcengine':
+      case 'baiduyun':
         return {
           accessKeyId: v.accessKeyId?.trim(),
           accessKeySecret: v.accessKeySecret?.trim(),
         };
       case 'dnspod':
+        if (v.authMode === 'api_key') {
+          return {
+            authMode: 'api_key',
+            secretId: v.secretId?.trim(),
+            secretKey: v.secretKey?.trim(),
+          };
+        }
         return {
+          authMode: 'token',
           tokenId: v.tokenId?.trim(),
           token: v.token?.trim(),
+        };
+      case 'tencentcloud':
+        return {
+          authMode: 'api_key',
+          secretId: v.secretId?.trim(),
+          secretKey: v.secretKey?.trim(),
         };
       default:
         return {};
@@ -371,7 +412,10 @@ export default function DomainsPage() {
     setEditingProvider(null);
     setLoadingProviderDetail(false);
     providerForm.resetFields();
-    providerForm.setFieldsValue({ provider: 'cloudflare' });
+    providerForm.setFieldsValue({
+      provider: 'cloudflare',
+      authMode: 'api_key',
+    });
     setProviderModalOpen(true);
   };
 
@@ -387,15 +431,24 @@ export default function DomainsPage() {
     setLoadingProviderDetail(true);
     try {
       const detail = await getDNSProvider(row.id);
+      const inferredAuthMode: 'api_key' | 'token' =
+        detail.credentials?.authMode === 'api_key' ||
+        detail.provider === 'tencentcloud' ||
+        (Boolean(detail.credentials?.secretId) && !detail.credentials?.tokenId)
+          ? 'api_key'
+          : 'token';
       providerForm.setFieldsValue({
         name: detail.name,
         provider: detail.provider,
+        authMode: inferredAuthMode,
         remark: detail.remark,
         apiToken: detail.credentials?.apiToken ?? '',
         accessKeyId: detail.credentials?.accessKeyId ?? '',
         accessKeySecret: detail.credentials?.accessKeySecret ?? '',
         tokenId: detail.credentials?.tokenId ?? '',
         token: detail.credentials?.token ?? '',
+        secretId: detail.credentials?.secretId ?? '',
+        secretKey: detail.credentials?.secretKey ?? '',
         pluginFields: detail.credentials?.pluginFields ?? {},
       });
     } finally {
@@ -932,17 +985,45 @@ export default function DomainsPage() {
                     : [
                         { value: 'cloudflare', label: 'Cloudflare' },
                         { value: 'aliyun', label: '阿里云' },
-                        { value: 'dnspod', label: '腾讯云（DNSPod Token）' },
+                        { value: 'dnspod', label: '腾讯云' },
+                        { value: 'huaweicloud', label: '华为云' },
+                        { value: 'volcengine', label: '火山引擎' },
+                        { value: 'baiduyun', label: '百度云' },
                       ]
                 }
               />
             </Form.Item>
+            {selectedProviderType === 'dnspod' && (
+              <Form.Item
+                name="authMode"
+                label="接入方式"
+                initialValue="api_key"
+              >
+                <Select
+                  options={[
+                    {
+                      value: 'api_key',
+                      label: '腾讯云 API 密钥（SecretId / SecretKey）',
+                    },
+                    {
+                      value: 'token',
+                      label: 'DNSPod Token（ID / Token）',
+                    },
+                  ]}
+                />
+              </Form.Item>
+            )}
             <Alert
               type="info"
               showIcon
               style={{ marginBottom: 16 }}
               message={
-                resolveProviderMeta(selectedProviderType, providerTypes).desc
+                selectedProviderType === 'dnspod'
+                  ? selectedAuthMode === 'api_key'
+                    ? '使用腾讯云访问管理 API 密钥（SecretId + SecretKey）对接，需具备 QcloudDNSPodFullAccess 权限'
+                    : '使用腾讯云 DNSPod Token（ID + Token）对接'
+                  : resolveProviderMeta(selectedProviderType, providerTypes)
+                      .desc
               }
             />
             {selectedProviderType.startsWith('plugin:') &&
@@ -996,25 +1077,130 @@ export default function DomainsPage() {
                 </Form.Item>
               </>
             )}
-            {selectedProviderType === 'dnspod' && (
+            {selectedProviderType === 'huaweicloud' && (
               <>
                 <Form.Item
-                  name="tokenId"
-                  label="DNSPod Token ID"
+                  name="accessKeyId"
+                  label="Access Key ID (AK)"
                   rules={[
-                    { required: true, message: '请填写 DNSPod Token ID' },
+                    { required: true, message: '请填写华为云 Access Key ID' },
                   ]}
-                  extra="在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 ID"
+                  extra="在华为云控制台「我的凭证 → 访问密钥」中创建获取的 AK"
                 >
-                  <Input placeholder="例如：123456" />
+                  <Input placeholder="输入华为云 Access Key ID" />
                 </Form.Item>
                 <Form.Item
-                  name="token"
-                  label="DNSPod Token"
-                  rules={[{ required: true, message: '请填写 DNSPod Token' }]}
-                  extra="在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 Token"
+                  name="accessKeySecret"
+                  label="Secret Access Key (SK)"
+                  rules={[
+                    {
+                      required: true,
+                      message: '请填写华为云 Secret Access Key',
+                    },
+                  ]}
+                  extra="在华为云控制台「我的凭证 → 访问密钥」中创建获取的 SK"
                 >
-                  <Input.Password placeholder="输入 DNSPod Token" />
+                  <Input.Password placeholder="输入华为云 Secret Access Key" />
+                </Form.Item>
+              </>
+            )}
+            {selectedProviderType === 'volcengine' && (
+              <>
+                <Form.Item
+                  name="accessKeyId"
+                  label="AccessKey ID"
+                  rules={[
+                    { required: true, message: '请填写火山引擎 AccessKey ID' },
+                  ]}
+                  extra="在火山引擎控制台「访问控制 → API 访问密钥」中获取的 AccessKey ID"
+                >
+                  <Input placeholder="输入火山引擎 AccessKey ID" />
+                </Form.Item>
+                <Form.Item
+                  name="accessKeySecret"
+                  label="Secret Access Key"
+                  rules={[
+                    {
+                      required: true,
+                      message: '请填写火山引擎 Secret Access Key',
+                    },
+                  ]}
+                  extra="在火山引擎控制台「访问控制 → API 访问密钥」中获取的 Secret Access Key"
+                >
+                  <Input.Password placeholder="输入火山引擎 Secret Access Key" />
+                </Form.Item>
+              </>
+            )}
+            {selectedProviderType === 'baiduyun' && (
+              <>
+                <Form.Item
+                  name="accessKeyId"
+                  label="Access Key (AK)"
+                  rules={[
+                    { required: true, message: '请填写百度云 Access Key' },
+                  ]}
+                  extra="在百度智能云控制台「安全认证 → Access Key」中获取的 AK"
+                >
+                  <Input placeholder="输入百度云 Access Key" />
+                </Form.Item>
+                <Form.Item
+                  name="accessKeySecret"
+                  label="Secret Key (SK)"
+                  rules={[
+                    { required: true, message: '请填写百度云 Secret Key' },
+                  ]}
+                  extra="在百度智能云控制台「安全认证 → Access Key」中获取的 SK"
+                >
+                  <Input.Password placeholder="输入百度云 Secret Key" />
+                </Form.Item>
+              </>
+            )}
+            {selectedProviderType === 'dnspod' &&
+              selectedAuthMode === 'token' && (
+                <>
+                  <Form.Item
+                    name="tokenId"
+                    label="DNSPod Token ID"
+                    rules={[
+                      { required: true, message: '请填写 DNSPod Token ID' },
+                    ]}
+                    extra="在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 ID"
+                  >
+                    <Input placeholder="例如：123456" />
+                  </Form.Item>
+                  <Form.Item
+                    name="token"
+                    label="DNSPod Token"
+                    rules={[{ required: true, message: '请填写 DNSPod Token' }]}
+                    extra="在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 Token"
+                  >
+                    <Input.Password placeholder="输入 DNSPod Token" />
+                  </Form.Item>
+                </>
+              )}
+            {((selectedProviderType === 'dnspod' &&
+              selectedAuthMode === 'api_key') ||
+              selectedProviderType === 'tencentcloud') && (
+              <>
+                <Form.Item
+                  name="secretId"
+                  label="SecretId"
+                  rules={[
+                    { required: true, message: '请填写腾讯云 API SecretId' },
+                  ]}
+                  extra="在腾讯云控制台「访问管理 → API 密钥管理」中获取的 SecretId"
+                >
+                  <Input placeholder="例如：AKIDxxxxxxxxxxxxxxxx" />
+                </Form.Item>
+                <Form.Item
+                  name="secretKey"
+                  label="SecretKey"
+                  rules={[
+                    { required: true, message: '请填写腾讯云 API SecretKey' },
+                  ]}
+                  extra="在腾讯云控制台「访问管理 → API 密钥管理」中获取的 SecretKey"
+                >
+                  <Input.Password placeholder="输入腾讯云 SecretKey" />
                 </Form.Item>
               </>
             )}

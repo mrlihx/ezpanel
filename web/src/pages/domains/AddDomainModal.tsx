@@ -38,9 +38,27 @@ const PROVIDER_CARDS: Array<{
   { type: 'aliyun', badge: 'AL', badgeBg: '#ff6a00', title: '阿里云 DNS' },
   {
     type: 'dnspod',
-    badge: 'DP',
+    badge: 'TC',
     badgeBg: '#0052d9',
-    title: '腾讯云 DNSPod',
+    title: '腾讯云 DNS',
+  },
+  {
+    type: 'huaweicloud',
+    badge: 'HW',
+    badgeBg: '#cf0a2c',
+    title: '华为云 DNS',
+  },
+  {
+    type: 'volcengine',
+    badge: 'VE',
+    badgeBg: '#1664ff',
+    title: '火山引擎 DNS',
+  },
+  {
+    type: 'baiduyun',
+    badge: 'BD',
+    badgeBg: '#2932e1',
+    title: '百度云 DNS',
   },
   { type: 'cloudflare', badge: 'CF', badgeBg: '#f38020', title: 'Cloudflare' },
 ];

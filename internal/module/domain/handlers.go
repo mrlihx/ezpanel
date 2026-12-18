@@ -109,8 +109,29 @@ func (m *Module) listProviderTypes(c *gin.Context) {
 		},
 		{
 			Type:         ProviderDNSPod,
-			Name:         "腾讯云（DNSPod Token）",
-			Description:  "使用腾讯云 DNSPod Token（ID + Token）对接，非腾讯云 API 密钥",
+			Name:         "腾讯云",
+			Description:  "支持腾讯云 API 密钥（SecretId + SecretKey）与 DNSPod Token 两种接入方式",
+			Fields:       []PluginProviderField{},
+			Capabilities: []string{"zones", "records", "line", "status"},
+		},
+		{
+			Type:         ProviderHuaweiCloud,
+			Name:         "华为云",
+			Description:  "使用华为云访问密钥（AK / SK）对接公网域名解析（需 DNS FullAccess 权限）",
+			Fields:       []PluginProviderField{},
+			Capabilities: []string{"zones", "records", "line", "status"},
+		},
+		{
+			Type:         ProviderVolcengine,
+			Name:         "火山引擎",
+			Description:  "使用火山引擎访问密钥（AccessKey ID / Secret Access Key）对接云解析 DNS",
+			Fields:       []PluginProviderField{},
+			Capabilities: []string{"zones", "records", "line", "status"},
+		},
+		{
+			Type:         ProviderBaiduYun,
+			Name:         "百度云",
+			Description:  "使用百度智能云访问密钥（Access Key / Secret Key）对接云解析 DNS",
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "line", "status"},
 		},
@@ -242,7 +263,7 @@ func (m *Module) updateProvider(c *gin.Context) {
 			if strings.TrimSpace(in.Credentials.APIToken) != "" {
 				creds.APIToken = strings.TrimSpace(in.Credentials.APIToken)
 			}
-		case ProviderAliyun:
+		case ProviderAliyun, ProviderHuaweiCloud, ProviderVolcengine, ProviderBaiduYun:
 			if strings.TrimSpace(in.Credentials.AccessKeyID) != "" {
 				creds.AccessKeyID = strings.TrimSpace(in.Credentials.AccessKeyID)
 			}
@@ -250,11 +271,27 @@ func (m *Module) updateProvider(c *gin.Context) {
 				creds.AccessKeySecret = strings.TrimSpace(in.Credentials.AccessKeySecret)
 			}
 		case ProviderDNSPod:
+			if mode := strings.TrimSpace(in.Credentials.AuthMode); mode != "" {
+				creds.AuthMode = mode
+			}
 			if strings.TrimSpace(in.Credentials.TokenID) != "" {
 				creds.TokenID = strings.TrimSpace(in.Credentials.TokenID)
 			}
 			if strings.TrimSpace(in.Credentials.Token) != "" {
 				creds.Token = strings.TrimSpace(in.Credentials.Token)
+			}
+			if strings.TrimSpace(in.Credentials.SecretID) != "" {
+				creds.SecretID = strings.TrimSpace(in.Credentials.SecretID)
+			}
+			if strings.TrimSpace(in.Credentials.SecretKey) != "" {
+				creds.SecretKey = strings.TrimSpace(in.Credentials.SecretKey)
+			}
+		case ProviderTencentCloud:
+			if strings.TrimSpace(in.Credentials.SecretID) != "" {
+				creds.SecretID = strings.TrimSpace(in.Credentials.SecretID)
+			}
+			if strings.TrimSpace(in.Credentials.SecretKey) != "" {
+				creds.SecretKey = strings.TrimSpace(in.Credentials.SecretKey)
 			}
 		}
 	}
@@ -1140,6 +1177,10 @@ func (m *Module) RunExpiryAlertLoop(ctx context.Context) {
 }
 
 func (m *Module) checkDomainExpiryAlerts(ctx context.Context) {
+	m.checkDomainExpiryAlertsAt(ctx, time.Now())
+}
+
+func (m *Module) checkDomainExpiryAlertsAt(ctx context.Context, now time.Time) {
 	if m.db == nil || m.alertSender == nil {
 		return
 	}
@@ -1158,7 +1199,6 @@ func (m *Module) checkDomainExpiryAlerts(ctx context.Context) {
 	if err := m.db.WithContext(ctx).Where("expires_at IS NOT NULL").Find(&domains).Error; err != nil || len(domains) == 0 {
 		return
 	}
-	now := time.Now()
 	// 仅在服务器本地时间 09:00 之后发送域名到期提醒，避免夜间打扰。
 	if now.Hour() < 9 {
 		return

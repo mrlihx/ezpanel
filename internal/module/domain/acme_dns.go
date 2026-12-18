@@ -93,8 +93,11 @@ func (m *Module) acmeChangeDNSRecord(ctx context.Context, domainID, action strin
 	switch action {
 	case "present":
 		ttl := 120
-		if p.Provider == ProviderAliyun {
+		switch p.Provider {
+		case ProviderAliyun, ProviderDNSPod, ProviderTencentCloud, ProviderVolcengine, ProviderBaiduYun:
 			ttl = 600
+		case ProviderHuaweiCloud:
+			ttl = 300
 		}
 		input := DNSRecordInput{
 			Host:   host,

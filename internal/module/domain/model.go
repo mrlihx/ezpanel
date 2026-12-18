@@ -9,9 +9,13 @@ import (
 )
 
 const (
-	ProviderCloudflare = "cloudflare"
-	ProviderAliyun     = "aliyun"
-	ProviderDNSPod     = "dnspod"
+	ProviderCloudflare   = "cloudflare"
+	ProviderAliyun       = "aliyun"
+	ProviderDNSPod       = "dnspod"
+	ProviderTencentCloud = "tencentcloud" // 兼容旧记录别名，新配置统一归入 dnspod + authMode=api_key
+	ProviderHuaweiCloud  = "huaweicloud"
+	ProviderVolcengine   = "volcengine"
+	ProviderBaiduYun     = "baiduyun"
 )
 
 // DNSProvider 存储已接入的 DNS 服务商账号凭据（敏感字段加密存储）。
@@ -45,18 +49,34 @@ type HostedDomain struct {
 
 func (HostedDomain) TableName() string { return "hosted_domains" }
 
-// ProviderCredentials 统一承接三类 DNS 服务商的认证凭据。
+// ProviderCredentials 统一承接各类 DNS 服务商的认证凭据。
 type ProviderCredentials struct {
+	// 接入方式（腾讯云支持 api_key / token）
+	AuthMode string `json:"authMode,omitempty"`
 	// Cloudflare API Token
 	APIToken string `json:"apiToken,omitempty"`
-	// 阿里云 AccessKey
+	// 阿里云 / 华为云 / 火山引擎 / 百度云 AccessKey
 	AccessKeyID     string `json:"accessKeyId,omitempty"`
 	AccessKeySecret string `json:"accessKeySecret,omitempty"`
 	// 腾讯云 DNSPod Token (ID + Token)
 	TokenID string `json:"tokenId,omitempty"`
 	Token   string `json:"token,omitempty"`
+	// 腾讯云 API 密钥 (SecretId + SecretKey)
+	SecretID  string `json:"secretId,omitempty"`
+	SecretKey string `json:"secretKey,omitempty"`
 	// 插件 DNS 服务商动态凭据字段
 	PluginFields map[string]string `json:"pluginFields,omitempty"`
+}
+
+func dnspodUsesAPIKey(creds ProviderCredentials) bool {
+	switch strings.ToLower(strings.TrimSpace(creds.AuthMode)) {
+	case "api_key":
+		return true
+	case "token":
+		return false
+	default:
+		return strings.TrimSpace(creds.SecretID) != "" && strings.TrimSpace(creds.TokenID) == ""
+	}
 }
 
 func validProviderType(p string) bool {
@@ -64,7 +84,8 @@ func validProviderType(p string) bool {
 		return true
 	}
 	switch p {
-	case ProviderCloudflare, ProviderAliyun, ProviderDNSPod:
+	case ProviderCloudflare, ProviderAliyun, ProviderDNSPod, ProviderTencentCloud,
+		ProviderHuaweiCloud, ProviderVolcengine, ProviderBaiduYun:
 		return true
 	default:
 		return false
@@ -84,9 +105,31 @@ func validateCredentials(provider string, creds ProviderCredentials) error {
 		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
 			return errors.New("请填写阿里云 AccessKey ID 与 AccessKey Secret")
 		}
+	case ProviderHuaweiCloud:
+		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
+			return errors.New("请填写华为云 Access Key ID（AK）与 Secret Access Key（SK）")
+		}
+	case ProviderVolcengine:
+		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
+			return errors.New("请填写火山引擎 AccessKey ID 与 Secret Access Key")
+		}
+	case ProviderBaiduYun:
+		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
+			return errors.New("请填写百度云 Access Key（AK）与 Secret Key（SK）")
+		}
 	case ProviderDNSPod:
-		if strings.TrimSpace(creds.TokenID) == "" || strings.TrimSpace(creds.Token) == "" {
-			return errors.New("请填写腾讯云 DNSPod Token ID 与 Token")
+		if dnspodUsesAPIKey(creds) {
+			if strings.TrimSpace(creds.SecretID) == "" || strings.TrimSpace(creds.SecretKey) == "" {
+				return errors.New("请填写腾讯云 API SecretId 与 SecretKey")
+			}
+		} else {
+			if strings.TrimSpace(creds.TokenID) == "" || strings.TrimSpace(creds.Token) == "" {
+				return errors.New("请填写腾讯云 DNSPod Token ID 与 Token")
+			}
+		}
+	case ProviderTencentCloud:
+		if strings.TrimSpace(creds.SecretID) == "" || strings.TrimSpace(creds.SecretKey) == "" {
+			return errors.New("请填写腾讯云 API SecretId 与 SecretKey")
 		}
 	default:
 		return errors.New("不支持的服务商类型")
@@ -120,10 +163,15 @@ func credentialHint(provider string, creds ProviderCredentials) string {
 	switch provider {
 	case ProviderCloudflare:
 		return maskSecret(creds.APIToken)
-	case ProviderAliyun:
+	case ProviderAliyun, ProviderHuaweiCloud, ProviderVolcengine, ProviderBaiduYun:
 		return maskSecret(creds.AccessKeyID)
 	case ProviderDNSPod:
-		return "ID: " + strings.TrimSpace(creds.TokenID)
+		if dnspodUsesAPIKey(creds) {
+			return "API: " + maskSecret(creds.SecretID)
+		}
+		return "Token: " + strings.TrimSpace(creds.TokenID)
+	case ProviderTencentCloud:
+		return "API: " + maskSecret(creds.SecretID)
 	default:
 		return ""
 	}

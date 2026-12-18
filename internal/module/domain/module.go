@@ -130,7 +130,8 @@ func capabilitiesForProvider(provider string, pluginMap map[string]PluginProvide
 	switch provider {
 	case ProviderCloudflare:
 		return []string{"zones", "records", "proxy"}
-	case ProviderAliyun, ProviderDNSPod:
+	case ProviderAliyun, ProviderDNSPod, ProviderTencentCloud,
+		ProviderHuaweiCloud, ProviderVolcengine, ProviderBaiduYun:
 		return []string{"zones", "records", "line", "status"}
 	default:
 		if spec, ok := pluginMap[provider]; ok {
@@ -144,7 +145,8 @@ func (m *Module) providerCapabilities(ctx context.Context, provider string) []st
 	switch provider {
 	case ProviderCloudflare:
 		return []string{"zones", "records", "proxy"}
-	case ProviderAliyun, ProviderDNSPod:
+	case ProviderAliyun, ProviderDNSPod, ProviderTencentCloud,
+		ProviderHuaweiCloud, ProviderVolcengine, ProviderBaiduYun:
 		return []string{"zones", "records", "line", "status"}
 	default:
 		if spec, ok := m.pluginSpec(ctx, provider); ok {
@@ -168,7 +170,18 @@ func (m *Module) newDNSClient(ctx context.Context, provider string, creds Provid
 	case ProviderAliyun:
 		return newAliyunClient(m.client, creds.AccessKeyID, creds.AccessKeySecret), nil
 	case ProviderDNSPod:
+		if dnspodUsesAPIKey(creds) {
+			return newTencentCloudClient(m.client, creds.SecretID, creds.SecretKey), nil
+		}
 		return newDNSPodClient(m.client, creds.TokenID, creds.Token), nil
+	case ProviderTencentCloud:
+		return newTencentCloudClient(m.client, creds.SecretID, creds.SecretKey), nil
+	case ProviderHuaweiCloud:
+		return newHuaweiCloudClient(m.client, creds.AccessKeyID, creds.AccessKeySecret), nil
+	case ProviderVolcengine:
+		return newVolcengineClient(m.client, creds.AccessKeyID, creds.AccessKeySecret), nil
+	case ProviderBaiduYun:
+		return newBaiduYunClient(m.client, creds.AccessKeyID, creds.AccessKeySecret), nil
 	default:
 		return nil, errors.New("不支持的服务商类型")
 	}

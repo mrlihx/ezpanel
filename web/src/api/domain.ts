@@ -1,7 +1,14 @@
 import { request } from './client';
 
 export type DNSProviderType =
-  'cloudflare' | 'aliyun' | 'dnspod' | `plugin:${string}`;
+  | 'cloudflare'
+  | 'aliyun'
+  | 'dnspod'
+  | 'tencentcloud'
+  | 'huaweicloud'
+  | 'volcengine'
+  | 'baiduyun'
+  | `plugin:${string}`;
 
 export type PluginProviderField = {
   key: string;
@@ -21,11 +28,14 @@ export type DNSProviderTypeSpec = {
 };
 
 export type ProviderCredentials = {
+  authMode?: 'api_key' | 'token' | string;
   apiToken?: string;
   accessKeyId?: string;
   accessKeySecret?: string;
   tokenId?: string;
   token?: string;
+  secretId?: string;
+  secretKey?: string;
   pluginFields?: Record<string, string>;
 };
 

@@ -109,7 +109,14 @@ function providerLabel(
     case 'aliyun':
       return { text: '阿里云', color: 'blue' };
     case 'dnspod':
-      return { text: '腾讯云 DNSPod', color: 'geekblue' };
+    case 'tencentcloud':
+      return { text: '腾讯云', color: 'geekblue' };
+    case 'huaweicloud':
+      return { text: '华为云', color: 'red' };
+    case 'volcengine':
+      return { text: '火山引擎', color: 'cyan' };
+    case 'baiduyun':
+      return { text: '百度云', color: 'blue' };
     default:
       return { text: name || type.replace(/^plugin:/, ''), color: 'purple' };
   }
@@ -178,11 +185,19 @@ export default function DnsRecordsModal({
   const supportsLine =
     providerType === 'aliyun' ||
     providerType === 'dnspod' ||
+    providerType === 'tencentcloud' ||
+    providerType === 'huaweicloud' ||
+    providerType === 'volcengine' ||
+    providerType === 'baiduyun' ||
     capabilities.includes('line');
   const supportsProxy = isCloudflare || capabilities.includes('proxy');
   const supportsStatusToggle =
     providerType === 'aliyun' ||
     providerType === 'dnspod' ||
+    providerType === 'tencentcloud' ||
+    providerType === 'huaweicloud' ||
+    providerType === 'volcengine' ||
+    providerType === 'baiduyun' ||
     capabilities.includes('status');
   const supportsRecords = !isPlugin || capabilities.includes('records');
   const lineOptions = providerType === 'aliyun' ? ALIYUN_LINES : DNSPOD_LINES;

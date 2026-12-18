@@ -365,18 +365,19 @@ func TestDomainExpiryAlertLoop(t *testing.T) {
 		Value: `{"enabled":true,"days":30,"channelIds":["ch-1"]}`,
 	}).Error
 
-	soon := time.Now().Add(10 * 24 * time.Hour)
-	far := time.Now().Add(90 * 24 * time.Hour)
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.Local)
+	soon := now.Add(10 * 24 * time.Hour)
+	far := now.Add(90 * 24 * time.Hour)
 	_ = db.Create(&HostedDomain{ID: store.ID(), ProviderID: "p1", Domain: "soon.example.com", ExpiresAt: &soon}).Error
 	_ = db.Create(&HostedDomain{ID: store.ID(), ProviderID: "p1", Domain: "far.example.com", ExpiresAt: &far}).Error
 
-	mod.checkDomainExpiryAlerts(context.Background())
+	mod.checkDomainExpiryAlertsAt(context.Background(), now)
 	if sentCount != 1 || !strings.Contains(lastMsg, "soon.example.com") || strings.Contains(lastMsg, "far.example.com") {
 		t.Fatalf("unexpected alert result: count=%d msg=%s", sentCount, lastMsg)
 	}
 
 	// Same day second run must deduplicate.
-	mod.checkDomainExpiryAlerts(context.Background())
+	mod.checkDomainExpiryAlertsAt(context.Background(), now)
 	if sentCount != 1 {
 		t.Fatalf("expected deduplication on same day, got count=%d", sentCount)
 	}
