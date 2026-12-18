@@ -1,4 +1,5 @@
 import { t as translate } from '../../i18n';
+import LogPathLink from '../../components/LogPathLink';
 import LogText from '../../components/LogText';
 import { lazy, Suspense, useState } from 'react';
 import {
@@ -656,7 +657,7 @@ function GenericSettings({
                 >
                   <div className="app-settings-toolbar">
                     <Typography.Text type="secondary">
-                      {translate('ui.show_recent_service_runout_log')}
+                      {translate('ui.log_recent_24h_hint')}
                     </Typography.Text>
                     <Button
                       loading={logs.isFetching}
@@ -665,6 +666,11 @@ function GenericSettings({
                       {translate('ui.refresh_logs')}
                     </Button>
                   </div>
+                  <LogPathLink
+                    path={logs.data?.path}
+                    size={logs.data?.size}
+                    onNavigate={onClose}
+                  />
                   {logs.error && (
                     <Alert type="error" message={logs.error.message} />
                   )}

@@ -66,3 +66,18 @@
 .cron-url-parameters .ant-form-item {
   margin-bottom: 0;
 }
+
+@media (max-width: 767px) {
+  .cron-form .ant-form-item-row {
+    flex-wrap: wrap;
+  }
+
+  .cron-form .ant-form-item-label {
+    flex: 0 0 auto !important;
+    text-align: left !important;
+  }
+
+  .cron-form {
+    padding-bottom: 12px;
+  }
+}

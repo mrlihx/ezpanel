@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ezpanel/internal/localize"
+	"ezpanel/internal/logview"
 )
 
 const fail2banConfig = "/etc/fail2ban/jail.d/zz-ezpanel.local"
@@ -337,12 +338,15 @@ func (m *Manager) Fail2banLogs(ctx context.Context, service string) (Fail2banLog
 		view.Stats = &stats
 		return view, nil
 	}
-	result, _ := m.Run(ctx, 5*time.Second, nil, "/usr/bin/tail", "-n", "800", "/var/log/fail2ban.log")
-	if result.Stdout == "" {
-		result, _ = m.Run(ctx, 5*time.Second, nil, "/usr/bin/journalctl", "-u", fail2banUnit, "-n", "800", "--no-pager")
+	rawLog := ""
+	if text, err := logview.ReadRecent("/var/log/fail2ban.log", logview.DefaultRecentAge, logview.DefaultRecentMaxBytes); err == nil && text.Content != "" {
+		rawLog = text.Content
+	} else if journalctl, err := m.LookPath("journalctl"); err == nil {
+		result, _ := m.Run(ctx, 5*time.Second, nil, journalctl, "-u", fail2banUnit, "--since", "24 hours ago", "-n", "500", "--no-pager")
+		rawLog = result.Stdout
 	}
 	var lines []string
-	for line := range strings.SplitSeq(result.Stdout, "\n") {
+	for line := range strings.SplitSeq(rawLog, "\n") {
 		if strings.Contains(line, "["+jail+"]") {
 			lines = append(lines, line)
 		}

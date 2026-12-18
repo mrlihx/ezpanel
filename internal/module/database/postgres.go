@@ -273,6 +273,7 @@ func (m *Module) pgCreateDatabase(c *gin.Context) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	c.Set("panel.auditName", in.Name)
 	if !pgIdent.MatchString(in.Name) || in.Name == "postgres" || in.Name == "template0" || in.Name == "template1" {
 		response.FailEvent(c, response.Invalid, "api.database_name_invalid_or_name_reserved_for")
 		return
@@ -466,6 +467,7 @@ func (m *Module) pgCreateUser(c *gin.Context) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	c.Set("panel.auditName", in.Name)
 	if !pgIdent.MatchString(in.Name) || strings.HasPrefix(in.Name, "pg_") {
 		response.FailEvent(c, response.Invalid, "api.invalid_character_name")
 		return
@@ -1022,7 +1024,7 @@ func (m *Module) postgresDiagnostics(ctx context.Context, c *gin.Context, row pk
 		sources, err := m.packages.DatabaseLogSources(ctx, "postgresql", row)
 		var out logview.Text
 		if err == nil && len(sources) > 0 && sources[0].Path != "" {
-			if full, rerr := logview.Read(sources[0].Path); rerr == nil {
+			if full, rerr := logview.ReadRecent(sources[0].Path, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes); rerr == nil {
 				out = full
 				var slowLines []string
 				for line := range strings.SplitSeq(full.Content, "\n") {

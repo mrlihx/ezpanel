@@ -57,6 +57,11 @@ func (m *Module) beginUpload(c *gin.Context) {
 	if !response.Bind(c, &input) {
 		return
 	}
+	if input.Dir != "" && input.Path != "" {
+		c.Set("panel.auditName", filepath.Join(input.Dir, input.Path))
+	} else if input.Path != "" {
+		c.Set("panel.auditName", input.Path)
+	}
 	parts := uploadPathParts(input.Path)
 	if parts == nil || input.Size <= 0 || input.Size > 1<<53-1 || input.Fingerprint == "" || len(input.Fingerprint) > 512 {
 		response.FailEvent(c, response.Invalid, "api.invalid_upload_file_parameter")
@@ -77,6 +82,7 @@ func (m *Module) beginUpload(c *gin.Context) {
 		return
 	}
 	target := filepath.Join(dir, input.Path)
+	c.Set("panel.auditName", target)
 	resolved, err := m.policy.CheckLink(target, true)
 	if err != nil {
 		fail(c, err)
@@ -129,6 +135,8 @@ func (m *Module) beginUpload(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 分片上传初始化成功时不单独写审计日志，等 finishUpload 时统一记录 1 条完整记录；失败则正常记录带路径的失败日志。
+	c.Set("panel.auditRecorded", true)
 	response.OK(c, gin.H{"id": id, "offset": info.Size(), "chunkSize": uploadChunkSize})
 }
 
@@ -183,6 +191,9 @@ func (m *Module) withUpload(c *gin.Context, run func(string, uploadSession) erro
 		err = os.ErrNotExist
 	}
 	if err == nil {
+		if session.Target != "" {
+			c.Set("panel.auditName", session.Target)
+		}
 		err = run(staging, session)
 	}
 	if err != nil {
@@ -225,6 +236,8 @@ func (m *Module) appendUpload(c *gin.Context) {
 		if err != nil {
 			return errors.Join(err, f.Truncate(offset))
 		}
+		// 单个分片写入成功不重复记审计日志；分片失败时记录带文件路径的失败日志。
+		c.Set("panel.auditRecorded", true)
 		response.OK(c, gin.H{"offset": offset + length})
 		return nil
 	})

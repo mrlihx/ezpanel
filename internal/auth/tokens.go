@@ -123,6 +123,7 @@ func (s *Service) createAPIToken(c *gin.Context) {
 		return
 	}
 	name := strings.TrimSpace(p.Name)
+	c.Set("panel.auditName", name)
 	if name == "" || len([]rune(name)) > 64 {
 		response.FailEvent(c, response.Invalid, "api.the_token_name_should_be_1_to")
 		return
@@ -193,6 +194,7 @@ func (s *Service) deleteAPIToken(c *gin.Context) {
 		}
 		return
 	}
+	c.Set("panel.auditName", tok.Name)
 	u := Current(c).User
 	if effectiveRole(u) != "admin" && tok.UserID != u.ID {
 		response.FailEvent(c, response.Forbidden, "api.no_right_to_revoke_other_api_tokens")

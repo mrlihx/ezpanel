@@ -1,8 +1,14 @@
 import { t as translate } from '../i18n';
 import { useEffect, useState, type ComponentPropsWithoutRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Grid } from 'antd';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  Check,
+  Copy,
+  Maximize2,
+  Minimize2,
+  WrapText,
+} from 'lucide-react';
 import { useLogScroll } from '../hooks/useLogScroll';
 import { MONO_FONT, TERMINAL_COLORS } from '../styles/tokens';
 
@@ -16,8 +22,9 @@ export default function LogText({
   follow?: boolean;
 }) {
   const { ref, onScroll } = useLogScroll<HTMLPreElement>(children, follow);
-  const { md } = Grid.useBreakpoint();
   const [fullscreen, setFullscreen] = useState(false);
+  const [wrap, setWrap] = useState(true);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -28,6 +35,21 @@ export default function LogText({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [fullscreen]);
 
+  const handleCopy = () => {
+    const text = ref.current?.textContent ?? '';
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
+  const handleScrollBottom = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+
   const node = (
     <div
       className={[
@@ -37,10 +59,57 @@ export default function LogText({
         .filter(Boolean)
         .join(' ')}
     >
-      {(!md || fullscreen) && (
+      <div className="panel-log-toolbar">
         <button
           type="button"
-          className="panel-log-fullscreen-btn"
+          className="panel-log-tool-btn"
+          title={translate('ui.copy_logs')}
+          aria-label={translate('ui.copy_logs')}
+          onClick={handleCopy}
+        >
+          {copied ? (
+            <Check size={13} strokeWidth={2.2} />
+          ) : (
+            <Copy size={13} strokeWidth={2} />
+          )}
+        </button>
+        <button
+          type="button"
+          className={[
+            'panel-log-tool-btn',
+            wrap && 'panel-log-tool-btn--active',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          title={translate('ui.toggle_line_wrap')}
+          aria-label={translate('ui.toggle_line_wrap')}
+          aria-pressed={wrap}
+          onClick={() => setWrap((v) => !v)}
+        >
+          <WrapText size={13} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          className="panel-log-tool-btn"
+          title={translate('ui.scroll_to_bottom')}
+          aria-label={translate('ui.scroll_to_bottom')}
+          onClick={handleScrollBottom}
+        >
+          <ArrowDownToLine size={13} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          className={[
+            'panel-log-tool-btn',
+            fullscreen && 'panel-log-tool-btn--primary',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          title={
+            fullscreen
+              ? translate('ui.exit_full_screen_of_the_log')
+              : translate('ui.full_screen_view_log')
+          }
           aria-label={
             fullscreen
               ? translate('ui.exit_full_screen_of_the_log')
@@ -49,17 +118,13 @@ export default function LogText({
           onClick={() => setFullscreen((v) => !v)}
         >
           {fullscreen ? (
-            <Minimize2 size={14} strokeWidth={2} />
+            <Minimize2 size={13} strokeWidth={2} />
           ) : (
-            <Maximize2 size={14} strokeWidth={2} />
+            <Maximize2 size={13} strokeWidth={2} />
           )}
-          <span>
-            {fullscreen
-              ? translate('ui.exit_full_screen')
-              : translate('ui.fullscreen')}
-          </span>
+          {fullscreen && <span>{translate('ui.exit_full_screen')}</span>}
         </button>
-      )}
+      </div>
       <pre
         aria-label={translate('ui.log_contents')}
         tabIndex={0}
@@ -69,15 +134,16 @@ export default function LogText({
           background: TERMINAL_COLORS.background,
           color: TERMINAL_COLORS.foreground,
           padding: 16,
+          paddingTop: 42,
           borderRadius: 14,
           margin: 0,
           overflow: 'auto',
-          whiteSpace: 'pre-wrap',
-          overflowWrap: 'anywhere',
           overscrollBehavior: 'contain',
           WebkitOverflowScrolling: 'touch',
           touchAction: 'pan-y',
           ...style,
+          whiteSpace: wrap ? 'pre-wrap' : 'pre',
+          overflowWrap: wrap ? 'anywhere' : 'normal',
           ...(fullscreen
             ? {
                 height: '100%',
@@ -103,8 +169,7 @@ export default function LogText({
     </div>
   );
 
-  if (fullscreen && typeof document !== 'undefined') {
-    return createPortal(node, document.body);
-  }
-  return node;
+  return fullscreen && typeof document !== 'undefined'
+    ? createPortal(node, document.body)
+    : node;
 }

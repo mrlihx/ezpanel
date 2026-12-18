@@ -311,6 +311,7 @@ func (m *Module) save(c *gin.Context) {
 	if !response.Bind(c, &r) {
 		return
 	}
+	c.Set("panel.auditName", r.Path)
 	if len(r.Content) > textLimit {
 		response.FailEvent(c, response.TooLarge, "api.text_cannot_exceed_2mib")
 		return
@@ -342,6 +343,7 @@ func (m *Module) create(c *gin.Context) {
 	if !response.Bind(c, &r) {
 		return
 	}
+	c.Set("panel.auditName", r.Path)
 	if r.Type != "file" && r.Type != "dir" {
 		response.FailEvent(c, response.Invalid, "api.invalid_type")
 		return
@@ -388,6 +390,7 @@ func (m *Module) renameFile(c *gin.Context) {
 	if !response.Bind(c, &r) {
 		return
 	}
+	c.Set("panel.auditName", r.Path)
 	if !nameValid(r.NewName) {
 		response.FailEvent(c, response.Invalid, "api.the_name_must_be_a_single_file")
 		return

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ezpanel/internal/auth"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -197,6 +198,7 @@ func (m *Module) createProvider(c *gin.Context) {
 		response.Fail(c, response.Internal, "创建服务商失败")
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.add_provider", fmt.Sprintf("%s (%s)", row.Name, row.Provider)))
 	response.OK(c, providerView{DNSProvider: row, DomainCount: 0})
 }
 
@@ -279,6 +281,7 @@ func (m *Module) updateProvider(c *gin.Context) {
 		response.Fail(c, response.Internal, "更新服务商失败")
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.edit_provider", old.Name))
 	var count int64
 	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDomain{}).Where("provider_id = ?", old.ID).Count(&count).Error
 	response.OK(c, providerView{DNSProvider: old, DomainCount: count})
@@ -295,6 +298,8 @@ func (m *Module) deleteProvider(c *gin.Context) {
 		response.Fail(c, response.Conflict, "该服务商下还有托管域名，请先移除关联域名后再删除")
 		return
 	}
+	var existingProvider DNSProvider
+	_ = m.db.WithContext(c.Request.Context()).First(&existingProvider, "id = ?", id).Error
 	res := m.db.WithContext(c.Request.Context()).Delete(&DNSProvider{}, "id = ?", id)
 	if res.Error != nil {
 		response.Fail(c, response.Internal, "删除服务商失败")
@@ -303,6 +308,9 @@ func (m *Module) deleteProvider(c *gin.Context) {
 	if res.RowsAffected == 0 {
 		response.Fail(c, response.NotFound, "服务商不存在")
 		return
+	}
+	if existingProvider.Name != "" {
+		c.Set("panel.auditEvent", localize.New("audit.domain.delete_provider", existingProvider.Name))
 	}
 	response.OK(c, nil)
 }
@@ -456,6 +464,7 @@ func (m *Module) createDomain(c *gin.Context) {
 	if initialRecords != nil {
 		_ = m.replaceDomainRecords(c.Request.Context(), row.ID, initialRecords)
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.add_domain", row.Domain))
 	response.OK(c, domainView{
 		HostedDomain: row,
 		ProviderName: p.Name,
@@ -653,6 +662,11 @@ func (m *Module) batchCreateDomains(c *gin.Context) {
 			})
 		}
 	}
+	if len(added) == 1 {
+		c.Set("panel.auditEvent", localize.New("audit.domain.add_domain", added[0].Domain))
+	} else if len(added) > 1 {
+		c.Set("panel.auditEvent", localize.New("audit.domain.batch_add_domain", fmt.Sprintf("%s 等 %d 个", added[0].Domain, len(added))))
+	}
 	response.OK(c, gin.H{"added": len(added), "skipped": skipped, "list": added})
 }
 
@@ -674,6 +688,7 @@ func (m *Module) syncDomainWHOIS(c *gin.Context) {
 		response.Fail(c, response.Internal, "保存到期时间失败")
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.sync_whois", row.Domain))
 	var p DNSProvider
 	_ = m.db.WithContext(c.Request.Context()).First(&p, "id = ?", row.ProviderID).Error
 	response.OK(c, domainView{
@@ -717,6 +732,7 @@ func (m *Module) updateDomain(c *gin.Context) {
 		response.Fail(c, response.Internal, "更新域名信息失败")
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.edit_domain", row.Domain))
 	var p DNSProvider
 	_ = m.db.WithContext(c.Request.Context()).First(&p, "id = ?", row.ProviderID).Error
 	response.OK(c, domainView{
@@ -728,6 +744,8 @@ func (m *Module) updateDomain(c *gin.Context) {
 }
 
 func (m *Module) deleteDomain(c *gin.Context) {
+	var existing HostedDomain
+	_ = m.db.WithContext(c.Request.Context()).First(&existing, "id = ?", c.Param("id")).Error
 	res := m.db.WithContext(c.Request.Context()).Delete(&HostedDomain{}, "id = ?", c.Param("id"))
 	if res.Error != nil {
 		response.Fail(c, response.Internal, "删除域名失败")
@@ -736,6 +754,9 @@ func (m *Module) deleteDomain(c *gin.Context) {
 	if res.RowsAffected == 0 {
 		response.Fail(c, response.NotFound, "域名不存在")
 		return
+	}
+	if existing.Domain != "" {
+		c.Set("panel.auditEvent", localize.New("audit.domain.delete_domain", existing.Domain))
 	}
 	_ = m.db.WithContext(c.Request.Context()).Delete(&HostedDNSRecord{}, "domain_id = ?", c.Param("id")).Error
 	_ = m.db.WithContext(c.Request.Context()).Delete(&store.Setting{}, "key = ?", "domain.expiry_notified."+c.Param("id")).Error
@@ -881,6 +902,7 @@ func (m *Module) syncRecords(c *gin.Context) {
 		response.Fail(c, response.Internal, "保存解析记录失败")
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.sync_records", dom.Domain))
 	response.OK(c, gin.H{
 		"domain":       dom.Domain,
 		"providerType": p.Provider,
@@ -927,6 +949,7 @@ func (m *Module) createRecord(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.add_record", dom.Domain, rec.Type, rec.Host, rec.Value))
 	now := time.Now().UTC()
 	// 若此前未缓存过该域名的远端记录（如批量导入后未先打开解析列表），先回填远端全量记录避免 record_count 被覆盖为 1。
 	var localCount int64
@@ -989,6 +1012,7 @@ func (m *Module) updateRecord(c *gin.Context) {
 		response.Fail(c, response.System, err.Error())
 		return
 	}
+	c.Set("panel.auditEvent", localize.New("audit.domain.edit_record", dom.Domain, rec.Type, rec.Host, rec.Value))
 	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).
 		Where("domain_id = ? AND remote_id = ?", dom.ID, recordID).
 		Updates(map[string]any{
@@ -1017,9 +1041,16 @@ func (m *Module) deleteRecord(c *gin.Context) {
 		response.Fail(c, response.Invalid, "记录 ID 不能为空")
 		return
 	}
+	var existing HostedDNSRecord
+	_ = m.db.WithContext(c.Request.Context()).First(&existing, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
 	if err := client.DeleteRecord(c.Request.Context(), dom, recordID); err != nil {
 		response.Fail(c, response.System, err.Error())
 		return
+	}
+	if existing.Host != "" {
+		c.Set("panel.auditEvent", localize.New("audit.domain.delete_record", dom.Domain, existing.Type, existing.Host, existing.Value))
+	} else {
+		c.Set("panel.auditEvent", localize.New("audit.domain.delete_record", dom.Domain, "DNS", recordID, "-"))
 	}
 	_ = m.db.WithContext(c.Request.Context()).Delete(&HostedDNSRecord{}, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
 	var total int64
@@ -1183,9 +1214,24 @@ func (m *Module) setRecordStatus(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
+	var existing HostedDNSRecord
+	_ = m.db.WithContext(c.Request.Context()).First(&existing, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
 	if err := client.SetRecordStatus(c.Request.Context(), dom, recordID, in.Enabled); err != nil {
 		response.Fail(c, response.System, err.Error())
 		return
+	}
+	recType := existing.Type
+	recHost := existing.Host
+	if recType == "" {
+		recType = "DNS"
+	}
+	if recHost == "" {
+		recHost = recordID
+	}
+	if in.Enabled {
+		c.Set("panel.auditEvent", localize.New("audit.domain.enable_record", dom.Domain, recType, recHost))
+	} else {
+		c.Set("panel.auditEvent", localize.New("audit.domain.disable_record", dom.Domain, recType, recHost))
 	}
 	nextStatus := "disabled"
 	if in.Enabled {

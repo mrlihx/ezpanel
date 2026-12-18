@@ -1,5 +1,6 @@
 import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
+import LogPathLink from '../../components/LogPathLink';
 import LogText from '../../components/LogText';
 import { lazy, Suspense, useState } from 'react';
 import {
@@ -749,7 +750,7 @@ export default function NginxSettings({
                           size={SPACING.sm}
                           style={stack}
                         >
-                          <Typography.Text code>{file.path}</Typography.Text>
+                          <LogPathLink path={file.path} onNavigate={onClose} />
                           <Typography.Text type="secondary">
                             {file.notice}
                           </Typography.Text>

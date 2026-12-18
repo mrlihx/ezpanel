@@ -526,7 +526,7 @@ func (m *Module) logs(c *gin.Context) {
 		response.FailError(c, response.System, e)
 		return
 	}
-	response.OK(c, gin.H{"content": text})
+	response.OK(c, text)
 }
 
 func (m *Module) checkUpdates(c *gin.Context) {

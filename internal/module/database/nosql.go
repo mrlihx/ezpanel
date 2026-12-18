@@ -553,6 +553,7 @@ func (m *Module) createNoSQLDatabase(c *gin.Context) {
 		failure(c, err)
 		return
 	}
+	c.Set("panel.auditName", in.Name)
 	defer release()
 	m.withMongo(c, func(ctx context.Context, client *mongo.Client) error {
 		existing, err := client.ListDatabaseNames(ctx, bson.D{{Key: "name", Value: in.Name}})
@@ -601,6 +602,7 @@ func (m *Module) dropNoSQLDatabase(c *gin.Context) {
 		failure(c, err)
 		return
 	}
+	c.Set("panel.auditName", name)
 	defer release()
 	m.withMongo(c, func(ctx context.Context, client *mongo.Client) error {
 		if err := client.Database(name).Drop(ctx); err != nil {

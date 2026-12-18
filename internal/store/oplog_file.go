@@ -288,7 +288,10 @@ func matchOpLog(item OpLog, f OpLogFilter) bool {
 		if item.Module == "auth" && item.Action == "login" {
 			return false
 		}
-		if item.Module == "cron" && (item.Username == nil || strings.TrimSpace(*item.Username) == "") {
+		if item.Phase == "submitted" {
+			return false
+		}
+		if item.Module == "cron" && (item.Username == nil || strings.TrimSpace(*item.Username) == "" || strings.EqualFold(strings.TrimSpace(*item.Username), "system")) {
 			return false
 		}
 	}

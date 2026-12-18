@@ -5,9 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"ezpanel/internal/config"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,6 +28,17 @@ type Listener struct {
 func NewListener(handler http.Handler) *Listener {
 	return &Listener{handler: handler, Errors: make(chan error, 1)}
 }
+type tlsNoiseFilter struct{}
+
+func (tlsNoiseFilter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if msg == "" || strings.Contains(msg, "http: TLS handshake error") {
+		return len(p), nil
+	}
+	slog.Warn(msg)
+	return len(p), nil
+}
+
 func (m *Listener) open(c config.Config, pair *tls.Certificate) (*http.Server, net.Listener, error) {
 	var t *tls.Config
 	if c.TLSCert != "" {
@@ -44,7 +58,12 @@ func (m *Listener) open(c config.Config, pair *tls.Certificate) (*http.Server, n
 	if e != nil {
 		return nil, nil, e
 	}
-	srv := &http.Server{Handler: m.handler, ReadHeaderTimeout: 10 * time.Second, TLSConfig: t}
+	srv := &http.Server{
+		Handler:           m.handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         t,
+		ErrorLog:          log.New(tlsNoiseFilter{}, "", 0),
+	}
 	go func() {
 		var e error
 		if t != nil {

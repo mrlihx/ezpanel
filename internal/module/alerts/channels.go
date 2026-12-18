@@ -394,6 +394,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	c.Set("panel.auditName", in.Name)
 	if in.Name == "" || len([]rune(in.Name)) > 80 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
 		response.FailEvent(c, response.Invalid, "api.channel_name_must_be_1_to_80")
 		return
@@ -480,6 +481,11 @@ func (m *Module) deleteChannel(c *gin.Context) {
 		if count > 0 {
 			return referenced
 		}
+		var existing channel
+		_ = tx.First(&existing, "id = ?", id).Error
+		if existing.Name != "" {
+			c.Set("panel.auditName", existing.Name)
+		}
 		result := tx.Delete(&channel{}, "id = ?", id)
 		if result.Error != nil {
 			return result.Error
@@ -511,6 +517,7 @@ func (m *Module) testChannel(c *gin.Context) {
 		}
 		return
 	}
+	c.Set("panel.auditName", item.Name)
 	title := localize.New("alert.channel_test.title")
 	locale := localize.FromRequest(c.Request)
 	err := m.send(c.Request.Context(), item, locale.Render(title), locale.Render(localize.New("alert.channel_test.body")))

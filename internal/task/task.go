@@ -281,7 +281,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 	if meta.Username != "" {
 		username = &meta.Username
 	}
-	skipAutoCronAudit := row.CronJobID != nil && username == nil
+	skipAutoCronAudit := row.CronJobID != nil && (username == nil || strings.EqualFold(strings.TrimSpace(*username), "system"))
 	audit := func(phase string, success bool) store.OpLog {
 		return store.OpLog{Username: username, IP: meta.IP, Module: row.Module, Action: row.Action, Target: row.Target, ResourceID: row.ResourceID, TaskID: &id, Phase: phase, Success: success, ErrorCode: row.ErrorCode, ErrorMsg: row.ErrorMsg, CreatedAt: time.Now().UTC()}
 	}
@@ -294,10 +294,7 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 				return e
 			}
 		}
-		if skipAutoCronAudit {
-			return nil
-		}
-		return store.QueueTaskAudit(tx, audit("submitted", true))
+		return nil
 	})
 	if e != nil {
 		f.Close()
@@ -306,9 +303,6 @@ func (m *Manager) Submit(meta Meta, fn func(context.Context, *Log) (any, error))
 		}
 		release()
 		return "", e
-	}
-	if err := store.FlushTaskAudits(m.db); err != nil {
-		slog.Error("runtime.failed_to_publish_task_audit", "taskId", id, "error", err)
 	}
 	ctx := m.ctx
 	var cancel context.CancelFunc

@@ -241,6 +241,7 @@ func run(args []string) error {
 		return e
 	}
 	metrics := sysinfo.New(ctx, a)
+	geoip.SetServerPublicIP(metrics.PublicIP)
 	defer metrics.Close()
 	nodes.SetLocalSummary(func(context.Context) nodemodule.SummarySnapshot {
 		overview := metrics.Snapshot()
@@ -318,6 +319,7 @@ func run(args []string) error {
 		return e
 	}
 	appCatalog := catalog.Open(catalogSource, filepath.Join(cfg.DataDir(), "catalog", "catalog.json"), filepath.Join(cfg.DataDir(), "panel-release-source"))
+	appCatalog.SetPreferGitee(geoip.IsServerMainland)
 	packages.SetCatalog(appCatalog)
 	go appCatalog.Run(ctx)
 	packages.EnsureDefaultDockerMirrors(ctx)

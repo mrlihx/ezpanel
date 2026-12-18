@@ -800,6 +800,7 @@ export default function CronForm({
                     path={`cron-${initial?.id ?? 'new'}.sh`}
                     value={script}
                     onChange={setScript}
+                    options={{ wordWrap: 'on' }}
                   />
                 </Suspense>
               </div>

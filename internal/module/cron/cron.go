@@ -463,6 +463,7 @@ func (m *Module) detail(c *gin.Context) {
 		failure(c, e)
 		return
 	}
+	c.Set("panel.auditName", r.Name)
 	if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
 		return
 	}
@@ -728,6 +729,9 @@ func (m *Module) save(c *gin.Context) {
 	if !response.Bind(c, &p) {
 		return
 	}
+	if name := strings.TrimSpace(p.Name); name != "" {
+		c.Set("panel.auditName", name)
+	}
 	if auth.CronRequiresAdmin(p.Type) && !auth.RequireAdminSession(c) {
 		return
 	}
@@ -810,6 +814,7 @@ func (m *Module) toggle(c *gin.Context) {
 		failure(c, e)
 		return
 	}
+	c.Set("panel.auditName", r.Name)
 	if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
 		return
 	}
@@ -862,6 +867,7 @@ func (m *Module) delete(c *gin.Context) {
 		failure(c, e)
 		return
 	}
+	c.Set("panel.auditName", r.Name)
 	if auth.CronRequiresAdmin(r.Type) && !auth.RequireAdminSession(c) {
 		return
 	}

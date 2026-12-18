@@ -477,6 +477,7 @@ func (m *Module) saveUptimeTarget(c *gin.Context) {
 		response.FailError(c, response.Invalid, err)
 		return
 	}
+	c.Set("panel.auditName", in.Name+" ("+in.Target+")")
 	enabled := true
 	if in.Enabled != nil {
 		enabled = *in.Enabled
@@ -559,6 +560,7 @@ func (m *Module) deleteUptimeTarget(c *gin.Context) {
 		response.Fail(c, response.Internal, "")
 		return
 	}
+	c.Set("panel.auditName", target.Name+" ("+target.Target+")")
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("target_id = ?", id).Delete(&UptimeCheck{}).Error; err != nil {
 			return err
@@ -574,6 +576,10 @@ func (m *Module) deleteUptimeTarget(c *gin.Context) {
 func (m *Module) checkUptimeTargetNow(c *gin.Context) {
 	if !auth.RequireAdminSession(c) {
 		return
+	}
+	var target UptimeTarget
+	if err := m.db.WithContext(c.Request.Context()).Select("name", "target").First(&target, "id = ?", c.Param("id")).Error; err == nil && target.Name != "" {
+		c.Set("panel.auditName", target.Name+" ("+target.Target+")")
 	}
 	check, err := m.runUptimeCheck(c.Request.Context(), c.Param("id"), nil)
 	if err != nil {

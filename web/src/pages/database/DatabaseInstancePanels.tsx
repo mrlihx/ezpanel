@@ -1,3 +1,4 @@
+import LogPathLink from '../../components/LogPathLink';
 import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
@@ -1050,9 +1051,7 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
             {translate('ui.clear_logs')}
           </Button>
         )}
-        {log?.path && (
-          <Typography.Text type="secondary">{log.path}</Typography.Text>
-        )}
+        {log?.path && <LogPathLink path={log.path} size={log.size} />}
       </Space>
       {query.error && (
         <Alert type="error" showIcon message={query.error.message} />

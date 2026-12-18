@@ -1,5 +1,6 @@
 import { t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
+import LogPathLink from '../../components/LogPathLink';
 import LogText from '../../components/LogText';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import {
@@ -146,7 +147,7 @@ export default function PHPSettings(props: ApplicationSettingsProps) {
           {
             key: 'logs',
             label: translate('ui.runtime_logs'),
-            children: <PHPText id={app.id} kind="logs" />,
+            children: <PHPText id={app.id} kind="logs" onNavigate={onClose} />,
           },
           {
             key: 'info',
@@ -1272,11 +1273,23 @@ function LoadStatus({ id, busy }: { id: string; busy: boolean }) {
     </Space>
   );
 }
-function PHPText({ id, kind }: { id: string; kind: 'info' | 'logs' }) {
+function PHPText({
+  id,
+  kind,
+  onNavigate,
+}: {
+  id: string;
+  kind: 'info' | 'logs';
+  onNavigate?: () => void;
+}) {
   const query = useQuery({
     queryKey: ['php-text', id, kind],
     queryFn: () => (kind === 'info' ? phpInfo(id) : applicationLogs(id)),
   });
+  const logData =
+    kind === 'logs'
+      ? (query.data as { path?: string; size?: number; content?: string } | undefined)
+      : undefined;
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="middle">
       <div className="app-settings-toolbar">
@@ -1285,7 +1298,7 @@ function PHPText({ id, kind }: { id: string; kind: 'info' | 'logs' }) {
             ? translate(
                 'ui.shows_cli_phpinfo_for_this_version_excluding_environment',
               )
-            : translate('ui.shows_the_latest_php_fpm_running_log')}
+            : translate('ui.log_recent_24h_hint')}
         </Typography.Text>
         <Button
           icon={<ReloadOutlined />}
@@ -1295,6 +1308,13 @@ function PHPText({ id, kind }: { id: string; kind: 'info' | 'logs' }) {
           {translate('ui.refresh_2')}
         </Button>
       </div>
+      {kind === 'logs' && (
+        <LogPathLink
+          path={logData?.path}
+          size={logData?.size}
+          onNavigate={onNavigate}
+        />
+      )}
       {query.error && <Alert type="error" message={query.error.message} />}
       <LogText
         key={kind}

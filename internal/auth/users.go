@@ -242,6 +242,7 @@ func (s *Service) createUser(c *gin.Context) {
 		return
 	}
 	p.Username = strings.TrimSpace(p.Username)
+	c.Set("panel.auditName", p.Username)
 	if err := ValidateUsername(p.Username); err != nil {
 		response.FailError(c, response.Invalid, err)
 		return
@@ -318,6 +319,7 @@ func (s *Service) updateUserStatus(c *gin.Context) {
 		}
 		return
 	}
+	c.Set("panel.auditName", target.Username)
 	if target.IsSystem && !p.Enabled {
 		response.FailEvent(c, response.Forbidden, "api.cannot_disable_system_default_account")
 		return
@@ -385,6 +387,7 @@ func (s *Service) updateUserPassword(c *gin.Context) {
 		}
 		return
 	}
+	c.Set("panel.auditName", target.Username)
 	updates := map[string]any{}
 	if p.Username != nil && *p.Username != target.Username {
 		updates["username"] = *p.Username
@@ -449,6 +452,7 @@ func (s *Service) updateUserPermissions(c *gin.Context) {
 		}
 		return
 	}
+	c.Set("panel.auditName", target.Username)
 	if target.IsSystem {
 		response.FailEvent(c, response.Forbidden, "api.the_default_system_account_permissions_cannot_be")
 		return
@@ -493,6 +497,7 @@ func (s *Service) deleteUser(c *gin.Context) {
 		}
 		return
 	}
+	c.Set("panel.auditName", target.Username)
 	if target.IsSystem {
 		response.FailEvent(c, response.Forbidden, "api.cannot_delete_system_default_account")
 		return

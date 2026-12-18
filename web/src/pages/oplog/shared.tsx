@@ -1,8 +1,8 @@
 import { t as translate } from '../../i18n';
+import LogPathLink from '../../components/LogPathLink';
 import LogText from '../../components/LogText';
 import { Alert, Spin, Typography } from 'antd';
 import type { TextLog } from '../../api/oplog';
-import { formatSize } from '../../utils/format';
 
 export const moduleNames: Record<string, string> = {
   website: translate('ui.websites_2'),
@@ -18,6 +18,7 @@ export const moduleNames: Record<string, string> = {
   plugins: translate('ui.apply_plugins'),
   security: translate('ui.security_management'),
   certificate: translate('ui.certificate_management'),
+  domain: translate('ui.domain_hosting'),
   alerts: translate('ui.police_management'),
   terminal: translate('ui.terminal'),
   toolbox: translate('ui.system_tools'),
@@ -49,10 +50,11 @@ export function LogOutput({
     <>
       {error && <Alert showIcon type="error" message={error.message} />}
       <div className="logs-source">
-        <Typography.Text type="secondary">
-          {data?.path || '—'}
-          {data && ` · ${formatSize(data.size)}`}
-        </Typography.Text>
+        {data?.path ? (
+          <LogPathLink path={data.path} size={data.size} />
+        ) : (
+          <Typography.Text type="secondary">—</Typography.Text>
+        )}
       </div>
       {data?.truncated && (
         <Alert

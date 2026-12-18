@@ -1252,6 +1252,67 @@ body:has(.panel-log-box-host--fullscreen) {
   border-color: rgba(255, 255, 255, 0.25);
 }
 
+.panel-log-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(24, 25, 30, 0.78);
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.panel-log-box-host--fullscreen > .panel-log-toolbar {
+  top: max(10px, calc(env(safe-area-inset-top, 0px) + 8px));
+  right: 14px;
+}
+
+.panel-log-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.86);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.panel-log-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.panel-log-tool-btn--active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.panel-log-tool-btn--primary {
+  background: #0071e3;
+  color: #ffffff;
+  padding: 0 9px;
+}
+
+.panel-log-tool-btn--primary:hover {
+  background: #147ce5;
+}
+
 .panel-scroll-box,
 .ant-modal pre,
 .ant-drawer pre,
@@ -1293,6 +1354,12 @@ body:has(.panel-log-box-host--fullscreen) {
     padding: 16px !important;
   }
 
+  .ant-modal:not(.file-editor-modal) .ant-modal-body {
+    max-height: calc(100dvh - 168px);
+    overflow-y: auto;
+    padding-bottom: 12px;
+  }
+
   /* 防止 Space / Flex 容器中的搜索框、下拉框在手机端因固定像素宽度溢出屏幕 */
   .ant-space,
   .ant-space-item {
@@ -1313,8 +1380,12 @@ body:has(.panel-log-box-host--fullscreen) {
   .ant-form-horizontal .ant-form-item-label {
     flex: 0 0 auto !important;
     max-width: 100% !important;
-    text-align: start;
+    text-align: start !important;
     padding-bottom: 4px;
+  }
+
+  .ant-form-horizontal .ant-form-item-label > label {
+    justify-content: flex-start !important;
   }
 
   /* 隐藏水平表单中仅用于对齐按钮的空白 label=" " 占位高度 */

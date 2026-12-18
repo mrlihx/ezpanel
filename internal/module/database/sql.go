@@ -276,6 +276,7 @@ func (m *Module) createDatabase(c *gin.Context) {
 	if !response.Bind(c, &input) {
 		return
 	}
+	c.Set("panel.auditName", input.Name)
 	if err := input.validate(); err != nil {
 		response.FailError(c, response.Invalid, err)
 		return
@@ -457,6 +458,7 @@ func (m *Module) createUser(c *gin.Context) {
 	if !ok {
 		return
 	}
+	c.Set("panel.auditName", p.Username+"@"+p.Host)
 	if p.Privilege != "all" && p.Privilege != "readonly" {
 		response.FailEvent(c, response.Invalid, "api.invalid_type_of_authorization")
 		return
@@ -568,6 +570,7 @@ func (m *Module) dropUser(c *gin.Context) {
 	if !ok {
 		return
 	}
+	c.Set("panel.auditName", p.Username+"@"+p.Host)
 	server, ok := m.row(c)
 	if !ok {
 		return

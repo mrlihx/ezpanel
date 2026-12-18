@@ -65,11 +65,21 @@ func ParseSource(rawURL, publicKey string) (Source, error) {
 }
 
 type Store struct {
-	current    atomic.Pointer[Bundle]
-	mu         sync.Mutex
-	source     Source
-	cacheFile  string
-	sourceFile string
+	current     atomic.Pointer[Bundle]
+	mu          sync.Mutex
+	source      Source
+	cacheFile   string
+	sourceFile  string
+	preferGitee func(context.Context) bool
+}
+
+func (s *Store) SetPreferGitee(fn func(context.Context) bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.preferGitee = fn
+	s.mu.Unlock()
 }
 
 // Open 优先加载最后一份已验签的目录；后台同步无需等待外网即可启动面板。
@@ -116,8 +126,27 @@ func (s *Store) Snapshot() *Bundle {
 	return Builtin()
 }
 
+func (s *Store) resolveOfficialSource(ctx context.Context) string {
+	raw, _ := os.ReadFile(s.sourceFile)
+	switch strings.TrimSpace(string(raw)) {
+	case "gitee":
+		return "gitee"
+	case "github":
+		return "github"
+	}
+	s.mu.Lock()
+	fn := s.preferGitee
+	s.mu.Unlock()
+	if fn != nil && fn(ctx) {
+		return "gitee"
+	}
+	return "github"
+}
+
 func (s *Store) DefaultURL() string {
-	if value, _ := os.ReadFile(s.sourceFile); strings.TrimSpace(string(value)) == "gitee" {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if s.resolveOfficialSource(ctx) == "gitee" {
 		return giteeCatalogIndex
 	}
 	return githubCatalogIndex
@@ -134,11 +163,17 @@ var catalogClient = &http.Client{
 }
 
 func (s *Store) Run(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Minute)
+	ticker := time.NewTicker(4 * time.Hour)
 	defer ticker.Stop()
+	lastFailed := false
 	for {
 		if err := s.refresh(ctx, false); err != nil && ctx.Err() == nil {
-			slog.Warn("runtime.applying_directory_synchronisation_failed_following_local_directory", "error", err)
+			if !lastFailed {
+				slog.Warn("runtime.applying_directory_synchronisation_failed_following_local_directory", "error", err)
+			}
+			lastFailed = true
+		} else if err == nil {
+			lastFailed = false
 		}
 		select {
 		case <-ctx.Done():

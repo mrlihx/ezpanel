@@ -45,14 +45,27 @@ func RefreshQQWry() {
 func updateQQWry(ctx context.Context, dir string, enabled func() bool) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
+	var nextRetry time.Time
+	failCount := 0
 	for ctx.Err() == nil {
 		if enabled() {
-			if err := syncQQWry(ctx, dir, false); err != nil && ctx.Err() == nil {
-				slog.Warn("runtime.pure_qqwry_update_failed", "error", err)
+			now := time.Now()
+			if nextRetry.IsZero() || !now.Before(nextRetry) {
+				if err := syncQQWry(ctx, dir, false); err != nil {
+					failCount++
+					nextRetry = now.Add(retryBackoff(failCount))
+					if ctx.Err() == nil {
+						slog.Warn("runtime.pure_qqwry_update_failed", "error", sanitizeDownloadError(err))
+					}
+				} else {
+					failCount = 0
+					nextRetry = time.Time{}
+				}
 			}
 		}
 		select {
 		case <-qqwryWake:
+			nextRetry = time.Time{}
 		case <-ticker.C:
 		case <-ctx.Done():
 			return
@@ -86,19 +99,15 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 	if !force && sameFile && time.Since(info.ModTime()) < xdbRefresh {
 		return nil
 	}
-	client := &http.Client{
-		Timeout: 2 * time.Minute,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme == "https" && len(via) < 5 {
-				switch req.URL.Hostname() {
-				case "api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
-					return nil
-				}
-			}
-			return http.ErrUseLastResponse
-		},
+	client := geoDownloadClient(90 * time.Second)
+	var meta []byte
+	var err error
+	for range 2 {
+		meta, err = fetchQQWry(ctx, client, qqwryReleaseAPI, 256<<10)
+		if err == nil || ctx.Err() != nil {
+			break
+		}
 	}
-	meta, err := fetchQQWry(ctx, client, qqwryReleaseAPI, 256<<10)
 	if err != nil {
 		return err
 	}
@@ -137,14 +146,29 @@ func syncQQWry(ctx context.Context, dir string, force bool) error {
 		}
 		tmpName := tmp.Name()
 		defer os.Remove(tmpName)
-		downloadedSize, actualDigest, err := downloadQQWryToFile(ctx, client, qqwryDownloadBase+release.Tag+"/qqwry.dat", asset.Size, tmp)
-		if err != nil {
-			_ = tmp.Close()
-			return err
+		directURL := qqwryDownloadBase + release.Tag + "/qqwry.dat"
+		candidates := buildGitHubDownloadURLs(ctx, directURL)
+		var downloadedSize int64
+		var actualDigest [sha256.Size]byte
+		var downloadErr error
+		for _, targetURL := range candidates {
+			if ctx.Err() != nil {
+				downloadErr = ctx.Err()
+				break
+			}
+			_ = tmp.Truncate(0)
+			_, _ = tmp.Seek(0, io.SeekStart)
+			downloadedSize, actualDigest, downloadErr = downloadQQWryToFile(ctx, client, targetURL, asset.Size, tmp)
+			if downloadErr == nil && downloadedSize == asset.Size && hex.EncodeToString(actualDigest[:]) == digest {
+				break
+			}
+			if downloadErr == nil {
+				downloadErr = localize.Error("error.qqwry_downloading_file_verification_failed")
+			}
 		}
-		if downloadedSize != asset.Size || hex.EncodeToString(actualDigest[:]) != digest {
+		if downloadErr != nil {
 			_ = tmp.Close()
-			return localize.Error("error.qqwry_downloading_file_verification_failed")
+			return downloadErr
 		}
 		db, err := openQQWryFile(tmp, downloadedSize, &actualDigest)
 		if err != nil {

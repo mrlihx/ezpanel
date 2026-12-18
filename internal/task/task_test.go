@@ -150,7 +150,7 @@ func TestShutdownAndAudit(t *testing.T) {
 			n++
 		}
 	}
-	if n != 2 {
+	if n != 1 {
 		t.Fatal(n)
 	}
 	b, _ := os.ReadFile(row.LogPath)

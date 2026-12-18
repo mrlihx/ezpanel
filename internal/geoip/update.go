@@ -7,9 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
@@ -17,9 +21,101 @@ import (
 	"ezpanel/internal/localize"
 )
 
-var xdbOrigins = [...]string{
-	"https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/",
-	"https://gitee.com/lionsoul/ip2region/raw/master/data/",
+const xdbRawGitHubBase = "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/"
+
+var githubAccelerators = [...]string{
+	"https://gh-proxy.com",
+	"https://ghproxy.net",
+	"https://ghfast.top",
+	"https://gh-proxy.org",
+}
+
+var (
+	serverPublicIPMu sync.RWMutex
+	serverPublicIPFn func(context.Context) string
+	errorURLQueryRe  = regexp.MustCompile(`(https?://[^\s"'?]+)\?[^\s"']+`)
+)
+
+// SetServerPublicIP 注入获取本机公网 IP 的回调，用于按服务器所在地区选择下载源。
+func SetServerPublicIP(fn func(context.Context) string) {
+	serverPublicIPMu.Lock()
+	serverPublicIPFn = fn
+	serverPublicIPMu.Unlock()
+}
+
+// IsServerMainland 判断当前服务器公网 IP 是否位于中国大陆（不含港澳台）。
+func IsServerMainland(ctx context.Context) bool {
+	serverPublicIPMu.RLock()
+	fn := serverPublicIPFn
+	serverPublicIPMu.RUnlock()
+	if fn == nil {
+		return false
+	}
+	subCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ip := strings.TrimSpace(fn(subCtx))
+	if ip == "" {
+		return false
+	}
+	if RegionOf(ip) == RegionMainland {
+		return true
+	}
+	detail := LookupDefault(ip)
+	if detail.Country == "中国" || detail.Country == "China" || detail.Country == "中国大陆" {
+		switch detail.Province {
+		case "香港", "澳门", "台湾", "Hong Kong", "Macau", "Taiwan":
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// buildGitHubDownloadURLs 根据服务器地理位置生成下载候选 URL：
+// 中国大陆以外服务器直连下载并重试；中国大陆服务器直连失败后依次轮询多个 GitHub 加速地址。
+func buildGitHubDownloadURLs(ctx context.Context, directURL string) []string {
+	if !IsServerMainland(ctx) {
+		return []string{directURL, directURL}
+	}
+	urls := make([]string, 0, 1+len(githubAccelerators))
+	urls = append(urls, directURL)
+	for _, proxy := range githubAccelerators {
+		urls = append(urls, strings.TrimRight(proxy, "/")+"/"+directURL)
+	}
+	return urls
+}
+
+func sanitizeDownloadError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return errorURLQueryRe.ReplaceAllString(err.Error(), "$1")
+}
+
+func retryBackoff(failures int) time.Duration {
+	switch {
+	case failures <= 1:
+		return time.Hour
+	case failures == 2:
+		return 3 * time.Hour
+	case failures == 3:
+		return 6 * time.Hour
+	default:
+		return 24 * time.Hour
+	}
+}
+
+func geoDownloadClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.User != nil {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
 }
 
 type xdbCache struct {
@@ -31,16 +127,14 @@ const xdbRefresh = 7 * 24 * time.Hour
 const xdbMaxDownload = 128 << 20
 
 func updateDatabases(ctx context.Context, dir string, updated [2]time.Time) {
-	client := &http.Client{
-		Timeout: 3 * time.Minute,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := geoDownloadClient(90 * time.Second)
 	var caches [2]xdbCache
+	var nextRetry [2]time.Time
+	var failCount [2]int
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
+		now := time.Now()
 		for i, source := range xdbFiles {
 			if ctx.Err() != nil {
 				return
@@ -48,14 +142,21 @@ func updateDatabases(ctx context.Context, dir string, updated [2]time.Time) {
 			if time.Since(updated[i]) < xdbRefresh {
 				continue
 			}
+			if !nextRetry[i].IsZero() && now.Before(nextRetry[i]) {
+				continue
+			}
 			cache, err := refreshXDB(ctx, client, dir, i, caches[i])
 			caches[i] = cache
 			if err != nil {
+				failCount[i]++
+				nextRetry[i] = now.Add(retryBackoff(failCount[i]))
 				if ctx.Err() == nil {
-					slog.Warn("runtime.ip_attribute_database_update_failed", "file", source.name, "error", err)
+					slog.Warn("runtime.ip_attribute_database_update_failed", "file", source.name, "error", sanitizeDownloadError(err))
 				}
 				continue
 			}
+			failCount[i] = 0
+			nextRetry[i] = time.Time{}
 			updated[i] = time.Now()
 		}
 		select {
@@ -83,18 +184,22 @@ func refreshXDB(ctx context.Context, client *http.Client, dir string, index int,
 		minDate = reader.createdAt
 	}
 	databases.RUnlock()
-	var failures error
-	for _, origin := range xdbOrigins {
+	var lastErr error
+	candidates := buildGitHubDownloadURLs(ctx, xdbRawGitHubBase+source.name)
+	for _, targetURL := range candidates {
+		if ctx.Err() != nil {
+			return cache, ctx.Err()
+		}
 		etag := ""
-		if cache.origin == origin {
+		if cache.origin == targetURL {
 			etag = cache.etag
 		}
-		reader, nextETag, err := downloadXDB(ctx, client, origin, filepath.Join(dir, source.name), source.version, minDate, etag)
+		reader, nextETag, err := downloadXDB(ctx, client, targetURL, filepath.Join(dir, source.name), source.version, minDate, etag)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) && cache.origin == origin {
+			if errors.Is(err, os.ErrNotExist) && cache.origin == targetURL {
 				cache = xdbCache{}
 			}
-			failures = errors.Join(failures, err)
+			lastErr = err
 			continue
 		}
 		if reader != nil {
@@ -108,13 +213,16 @@ func refreshXDB(ctx context.Context, client *http.Client, dir string, index int,
 			notifyRegionChange()
 			slog.Info("runtime.ip_place_of_origin_database_updated", "file", source.name)
 		}
-		return xdbCache{origin, nextETag}, nil
+		return xdbCache{targetURL, nextETag}, nil
 	}
-	return cache, failures
+	return cache, lastErr
 }
 
-func downloadXDB(ctx context.Context, client *http.Client, origin, path string, version *xdb.Version, minDate uint32, etag string) (*xdbReader, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+filepath.Base(path), nil)
+func downloadXDB(ctx context.Context, client *http.Client, targetURL, path string, version *xdb.Version, minDate uint32, etag string) (*xdbReader, string, error) {
+	if _, err := url.Parse(targetURL); err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -174,12 +282,7 @@ func SyncNow(ctx context.Context, dir string) error {
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
 	downloadDir := filepath.Join(dir, "managed")
-	client := &http.Client{
-		Timeout: 2 * time.Minute,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := geoDownloadClient(90 * time.Second)
 	var allErrs []error
 	databases.RLock()
 	sourceEnabled := databases.qqwryEnabled

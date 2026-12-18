@@ -103,8 +103,13 @@ function FileWorkspace({
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const requested = params.get('path');
+  const requestedFocus = params.get('focus') ?? '';
   const directory = requested?.startsWith('/') ? requested : undefined;
   const [appliedDirectory, setAppliedDirectory] = useState(directory);
+  const [focusFile, setFocusFile] = useState(requestedFocus);
+  if (requestedFocus && requestedFocus !== focusFile) {
+    setFocusFile(requestedFocus);
+  }
   const [workspace, setWorkspace] = useState<Workspace>(() => {
     const sourceTabs = initial.tabs.length
       ? initial.tabs
@@ -204,16 +209,17 @@ function FileWorkspace({
     }
   }
   useEffect(() => {
-    if (!directory) return;
+    if (!directory && !requestedFocus) return;
     setParams(
       (previous) => {
         const nextParams = new URLSearchParams(previous);
         nextParams.delete('path');
+        nextParams.delete('focus');
         return nextParams;
       },
       { replace: true },
     );
-  }, [directory, setParams]);
+  }, [directory, requestedFocus, setParams]);
 
   function update(next: Workspace) {
     setWorkspace(next);
@@ -354,6 +360,8 @@ function FileWorkspace({
           <FileBrowser
             initialPath={tab.path}
             active={workspace.active === tab.id}
+            focusName={workspace.active === tab.id ? focusFile : undefined}
+            onFocused={() => setFocusFile('')}
             blocked={Boolean(
               (editorRequest && !editorMinimized) || terminalPath,
             )}

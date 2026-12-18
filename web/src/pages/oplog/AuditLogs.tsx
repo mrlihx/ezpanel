@@ -274,6 +274,19 @@ export default function AuditLogs({
                   ),
                 },
                 {
+                  title: translate('ui.result'),
+                  key: 'result',
+                  width: 96,
+                  render: (_, row) => {
+                    const { text, color } = operationResult(row);
+                    return (
+                      <Tag color={color} className="audit-result">
+                        {text}
+                      </Tag>
+                    );
+                  },
+                },
+                {
                   title: translate('ui.details_2'),
                   dataIndex: 'target',
                   render: (target: string, row) => (
@@ -304,18 +317,6 @@ export default function AuditLogs({
                       )}
                     </div>
                   ),
-                },
-                {
-                  title: translate('ui.result'),
-                  key: 'result',
-                  render: (_, row) => {
-                    const { text, color } = operationResult(row);
-                    return (
-                      <Tag color={color} className="audit-result">
-                        {text}
-                      </Tag>
-                    );
-                  },
                 },
               ]
         }

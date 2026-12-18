@@ -40,7 +40,7 @@ func (m *Module) logRoutes(g *gin.RouterGroup) {
 	r.GET("/apps/:app/:source/download", m.appLog)
 }
 func (m *Module) runtimeLog(c *gin.Context) {
-	text, err := logview.Read(filepath.Join(m.cfg.DataDir(), "logs/runtime.log"))
+	text, err := logview.ReadRecent(filepath.Join(m.cfg.DataDir(), "logs/runtime.log"), logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 	if err != nil {
 		response.FailEvent(c, response.System, "api.panel_run_log_reading_failed")
 		return
@@ -107,7 +107,12 @@ func (m *Module) appLog(c *gin.Context) {
 		text.Truncated = result.Truncated
 		text.Size = int64(len(text.Content))
 	} else if source.Unit != "" {
-		result, e := executor.Run(c.Request.Context(), 15*time.Second, "/usr/bin/journalctl", "--unit", source.Unit, "--lines=1000", "--no-pager", "--output=short-iso")
+		journalctl, e := executor.LookPath("journalctl")
+		if e != nil {
+			response.FailEvent(c, response.System, "api.service_log_reading_failed")
+			return
+		}
+		result, e := executor.Run(c.Request.Context(), 15*time.Second, journalctl, "--unit", source.Unit, "--since", "24 hours ago", "--lines=500", "--no-pager", "--output=short-iso")
 		if e != nil {
 			response.FailEvent(c, response.System, "api.service_log_reading_failed")
 			return
@@ -116,7 +121,7 @@ func (m *Module) appLog(c *gin.Context) {
 		text.Truncated = result.Truncated
 		text.Size = int64(len(result.Stdout))
 	} else if !strings.HasSuffix(c.FullPath(), "/download") {
-		text, err = logview.Read(source.Path)
+		text, err = logview.ReadRecent(source.Path, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 		if err != nil {
 			response.FailEvent(c, response.System, "api.failed_to_apply_log_reading")
 			return
@@ -164,7 +169,12 @@ func (m *Module) sshLog(c *gin.Context) {
 	}
 	status, keyword := c.Query("status"), strings.TrimSpace(c.Query("keyword"))
 	// 只读取sshd相关记录，最多5000条；不查询外部IP归属服务。
-	result, err := executor.Run(c.Request.Context(), 15*time.Second, "/usr/bin/journalctl", "--identifier=sshd", "--identifier=sshd-session", "--lines=5000", "--reverse", "--no-pager", "--output=json", "--output-fields=MESSAGE,__REALTIME_TIMESTAMP")
+	journalctl, err := executor.LookPath("journalctl")
+	if err != nil {
+		response.FailEvent(c, response.System, "api.ssh_log_reading_failed")
+		return
+	}
+	result, err := executor.Run(c.Request.Context(), 15*time.Second, journalctl, "--identifier=sshd", "--identifier=sshd-session", "--since", "7 days ago", "--lines=2000", "--reverse", "--no-pager", "--output=json", "--output-fields=MESSAGE,__REALTIME_TIMESTAMP")
 	if err != nil {
 		response.FailEvent(c, response.System, "api.ssh_loglog_failed_to_read_check_systemmd")
 		return

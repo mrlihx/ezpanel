@@ -54,11 +54,13 @@ func (m *Module) upload(c *gin.Context) {
 				return
 			}
 			if field == "dir" {
+				c.Set("panel.auditName", string(b))
 				dir, e = m.policy.Check(string(b), true)
 				if e != nil {
 					fail(c, e)
 					return
 				}
+				c.Set("panel.auditName", dir)
 			} else {
 				if string(b) != "true" && string(b) != "false" {
 					response.FailEvent(c, response.Invalid, "api.overwrite_parameters_invalid")
@@ -93,9 +95,11 @@ func (m *Module) upload(c *gin.Context) {
 		}
 		dst, e := m.policy.CheckLink(filepath.Join(dir, name), true)
 		if e != nil {
+			c.Set("panel.auditName", filepath.Join(dir, name))
 			fail(c, e)
 			return
 		}
+		c.Set("panel.auditName", dst)
 		dirs := parts[:len(parts)-1]
 		if isDir {
 			dirs = parts
@@ -125,6 +129,12 @@ func (m *Module) upload(c *gin.Context) {
 	}
 	if len(uploaded) > 0 {
 		setAudit(c, "upload", "audit.file.uploaded_file", summarizePaths(uploaded))
+	} else if len(result.Results) > 0 {
+		failedPaths := make([]string, 0, len(result.Results))
+		for _, item := range result.Results {
+			failedPaths = append(failedPaths, filepath.Join(dir, item.Target))
+		}
+		setAudit(c, "upload", "audit.file.uploaded_file", summarizePaths(failedPaths))
 	} else {
 		setAudit(c, "upload", "audit.file.uploaded_to", dir)
 	}

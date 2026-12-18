@@ -314,7 +314,7 @@ func (m *Manager) ProjectAction(ctx context.Context, id, action string) (string,
 	}
 	switch action {
 	case "logs":
-		result, err := m.docker(ctx, 10*time.Second, "logs", "--timestamps", "--tail", "300", name)
+		result, err := m.docker(ctx, 10*time.Second, "logs", "--timestamps", "--since", "24h", "--tail", "300", name)
 		if err != nil {
 			return "", err
 		}
@@ -382,7 +382,7 @@ func (m *Manager) ProjectLogs(ctx context.Context, id string) (string, bool, boo
 }
 
 func (m *Manager) dockerLogs(ctx context.Context, name string) (string, error) {
-	result, err := m.docker(ctx, 10*time.Second, "logs", "--timestamps", "--tail", "300", name)
+	result, err := m.docker(ctx, 10*time.Second, "logs", "--timestamps", "--since", "24h", "--tail", "300", name)
 	if err != nil {
 		return "", err
 	}

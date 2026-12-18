@@ -165,7 +165,7 @@ func (m *Module) frpLog(c *gin.Context) {
 		m.streamSoftwareLog(c, path)
 		return
 	}
-	text, err := logview.Read(path)
+	text, err := logview.ReadRecent(path, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 	if err != nil {
 		response.FailError(c, response.System, err)
 		return

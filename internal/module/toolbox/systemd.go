@@ -293,10 +293,15 @@ func (m *Module) systemdServiceLogs(c *gin.Context) {
 		response.OK(c, gin.H{"supported": false, "name": unitName, "lines": lines, "content": ""})
 		return
 	}
-	out, err := command(c.Request.Context(), "journalctl", "-u", unitName, "-n", strconv.Itoa(lines), "--no-pager")
+	out, err := command(c.Request.Context(), "journalctl", "-u", unitName, "--since", "24 hours ago", "-n", strconv.Itoa(lines), "--no-pager")
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	if strings.TrimSpace(out) == "" || strings.Contains(out, "-- No entries --") {
+		if fallback, ferr := command(c.Request.Context(), "journalctl", "-u", unitName, "-n", strconv.Itoa(lines), "--no-pager"); ferr == nil {
+			out = fallback
+		}
 	}
 	response.OK(c, gin.H{"supported": true, "name": unitName, "lines": lines, "content": out})
 }

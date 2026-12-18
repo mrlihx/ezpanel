@@ -250,7 +250,7 @@ func (m *Manager) DatabaseLogSources(_ context.Context, app string, instance Dat
 }
 
 func (m *Manager) ReadContainerLog(ctx context.Context, name string) (executor.Result, error) {
-	result, err := m.docker(ctx, 15*time.Second, "logs", "--timestamps", "--tail", "1000", name)
+	result, err := m.docker(ctx, 15*time.Second, "logs", "--timestamps", "--since", "24h", "--tail", "500", name)
 	if err == nil && result.Stderr != "" {
 		var lines []string
 		for _, stream := range []string{result.Stdout, result.Stderr} {

@@ -237,27 +237,43 @@ func (m *Manager) saveSettingsUnlocked(ctx context.Context, id, content, revisio
 	}
 	return nil
 }
-func (m *Manager) Logs(ctx context.Context, id string) (string, error) {
+func (m *Manager) Logs(ctx context.Context, id string) (logview.Text, error) {
 	if UsesDocker(id) && !IsRuntimeEnvironment(id) {
 		sources, err := m.LogSources(ctx, id)
 		if err != nil || len(sources) == 0 {
-			return "", err
+			return logview.Text{}, err
 		}
 		source := sources[0]
 		if source.Container != "" {
 			result, err := m.ReadServiceOutput(ctx, source)
-			return result.Stdout + result.Stderr, err
+			content := result.Stdout + result.Stderr
+			return logview.Text{
+				Path:      source.Path,
+				Content:   content,
+				Size:      int64(len(content)),
+				Truncated: result.Truncated,
+				Clearable: false,
+			}, err
 		}
-		text, err := logview.Read(source.Path)
-		return text.Content, err
+		return logview.ReadRecent(source.Path, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 	}
 	state, e := m.Status(ctx, id)
 	if e != nil {
-		return "", e
+		return logview.Text{}, e
 	}
 	if !state.Manageable || state.Unit == "" {
-		return "", ErrUnsupported
+		return logview.Text{}, ErrUnsupported
 	}
-	r, e := m.Run(ctx, 30*time.Second, nil, "/usr/bin/journalctl", "--unit", state.Unit, "--lines=200", "--no-pager", "--output=short-iso")
-	return r.Stdout, e
+	journalctl, e := m.LookPath("journalctl")
+	if e != nil {
+		return logview.Text{}, e
+	}
+	r, e := m.Run(ctx, 30*time.Second, nil, journalctl, "--unit", state.Unit, "--since", "24 hours ago", "--lines=500", "--no-pager", "--output=short-iso")
+	return logview.Text{
+		Path:      "journalctl · " + state.Unit,
+		Content:   r.Stdout,
+		Size:      int64(len(r.Stdout)),
+		Truncated: r.Truncated,
+		Clearable: false,
+	}, e
 }

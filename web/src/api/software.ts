@@ -270,7 +270,13 @@ export const saveApplicationSettings = (
     data: { content, revision },
   });
 export const applicationLogs = (id: string) =>
-  request<{ content: string }>(`/api/software/${id}/logs`, {
+  request<{
+    path: string;
+    content: string;
+    size: number;
+    truncated: boolean;
+    clearable: boolean;
+  }>(`/api/software/${id}/logs`, {
     silentError: true,
   });
 

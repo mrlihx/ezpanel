@@ -18,7 +18,7 @@ func (m *Manager) DatabaseInstanceLog(ctx context.Context, id string, row Databa
 		return logview.Text{Path: "容器日志", Content: strings.ToValidUTF8(body, "�"), Size: int64(len(body)), Truncated: result.Truncated}, err
 	}
 	if local := m.mountedDatabaseLogPath(id, row, path); local != "" {
-		out, err := logview.Read(local)
+		out, err := logview.ReadRecent(local, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 		out.Clearable = false
 		return out, err
 	}
@@ -26,8 +26,8 @@ func (m *Manager) DatabaseInstanceLog(ctx context.Context, id string, row Databa
 		return logview.Text{Path: path}, localize.Error("error.instance_stopped_read_container_log_file_after")
 	}
 	result, err := m.docker(ctx, 8*time.Second, "exec", row.ContainerID, "sh", "-c",
-		`if [ -f "$1" ]; then tail -c 524288 -- "$1"; fi`, "log", path)
-	return logview.Text{Path: path, Content: strings.ToValidUTF8(result.Stdout, "�"), Size: int64(len(result.Stdout)), Truncated: len(result.Stdout) == 524288}, err
+		`if [ -f "$1" ]; then tail -c 262144 -- "$1"; fi`, "log", path)
+	return logview.Text{Path: path, Content: strings.ToValidUTF8(result.Stdout, "�"), Size: int64(len(result.Stdout)), Truncated: len(result.Stdout) == 262144}, err
 }
 
 func (m *Manager) MySQLErrorLog(ctx context.Context, row DatabaseInstance, clear bool) (logview.Text, error) {
@@ -38,7 +38,7 @@ func (m *Manager) MySQLErrorLog(ctx context.Context, row DatabaseInstance, clear
 	if _, err := os.Stat(logPath); os.IsNotExist(err) {
 		return m.DatabaseInstanceLog(ctx, "mysql", row, "")
 	}
-	return logview.Read(logPath)
+	return logview.ReadRecent(logPath, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 }
 
 func (m *Manager) MongoInstanceLogPath(ctx context.Context, row DatabaseInstance) string {

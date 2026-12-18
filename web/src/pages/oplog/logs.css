@@ -108,14 +108,14 @@
 }
 
 .audit-operation-table .content-sized-fill .content-sized-cell {
-  min-width: 180px;
-  max-width: 340px;
+  min-width: 260px;
+  max-width: none;
 }
 
 .audit-log-target {
   display: block;
   width: 100%;
-  max-width: 340px;
+  max-width: none;
   padding: 0;
   border: 0;
   background: transparent;

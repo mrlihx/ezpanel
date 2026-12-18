@@ -1,5 +1,5 @@
 import { t as translate } from '../../i18n';
-import { useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Alert,
   App,
@@ -99,6 +99,8 @@ const labels: Record<Operation, string> = {
 export default function FileBrowser({
   initialPath,
   active,
+  focusName,
+  onFocused,
   blocked,
   clipboard,
   setClipboard,
@@ -109,6 +111,8 @@ export default function FileBrowser({
 }: {
   initialPath: string;
   active: boolean;
+  focusName?: string;
+  onFocused?: () => void;
   blocked: boolean;
   clipboard: Clipboard;
   setClipboard: (value: Clipboard) => void;
@@ -619,6 +623,22 @@ export default function FileBrowser({
     : (list.data?.list ?? []);
   const segments = path.split('/').filter(Boolean);
   const selectable = entries.filter((entry) => !entry.protected);
+  useEffect(() => {
+    if (!active || !focusName || !entries.length) return;
+    const target = entries.find((entry) => entry.name === focusName);
+    if (!target) return;
+    setSelection([target.path]);
+    onFocused?.();
+    window.requestAnimationFrame(() => {
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(target.path)
+          : target.path.replace(/"/g, '\\"');
+      document
+        .querySelector<HTMLElement>(`tr[data-row-key="${escaped}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }, [active, entries, focusName, onFocused]);
   const selectedEntries = selectable.filter((entry) =>
     selection.includes(entry.path),
   );

@@ -3,17 +3,16 @@ package software
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"ezpanel/internal/localize"
+	"ezpanel/internal/logview"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -418,45 +417,24 @@ func (m *Module) nginxErrorLog(c *gin.Context) {
 			files = append(files, gin.H{"path": path, "content": "", "notice": locale.Render(localize.New("panel.this_target_is_not_a_readable_absolute"))})
 			continue
 		}
-		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			if os.IsNotExist(err) {
-				files = append(files, gin.H{"path": path, "content": "", "notice": locale.Render(localize.New("panel.the_log_file_has_not_been_created"))})
-				continue
-			}
-			response.FailEvent(c, response.System, "api.could_not_read_nginx_error_log")
-			return
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			files = append(files, gin.H{"path": path, "content": "", "notice": locale.Render(localize.New("panel.the_log_file_has_not_been_created"))})
+			continue
 		}
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			file.Close()
-			response.FailEvent(c, response.Invalid, "api.error_log_target_is_not_a_normal")
-			return
-		}
-		start := max(int64(0), info.Size()-(128<<10))
-		_, err = file.Seek(start, io.SeekStart)
-		if err != nil {
-			file.Close()
-			response.FailEvent(c, response.System, "api.unable_to_locate_nginx_error_log")
-			return
-		}
-		data, err := io.ReadAll(io.LimitReader(file, 128<<10))
-		file.Close()
+		logText, err := logview.ReadRecent(path, logview.DefaultRecentAge, 128<<10)
 		if err != nil {
 			response.FailEvent(c, response.System, "api.could_not_read_nginx_error_log")
 			return
 		}
-		text := string(data)
-		if start > 0 {
-			if _, rest, ok := strings.Cut(text, "\n"); ok {
-				text = rest
-			}
-		}
-		lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		lines := strings.Split(strings.TrimSuffix(logText.Content, "\n"), "\n")
 		if len(lines) > 200 {
 			lines = lines[len(lines)-200:]
 		}
-		files = append(files, gin.H{"path": path, "content": strings.Join(lines, "\n"), "notice": locale.Render(localize.New("panel.shows_the_last_200_lines_reading_up"))})
+		content := strings.Join(lines, "\n")
+		if logText.Content == "" {
+			content = ""
+		}
+		files = append(files, gin.H{"path": path, "content": content, "size": logText.Size, "notice": locale.Render(localize.New("panel.shows_the_last_200_lines_reading_up"))})
 	}
 	response.OK(c, gin.H{"files": files, "notice": notice})
 }

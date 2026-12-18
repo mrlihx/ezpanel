@@ -29,6 +29,14 @@ type IPForm = {
   acceptRA: 'default' | 'yes' | 'no';
 };
 
+const backendLabels: Record<NonNullable<IPSettingsData['backend']>, string> = {
+  netplan: 'Netplan',
+  networkmanager: 'NetworkManager',
+  'systemd-networkd': 'systemd-networkd',
+  ifupdown: 'ifupdown (/etc/network/interfaces)',
+  readonly: 'Read-only',
+};
+
 export default function IPSettings({
   data,
   onChanged,
@@ -53,31 +61,33 @@ export default function IPSettings({
       ),
     onSettled: onChanged,
   });
-  if (!data.supported) {
-    return (
-      <Alert
-        showIcon
-        type="info"
-        message={translate('ui.netplan_and_d_bus_are_required_to_edit')}
-      />
-    );
-  }
   const devices = data.list ?? [];
+  const editable = data.editable ?? data.supported;
   const device = devices.find((item) => item.id === selected) ?? devices[0];
   if (!device) {
     return (
       <Alert
         showIcon
         type="info"
-        message={translate('ui.no_cable_card_managed_by_netplan_found')}
+        message={translate('ui.no_network_interface_found')}
       />
     );
   }
   const values = family === 4 ? device.ipv4 : device.ipv6;
   const busy = start.isPending || finish.isPending;
+  const backendLabel = data.backend
+    ? backendLabels[data.backend] ?? data.backend
+    : '';
   return (
     <Space direction="vertical" size={SPACING.lg} style={{ width: '100%' }}>
-      <Space wrap>
+      {!editable && (
+        <Alert
+          showIcon
+          type="info"
+          message={translate('ui.ip_backend_readonly_notice')}
+        />
+      )}
+      <Space wrap align="center">
         <Select
           aria-label={translate('ui.network_interface')}
           style={{ minWidth: 160 }}
@@ -97,6 +107,11 @@ export default function IPSettings({
             { label: 'IPv6', value: 6 },
           ]}
         />
+        {backendLabel && (
+          <Tag color={editable ? 'blue' : 'default'}>
+            {translate('ui.ip_network_backend')}: {backendLabel}
+          </Tag>
+        )}
       </Space>
       <Space wrap>
         {translate('ui.current_address')}
@@ -110,7 +125,7 @@ export default function IPSettings({
         labelCol={{ flex: LAYOUT.formLabelWidth }}
         wrapperCol={{ flex: 1, style: { minWidth: 0 } }}
         colon={false}
-        disabled={busy || !!data.trial}
+        disabled={!editable || busy || !!data.trial}
         initialValues={{
           ...values,
           enabled: values.enabled ?? true,
@@ -213,11 +228,13 @@ export default function IPSettings({
             )
           }
         </Form.Item>
-        <Form.Item label=" ">
-          <Button type="primary" htmlType="submit" loading={start.isPending}>
-            {translate('ui.trial_settings')}
-          </Button>
-        </Form.Item>
+        {editable && (
+          <Form.Item label=" ">
+            <Button type="primary" htmlType="submit" loading={start.isPending}>
+              {translate('ui.trial_settings')}
+            </Button>
+          </Form.Item>
+        )}
       </Form>
       {data.trial && (
         <Alert

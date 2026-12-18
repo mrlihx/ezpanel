@@ -218,7 +218,7 @@ func (m *Module) databaseInstanceLog(c *gin.Context) {
 	}
 	path := ""
 	if len(sources) > 0 && sources[0].ID == "file" {
-		out, err := logview.Read(sources[0].Path)
+		out, err := logview.ReadRecent(sources[0].Path, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 		if err != nil {
 			fail(c, err)
 			return

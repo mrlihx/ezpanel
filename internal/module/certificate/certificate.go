@@ -340,6 +340,11 @@ func (m *Module) delete(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var domains []string
+	_ = json.Unmarshal([]byte(row.Domains), &domains)
+	if len(domains) > 0 {
+		c.Set("panel.auditName", strings.Join(domains, ", "))
+	}
 	release, err := m.tasks.Acquire("certificate:" + row.ID)
 	if err != nil {
 		fail(c, err)

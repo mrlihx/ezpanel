@@ -165,6 +165,7 @@ func (m *Module) saveRule(c *gin.Context) {
 		response.FailError(c, response.Invalid, err)
 		return
 	}
+	c.Set("panel.auditName", in.Title)
 	name, _, err := m.checkTarget(ctx, in, time.Now())
 	if err != nil {
 		response.FailError(c, response.Invalid, err)

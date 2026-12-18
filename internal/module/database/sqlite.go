@@ -215,6 +215,7 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 		return
 	}
 	in.Path = strings.TrimSpace(in.Path)
+	c.Set("panel.auditName", in.Path)
 	policy, err := m.getSQLitePolicy()
 	if err != nil {
 		response.FailError(c, response.System, err)
@@ -281,6 +282,7 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 		response.FailEvent(c, response.System, "api.failed_to_save_sqlite_records")
 		return
 	}
+	c.Set("panel.auditName", fmt.Sprintf("%s (%s)", entry.Name, entry.Path))
 	response.OK(c, entry)
 }
 
@@ -298,6 +300,7 @@ func (m *Module) sqliteRemoveFile(c *gin.Context) {
 		}
 		// 保留登记 ID，让重新添加同一路径时仍能找到原备份。
 		list[i].Removed = true
+		c.Set("panel.auditName", fmt.Sprintf("%s (%s)", list[i].Name, list[i].Path))
 		if err := m.saveSQLiteEntries(list); err != nil {
 			response.FailEvent(c, response.System, "api.removal_of_records_failed")
 			return

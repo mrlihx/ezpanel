@@ -242,6 +242,11 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	// 6. 文件管理
 	if module == "file" {
 		switch {
+		case strings.HasSuffix(path, "/workspace") ||
+			strings.HasSuffix(path, "/size") ||
+			strings.HasSuffix(path, "/transfer/preview") ||
+			strings.HasSuffix(path, "/diff"):
+			return "file", "", true
 		case strings.HasSuffix(path, "/create"):
 			return "file", withBracket("audit.new_file_directory", name), false
 		case strings.HasSuffix(path, "/content"):
@@ -325,6 +330,8 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "auth", localize.Encode(localize.New("audit.close_double_factor_authentication_2fa")), false
 		case strings.Contains(path, "/sso/config"):
 			return "auth", localize.Encode(localize.New("audit.edit_single_sign_on_settings")), false
+		case strings.HasSuffix(path, "/login-alert"):
+			return "auth", localize.Encode(localize.New("audit.auth.login_alert")), false
 		case strings.HasSuffix(path, "/password"):
 			return "auth", localize.Encode(localize.New("audit.change_current_account_password")), false
 		default:
@@ -482,6 +489,10 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "security", withBracket("audit.configure_ssh_public_key", targetID), false
 		case strings.Contains(path, "/ssh/users"):
 			return "security", withBracket(defaultAuditCode(method, "audit.create_ssh_user", "audit.edit_ssh_user", "audit.delete_ssh_user", "audit.manage_ssh_user"), targetID), false
+		case strings.Contains(path, "/ssh/login-alert/logs") && method == "DELETE":
+			return "security", localize.Encode(localize.New("audit.security.clear_ssh_login_alert_logs")), false
+		case strings.Contains(path, "/ssh/login-alert"):
+			return "security", localize.Encode(localize.New("audit.security.ssh_login_alert")), false
 		case strings.Contains(path, "/ssh"):
 			return "security", localize.Encode(localize.New("audit.modify_ssh_security_settings")), false
 		case strings.Contains(path, "/fail2ban"):
@@ -510,7 +521,7 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 
 	// 12. 告警管理
 	if module == "alerts" {
-		targetID := firstNonEmpty(name, c.Param("id"))
+		targetID := firstNonEmpty(name, c.Param("id"), c.Param("kind"))
 		switch {
 		case strings.Contains(path, "/channels") && strings.HasSuffix(path, "/test"):
 			return "alerts", withBracket("audit.test_the_alarm_tunnel", targetID), false
@@ -518,8 +529,57 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "alerts", withBracket(defaultAuditCode(method, "audit.create_alert_channel", "audit.edit_alert_channel", "audit.delete_alert_channel", "audit.manage_alert_channel"), targetID), false
 		case strings.Contains(path, "/rules"):
 			return "alerts", withBracket(defaultAuditCode(method, "audit.create_alert_rule", "audit.edit_alert_rule", "audit.delete_alert_rule", "audit.manage_alert_rule"), targetID), false
+		case strings.Contains(path, "/templates") && strings.HasSuffix(path, "/reset"):
+			return "alerts", withBracket("audit.alerts.reset_template", targetID), false
+		case strings.Contains(path, "/templates"):
+			return "alerts", withBracket("audit.alerts.edit_template", targetID), false
+		case strings.Contains(path, "/uptime") && strings.HasSuffix(path, "/check"):
+			return "alerts", withBracket("audit.alerts.check_uptime", targetID), false
+		case strings.Contains(path, "/uptime"):
+			return "alerts", withBracket(defaultAuditCode(method, "audit.alerts.create_uptime", "audit.alerts.edit_uptime", "audit.alerts.delete_uptime", "audit.alerts.edit_uptime"), targetID), false
 		default:
 			return "alerts", withBracket(defaultAuditCode(method, "audit.create_alert_settings", "audit.edit_alert_settings", "audit.delete_alert_settings", "audit.manage_alert_settings"), targetID), false
+		}
+	}
+
+	// 12.5 域名托管
+	if module == "domain" {
+		switch {
+		case strings.HasSuffix(path, "/test") || strings.HasSuffix(path, "/remote-domains"):
+			return "domain", "", true
+		case strings.HasSuffix(path, "/expiry-alert"):
+			return "domain", localize.Encode(localize.New("audit.domain.save_expiry_alert")), false
+		}
+	}
+
+	// 12.6 多机管理
+	if module == "node" {
+		targetID := firstNonEmpty(name, c.Param("id"))
+		switch {
+		case strings.HasSuffix(path, "/test") || strings.HasSuffix(path, "/probe"):
+			return "node", "", true
+		case strings.Contains(path, "/alerts/config"):
+			return "node", localize.Encode(localize.New("audit.node.alerts")), false
+		case strings.Contains(path, "/alerts/check"):
+			return "node", localize.Encode(localize.New("audit.node.alerts_check")), false
+		case strings.HasSuffix(path, "/exec"):
+			return "node", localize.Encode(localize.New("audit.node.batch_exec")), false
+		case strings.Contains(path, "/groups"):
+			return "node", withBracket(defaultAuditCode(method, "audit.node.group_create", "audit.node.group_edit", "audit.node.group_delete", "audit.node.group_edit"), targetID), false
+		case strings.Contains(path, "/grants"):
+			return "node", withBracket("audit.node.grants", targetID), false
+		case strings.Contains(path, "/node-agent/token"):
+			return "node", localize.Encode(localize.New("audit.node.agent_token")), false
+		case strings.Contains(path, "/node-agent/config"):
+			return "node", localize.Encode(localize.New("audit.node.agent_config")), false
+		case strings.HasSuffix(path, "/upgrade"):
+			return "node", withBracket("audit.node.upgrade", targetID), false
+		case method == "POST":
+			return "node", withBracket("audit.node.add", targetID), false
+		case method == "PUT" || method == "PATCH":
+			return "node", withBracket("audit.node.edit", targetID), false
+		case method == "DELETE":
+			return "node", withBracket("audit.node.delete", targetID), false
 		}
 	}
 

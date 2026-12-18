@@ -44,6 +44,13 @@ export type IPFamilySettings = {
 };
 export type IPSettingsData = {
   supported: boolean;
+  editable?: boolean;
+  backend?:
+    | 'netplan'
+    | 'networkmanager'
+    | 'systemd-networkd'
+    | 'ifupdown'
+    | 'readonly';
   list?: {
     id: string;
     name: string;

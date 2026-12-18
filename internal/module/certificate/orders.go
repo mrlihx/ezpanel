@@ -166,6 +166,9 @@ func (m *Module) createOrder(c *gin.Context) {
 	if !response.Bind(c, &in) {
 		return
 	}
+	if len(in.Domains) > 0 {
+		c.Set("panel.auditName", strings.Join(in.Domains, ", "))
+	}
 	if in.Algorithm == "" {
 		in.Algorithm = "rsa2048"
 	}

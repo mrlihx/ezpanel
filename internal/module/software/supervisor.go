@@ -87,7 +87,7 @@ func (m *Module) supervisorLog(c *gin.Context) {
 		return
 	}
 	if c.Query("stream") != "true" {
-		text, err := logview.Read(path)
+		text, err := logview.ReadRecent(path, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)
 		if err != nil {
 			response.FailError(c, response.System, err)
 			return

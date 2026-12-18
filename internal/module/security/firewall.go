@@ -770,12 +770,45 @@ func validateRule(row *Rule) error {
 	}
 	return nil
 }
+func firewallRuleSummary(r Rule) string {
+	act := r.Policy
+	switch strings.ToLower(act) {
+	case "accept", "allow":
+		act = "放行"
+	case "drop", "reject", "deny":
+		act = "拒绝"
+	}
+	switch r.Kind {
+	case "port":
+		proto := strings.ToUpper(r.Protocol)
+		if proto == "" {
+			proto = "TCP"
+		}
+		if r.Peer != "" && r.Peer != "0.0.0.0/0" && r.Peer != "::/0" {
+			return fmt.Sprintf("%s %s %s (%s)", act, proto, r.Ports, r.Peer)
+		}
+		return fmt.Sprintf("%s %s %s", act, proto, r.Ports)
+	case "ip":
+		return fmt.Sprintf("%s IP %s", act, r.Peer)
+	case "region":
+		return fmt.Sprintf("%s 地区 %s", act, strings.ToUpper(r.Country))
+	case "forward":
+		return fmt.Sprintf("端口转发 %s → %s:%d", r.Ports, r.TargetIP, r.TargetPort)
+	default:
+		if r.Remark != "" {
+			return r.Remark
+		}
+		return strings.TrimSpace(fmt.Sprintf("%s %s %s", act, r.Ports, r.Peer))
+	}
+}
+
 func (m *Module) saveRule(c *gin.Context) {
 	var row Rule
 	if !response.Bind(c, &row) {
 		return
 	}
 	row.Country = strings.ToLower(row.Country)
+	c.Set("panel.auditName", firewallRuleSummary(row))
 	if err := validateRule(&row); err != nil {
 		response.FailError(c, response.Invalid, err)
 		return
@@ -841,6 +874,7 @@ func (m *Module) deleteRule(c *gin.Context) {
 	for _, row := range state.Rules {
 		if row.ID == c.Param("id") {
 			found = true
+			c.Set("panel.auditName", firewallRuleSummary(row))
 		} else {
 			rows = append(rows, row)
 		}
