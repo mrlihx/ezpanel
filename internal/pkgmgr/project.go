@@ -110,7 +110,11 @@ func (m *Manager) StartProject(ctx context.Context, id, kind string, runtime Run
 		args = append(args, "-p", net.JoinHostPort(bind, strconv.Itoa(hostPort))+":"+portText+"/tcp", "-e", "PORT="+portText)
 		if kind == "java" {
 			// Spring Boot 默认使用项目端口，其他 Java 服务也可读取 PORT。
-			args = append(args, "-e", "SERVER_PORT="+strconv.Itoa(port))
+			args = append(args, "-e", "SERVER_PORT="+portText)
+		}
+		if kind == "dotnet" {
+			// ASP.NET Core 默认绑定到 0.0.0.0 与项目端口，用户可在环境变量中自行覆盖。
+			args = append(args, "-e", "ASPNETCORE_URLS=http://0.0.0.0:"+portText, "-e", "ASPNETCORE_HTTP_PORTS="+portText)
 		}
 	}
 	for line := range strings.SplitSeq(environment, "\n") {

@@ -22,17 +22,19 @@ var wsgiEntry = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-
 var tomcatContextPath = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)
 
 const (
-	goBinaryCommand = `exec "$PROJECT_FILE"`
-	goSourceCommand = `GO111MODULE="${GO111MODULE:-auto}" exec go run "${PROJECT_FILE%/*}"`
-	javaJarCommand  = `exec java -jar "$PROJECT_FILE"`
-	tomcatCommand   = `cp -- "$PROJECT_FILE" "/usr/local/tomcat/webapps/$EZPANEL_TOMCAT_WAR" && exec catalina.sh run`
+	goBinaryCommand  = `exec "$PROJECT_FILE"`
+	goSourceCommand  = `GO111MODULE="${GO111MODULE:-auto}" exec go run "${PROJECT_FILE%/*}"`
+	javaJarCommand   = `exec java -jar "$PROJECT_FILE"`
+	dotnetDllCommand = `exec dotnet "$PROJECT_FILE"`
+	bunFileCommand   = `exec bun run "$PROJECT_FILE"`
+	tomcatCommand    = `cp -- "$PROJECT_FILE" "/usr/local/tomcat/webapps/$EZPANEL_TOMCAT_WAR" && exec catalina.sh run`
 )
 
 func (in *input) validateRuntime(old store.Website) error {
 	in.RuntimeEntry = strings.TrimSpace(in.RuntimeEntry)
 	in.RuntimeCommand = strings.TrimSpace(in.RuntimeCommand)
 	in.RuntimeLaunch = strings.TrimSpace(in.RuntimeLaunch)
-	if (in.ProjectType != "go" && in.ProjectType != "nodejs" && in.ProjectType != "java") ||
+	if (in.ProjectType != "go" && in.ProjectType != "nodejs" && in.ProjectType != "java" && in.ProjectType != "dotnet" && in.ProjectType != "bun") ||
 		(in.ProjectType == "java" && in.RuntimeLaunch != "file" && in.RuntimeLaunch != "tomcat") {
 		in.RuntimeFile = ""
 	} else if in.RuntimeFile != "" {
@@ -55,6 +57,16 @@ func (in *input) validateRuntime(old store.Website) error {
 				if filepath.Ext(in.RuntimeFile) == ".go" {
 					in.RuntimeCommand = goSourceCommand
 				}
+			}
+		}
+		if in.ProjectType == "dotnet" {
+			if in.RuntimeCommand == "" || in.RuntimeCommand == dotnetDllCommand {
+				in.RuntimeCommand = dotnetDllCommand
+			}
+		}
+		if in.ProjectType == "bun" {
+			if in.RuntimeCommand == "" || in.RuntimeCommand == bunFileCommand {
+				in.RuntimeCommand = bunFileCommand
 			}
 		}
 	}

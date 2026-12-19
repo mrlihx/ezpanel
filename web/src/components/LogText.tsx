@@ -5,12 +5,32 @@ import {
   ArrowDownToLine,
   Check,
   Copy,
+  Download,
   Maximize2,
   Minimize2,
   WrapText,
 } from 'lucide-react';
 import { useLogScroll } from '../hooks/useLogScroll';
 import { MONO_FONT, TERMINAL_COLORS } from '../styles/tokens';
+
+function copyTextFallback(text: string): boolean {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.left = '-9999px';
+  area.style.top = '0';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
+}
 
 export default function LogText({
   children,
@@ -35,13 +55,38 @@ export default function LogText({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [fullscreen]);
 
+  const markCopied = () => {
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+
   const handleCopy = () => {
     const text = ref.current?.textContent ?? '';
     if (!text) return;
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(markCopied)
+        .catch(() => {
+          if (copyTextFallback(text)) markCopied();
+        });
+      return;
+    }
+    if (copyTextFallback(text)) markCopied();
+  };
+
+  const handleDownload = () => {
+    const text = ref.current?.textContent ?? '';
+    if (!text) return;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ezpanel-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.log`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleScrollBottom = () => {
@@ -87,6 +132,15 @@ export default function LogText({
           onClick={() => setWrap((v) => !v)}
         >
           <WrapText size={13} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          className="panel-log-tool-btn"
+          title="下载日志"
+          aria-label="下载日志"
+          onClick={handleDownload}
+        >
+          <Download size={13} strokeWidth={2} />
         </button>
         <button
           type="button"

@@ -11,7 +11,7 @@ import {
 } from './projectDialogs';
 
 export function executableProjectDialogs(
-  runtime: 'go' | 'java',
+  runtime: 'go' | 'java' | 'dotnet' | 'bun',
   label: string,
 ) {
   function AddModal({ pending, error, onClose, onCreate }: AddProjectProps) {

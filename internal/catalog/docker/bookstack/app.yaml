@@ -1,0 +1,17 @@
+id: bookstack
+name: BookStack
+category: 建站/博客
+description: 结构清晰、开箱即用的开源团队知识库与文档系统，支持书架/书籍/章节多级目录与 Markdown 编辑。
+image: lscr.io/linuxserver/bookstack:latest
+defaultPort: 6875
+publicUrlKey: APP_URL
+envFields:
+  - label: 访问地址
+    key: APP_URL
+    defaultValue: http://127.0.0.1:6875
+    required: true
+  - label: 数据库密码
+    key: DB_PASS
+    secret: true
+    autoGenerate: true
+    required: true

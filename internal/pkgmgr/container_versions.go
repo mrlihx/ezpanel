@@ -52,6 +52,12 @@ func runtimeTagVersion(id, tag string, candidate Release) string {
 		}
 		return ""
 	}
+	if id == "dotnet" {
+		if containerPatchTag.MatchString(tag) {
+			return tag
+		}
+		return ""
+	}
 	_, currentTag, _ := strings.Cut(candidate.URL, ":")
 	suffix := strings.TrimPrefix(currentTag, candidate.Version)
 	version, ok := strings.CutSuffix(tag, suffix)
@@ -211,7 +217,11 @@ func (m *Manager) refreshContainerVersions(ctx context.Context, id string, relea
 		}
 		break
 	}
-	if IsRuntimeEnvironment(id) || sampleRepo == "" || !m.refreshFromMirrors(ctx, id, sampleImage, sampleNS, sampleRepo, best) {
+	if id == "dotnet" {
+		if err := m.refreshDotnetFromMCR(ctx, best); err != nil {
+			return err
+		}
+	} else if IsRuntimeEnvironment(id) || sampleRepo == "" || !m.refreshFromMirrors(ctx, id, sampleImage, sampleNS, sampleRepo, best) {
 		pattern := containerTagPattern(id)
 		for branch, candidate := range best {
 			image, _, _ := strings.Cut(candidate.URL, ":")
@@ -286,6 +296,35 @@ func (m *Manager) refreshContainerVersions(ctx context.Context, id string, relea
 	return nil
 }
 
+func (m *Manager) refreshDotnetFromMCR(ctx context.Context, best map[string]Release) error {
+	data, err := m.sourceRequest(ctx, "https://mcr.microsoft.com/v2/dotnet/aspnet/tags/list", 8<<20)
+	if err != nil {
+		return err
+	}
+	var payload struct {
+		Tags []string `json:"tags"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return err
+	}
+	for _, tag := range payload.Tags {
+		if !containerPatchTag.MatchString(tag) {
+			continue
+		}
+		branch := containerBranch("dotnet", tag)
+		candidate, ok := best[branch]
+		if !ok {
+			continue
+		}
+		if newerContainerRelease("dotnet", tag, candidate.Version) {
+			candidate.Version = tag
+			candidate.URL = "mcr.microsoft.com/dotnet/aspnet:" + tag
+			best[branch] = candidate
+		}
+	}
+	return nil
+}
+
 func (m *Manager) refreshLock(id string) *sync.Mutex {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
@@ -345,7 +384,7 @@ func (m *Manager) publishedContainerReleases(ctx context.Context, id string, ref
 			out = append(out, latest)
 			seen[latest.Version] = true
 		}
-		if IsRuntimeEnvironment(id) && id != "java" && !seen[row.Version] {
+		if IsRuntimeEnvironment(id) && id != "java" && id != "dotnet" && id != "bun" && !seen[row.Version] {
 			out = append(out, row)
 			seen[row.Version] = true
 		}

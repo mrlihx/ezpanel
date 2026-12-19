@@ -1207,8 +1207,18 @@ body:has(.panel-log-box-host--fullscreen) {
 /* ============ 移动端日志框右上角悬浮全屏按钮 & 全屏视图 ============ */
 .panel-log-box-host {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.panel-log-box-host > .panel-scroll-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
 }
 
 .panel-log-box-host--fullscreen {

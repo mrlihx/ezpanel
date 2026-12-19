@@ -23,6 +23,8 @@ var trustedCompose = map[string]string{
 	"crossdesk-server": "2e70002952a42d554d23e9b16976992822a2c92ccebc7095b9de89bcdb68e0eb",
 	"jsonhero":         "7154f251b1c068156519f6d382e98d86545ddf590bb62c3cd0385035129701f9",
 	"openvpn":          "419c31575423a5a8578e4c82b929d727ff52b87ed78d769707b9a660ba210895",
+	"dozzle":           "98dbc296ccbcb3102f7c32930e00ac623ad36a368faaacaf9bf1ccccad9753ad",
+	"wg-easy":          "3df10c3c963493b3ba4fa153e4f20910e02a929f7a5d4205b9b13ff36717c289",
 }
 
 var composeVolumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)

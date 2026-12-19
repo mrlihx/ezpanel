@@ -1,0 +1,7 @@
+id: dozzle
+name: Dozzle
+category: 开发/运维
+description: 极轻量级 Docker 容器实时日志 Web 查看器，支持多容器并行查看、关键词搜索与低内存运行。
+image: amir20/dozzle:latest
+defaultPort: 8080
+requirements: 仅以只读方式挂载 /var/run/docker.sock 用于读取容器实时日志。

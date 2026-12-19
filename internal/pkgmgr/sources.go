@@ -64,7 +64,7 @@ func DefaultGitHubMirrors() []string {
 }
 
 func SupportsGitHubProxy(id string) bool {
-	return id == "syncthing" || id == "frp"
+	return id == "syncthing" || id == "frp" || id == "cloudflared"
 }
 
 func ValidateGitHubProxy(raw string) (string, error) {
@@ -91,7 +91,7 @@ func SourceOptions(id string) []SourceOption {
 	if UsesDocker(id) {
 		return []SourceOption{{"official", "software.source.docker_hub"}, {"custom", "software.source.custom"}, {"registry", "software.source.registry"}}
 	}
-	if id == "phpmyadmin" || id == "frp" || id == "syncthing" {
+	if id == "phpmyadmin" || id == "frp" || id == "syncthing" || id == "cloudflared" || id == "tailscale" {
 		return rows
 	}
 	switch id {
@@ -109,6 +109,18 @@ func (m *Manager) InstalledSource(id string) SourceSelection {
 				rec.Source.Source = "official"
 				rec.Source.Mirror = ""
 			}
+			return rec.Source
+		}
+		return SourceSelection{Source: "official"}
+	}
+	if id == "cloudflared" {
+		if rec, e := m.readCloudflaredRecord(); e == nil && rec.Source.Source != "" {
+			return rec.Source
+		}
+		return SourceSelection{Source: "official"}
+	}
+	if id == "tailscale" {
+		if rec, e := m.readTailscaleRecord(); e == nil && rec.Source.Source != "" {
 			return rec.Source
 		}
 		return SourceSelection{Source: "official"}
@@ -192,6 +204,12 @@ func (m *Manager) repository(id string, selected ...SourceSelection) repository 
 	case "syncthing":
 		r.label = "Syncthing 官方源"
 		r.index = "https://api.github.com/repos/syncthing/syncthing/releases?per_page=30"
+	case "cloudflared":
+		r.label = "Cloudflare 官方源"
+		r.index = "https://api.github.com/repos/cloudflare/cloudflared/releases?per_page=20"
+	case "tailscale":
+		r.label = "Tailscale 官方源"
+		r.index = "https://pkgs.tailscale.com/stable/?mode=json"
 	case "phpmyadmin":
 		r.label = "phpMyAdmin官方源"
 		r.index = "https://www.phpmyadmin.net/home_page/version.json"
@@ -504,7 +522,13 @@ func (m *Manager) Releases(ctx context.Context, id string, refresh bool, selecte
 	if e == nil && id == "syncthing" {
 		rows, e = syncthingReleases(b, r.key, r.label, r.base)
 	}
-	if e == nil && id != "phpmyadmin" && id != "frp" && id != "syncthing" {
+	if e == nil && id == "cloudflared" {
+		rows, e = cloudflaredReleases(b)
+	}
+	if e == nil && id == "tailscale" {
+		rows, e = tailscaleReleases(b)
+	}
+	if e == nil && id != "phpmyadmin" && id != "frp" && id != "syncthing" && id != "cloudflared" && id != "tailscale" {
 		name := id
 		if id == "mysql-client" {
 			name = "mysql"

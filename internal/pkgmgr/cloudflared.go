@@ -1,0 +1,442 @@
+package pkgmgr
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+	"unicode"
+
+	"ezpanel/internal/localize"
+)
+
+const cloudflaredUnitName = "ezpanel-cloudflared.service"
+
+type cloudflaredRecord struct {
+	Version string          `json:"version"`
+	Source  SourceSelection `json:"source"`
+}
+
+type CloudflaredConfig struct {
+	HasToken  bool   `json:"hasToken"`
+	ExtraArgs string `json:"extraArgs"`
+	LogPath   string `json:"logPath"`
+	EnvPath   string `json:"envPath"`
+}
+
+func (m *Manager) CloudflaredBinary() string {
+	return filepath.Join(m.layout().AppDir("cloudflared"), "bin", "cloudflared")
+}
+
+func (m *Manager) CloudflaredEnvPath() string {
+	return filepath.Join(m.layout().AppDir("cloudflared"), "cloudflared.env")
+}
+
+func (m *Manager) CloudflaredLogPath() string {
+	return filepath.Join(m.layout().AppLogDir("cloudflared"), "cloudflared.log")
+}
+
+func (m *Manager) cloudflaredRecordPath() string {
+	return filepath.Join(m.layout().AppDir("cloudflared"), ".cloudflared.json")
+}
+
+func (m *Manager) readCloudflaredRecord() (cloudflaredRecord, error) {
+	var rec cloudflaredRecord
+	raw, err := os.ReadFile(m.cloudflaredRecordPath())
+	if err != nil {
+		return rec, err
+	}
+	err = json.Unmarshal(raw, &rec)
+	return rec, err
+}
+
+func (m *Manager) writeCloudflaredRecord(rec cloudflaredRecord) error {
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(m.cloudflaredRecordPath(), data, 0600)
+}
+
+func cloudflaredAssetName() string {
+	arch := "amd64"
+	if runtime.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	return "cloudflared-linux-" + arch
+}
+
+func cloudflaredReleases(body []byte) ([]Release, error) {
+	var items []struct {
+		TagName    string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
+		Assets     []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(body, &items); err != nil {
+		return nil, err
+	}
+	wantAsset := cloudflaredAssetName()
+	rows := make([]Release, 0, len(items))
+	for _, item := range items {
+		if item.Draft || item.Prerelease {
+			continue
+		}
+		ver := strings.TrimPrefix(strings.TrimSpace(item.TagName), "v")
+		if ver == "" {
+			continue
+		}
+		for _, asset := range item.Assets {
+			if asset.Name == wantAsset && asset.BrowserDownloadURL != "" {
+				rows = append(rows, Release{
+					Version: ver,
+					Source:  "Cloudflare 官方源",
+					Method:  "binary",
+					URL:     asset.BrowserDownloadURL,
+				})
+				break
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return nil, errors.New("未找到适用于当前架构的 cloudflared 发布版本")
+	}
+	return rows, nil
+}
+
+func cloudflaredUnitContent(binary, envFile, logPath, workDir string) string {
+	return fmt.Sprintf(`[Unit]
+Description=EzPanel Cloudflare Tunnel (cloudflared)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%s
+EnvironmentFile=-%s
+ExecStart=/bin/sh -ec 'if [ -z "$${TUNNEL_TOKEN:-}" ]; then echo "TUNNEL_TOKEN 未配置" >&2; exit 1; fi; exec %s tunnel --no-autoupdate --logfile %s run $${EXTRA_ARGS:-}'
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+`, workDir, envFile, binary, logPath)
+}
+
+func (m *Manager) cloudflaredStatus(ctx context.Context) (State, error) {
+	a, _ := app("cloudflared")
+	state := State{
+		ID:          a.id,
+		Name:        a.name,
+		Category:    a.category,
+		Description: a.description,
+		PkgManager:  "Cloudflare 官方源",
+		InstallDir:  m.layout().AppDir("cloudflared"),
+		Unit:        cloudflaredUnitName,
+	}
+	bin := m.CloudflaredBinary()
+	if _, err := os.Stat(bin); err == nil {
+		state.Installed = true
+		var ver string
+		if rec, err := m.readCloudflaredRecord(); err == nil && rec.Version != "" {
+			ver = rec.Version
+		} else if out, err := m.Run(ctx, 5*time.Second, nil, bin, "--version"); err == nil {
+			ver = versionPattern.FindString(out.Stdout + " " + out.Stderr)
+		}
+		if ver != "" {
+			state.Version = &ver
+			state.InstalledVersions = []string{ver}
+		}
+		out, err := m.Run(ctx, 5*time.Second, nil, "systemctl", "is-active", cloudflaredUnitName)
+		running := err == nil && strings.TrimSpace(out.Stdout) == "active"
+		state.Running = &running
+	}
+	state.Manageable = state.Installed
+	state.Uninstallable = state.Installed
+	state.Updateable = state.Installed
+	state.Installable = !state.Installed
+	info := m.VersionInfo("cloudflared", m.InstalledSource("cloudflared"))
+	state.UpdateNotice = info.Notice
+	for _, release := range info.List {
+		if state.Version != nil && newer(release.Version, *state.Version) &&
+			(state.UpdateVersion == "" || newer(release.Version, state.UpdateVersion)) {
+			state.UpdateVersion = release.Version
+		}
+	}
+	return state, nil
+}
+
+func (m *Manager) installCloudflared(ctx context.Context, version string, updating bool, log func(string), selected ...SourceSelection) (State, error) {
+	if log == nil {
+		log = func(string) {}
+	}
+	err := m.ApplicationChange("cloudflared", func() error {
+		choice := m.InstalledSource("cloudflared")
+		if len(selected) > 0 && selected[0].Source != "" {
+			choice = selected[0]
+		}
+		if choice.Source == "" {
+			choice.Source = "official"
+		}
+		releases, relErr := m.Releases(ctx, "cloudflared", false, choice)
+		var target Release
+		if relErr == nil && len(releases) > 0 {
+			target = releases[0]
+			if strings.TrimSpace(version) != "" {
+				for _, r := range releases {
+					if r.Version == strings.TrimSpace(version) {
+						target = r
+						break
+					}
+				}
+			}
+		} else {
+			// GitHub API 限流时兜底使用 latest 直链。
+			target = Release{
+				Version: "latest",
+				URL:     "https://github.com/cloudflare/cloudflared/releases/latest/download/" + cloudflaredAssetName(),
+			}
+		}
+
+		dlURL := applyGitHubProxy(target.URL, choice.GitHubProxy)
+		log(fmt.Sprintf("正在下载 cloudflared %s ...", target.Version))
+		root := m.layout().AppDir("cloudflared")
+		binDir := filepath.Join(root, "bin")
+		logDir := m.layout().AppLogDir("cloudflared")
+		if err := os.MkdirAll(binDir, 0755); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(logDir, 0755); err != nil {
+			return err
+		}
+
+		tmpPath := filepath.Join(binDir, ".cloudflared.download")
+		defer os.Remove(tmpPath)
+		if err := m.downloadFileHTTP(ctx, dlURL, tmpPath, 150<<20); err != nil {
+			return fmt.Errorf("下载 cloudflared 失败: %w", err)
+		}
+		if err := os.Chmod(tmpPath, 0755); err != nil {
+			return err
+		}
+		if updating {
+			_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "stop", cloudflaredUnitName)
+		}
+		binPath := m.CloudflaredBinary()
+		if err := os.Rename(tmpPath, binPath); err != nil {
+			return err
+		}
+		_ = os.Remove("/usr/local/bin/cloudflared")
+		_ = os.Symlink(binPath, "/usr/local/bin/cloudflared")
+
+		if target.Version == "latest" {
+			if out, err := m.Run(ctx, 5*time.Second, nil, binPath, "--version"); err == nil {
+				if match := versionPattern.FindString(out.Stdout + " " + out.Stderr); match != "" {
+					target.Version = match
+				}
+			}
+		}
+		if _, err := os.Stat(m.CloudflaredEnvPath()); errors.Is(err, os.ErrNotExist) {
+			_ = writeFileAtomic(m.CloudflaredEnvPath(), []byte("# Cloudflare Tunnel 配置文件\nTUNNEL_TOKEN=\nEXTRA_ARGS=\n"), 0600)
+		}
+		unit := cloudflaredUnitContent(binPath, m.CloudflaredEnvPath(), m.CloudflaredLogPath(), root)
+		if err := writeFileAtomic("/etc/systemd/system/"+cloudflaredUnitName, []byte(unit), 0644); err != nil {
+			return err
+		}
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
+		if err := m.writeCloudflaredRecord(cloudflaredRecord{Version: target.Version, Source: choice}); err != nil {
+			return err
+		}
+		if updating {
+			if cfg, err := m.CloudflaredConfig(); err == nil && cfg.HasToken {
+				_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "restart", cloudflaredUnitName)
+			}
+		}
+		log(fmt.Sprintf("cloudflared %s 安装完成，请在设置中填入 Tunnel Token 后启动服务", target.Version))
+		return nil
+	})
+	if err != nil {
+		return State{}, err
+	}
+	return m.cloudflaredStatus(ctx)
+}
+
+func (m *Manager) removeCloudflared(ctx context.Context) (State, error) {
+	err := m.ApplicationChange("cloudflared", func() error {
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "disable", "--now", cloudflaredUnitName)
+		_ = os.Remove("/etc/systemd/system/" + cloudflaredUnitName)
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
+		_ = os.Remove("/usr/local/bin/cloudflared")
+		return os.RemoveAll(m.layout().AppDir("cloudflared"))
+	})
+	if err != nil {
+		return State{}, err
+	}
+	return m.cloudflaredStatus(ctx)
+}
+
+func (m *Manager) cloudflaredService(ctx context.Context, action string) (State, error) {
+	if !contains([]string{"start", "stop", "restart"}, action) {
+		return State{}, ErrUnsupported
+	}
+	if action != "stop" {
+		if cfg, err := m.CloudflaredConfig(); err == nil && !cfg.HasToken {
+			return State{}, errors.New("请先在隧道配置中填入 Cloudflare Tunnel Token 后再启动")
+		}
+	}
+	if action == "start" || action == "restart" {
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "enable", cloudflaredUnitName)
+	}
+	if out, err := m.Run(ctx, 20*time.Second, nil, "systemctl", action, cloudflaredUnitName); err != nil {
+		msg := strings.TrimSpace(out.Stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return State{}, fmt.Errorf("操作 cloudflared 服务失败: %s", msg)
+	}
+	return m.cloudflaredStatus(ctx)
+}
+
+func (m *Manager) CloudflaredConfig() (CloudflaredConfig, error) {
+	cfg := CloudflaredConfig{
+		LogPath: m.CloudflaredLogPath(),
+		EnvPath: m.CloudflaredEnvPath(),
+	}
+	raw, err := os.ReadFile(m.CloudflaredEnvPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, nil
+		}
+		return cfg, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		switch strings.TrimSpace(k) {
+		case "TUNNEL_TOKEN":
+			cfg.HasToken = v != ""
+		case "EXTRA_ARGS":
+			cfg.ExtraArgs = v
+		}
+	}
+	return cfg, nil
+}
+
+func (m *Manager) SaveCloudflaredConfig(ctx context.Context, token string, clearToken bool, extraArgs string, restart bool) (CloudflaredConfig, error) {
+	token = strings.TrimSpace(token)
+	extraArgs = strings.TrimSpace(extraArgs)
+	if clearToken && token != "" {
+		return CloudflaredConfig{}, errors.New("清除已有 Token 时不能同时填写新 Token")
+	}
+	if strings.IndexFunc(token, unicode.IsControl) >= 0 || strings.ContainsAny(token, " \t'\"`$;|&<>") {
+		return CloudflaredConfig{}, errors.New("Tunnel Token 格式无效")
+	}
+	if strings.IndexFunc(extraArgs, unicode.IsControl) >= 0 || strings.ContainsAny(extraArgs, "`$;|&<>") {
+		return CloudflaredConfig{}, errors.New("附加参数包含非法字符")
+	}
+
+	existingToken := ""
+	if raw, err := os.ReadFile(m.CloudflaredEnvPath()); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.TrimSpace(k) == "TUNNEL_TOKEN" {
+				existingToken = strings.Trim(strings.TrimSpace(v), `"'`)
+			}
+		}
+	}
+	finalToken := existingToken
+	if clearToken {
+		finalToken = ""
+	} else if token != "" {
+		finalToken = token
+	}
+
+	content := fmt.Sprintf("# Cloudflare Tunnel 配置文件\nTUNNEL_TOKEN=%s\nEXTRA_ARGS=%s\n", finalToken, extraArgs)
+	if err := os.MkdirAll(filepath.Dir(m.CloudflaredEnvPath()), 0755); err != nil {
+		return CloudflaredConfig{}, err
+	}
+	if err := writeFileAtomic(m.CloudflaredEnvPath(), []byte(content), 0600); err != nil {
+		return CloudflaredConfig{}, err
+	}
+	if restart && finalToken != "" {
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "enable", cloudflaredUnitName)
+		if out, err := m.Run(ctx, 20*time.Second, nil, "systemctl", "restart", cloudflaredUnitName); err != nil {
+			return CloudflaredConfig{}, fmt.Errorf("配置已保存，但重启服务失败: %s", strings.TrimSpace(out.Stderr))
+		}
+	}
+	return m.CloudflaredConfig()
+}
+
+func (m *Manager) downloadFileHTTP(ctx context.Context, rawURL, dstPath string, maxBytes int64) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "EzPanel/1.0")
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return localize.Error("error.download_failed_with_status", fmt.Sprintf("%d", resp.StatusCode))
+	}
+	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes)); err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func applyGitHubProxy(rawURL, proxy string) string {
+	proxy = strings.TrimRight(strings.TrimSpace(proxy), "/")
+	if proxy == "" || !strings.HasPrefix(rawURL, "https://github.com/") {
+		return rawURL
+	}
+	return proxy + "/" + rawURL
+}
+
+func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dst)
+}

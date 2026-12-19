@@ -1,0 +1,446 @@
+package pkgmgr
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	tailscaleUnitName   = "ezpanel-tailscaled.service"
+	tailscaleSocketPath = "/run/tailscale/tailscaled.sock"
+	tailscaleFallbackV  = "1.82.5"
+)
+
+type tailscaleRecord struct {
+	Version string          `json:"version"`
+	Source  SourceSelection `json:"source"`
+}
+
+type TailscaleNetStatus struct {
+	Installed    bool     `json:"installed"`
+	Running      bool     `json:"running"`
+	BackendState string   `json:"backendState"`
+	HostName     string   `json:"hostName,omitempty"`
+	TailnetName  string   `json:"tailnetName,omitempty"`
+	TailscaleIPs []string `json:"tailscaleIps,omitempty"`
+	AuthURL      string   `json:"authUrl,omitempty"`
+	LogPath      string   `json:"logPath"`
+}
+
+type TailscaleUpInput struct {
+	AuthKey           string `json:"authKey"`
+	LoginServer       string `json:"loginServer"`
+	Hostname          string `json:"hostname"`
+	AcceptRoutes      bool   `json:"acceptRoutes"`
+	AdvertiseRoutes   string `json:"advertiseRoutes"`
+	AdvertiseExitNode bool   `json:"advertiseExitNode"`
+}
+
+func (m *Manager) TailscaleBinary() string {
+	return filepath.Join(m.layout().AppDir("tailscale"), "bin", "tailscale")
+}
+
+func (m *Manager) TailscaledBinary() string {
+	return filepath.Join(m.layout().AppDir("tailscale"), "bin", "tailscaled")
+}
+
+func (m *Manager) TailscaleStatePath() string {
+	return filepath.Join(m.layout().AppDir("tailscale"), "state", "tailscaled.state")
+}
+
+func (m *Manager) TailscaleLogPath() string {
+	return filepath.Join(m.layout().AppLogDir("tailscale"), "tailscaled.log")
+}
+
+func (m *Manager) tailscaleRecordPath() string {
+	return filepath.Join(m.layout().AppDir("tailscale"), ".tailscale.json")
+}
+
+func (m *Manager) readTailscaleRecord() (tailscaleRecord, error) {
+	var rec tailscaleRecord
+	raw, err := os.ReadFile(m.tailscaleRecordPath())
+	if err != nil {
+		return rec, err
+	}
+	err = json.Unmarshal(raw, &rec)
+	return rec, err
+}
+
+func (m *Manager) writeTailscaleRecord(rec tailscaleRecord) error {
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(m.tailscaleRecordPath(), data, 0600)
+}
+
+func tailscaleArch() string {
+	if runtime.GOARCH == "arm64" {
+		return "arm64"
+	}
+	return "amd64"
+}
+
+func tailscaleReleases(body []byte) ([]Release, error) {
+	var info struct {
+		Version  string            `json:"Version"`
+		Tarballs map[string]string `json:"Tarballs"`
+	}
+	if err := json.Unmarshal(body, &info); err != nil {
+		return nil, err
+	}
+	arch := tailscaleArch()
+	tarball := info.Tarballs[arch]
+	ver := strings.TrimSpace(info.Version)
+	if ver == "" || tarball == "" {
+		return nil, errors.New("未找到适用于当前架构的 Tailscale 发行包")
+	}
+	return []Release{
+		{
+			Version: ver,
+			Source:  "Tailscale 官方源",
+			Method:  "binary",
+			URL:     "https://pkgs.tailscale.com/stable/" + strings.TrimPrefix(tarball, "/"),
+		},
+	}, nil
+}
+
+func tailscaleUnitContent(tailscaledBin, statePath, logPath, workDir string) string {
+	return fmt.Sprintf(`[Unit]
+Description=EzPanel Tailscale node agent (tailscaled)
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=simple
+WorkingDirectory=%s
+RuntimeDirectory=tailscale
+ExecStart=/bin/sh -ec 'exec %s --state=%s --socket=%s --port=41641 >> %s 2>&1'
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+`, workDir, tailscaledBin, statePath, tailscaleSocketPath, logPath)
+}
+
+func (m *Manager) tailscaleStatus(ctx context.Context) (State, error) {
+	a, _ := app("tailscale")
+	state := State{
+		ID:          a.id,
+		Name:        a.name,
+		Category:    a.category,
+		Description: a.description,
+		PkgManager:  "Tailscale 官方源",
+		InstallDir:  m.layout().AppDir("tailscale"),
+		Unit:        tailscaleUnitName,
+	}
+	bin := m.TailscaleBinary()
+	if _, err := os.Stat(bin); err == nil {
+		state.Installed = true
+		var ver string
+		if rec, err := m.readTailscaleRecord(); err == nil && rec.Version != "" {
+			ver = rec.Version
+		} else if out, err := m.Run(ctx, 5*time.Second, nil, bin, "version"); err == nil {
+			ver = versionPattern.FindString(out.Stdout)
+		}
+		if ver != "" {
+			state.Version = &ver
+			state.InstalledVersions = []string{ver}
+		}
+		out, err := m.Run(ctx, 5*time.Second, nil, "systemctl", "is-active", tailscaleUnitName)
+		running := err == nil && strings.TrimSpace(out.Stdout) == "active"
+		state.Running = &running
+	}
+	state.Manageable = state.Installed
+	state.Uninstallable = state.Installed
+	state.Updateable = state.Installed
+	state.Installable = !state.Installed
+	info := m.VersionInfo("tailscale", m.InstalledSource("tailscale"))
+	state.UpdateNotice = info.Notice
+	for _, release := range info.List {
+		if state.Version != nil && newer(release.Version, *state.Version) &&
+			(state.UpdateVersion == "" || newer(release.Version, state.UpdateVersion)) {
+			state.UpdateVersion = release.Version
+		}
+	}
+	return state, nil
+}
+
+func extractTailscaleTarball(tgzPath, binDir string) error {
+	f, err := os.Open(tgzPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	found := map[string]bool{}
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		base := filepath.Base(hdr.Name)
+		if base != "tailscale" && base != "tailscaled" {
+			continue
+		}
+		dst := filepath.Join(binDir, "."+base+".next")
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, io.LimitReader(tr, 200<<20)); err != nil {
+			_ = out.Close()
+			_ = os.Remove(dst)
+			return err
+		}
+		if err := out.Close(); err != nil {
+			_ = os.Remove(dst)
+			return err
+		}
+		if err := os.Rename(dst, filepath.Join(binDir, base)); err != nil {
+			return err
+		}
+		found[base] = true
+	}
+	if !found["tailscale"] || !found["tailscaled"] {
+		return errors.New("压缩包中缺少 tailscale 或 tailscaled 可执行文件")
+	}
+	return nil
+}
+
+func (m *Manager) installTailscale(ctx context.Context, version string, updating bool, log func(string), selected ...SourceSelection) (State, error) {
+	if log == nil {
+		log = func(string) {}
+	}
+	err := m.ApplicationChange("tailscale", func() error {
+		choice := m.InstalledSource("tailscale")
+		if len(selected) > 0 && selected[0].Source != "" {
+			choice = selected[0]
+		}
+		if choice.Source == "" {
+			choice.Source = "official"
+		}
+		releases, relErr := m.Releases(ctx, "tailscale", false, choice)
+		var target Release
+		if relErr == nil && len(releases) > 0 {
+			target = releases[0]
+			if strings.TrimSpace(version) != "" {
+				for _, r := range releases {
+					if r.Version == strings.TrimSpace(version) {
+						target = r
+						break
+					}
+				}
+			}
+		} else {
+			ver := strings.TrimSpace(version)
+			if ver == "" {
+				ver = tailscaleFallbackV
+			}
+			target = Release{
+				Version: ver,
+				URL:     fmt.Sprintf("https://pkgs.tailscale.com/stable/tailscale_%s_%s.tgz", ver, tailscaleArch()),
+			}
+		}
+
+		log(fmt.Sprintf("正在下载 Tailscale %s ...", target.Version))
+		root := m.layout().AppDir("tailscale")
+		binDir := filepath.Join(root, "bin")
+		stateDir := filepath.Dir(m.TailscaleStatePath())
+		logDir := m.layout().AppLogDir("tailscale")
+		for _, dir := range []string{binDir, stateDir, logDir} {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
+		}
+
+		tmpTar := filepath.Join(root, ".tailscale.tgz")
+		defer os.Remove(tmpTar)
+		if err := m.downloadFileHTTP(ctx, target.URL, tmpTar, 200<<20); err != nil {
+			return fmt.Errorf("下载 Tailscale 失败: %w", err)
+		}
+		if updating {
+			_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "stop", tailscaleUnitName)
+		}
+		log("正在解压并部署 tailscale / tailscaled ...")
+		if err := extractTailscaleTarball(tmpTar, binDir); err != nil {
+			return err
+		}
+		_ = os.Remove("/usr/local/bin/tailscale")
+		_ = os.Remove("/usr/local/bin/tailscaled")
+		_ = os.Symlink(m.TailscaleBinary(), "/usr/local/bin/tailscale")
+		_ = os.Symlink(m.TailscaledBinary(), "/usr/local/bin/tailscaled")
+
+		unit := tailscaleUnitContent(m.TailscaledBinary(), m.TailscaleStatePath(), m.TailscaleLogPath(), root)
+		if err := writeFileAtomic("/etc/systemd/system/"+tailscaleUnitName, []byte(unit), 0644); err != nil {
+			return err
+		}
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "enable", "--now", tailscaleUnitName)
+		if err := m.writeTailscaleRecord(tailscaleRecord{Version: target.Version, Source: choice}); err != nil {
+			return err
+		}
+		log(fmt.Sprintf("Tailscale %s 安装完成，守护进程已启动", target.Version))
+		return nil
+	})
+	if err != nil {
+		return State{}, err
+	}
+	return m.tailscaleStatus(ctx)
+}
+
+func (m *Manager) removeTailscale(ctx context.Context) (State, error) {
+	err := m.ApplicationChange("tailscale", func() error {
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "disable", "--now", tailscaleUnitName)
+		_ = os.Remove("/etc/systemd/system/" + tailscaleUnitName)
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
+		_ = os.Remove("/usr/local/bin/tailscale")
+		_ = os.Remove("/usr/local/bin/tailscaled")
+		return os.RemoveAll(m.layout().AppDir("tailscale"))
+	})
+	if err != nil {
+		return State{}, err
+	}
+	return m.tailscaleStatus(ctx)
+}
+
+func (m *Manager) tailscaleService(ctx context.Context, action string) (State, error) {
+	if !contains([]string{"start", "stop", "restart"}, action) {
+		return State{}, ErrUnsupported
+	}
+	if action == "start" || action == "restart" {
+		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "enable", tailscaleUnitName)
+	}
+	if out, err := m.Run(ctx, 20*time.Second, nil, "systemctl", action, tailscaleUnitName); err != nil {
+		msg := strings.TrimSpace(out.Stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return State{}, fmt.Errorf("操作 Tailscale 服务失败: %s", msg)
+	}
+	return m.tailscaleStatus(ctx)
+}
+
+func (m *Manager) TailscaleNetStatus(ctx context.Context) (TailscaleNetStatus, error) {
+	st, err := m.tailscaleStatus(ctx)
+	if err != nil {
+		return TailscaleNetStatus{}, err
+	}
+	running := st.Running != nil && *st.Running
+	res := TailscaleNetStatus{
+		Installed: st.Installed,
+		Running:   running,
+		LogPath:   m.TailscaleLogPath(),
+	}
+	if !st.Installed || !running {
+		return res, nil
+	}
+	out, err := m.Run(ctx, 8*time.Second, nil, m.TailscaleBinary(), "--socket="+tailscaleSocketPath, "status", "--json")
+	if err != nil && strings.TrimSpace(out.Stdout) == "" {
+		return res, nil
+	}
+	var parsed struct {
+		BackendState string `json:"BackendState"`
+		AuthURL      string `json:"AuthURL"`
+		Self         struct {
+			HostName     string   `json:"HostName"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+		} `json:"Self"`
+		CurrentTailnet *struct {
+			Name string `json:"Name"`
+		} `json:"CurrentTailnet"`
+	}
+	if json.Unmarshal([]byte(out.Stdout), &parsed) == nil {
+		res.BackendState = parsed.BackendState
+		res.AuthURL = parsed.AuthURL
+		res.HostName = parsed.Self.HostName
+		res.TailscaleIPs = parsed.Self.TailscaleIPs
+		if parsed.CurrentTailnet != nil {
+			res.TailnetName = parsed.CurrentTailnet.Name
+		}
+	}
+	return res, nil
+}
+
+func (m *Manager) TailscaleUp(ctx context.Context, in TailscaleUpInput) (TailscaleNetStatus, error) {
+	for _, v := range []string{in.AuthKey, in.LoginServer, in.Hostname, in.AdvertiseRoutes} {
+		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
+			return TailscaleNetStatus{}, errors.New("参数包含非法控制字符")
+		}
+	}
+	args := []string{"--socket=" + tailscaleSocketPath, "up", "--reset", "--timeout=15s"}
+	if key := strings.TrimSpace(in.AuthKey); key != "" {
+		args = append(args, "--auth-key="+key)
+	}
+	if server := strings.TrimSpace(in.LoginServer); server != "" {
+		if !strings.HasPrefix(server, "https://") && !strings.HasPrefix(server, "http://") {
+			return TailscaleNetStatus{}, errors.New("控制服务器地址须以 http:// 或 https:// 开头")
+		}
+		args = append(args, "--login-server="+server)
+	}
+	if host := strings.TrimSpace(in.Hostname); host != "" {
+		args = append(args, "--hostname="+host)
+	}
+	if in.AcceptRoutes {
+		args = append(args, "--accept-routes=true")
+	} else {
+		args = append(args, "--accept-routes=false")
+	}
+	if routes := strings.TrimSpace(in.AdvertiseRoutes); routes != "" {
+		args = append(args, "--advertise-routes="+routes)
+	}
+	if in.AdvertiseExitNode {
+		args = append(args, "--advertise-exit-node=true")
+	}
+	out, err := m.Run(ctx, 20*time.Second, nil, m.TailscaleBinary(), args...)
+	status, _ := m.TailscaleNetStatus(ctx)
+	if err != nil {
+		combined := strings.TrimSpace(out.Stderr + "\n" + out.Stdout)
+		// 未提供 AuthKey 时 tailscale up 会打印登录链接并超时返回，此时仍返回状态给前端展示 AuthURL。
+		if status.AuthURL != "" {
+			return status, nil
+		}
+		if combined == "" {
+			combined = err.Error()
+		}
+		return status, fmt.Errorf("连接 Tailscale 失败: %s", combined)
+	}
+	return status, nil
+}
+
+func (m *Manager) TailscaleDown(ctx context.Context) (TailscaleNetStatus, error) {
+	if out, err := m.Run(ctx, 15*time.Second, nil, m.TailscaleBinary(), "--socket="+tailscaleSocketPath, "down"); err != nil {
+		return TailscaleNetStatus{}, fmt.Errorf("断开 Tailscale 失败: %s", strings.TrimSpace(out.Stderr))
+	}
+	return m.TailscaleNetStatus(ctx)
+}
+
+func (m *Manager) TailscaleLogout(ctx context.Context) (TailscaleNetStatus, error) {
+	if out, err := m.Run(ctx, 15*time.Second, nil, m.TailscaleBinary(), "--socket="+tailscaleSocketPath, "logout"); err != nil {
+		return TailscaleNetStatus{}, fmt.Errorf("注销 Tailscale 失败: %s", strings.TrimSpace(out.Stderr))
+	}
+	return m.TailscaleNetStatus(ctx)
+}

@@ -42,6 +42,8 @@ import RsyncWorkspace from './RsyncWorkspace';
 import './apps.css';
 const FRPSettings = lazy(() => import('./FRPSettings'));
 const SyncthingSettings = lazy(() => import('./SyncthingSettings'));
+const CloudflaredSettings = lazy(() => import('./CloudflaredSettings'));
+const TailscaleSettings = lazy(() => import('./TailscaleSettings'));
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
 const SupervisorPrograms = lazy(() => import('./SupervisorPrograms'));
 const SoftwareLogContent = lazy(() => import('./SoftwareLogContent'));
@@ -107,6 +109,18 @@ export default function ApplicationSettings(props: ApplicationSettingsProps) {
     return (
       <Suspense fallback={<Skeleton active />}>
         <SyncthingSettings {...props} />
+      </Suspense>
+    );
+  if (props.app.id === 'cloudflared')
+    return (
+      <Suspense fallback={<Skeleton active />}>
+        <CloudflaredSettings {...props} />
+      </Suspense>
+    );
+  if (props.app.id === 'tailscale')
+    return (
+      <Suspense fallback={<Skeleton active />}>
+        <TailscaleSettings {...props} />
       </Suspense>
     );
   if (props.app.id === 'phpmyadmin') return <PhpMyAdminSettings {...props} />;

@@ -248,6 +248,12 @@ func (m *Manager) InstallRelease(ctx context.Context, id, version string, onLine
 	if id == "syncthing" {
 		return m.installSyncthing(ctx, version, false, onLine, selected...)
 	}
+	if id == "cloudflared" {
+		return m.installCloudflared(ctx, version, false, onLine, selected...)
+	}
+	if id == "tailscale" {
+		return m.installTailscale(ctx, version, false, onLine, selected...)
+	}
 	if isHostTool(id) {
 		return m.installPackage(ctx, id, version, onLine)
 	}
@@ -262,6 +268,12 @@ func (m *Manager) UpdateRelease(ctx context.Context, id, version string, onLine 
 	}
 	if id == "syncthing" {
 		return m.installSyncthing(ctx, version, true, onLine, selected...)
+	}
+	if id == "cloudflared" {
+		return m.installCloudflared(ctx, version, true, onLine, selected...)
+	}
+	if id == "tailscale" {
+		return m.installTailscale(ctx, version, true, onLine, selected...)
 	}
 	if isHostTool(id) {
 		return m.updateHostTool(ctx, id, version, onLine)

@@ -65,7 +65,15 @@ const categories: Record<string, string> = {
   tools: translate('ui.tools'),
 };
 type AppRow = Application & { plugin?: Plugin };
-const runtimeApps = ['python', 'nodejs', 'go', 'java', 'tomcat'];
+const runtimeApps = [
+  'python',
+  'nodejs',
+  'go',
+  'java',
+  'tomcat',
+  'bun',
+  'dotnet',
+];
 export default function AppStorePage() {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const activeNodeId = useNodeStore((s) => s.activeNodeId);

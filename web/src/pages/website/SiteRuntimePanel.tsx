@@ -26,7 +26,13 @@ export default function SiteRuntimePanel({
   const defaultLaunch =
     runtime === 'nodejs' ? 'script' : runtime === 'java' ? 'file' : 'command';
   const defaultPort =
-    runtime === 'python' ? 8000 : runtime === 'java' ? 8080 : 3000;
+    runtime === 'python'
+      ? 8000
+      : runtime === 'java'
+        ? 8080
+        : runtime === 'dotnet'
+          ? 5000
+          : 3000;
   return (
     <Form<
       Partial<SiteInput> & {

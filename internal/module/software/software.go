@@ -63,6 +63,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	m.supervisorRoutes(r)
 	m.frpRoutes(r)
 	m.syncthingRoutes(r)
+	m.cloudflaredTailscaleRoutes(r)
 	r.GET("/rsync/visual", m.rsyncVisual)
 	r.GET("/rsync/receivers/:name/password", m.rsyncReceiverPassword)
 	r.PUT("/rsync/visual", m.rsyncVisual)

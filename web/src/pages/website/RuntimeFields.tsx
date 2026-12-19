@@ -201,6 +201,8 @@ export default function RuntimeFields({
     python: 'pip install -r requirements.txt && python app.py',
     go: './server',
     java: 'exec java -jar app.jar',
+    dotnet: 'exec dotnet MyApp.dll',
+    bun: 'bun install && bun run start',
   };
 
   async function createEnvironment() {
@@ -533,6 +535,8 @@ export default function RuntimeFields({
             </Form.Item>
           )}
           {(runtime === 'go' ||
+            runtime === 'dotnet' ||
+            runtime === 'bun' ||
             ((runtime === 'nodejs' || runtime === 'java') &&
               launch === 'file') ||
             tomcat ||
@@ -543,11 +547,15 @@ export default function RuntimeFields({
                   ? translate('ui.war_file')
                   : runtime === 'go'
                     ? translate('ui.project_implementation_documents')
-                    : runtime === 'java'
-                      ? translate('ui.jar_file')
-                      : translate('ui.entry_file')
+                    : runtime === 'dotnet'
+                      ? 'DLL 入口文件'
+                      : runtime === 'java'
+                        ? translate('ui.jar_file')
+                        : translate('ui.entry_file')
               }
-              required={runtime !== 'go'}
+              required={
+                runtime !== 'go' && runtime !== 'dotnet' && runtime !== 'bun'
+              }
             >
               <Space.Compact style={{ width: '100%' }}>
                 <Form.Item
@@ -568,7 +576,10 @@ export default function RuntimeFields({
                   }
                   rules={[
                     {
-                      required: runtime !== 'go',
+                      required:
+                        runtime !== 'go' &&
+                        runtime !== 'dotnet' &&
+                        runtime !== 'bun',
                       message:
                         runtime === 'java'
                           ? translate(
@@ -579,14 +590,22 @@ export default function RuntimeFields({
                   ]}
                 >
                   <Input
-                    readOnly={runtime !== 'java'}
+                    readOnly={
+                      runtime !== 'java' &&
+                      runtime !== 'dotnet' &&
+                      runtime !== 'bun'
+                    }
                     placeholder={
                       runtime === 'java'
                         ? translate(
                             'ui.for_example_target_app',
                             tomcat ? 'war' : 'jar',
                           )
-                        : translate('ui.select_file_from_project_directory')
+                        : runtime === 'dotnet'
+                          ? '选填，例如 MyApp.dll（也可直接在下方填启动命令）'
+                          : runtime === 'bun'
+                            ? '选填，例如 index.ts（也可直接在下方填启动命令）'
+                            : translate('ui.select_file_from_project_directory')
                     }
                   />
                 </Form.Item>
@@ -598,11 +617,22 @@ export default function RuntimeFields({
                     {translate('ui.select_file')}
                   </Button>
                 )}
-                {runtime === 'go' && goFile && (
-                  <Button onClick={() => selectGoFile('')}>
-                    {translate('ui.clear_4')}
-                  </Button>
-                )}
+                {(runtime === 'go' ||
+                  runtime === 'dotnet' ||
+                  runtime === 'bun') &&
+                  goFile && (
+                    <Button
+                      onClick={() => {
+                        if (runtime === 'go') {
+                          selectGoFile('');
+                        } else {
+                          form.setFieldValue('runtimeFile', '');
+                        }
+                      }}
+                    >
+                      {translate('ui.clear_4')}
+                    </Button>
+                  )}
               </Space.Compact>
             </Form.Item>
           )}
@@ -621,7 +651,10 @@ export default function RuntimeFields({
               <Input placeholder="/" maxLength={128} />
             </Form.Item>
           )}
-          {(runtime === 'go' || launch === 'command') && (
+          {(runtime === 'go' ||
+            runtime === 'dotnet' ||
+            runtime === 'bun' ||
+            launch === 'command') && (
             <Form.Item
               name="runtimeCommand"
               label={
@@ -630,7 +663,13 @@ export default function RuntimeFields({
                   : translate('ui.start_command')
               }
               rules={[
-                { required: !(runtime === 'go' && goFile), whitespace: true },
+                {
+                  required:
+                    !(runtime === 'go' && goFile) &&
+                    !(runtime === 'dotnet' && goFile) &&
+                    !(runtime === 'bun' && goFile),
+                  whitespace: true,
+                },
               ]}
               extra={
                 autoPort
@@ -684,6 +723,28 @@ export default function RuntimeFields({
                   });
                 } else if (runtime === 'go') {
                   selectGoFile(file);
+                } else if (runtime === 'dotnet') {
+                  form.setFieldValue('runtimeFile', file);
+                  const cur = String(
+                    form.getFieldValue('runtimeCommand') ?? '',
+                  ).trim();
+                  if (!cur || cur === 'exec dotnet "$PROJECT_FILE"') {
+                    form.setFieldValue(
+                      'runtimeCommand',
+                      'exec dotnet "$PROJECT_FILE"',
+                    );
+                  }
+                } else if (runtime === 'bun') {
+                  form.setFieldValue('runtimeFile', file);
+                  const cur = String(
+                    form.getFieldValue('runtimeCommand') ?? '',
+                  ).trim();
+                  if (!cur || cur === 'exec bun run "$PROJECT_FILE"') {
+                    form.setFieldValue(
+                      'runtimeCommand',
+                      'exec bun run "$PROJECT_FILE"',
+                    );
+                  }
                 } else {
                   form.setFieldValue('runtimeFile', file);
                 }

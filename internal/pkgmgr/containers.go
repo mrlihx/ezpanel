@@ -32,6 +32,8 @@ var runtimeTags = map[string][]string{
 	"python":     {"3.14.10", "3.15.2", "3.15.1", "3.14.9", "3.13.18", "3.13.17", "3.12.16", "3.12.15", "3.11.18", "3.11.17", "3.10.20", "3.9.25", "3.8.20"},
 	"nodejs":     {"24.22.3", "26.13.1", "26.13.0", "25.9.0", "24.22.2", "23.11.1", "22.23.5", "22.23.4", "21.7.3", "20.20.2", "18.20.8", "16.20.2"},
 	"go":         {"1.26.11", "1.27.4", "1.27.3", "1.26.10", "1.25.14", "1.24.13", "1.23.12", "1.22.12", "1.21.13", "1.20.14"},
+	"bun":        {"1.2.15", "1.1.45"},
+	"dotnet":     {"10.0.5", "9.0.14", "8.0.25", "7.0.20", "6.0.36", "5.0.17"},
 	"mysql":      {"8.4.13", "8.0.46", "5.7.44"},
 	"postgresql": {"18.7", "17.12", "16.16", "15.20", "14.25", "13.23", "12.22", "11.22", "10.23", "9.6.24"},
 	"mongodb":    {"8.0.38", "7.0.48"},
@@ -45,7 +47,7 @@ var openRestyImageTags = map[string]string{
 }
 
 func UsesDocker(id string) bool           { return IsRuntimeEnvironment(id) || len(runtimeTags[id]) != 0 }
-func ProjectRuntimes() []string           { return []string{"go", "python", "nodejs", "java"} }
+func ProjectRuntimes() []string           { return []string{"go", "python", "nodejs", "java", "dotnet", "bun"} }
 func IsProjectRuntime(id string) bool     { return slices.Contains(ProjectRuntimes(), id) }
 func IsRuntimeEnvironment(id string) bool { return id == "tomcat" || IsProjectRuntime(id) }
 
@@ -185,7 +187,7 @@ func containerReleases(id string) []Release {
 			image = "mongo:" + tag
 		case "postgresql":
 			image = "postgres:" + tag + "-alpine"
-		case "nodejs", "python", "go":
+		case "nodejs", "python", "go", "bun", "dotnet":
 			image = projectImage(id, tag)
 		}
 		if IsPHP(id) {
@@ -224,6 +226,10 @@ func projectImage(id, version string) string {
 			}
 		}
 		return "tomcat:" + version
+	case "bun":
+		return "oven/bun:" + version + "-slim"
+	case "dotnet":
+		return "mcr.microsoft.com/dotnet/aspnet:" + version
 	default:
 		return "golang:" + version + "-bookworm"
 	}

@@ -19,7 +19,8 @@ export type ProxyRoute = {
   }[];
   rateLimit?: { requestsPerSecond: number; burst: number };
 };
-export type ProjectRuntime = 'nodejs' | 'python' | 'go' | 'java';
+export type ProjectRuntime =
+  'nodejs' | 'python' | 'go' | 'java' | 'dotnet' | 'bun';
 export type RuntimeLaunch =
   'command' | 'uwsgi' | 'gunicorn' | 'script' | 'file' | 'tomcat';
 type TomcatRuntime = Pick<RuntimeEnvironment, 'id' | 'version'>;

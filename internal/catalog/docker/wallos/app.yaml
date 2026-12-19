@@ -1,0 +1,6 @@
+id: wallos
+name: Wallos
+category: 效率/工具
+description: 开源个人订阅与账单到期管理工具，支持多币种、分类统计与续费提醒，适合管理服务器与域名订阅。
+image: bellamy/wallos:latest
+defaultPort: 8282

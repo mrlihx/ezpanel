@@ -44,6 +44,8 @@ const projectLabels: Record<Website['projectType'], string> = {
   go: translate('ui.go_projects'),
   nodejs: translate('ui.node_js_projects'),
   java: translate('ui.java_projects'),
+  dotnet: '.NET 项目',
+  bun: 'Bun 项目',
   php: translate('ui.php_projects'),
   proxy: translate('ui.reverse_proxy'),
 };

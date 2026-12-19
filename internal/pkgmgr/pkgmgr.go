@@ -71,12 +71,16 @@ var applications = []application{
 	{id: "go", name: "Go", category: "web", description: "运行 Go Web 服务，支持可执行文件、Go 源码和自定义启动命令"},
 	{id: "java", name: "Java", category: "web", description: "使用 Eclipse Temurin JDK 运行 Spring Boot 等 Java Web 服务，支持 JAR 和自定义命令"},
 	{id: "tomcat", name: "Tomcat", category: "web", description: "部署 Servlet、JSP 和 Spring MVC 的 WAR 应用，运行环境自带 Java，可在 Java 项目中直接选用"},
+	{id: "bun", name: "Bun", category: "web", description: "高性能一体化 JavaScript / TypeScript 运行时与包管理器，兼容 Node.js 生态"},
+	{id: "dotnet", name: ".NET", category: "web", description: "微软跨平台 .NET 运行时，支持运行 ASP.NET Core 与 C# Web 服务"},
 	{"ftp", "Pure-FTPd", "tools", "为 FTP 客户端提供文件上传和下载，支持在面板管理 FTP 账号", []string{"pure-ftpd"}, []string{"pure-ftpd.service"}, []string{"pure-ftpd"}, []string{"pure-ftpd"}},
 	{"fail2ban", "Fail2ban", "tools", "根据登录与服务日志自动封禁重复失败的访问，适合保护 SSH 等服务", []string{"fail2ban-client"}, []string{"fail2ban.service"}, []string{"fail2ban"}, []string{"fail2ban-server", "fail2ban"}},
 	{"supervisor", "Supervisor", "tools", "管理宿主机的后台进程、启动命令、重启策略和运行日志", []string{"supervisord"}, []string{"supervisor.service", "supervisord.service"}, []string{"supervisor"}, []string{"supervisor"}},
 	{"clamav", "ClamAV", "tools", "使用本机病毒库扫描网站文件，支持在面板配置定时扫描", []string{"clamd"}, []string{"clamav-daemon.service", "clamd@scan.service"}, []string{"clamav-daemon", "clamav", "clamav-freshclam", "clamdscan"}, []string{"clamd", "clamav", "clamav-update"}},
 	{"rsync", "Rsync", "tools", "在服务器之间增量同步文件，支持管理发送任务、接收模块和访问权限", []string{"rsync"}, []string{"rsync.service", "rsyncd.service"}, []string{"rsync"}, []string{"rsync-daemon", "rsync"}},
 	{id: "syncthing", name: "Syncthing", category: "tools", description: "跨服务器实时加密文件双向同步，支持多设备配对、共享目录管理、忽略规则与冲突文件清理"},
+	{id: "cloudflared", name: "Cloudflared", category: "tools", description: "Cloudflare Tunnel 宿主机客户端，无需公网 IP 即可安全穿透本机与内网服务"},
+	{id: "tailscale", name: "Tailscale", category: "tools", description: "基于 WireGuard 的零配置内网组网工具，支持官方网络与自建 Headscale 控制面"},
 	{"mongodb", "MongoDB", "database", "存储 JSON 风格的文档数据，支持多实例，默认仅本机访问", []string{"mongod"}, []string{"mongod.service"}, []string{"mongodb-org-server"}, []string{"mongodb-org-server"}},
 	{"postgresql", "PostgreSQL", "database", "适合事务与复杂查询的关系型数据库，支持多实例，默认仅本机访问", []string{"postgres"}, []string{"postgresql.service"}, []string{"postgresql"}, []string{"postgresql-server"}},
 	{"memcached", "Memcached", "database", "为应用提供临时键值缓存，默认仅本机 TCP 访问", []string{"memcached"}, []string{"memcached.service"}, []string{"memcached"}, []string{"memcached"}},
@@ -226,6 +230,12 @@ func (m *Manager) Status(ctx context.Context, id string) (State, error) {
 	}
 	if id == "syncthing" {
 		return m.syncthingStatus(ctx)
+	}
+	if id == "cloudflared" {
+		return m.cloudflaredStatus(ctx)
+	}
+	if id == "tailscale" {
+		return m.tailscaleStatus(ctx)
 	}
 	if UsesDocker(id) {
 		return m.dockerStatus(ctx, id)
@@ -603,6 +613,12 @@ func (m *Manager) Install(ctx context.Context, id string, onLine func(string)) (
 	if id == "syncthing" {
 		return m.installSyncthing(ctx, "", false, onLine)
 	}
+	if id == "cloudflared" {
+		return m.installCloudflared(ctx, "", false, onLine)
+	}
+	if id == "tailscale" {
+		return m.installTailscale(ctx, "", false, onLine)
+	}
 	if UsesDocker(id) {
 		return m.installDocker(ctx, id, "", onLine)
 	}
@@ -831,6 +847,12 @@ func (m *Manager) Uninstall(ctx context.Context, id string, onLine func(string))
 	if id == "syncthing" {
 		return m.removeSyncthing(ctx)
 	}
+	if id == "cloudflared" {
+		return m.removeCloudflared(ctx)
+	}
+	if id == "tailscale" {
+		return m.removeTailscale(ctx)
+	}
 	if UsesDocker(id) {
 		return m.uninstallDocker(ctx, id)
 	}
@@ -934,6 +956,12 @@ func (m *Manager) Service(ctx context.Context, id, action string) (State, error)
 	}
 	if id == "syncthing" {
 		return m.syncthingService(ctx, action)
+	}
+	if id == "cloudflared" {
+		return m.cloudflaredService(ctx, action)
+	}
+	if id == "tailscale" {
+		return m.tailscaleService(ctx, action)
 	}
 	a, ok := app(id)
 	if !ok || len(a.units) == 0 {

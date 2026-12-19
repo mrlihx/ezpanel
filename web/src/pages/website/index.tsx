@@ -72,6 +72,8 @@ const projectLabels = {
   python: translate('ui.python_projects'),
   nodejs: translate('ui.node_js_projects'),
   java: translate('ui.java_projects'),
+  dotnet: '.NET 项目',
+  bun: 'Bun 项目',
 };
 
 const runtimeNames: Partial<Record<Website['projectType'], string>> = {
@@ -79,6 +81,8 @@ const runtimeNames: Partial<Record<Website['projectType'], string>> = {
   python: 'Python',
   nodejs: 'Node.js',
   java: 'Java',
+  dotnet: '.NET',
+  bun: 'Bun',
 };
 
 const projectDialogs = {
@@ -86,6 +90,8 @@ const projectDialogs = {
   go: executableProjectDialogs('go', 'Go'),
   nodejs: { add: NodeAddModal, settings: NodeSettingsModal },
   java: executableProjectDialogs('java', 'Java'),
+  dotnet: executableProjectDialogs('dotnet', '.NET'),
+  bun: executableProjectDialogs('bun', 'Bun'),
   python: { add: PythonAddModal, settings: PythonSettingsModal },
   proxy: { add: ProxyAddModal, settings: ProxySettingsModal },
 };

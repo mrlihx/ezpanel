@@ -128,6 +128,9 @@ export default function ProjectEntryPicker({
                   : /^[a-zA-Z0-9/._-]+$/.test(relative) &&
                     (file.isDir ||
                       runtime === 'go' ||
+                      (runtime === 'dotnet' && /\.dll$/i.test(relative)) ||
+                      (runtime === 'bun' &&
+                        /\.[cm]?[jt]sx?$/i.test(relative)) ||
                       /\.[cm]?js$/.test(relative)));
               return (
                 <Button

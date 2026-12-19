@@ -374,3 +374,67 @@ export const databaseInstanceLog = (
 
 export const clearMySQLInstanceErrorLog = (id: string) =>
   request(instancePath('mysql', id) + '/log', { method: 'DELETE' });
+
+export type CloudflaredConfig = {
+  hasToken: boolean;
+  extraArgs: string;
+  logPath: string;
+  envPath: string;
+};
+
+export const getCloudflaredConfig = (signal?: AbortSignal) =>
+  request<CloudflaredConfig>('/api/software/cloudflared/config', {
+    signal,
+    silentError: true,
+  });
+
+export const saveCloudflaredConfig = (data: {
+  token?: string;
+  clearToken?: boolean;
+  extraArgs?: string;
+  restart?: boolean;
+}) =>
+  request<CloudflaredConfig>('/api/software/cloudflared/config', {
+    method: 'PUT',
+    data,
+  });
+
+export type TailscaleNetStatus = {
+  installed: boolean;
+  running: boolean;
+  backendState: string;
+  hostName?: string;
+  tailnetName?: string;
+  tailscaleIps?: string[];
+  authUrl?: string;
+  logPath: string;
+};
+
+export const getTailscaleStatus = (signal?: AbortSignal) =>
+  request<TailscaleNetStatus>('/api/software/tailscale/status', {
+    signal,
+    silentError: true,
+  });
+
+export const tailscaleUp = (data: {
+  authKey?: string;
+  loginServer?: string;
+  hostname?: string;
+  acceptRoutes?: boolean;
+  advertiseRoutes?: string;
+  advertiseExitNode?: boolean;
+}) =>
+  request<TailscaleNetStatus>('/api/software/tailscale/up', {
+    method: 'POST',
+    data,
+  });
+
+export const tailscaleDown = () =>
+  request<TailscaleNetStatus>('/api/software/tailscale/down', {
+    method: 'POST',
+  });
+
+export const tailscaleLogout = () =>
+  request<TailscaleNetStatus>('/api/software/tailscale/logout', {
+    method: 'POST',
+  });

@@ -82,6 +82,10 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 		}
 	case "syncthing":
 		add("file", localize.Encode(localize.New("logs.syncthing_log")), m.SyncthingLogPath())
+	case "cloudflared":
+		add("file", "Cloudflared 运行日志", m.CloudflaredLogPath())
+	case "tailscale":
+		add("file", "Tailscale 运行日志", m.TailscaleLogPath())
 	case "supervisor":
 		snapshot, err := m.SupervisorSnapshot(ctx)
 		if err != nil {
