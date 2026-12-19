@@ -1,0 +1,6 @@
+id: audiobookshelf
+name: Audiobookshelf
+category: 网盘/文件
+description: 有声书和播客媒体库，支持跨设备同步播放进度。项目目录提供 audiobooks 和 podcasts 文件夹。
+image: ghcr.io/advplyr/audiobookshelf:latest
+defaultPort: 13378

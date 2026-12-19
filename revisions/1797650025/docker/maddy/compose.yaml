@@ -1,0 +1,43 @@
+services:
+  maddy:
+    image: foxcpp/maddy:latest
+    hostname: ${MADDY_HOSTNAME}
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:25"
+      - "${SMTPS_PORT}:465"
+      - "${SUBMISSION_PORT}:587"
+      - "${IMAPS_PORT}:993"
+    environment:
+      MADDY_HOSTNAME: ${MADDY_HOSTNAME}
+      MADDY_DOMAIN: ${MADDY_DOMAIN}
+      MADDY_ACCOUNT: ${MADDY_ACCOUNT}
+      MADDY_PASSWORD: ${MADDY_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -e /data/tls/fullchain.pem ] && [ ! -e /data/tls/privkey.pem ]; then
+          apk add --no-cache openssl
+          umask 077
+          mkdir -p /data/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=$${MADDY_HOSTNAME}" \
+            -addext "subjectAltName=DNS:$${MADDY_HOSTNAME}" \
+            -keyout /data/tls/privkey.pem -out /data/tls/fullchain.pem
+        fi
+        if [ ! -e /data/.ezpanel-mailbox-initialized ]; then
+          accounts=$$(/bin/maddy -config /data/maddy.conf creds list)
+          if ! printf '%s\n' "$$accounts" | grep -Fxq -- "$$MADDY_ACCOUNT"; then
+            /bin/maddy -config /data/maddy.conf creds create --password "$$MADDY_PASSWORD" -- "$$MADDY_ACCOUNT"
+          fi
+          accounts=$$(/bin/maddy -config /data/maddy.conf imap-acct list)
+          if ! printf '%s\n' "$$accounts" | grep -Fxq -- "$$MADDY_ACCOUNT"; then
+            /bin/maddy -config /data/maddy.conf imap-acct create -- "$$MADDY_ACCOUNT"
+          fi
+          touch /data/.ezpanel-mailbox-initialized
+        fi
+        unset MADDY_PASSWORD
+        exec /bin/maddy -config /data/maddy.conf run
+    volumes:
+      - maddy_data:/data
+volumes:
+  maddy_data:

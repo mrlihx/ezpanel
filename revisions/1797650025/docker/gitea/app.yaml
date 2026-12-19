@@ -1,0 +1,29 @@
+id: gitea
+name: Gitea
+category: DevOps
+description: 轻量级自托管 Git 代码托管平台，低资源占用且支持 CI/CD Actions。
+image: gitea/gitea:latest
+defaultPort: 3000
+envFields:
+- label: 初始管理员账号
+  key: GITEA_ADMIN_USER
+  defaultValue: gitadmin
+  required: true
+- label: 初始管理员邮箱
+  key: GITEA_ADMIN_EMAIL
+  required: true
+- label: 初始管理员密码
+  key: GITEA_ADMIN_PASSWORD
+  secret: true
+  required: true
+  minLength: 8
+- label: SSH 映射端口
+  key: SSH_PORT
+  defaultValue: '2222'
+- label: 运行用户 UID
+  key: USER_UID
+  defaultValue: '1000'
+- label: 运行用户 GID
+  key: USER_GID
+  defaultValue: '1000'
+publicUrlKey: GITEA_ROOT_URL

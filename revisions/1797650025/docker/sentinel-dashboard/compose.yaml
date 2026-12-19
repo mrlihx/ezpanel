@@ -1,0 +1,26 @@
+services:
+  sentinel:
+    image: eclipse-temurin:17-jre-noble
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8080"
+    environment:
+      SENTINEL_USERNAME: ${SENTINEL_USERNAME}
+      SENTINEL_PASSWORD: ${SENTINEL_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cd /opt/sentinel
+        if ! printf '%s  %s\n' 9e0d11bc30006c9f70cde982b456fc7bd03b94ec9ab5c45c034eb66b968ca19e dashboard.jar | sha256sum -c -s; then
+          wget -q -O dashboard.jar.tmp https://github.com/alibaba/Sentinel/releases/download/1.8.10/sentinel-dashboard-1.8.10.jar
+          printf '%s  %s\n' 9e0d11bc30006c9f70cde982b456fc7bd03b94ec9ab5c45c034eb66b968ca19e dashboard.jar.tmp | sha256sum -c -
+          mv dashboard.jar.tmp dashboard.jar
+        fi
+        exec java -Dserver.port=8080 -Dcsp.sentinel.dashboard.server=localhost:8080 \
+          -Dcsp.sentinel.log.dir=/opt/sentinel/logs \
+          "-Dsentinel.dashboard.auth.username=$$SENTINEL_USERNAME" \
+          "-Dsentinel.dashboard.auth.password=$$SENTINEL_PASSWORD" -jar dashboard.jar
+    volumes:
+      - sentinel_data:/opt/sentinel
+volumes:
+  sentinel_data:

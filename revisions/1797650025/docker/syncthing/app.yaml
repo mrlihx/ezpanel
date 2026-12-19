@@ -1,0 +1,16 @@
+id: syncthing
+name: Syncthing
+category: 网盘/文件
+description: 去中心化的跨平台点对点文件同步工具，端到端加密且无需依赖第三方云盘。
+image: syncthing/syncthing:latest
+defaultPort: 8384
+envFields:
+- label: 同步端口（TCP 和 UDP）
+  key: SYNC_PORT
+  defaultValue: '22000'
+- label: PUID
+  key: PUID
+  defaultValue: '1000'
+- label: PGID
+  key: PGID
+  defaultValue: '1000'

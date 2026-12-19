@@ -1,0 +1,6 @@
+id: sun-panel
+name: Sun-Panel
+category: 效率/工具
+description: 高颜值轻量级服务器与 NAS 导航面板，支持内外网模式一键切换、自定义图标与多用户。
+image: hslr/sun-panel:latest
+defaultPort: 3002

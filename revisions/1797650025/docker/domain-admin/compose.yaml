@@ -1,0 +1,15 @@
+services:
+  domain-admin:
+    image: mouday/domain-admin:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:8000"
+    environment:
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - domain_admin_database:/app/database
+      - domain_admin_logs:/app/logs
+volumes:
+  domain_admin_database:
+  domain_admin_logs:

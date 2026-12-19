@@ -1,0 +1,20 @@
+id: alist
+name: AList
+category: 网盘/文件
+description: 支持多存储挂载的文件列表程序，聚合本地与各大网盘。
+image: xhofe/alist:latest
+defaultPort: 5244
+envFields:
+- label: 初始管理员密码（账号 admin）
+  key: ALIST_ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: PUID
+  key: PUID
+  defaultValue: '0'
+- label: PGID
+  key: PGID
+  defaultValue: '0'
+- label: UMASK
+  key: UMASK
+  defaultValue: '022'

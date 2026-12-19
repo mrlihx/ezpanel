@@ -1,0 +1,16 @@
+id: aria2-pro
+name: Aria2 + AriaNg
+category: 网盘/文件
+description: 轻量级高速多线程下载引擎 Aria2 与现代 Web 管理界面 AriaNg 一体化部署方案。
+image: p3terx/aria2-pro:latest
+defaultPort: 6880
+envFields:
+  - label: RPC 密钥
+    key: RPC_SECRET
+    secret: true
+    autoGenerate: true
+    required: true
+  - label: RPC 端口
+    key: ARIA2_RPC_PORT
+    defaultValue: "6800"
+    required: true

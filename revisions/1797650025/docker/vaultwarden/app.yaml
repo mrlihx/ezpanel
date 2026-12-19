@@ -1,0 +1,15 @@
+id: vaultwarden
+name: Vaultwarden
+category: 监控/安全
+description: Bitwarden 兼容密码管理器。默认关闭公开注册，可通过 /admin 邀请用户。
+image: vaultwarden/server:latest
+defaultPort: 8083
+envFields:
+- label: 允许新用户注册
+  key: SIGNUPS_ALLOWED
+  defaultValue: 'false'
+- label: 管理后台 Token
+  key: ADMIN_TOKEN
+  secret: true
+  required: true
+publicUrlKey: VAULTWARDEN_DOMAIN

@@ -1,0 +1,11 @@
+id: traefik
+name: Traefik
+category: 开发/运维
+description: 云原生反向代理与负载均衡网关，内置可视化仪表盘，支持动态路由与自动 TLS 证书。
+image: traefik:v3.2
+defaultPort: 8080
+envFields:
+  - label: HTTP 入口端口
+    key: TRAEFIK_HTTP_PORT
+    defaultValue: "8081"
+    required: true

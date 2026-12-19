@@ -1,0 +1,19 @@
+id: rustfs
+name: RustFS
+category: 网盘/文件
+description: 兼容 S3 的单节点对象存储。控制台和 S3 API 使用各自的访问端口。
+image: rustfs/rustfs:latest
+defaultPort: 9001
+envFields:
+- label: S3 API 端口
+  key: RUSTFS_API_PORT
+  defaultValue: '9000'
+- label: 访问密钥 ID
+  key: RUSTFS_ACCESS_KEY
+  required: true
+- label: 访问密钥
+  key: RUSTFS_SECRET_KEY
+  secret: true
+  autoGenerate: true
+  required: true
+requirements: 单节点单磁盘没有冗余副本，适合测试和小规模使用。

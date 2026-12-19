@@ -1,0 +1,11 @@
+id: keydb
+name: KeyDB
+category: 中间件
+description: 兼容 Redis 协议的多线程数据库，使用密码认证和 AOF 持久化。
+image: eqalpha/keydb:latest@sha256:6537505c42355ca1f571276bddf83f5b750f760f07b2a185a676481791e388ac
+defaultPort: 6380
+envFields:
+- label: 连接密码
+  key: KEYDB_PASSWORD
+  secret: true
+  required: true

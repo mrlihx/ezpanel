@@ -1,0 +1,15 @@
+id: grafana
+name: Grafana
+category: 监控/安全
+description: 业界领先的开源监控可视化与指标分析仪表盘平台，支持 Prometheus 等多数据源。
+image: grafana/grafana:latest
+defaultPort: 3004
+envFields:
+- label: 管理员账号
+  key: GF_SECURITY_ADMIN_USER
+  defaultValue: admin
+- label: 管理员密码
+  key: GF_SECURITY_ADMIN_PASSWORD
+  secret: true
+  required: true
+publicUrlKey: GRAFANA_ROOT_URL

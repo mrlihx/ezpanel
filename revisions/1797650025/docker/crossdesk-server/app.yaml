@@ -1,0 +1,39 @@
+id: crossdesk-server
+name: CrossDesk Server
+category: 效率/工具
+description: CrossDesk 远程桌面服务端，包含 WSS 信令、管理后台和 Coturn 中继。
+image: crossdesk/crossdesk-server:latest
+defaultPort: 9099
+envFields:
+- label: 公网 IPv4
+  key: EXTERNAL_IP
+  address: public
+  required: true
+- label: 本机内网 IPv4
+  key: INTERNAL_IP
+  address: local
+  required: true
+- label: Coturn 端口
+  key: COTURN_PORT
+  defaultValue: '3478'
+- label: 中继最小端口
+  key: MIN_PORT
+  defaultValue: '50000'
+- label: 中继最大端口
+  key: MAX_PORT
+  defaultValue: '60000'
+- label: Coturn 密钥
+  key: COTURN_AUTH_SECRET
+  secret: true
+  autoGenerate: true
+  secretFormat: hex32
+  required: true
+- label: 管理员账号
+  key: ADMIN_USERNAME
+  defaultValue: admin
+  required: true
+- label: 管理员密码
+  key: ADMIN_PASSWORD
+  secret: true
+  required: true
+requirements: 自动识别服务器公网和内网 IPv4，可手动修正。Coturn 密钥按上游推荐生成，Nonce 密钥由面板独立生成。

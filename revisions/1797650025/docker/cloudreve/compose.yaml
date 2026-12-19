@@ -1,0 +1,26 @@
+services:
+  cloudreve:
+    image: cloudreve/cloudreve:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:5212"
+      - "${CLOUDREVE_BT_PORT}:6888/tcp"
+      - "${CLOUDREVE_BT_PORT}:6888/udp"
+    environment:
+      CR_CONF_Database.Type: postgres
+      CR_CONF_Database.Host: ${PG_HOST}
+      CR_CONF_Database.Port: ${PG_PORT}
+      CR_CONF_Database.Name: ${PG_DATABASE}
+      CR_CONF_Database.User: ${PG_USER}
+      CR_CONF_Database.Password: ${PG_PASSWORD}
+      CR_CONF_Redis.Server: ${REDIS_HOST}:${REDIS_PORT}
+      CR_CONF_Redis.Password: ${REDIS_PASSWORD}
+      CR_CONF_Redis.DB: ${REDIS_DB}
+    volumes:
+      - cloudreve_data:/cloudreve/data
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  cloudreve_data:

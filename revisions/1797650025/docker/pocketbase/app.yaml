@@ -1,0 +1,6 @@
+id: pocketbase
+name: PocketBase
+category: 中间件
+description: 轻量级开源 BaaS 后端服务，内置嵌入式 SQLite、实时订阅、用户鉴权与可视化管理后台。
+image: ghcr.io/muchobien/pocketbase:latest
+defaultPort: 8090
