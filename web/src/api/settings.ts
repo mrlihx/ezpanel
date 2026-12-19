@@ -71,11 +71,14 @@ export const saveNetwork = (data: NetworkSettings) =>
 export type BackupChannel = {
   id: string;
   name: string;
-  protocol: 'webdav' | 'ftp' | 'sftp' | `plugin:${string}`;
+  protocol: 'webdav' | 'ftp' | 'sftp' | 's3' | `plugin:${string}`;
   endpoint: string;
   username: string;
   port?: number;
   directory?: string;
+  bucket?: string;
+  region?: string;
+  pathStyle?: boolean;
   enabled: boolean;
   provider?: string;
   unavailable?: boolean;

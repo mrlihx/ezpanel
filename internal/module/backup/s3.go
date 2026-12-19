@@ -1,0 +1,643 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	s3DefaultRegion     = "us-east-1"
+	s3EmptyPayloadHash  = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	s3MultipartPartSize = 16 << 20 // 16 MiB per multipart chunk
+)
+
+// s3PartSize 可在测试中覆盖以验证分片上传逻辑。
+var s3PartSize = s3MultipartPartSize
+
+type s3Metadata struct {
+	Bucket    string `json:"bucket"`
+	Region    string `json:"region"`
+	Prefix    string `json:"prefix,omitempty"`
+	PathStyle bool   `json:"pathStyle,omitempty"`
+}
+
+func parseS3Metadata(raw string) s3Metadata {
+	var meta s3Metadata
+	if strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &meta)
+	}
+	if strings.TrimSpace(meta.Region) == "" {
+		meta.Region = s3DefaultRegion
+	}
+	return meta
+}
+
+func encodeS3Metadata(meta s3Metadata) string {
+	data, _ := json.Marshal(meta)
+	return string(data)
+}
+
+func normalizeS3Bucket(raw string) (string, error) {
+	bucket := strings.TrimSpace(raw)
+	if bucket == "" || len(bucket) > 63 {
+		return "", errors.New("请填写有效的 Bucket 存储桶名称（1~63 个字符）")
+	}
+	if strings.Contains(bucket, "..") || strings.HasPrefix(bucket, ".") || strings.HasSuffix(bucket, ".") || strings.HasPrefix(bucket, "-") || strings.HasSuffix(bucket, "-") {
+		return "", errors.New("Bucket 存储桶名称格式无效")
+	}
+	for _, r := range bucket {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.') {
+			return "", errors.New("Bucket 存储桶名称仅支持小写字母、数字、短横线和点")
+		}
+	}
+	return bucket, nil
+}
+
+func normalizeS3Prefix(raw string) (string, error) {
+	prefix := strings.TrimSpace(raw)
+	prefix = strings.Trim(prefix, "/")
+	if prefix == "" {
+		return "", nil
+	}
+	if len(prefix) > 1024 || strings.Contains(prefix, "\\") || strings.IndexFunc(prefix, unicode.IsControl) >= 0 {
+		return "", errors.New("备份目录前缀格式无效")
+	}
+	cleaned := path.Clean(prefix)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+		return "", errors.New("备份目录前缀不能包含上级目录引用")
+	}
+	return strings.Trim(cleaned, "/"), nil
+}
+
+func normalizeS3Region(raw string) (string, error) {
+	region := strings.TrimSpace(raw)
+	if region == "" {
+		return s3DefaultRegion, nil
+	}
+	if len(region) > 64 || strings.IndexFunc(region, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_')
+	}) >= 0 {
+		return "", errors.New("Region 区域格式无效")
+	}
+	return region, nil
+}
+
+func (target channelTarget) s3Config() s3Metadata {
+	return parseS3Metadata(target.Fingerprint)
+}
+
+func (target channelTarget) s3Client() *http.Client {
+	if target.storage != nil && target.storage.webDAVClient != nil {
+		return target.storage.webDAVClient
+	}
+	return webDAVClient
+}
+
+func s3ObjectKey(prefix, key string) string {
+	prefix = strings.Trim(prefix, "/")
+	key = strings.TrimLeft(key, "/")
+	if prefix == "" {
+		return key
+	}
+	if key == "" {
+		return prefix
+	}
+	return prefix + "/" + key
+}
+
+// s3BuildURL 按 Path-Style 或 Virtual-Hosted-Style 构造请求 URL 与规范路径。
+func (target channelTarget) s3BuildURL(meta s3Metadata, objectKey string, query url.Values) (reqURL string, hostHeader string, canonicalURI string) {
+	base := *target.url
+	hostname := base.Hostname()
+	port := base.Port()
+
+	// IP 地址无法使用虚拟主机风格（bucket.1.2.3.4），自动回退到 Path-Style。
+	usePathStyle := meta.PathStyle || net.ParseIP(hostname) != nil
+
+	var rawPath string
+	if usePathStyle {
+		if objectKey == "" {
+			rawPath = "/" + meta.Bucket
+		} else {
+			rawPath = "/" + meta.Bucket + "/" + strings.TrimLeft(objectKey, "/")
+		}
+	} else {
+		// 若用户已在 Endpoint 中包含了 bucket 前缀，避免重复拼接。
+		if !strings.HasPrefix(strings.ToLower(hostname), strings.ToLower(meta.Bucket)+".") {
+			hostname = meta.Bucket + "." + hostname
+		}
+		if objectKey == "" {
+			rawPath = "/"
+		} else {
+			rawPath = "/" + strings.TrimLeft(objectKey, "/")
+		}
+	}
+
+	if port != "" && !((base.Scheme == "https" && port == "443") || (base.Scheme == "http" && port == "80")) {
+		hostHeader = net.JoinHostPort(hostname, port)
+	} else if strings.Contains(hostname, ":") {
+		hostHeader = "[" + hostname + "]"
+	} else {
+		hostHeader = hostname
+	}
+
+	canonicalURI = s3EncodePath(rawPath)
+	reqURL = base.Scheme + "://" + hostHeader + canonicalURI
+	if encodedQuery := s3CanonicalQuery(query); encodedQuery != "" {
+		reqURL += "?" + encodedQuery
+	}
+	return reqURL, hostHeader, canonicalURI
+}
+
+func s3EncodePath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	segments := strings.Split(p, "/")
+	for i, seg := range segments {
+		segments[i] = s3PercentEncode(seg)
+	}
+	encoded := strings.Join(segments, "/")
+	if !strings.HasPrefix(encoded, "/") {
+		encoded = "/" + encoded
+	}
+	return encoded
+}
+
+func s3PercentEncode(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func s3CanonicalQuery(query url.Values) string {
+	if len(query) == 0 {
+		return ""
+	}
+	type pair struct {
+		k, v string
+	}
+	pairs := make([]pair, 0, len(query))
+	for k, vals := range query {
+		ek := s3PercentEncode(k)
+		if len(vals) == 0 {
+			pairs = append(pairs, pair{k: ek, v: ""})
+			continue
+		}
+		for _, v := range vals {
+			pairs = append(pairs, pair{k: ek, v: s3PercentEncode(v)})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].k != pairs[j].k {
+			return pairs[i].k < pairs[j].k
+		}
+		return pairs[i].v < pairs[j].v
+	})
+	parts := make([]string, len(pairs))
+	for i, p := range pairs {
+		parts[i] = p.k + "=" + p.v
+	}
+	return strings.Join(parts, "&")
+}
+
+func s3HMACSHA256(key []byte, data string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(data))
+	return mac.Sum(nil)
+}
+
+func s3SHA256Hex(data []byte) string {
+	if len(data) == 0 {
+		return s3EmptyPayloadHash
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func (target channelTarget) s3Do(ctx context.Context, method, objectKey string, query url.Values, body []byte, contentType string) (*http.Response, error) {
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	return target.s3DoStream(ctx, method, objectKey, query, bodyReader, int64(len(body)), s3SHA256Hex(body), contentType)
+}
+
+func (target channelTarget) s3DoStream(ctx context.Context, method, objectKey string, query url.Values, body io.Reader, contentLength int64, payloadHash, contentType string) (*http.Response, error) {
+	meta := target.s3Config()
+	reqURL, hostHeader, canonicalURI := target.s3BuildURL(meta, objectKey, query)
+
+	if payloadHash == "" {
+		payloadHash = s3EmptyPayloadHash
+	}
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = hostHeader
+	if contentLength > 0 {
+		req.ContentLength = contentLength
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+
+	now := time.Now().UTC()
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+
+	req.Header.Set("x-amz-date", amzDate)
+	req.Header.Set("x-amz-content-sha256", payloadHash)
+
+	headersToSign := map[string]string{
+		"host":                 hostHeader,
+		"x-amz-content-sha256": payloadHash,
+		"x-amz-date":           amzDate,
+	}
+	if contentType != "" {
+		headersToSign["content-type"] = contentType
+	}
+	headerNames := make([]string, 0, len(headersToSign))
+	for k := range headersToSign {
+		headerNames = append(headerNames, k)
+	}
+	sort.Strings(headerNames)
+
+	var canonicalHeaders strings.Builder
+	for _, k := range headerNames {
+		canonicalHeaders.WriteString(k)
+		canonicalHeaders.WriteByte(':')
+		canonicalHeaders.WriteString(strings.TrimSpace(headersToSign[k]))
+		canonicalHeaders.WriteByte('\n')
+	}
+	signedHeaders := strings.Join(headerNames, ";")
+	canonicalQuery := s3CanonicalQuery(query)
+
+	canonicalRequest := strings.Join([]string{
+		method,
+		canonicalURI,
+		canonicalQuery,
+		canonicalHeaders.String(),
+		signedHeaders,
+		payloadHash,
+	}, "\n")
+
+	credentialScope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, meta.Region)
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256",
+		amzDate,
+		credentialScope,
+		s3SHA256Hex([]byte(canonicalRequest)),
+	}, "\n")
+
+	kDate := s3HMACSHA256([]byte("AWS4"+target.password), dateStamp)
+	kRegion := s3HMACSHA256(kDate, meta.Region)
+	kService := s3HMACSHA256(kRegion, "s3")
+	kSigning := s3HMACSHA256(kService, "aws4_request")
+	signature := hex.EncodeToString(s3HMACSHA256(kSigning, stringToSign))
+
+	authHeader := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
+		target.Username, credentialScope, signedHeaders, signature)
+	req.Header.Set("Authorization", authHeader)
+
+	res, err := target.s3Client().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("连接 S3 存储失败: %w", err)
+	}
+	return res, nil
+}
+
+type s3ErrorXML struct {
+	Code    string `xml:"Code"`
+	Message string `xml:"Message"`
+}
+
+func parseS3Error(res *http.Response) error {
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
+	var apiErr s3ErrorXML
+	if len(body) > 0 {
+		_ = xml.Unmarshal(body, &apiErr)
+	}
+	switch apiErr.Code {
+	case "InvalidAccessKeyId":
+		return errors.New("S3 鉴权失败：Access Key ID 不存在或无效")
+	case "SignatureDoesNotMatch":
+		return errors.New("S3 签名校验失败：请检查 Secret Access Key、Region 或路径风格设置")
+	case "NoSuchBucket":
+		return errors.New("S3 存储桶（Bucket）不存在，请检查名称与 Endpoint")
+	case "AccessDenied":
+		return errors.New("S3 访问被拒绝：请检查密钥对该存储桶的读写权限")
+	case "NoSuchKey":
+		return fmt.Errorf("%w: S3 对象不存在", os.ErrNotExist)
+	case "PermanentRedirect", "AuthorizationHeaderMalformed":
+		if apiErr.Message != "" {
+			return fmt.Errorf("S3 请求区域或地址不匹配：%s", apiErr.Message)
+		}
+		return errors.New("S3 请求区域或 Endpoint 不匹配，请检查 Region 与路径风格")
+	}
+	if res.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: S3 返回 HTTP 404", os.ErrNotExist)
+	}
+	if apiErr.Code != "" {
+		if apiErr.Message != "" {
+			return fmt.Errorf("S3 返回错误 (%s): %s", apiErr.Code, apiErr.Message)
+		}
+		return fmt.Errorf("S3 返回错误 (%s，HTTP %d)", apiErr.Code, res.StatusCode)
+	}
+	if res.StatusCode == http.StatusMovedPermanently || res.StatusCode == http.StatusTemporaryRedirect {
+		return fmt.Errorf("S3 返回重定向（HTTP %d），请检查 Endpoint、Region 或路径风格设置", res.StatusCode)
+	}
+	return fmt.Errorf("S3 请求失败，HTTP %d", res.StatusCode)
+}
+
+func (target channelTarget) s3Test(ctx context.Context) error {
+	meta := target.s3Config()
+	query := url.Values{
+		"list-type": {"2"},
+		"max-keys":  {"1"},
+	}
+	if meta.Prefix != "" {
+		query.Set("prefix", meta.Prefix+"/")
+	}
+	res, err := target.s3Do(ctx, http.MethodGet, "", query, nil, "")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return parseS3Error(res)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
+	return nil
+}
+
+func (target channelTarget) s3Upload(ctx context.Context, key string, source io.Reader) error {
+	meta := target.s3Config()
+	objectKey := s3ObjectKey(meta.Prefix, key)
+
+	partSize := s3PartSize
+	if partSize <= 0 {
+		partSize = s3MultipartPartSize
+	}
+	// 当来源为本地文件且不超过单分片大小时，直接流式计算 SHA-256 并上传，避免分配 16 MiB 缓冲。
+	if file, ok := source.(*os.File); ok {
+		if info, statErr := file.Stat(); statErr == nil && info.Mode().IsRegular() && info.Size() <= int64(partSize) {
+			return target.s3PutFile(ctx, objectKey, file, info.Size())
+		}
+	}
+	buf := make([]byte, partSize+1)
+	n, err := readFullChunk(source, buf)
+	if err != nil {
+		return err
+	}
+	// 数据量不超过单个分片大小时，直接单次 PutObject 上传。
+	if n <= partSize {
+		return target.s3PutObject(ctx, objectKey, buf[:n])
+	}
+
+	// 超过单个分片大小时，采用 S3 分片上传（Multipart Upload）。
+	uploadID, err := target.s3InitiateMultipart(ctx, objectKey)
+	if err != nil {
+		return err
+	}
+	type completedPart struct {
+		PartNumber int    `xml:"PartNumber"`
+		ETag       string `xml:"ETag"`
+	}
+	var parts []completedPart
+	abort := func() {
+		abortCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = target.s3AbortMultipart(abortCtx, objectKey, uploadID)
+	}
+
+	partNum := 1
+	etag, err := target.s3UploadPart(ctx, objectKey, uploadID, partNum, buf[:partSize])
+	if err != nil {
+		abort()
+		return err
+	}
+	parts = append(parts, completedPart{PartNumber: partNum, ETag: etag})
+
+	// 将已多读的 1 字节保留到下一个分片开头。
+	carry := buf[partSize]
+	for {
+		buf[0] = carry
+		readN, readErr := readFullChunk(source, buf[1:])
+		if readErr != nil {
+			abort()
+			return readErr
+		}
+		total := 1 + readN
+		partNum++
+		if total <= partSize {
+			etag, err = target.s3UploadPart(ctx, objectKey, uploadID, partNum, buf[:total])
+			if err != nil {
+				abort()
+				return err
+			}
+			parts = append(parts, completedPart{PartNumber: partNum, ETag: etag})
+			break
+		}
+		etag, err = target.s3UploadPart(ctx, objectKey, uploadID, partNum, buf[:partSize])
+		if err != nil {
+			abort()
+			return err
+		}
+		parts = append(parts, completedPart{PartNumber: partNum, ETag: etag})
+		carry = buf[partSize]
+	}
+
+	var completePayload struct {
+		XMLName xml.Name        `xml:"CompleteMultipartUpload"`
+		Parts   []completedPart `xml:"Part"`
+	}
+	completePayload.Parts = parts
+	xmlBody, err := xml.Marshal(completePayload)
+	if err != nil {
+		abort()
+		return err
+	}
+	res, err := target.s3Do(ctx, http.MethodPost, objectKey, url.Values{"uploadId": {uploadID}}, xmlBody, "application/xml")
+	if err != nil {
+		abort()
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		err = parseS3Error(res)
+		abort()
+		return err
+	}
+	// S3 规范允许 CompleteMultipartUpload 在 200 响应体内返回异步合并 <Error>。
+	respBody, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	if len(respBody) > 0 {
+		var xmlErr s3ErrorXML
+		if xml.Unmarshal(respBody, &xmlErr) == nil && xmlErr.Code != "" {
+			abort()
+			if xmlErr.Message != "" {
+				return fmt.Errorf("S3 合并分片失败 (%s): %s", xmlErr.Code, xmlErr.Message)
+			}
+			return fmt.Errorf("S3 合并分片失败 (%s)", xmlErr.Code)
+		}
+	}
+	return nil
+}
+
+func (target channelTarget) s3PutFile(ctx context.Context, objectKey string, file *os.File, size int64) error {
+	payloadHash := s3EmptyPayloadHash
+	var body io.Reader
+	if size > 0 {
+		hasher := sha256.New()
+		if _, err := io.Copy(hasher, file); err != nil {
+			return err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		payloadHash = hex.EncodeToString(hasher.Sum(nil))
+		body = file
+	}
+	res, err := target.s3DoStream(ctx, http.MethodPut, objectKey, nil, body, size, payloadHash, "application/octet-stream")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return parseS3Error(res)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+	return nil
+}
+
+func readFullChunk(r io.Reader, buf []byte) (int, error) {
+	total := 0
+	for total < len(buf) {
+		n, err := r.Read(buf[total:])
+		total += n
+		if err == io.EOF {
+			return total, nil
+		}
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (target channelTarget) s3PutObject(ctx context.Context, objectKey string, data []byte) error {
+	res, err := target.s3Do(ctx, http.MethodPut, objectKey, nil, data, "application/octet-stream")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return parseS3Error(res)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+	return nil
+}
+
+func (target channelTarget) s3InitiateMultipart(ctx context.Context, objectKey string) (string, error) {
+	res, err := target.s3Do(ctx, http.MethodPost, objectKey, url.Values{"uploads": {""}}, nil, "application/octet-stream")
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", parseS3Error(res)
+	}
+	var out struct {
+		UploadID string `xml:"UploadId"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&out); err != nil || out.UploadID == "" {
+		return "", errors.New("S3 初始化分片上传失败：未返回 UploadId")
+	}
+	return out.UploadID, nil
+}
+
+func (target channelTarget) s3UploadPart(ctx context.Context, objectKey, uploadID string, partNumber int, data []byte) (string, error) {
+	query := url.Values{
+		"partNumber": {strconv.Itoa(partNumber)},
+		"uploadId":   {uploadID},
+	}
+	res, err := target.s3Do(ctx, http.MethodPut, objectKey, query, data, "application/octet-stream")
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", parseS3Error(res)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+	etag := strings.TrimSpace(res.Header.Get("ETag"))
+	if etag == "" {
+		return "", fmt.Errorf("S3 分片 %d 上传未返回 ETag", partNumber)
+	}
+	return etag, nil
+}
+
+func (target channelTarget) s3AbortMultipart(ctx context.Context, objectKey, uploadID string) error {
+	res, err := target.s3Do(ctx, http.MethodDelete, objectKey, url.Values{"uploadId": {uploadID}}, nil, "")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+	return nil
+}
+
+func (target channelTarget) s3Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	meta := target.s3Config()
+	objectKey := s3ObjectKey(meta.Prefix, key)
+	res, err := target.s3Do(ctx, http.MethodGet, objectKey, nil, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		defer res.Body.Close()
+		return nil, parseS3Error(res)
+	}
+	return res.Body, nil
+}
+
+func (target channelTarget) s3Delete(ctx context.Context, key string) error {
+	meta := target.s3Config()
+	objectKey := s3ObjectKey(meta.Prefix, key)
+	res, err := target.s3Do(ctx, http.MethodDelete, objectKey, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusNoContent || (res.StatusCode >= 200 && res.StatusCode < 300) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+		return nil
+	}
+	return parseS3Error(res)
+}

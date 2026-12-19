@@ -676,6 +676,29 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		}
 	}
 
+	// 14.6 备份渠道管理
+	if strings.HasPrefix(path, "/api/backups/channels") {
+		channelName := firstNonEmpty(name, c.Param("id"))
+		switch {
+		case path == "/api/backups/channels" && method == "POST":
+			if channelName != "" {
+				return "settings", "新增备份渠道 [" + channelName + "]", false
+			}
+			return "settings", "新增备份渠道", false
+		case path == "/api/backups/channels/test" && method == "POST":
+			return "settings", "测试备份渠道连接", false
+		case method == "PUT":
+			if channelName != "" {
+				return "settings", "修改备份渠道 [" + channelName + "]", false
+			}
+			return "settings", "修改备份渠道", false
+		case method == "PATCH":
+			return "settings", "切换备份渠道状态 [" + channelName + "]", false
+		case method == "DELETE":
+			return "settings", "删除备份渠道 [" + channelName + "]", false
+		}
+	}
+
 	// 15. 默认回退
 	if !isHTTPMethod(action) && action != "" && name != "" {
 		return auditModule, withBracket(action, name), false

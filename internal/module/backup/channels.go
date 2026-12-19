@@ -30,6 +30,9 @@ type backupChannel struct {
 	Fingerprint string            `json:"-"`
 	Port        int               `json:"port,omitempty" gorm:"-"`
 	Directory   string            `json:"directory,omitempty" gorm:"-"`
+	Bucket      string            `json:"bucket,omitempty" gorm:"-"`
+	Region      string            `json:"region,omitempty" gorm:"-"`
+	PathStyle   bool              `json:"pathStyle,omitempty" gorm:"-"`
 	Enabled     bool              `json:"enabled"`
 	Fields      map[string]string `json:"fields,omitempty" gorm:"-"`
 	Provider    string            `json:"provider,omitempty" gorm:"-"`
@@ -53,6 +56,9 @@ type channelInput struct {
 	Password  string            `json:"password"`
 	Port      int               `json:"port"`
 	Directory *string           `json:"directory"`
+	Bucket    string            `json:"bucket"`
+	Region    string            `json:"region"`
+	PathStyle bool              `json:"pathStyle"`
 	Enabled   bool              `json:"enabled"`
 	Fields    map[string]string `json:"fields"`
 }
@@ -170,6 +176,13 @@ func (row backupChannel) view() backupChannel {
 			}
 		}
 	}
+	if row.Protocol == "s3" {
+		meta := parseS3Metadata(row.Fingerprint)
+		row.Bucket = meta.Bucket
+		row.Region = meta.Region
+		row.Directory = meta.Prefix
+		row.PathStyle = meta.PathStyle
+	}
 	return row
 }
 
@@ -182,17 +195,51 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 		}
 		address = in.Protocol + "://" + address
 	}
+	if in.Protocol == "s3" {
+		if address != "" && !strings.Contains(address, "://") {
+			address = "https://" + address
+		}
+		address = strings.TrimRight(address, "/")
+	}
 	endpoint, err := url.Parse(address)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || strings.IndexFunc(endpoint.Path, unicode.IsControl) >= 0 {
 		return channelTarget{}, localize.Error("error.please_complete_the_server_directory_address_without")
 	}
-	schemes := map[string][]string{"webdav": {"http", "https"}, "ftp": {"ftp"}, "sftp": {"sftp"}}
+	schemes := map[string][]string{"webdav": {"http", "https"}, "ftp": {"ftp"}, "sftp": {"sftp"}, "s3": {"http", "https"}}
 	validScheme := false
 	for _, scheme := range schemes[in.Protocol] {
 		validScheme = validScheme || endpoint.Scheme == scheme
 	}
 	if !validScheme || in.Name == "" || len(in.Name) > 128 || len(in.Endpoint) > 4096 || len(in.Username) > 256 || len(in.Password) > 4096 || strings.IndexFunc(in.Username+in.Password, unicode.IsControl) >= 0 || (in.Protocol != "webdav" && in.Username == "") {
 		return channelTarget{}, localize.Error("error.please_check_the_channel_name_protocol_address")
+	}
+	fingerprint := ""
+	if in.Protocol == "s3" {
+		if endpoint.Path != "" && endpoint.Path != "/" {
+			return channelTarget{}, errors.New("S3 Endpoint 请填写服务根地址（不含路径与存储桶名），例如 https://oss-cn-hangzhou.aliyuncs.com")
+		}
+		endpoint.Path, endpoint.RawPath = "", ""
+		bucket, err := normalizeS3Bucket(in.Bucket)
+		if err != nil {
+			return channelTarget{}, err
+		}
+		region, err := normalizeS3Region(in.Region)
+		if err != nil {
+			return channelTarget{}, err
+		}
+		prefix := ""
+		if in.Directory != nil {
+			prefix, err = normalizeS3Prefix(*in.Directory)
+			if err != nil {
+				return channelTarget{}, err
+			}
+		}
+		fingerprint = encodeS3Metadata(s3Metadata{
+			Bucket:    bucket,
+			Region:    region,
+			Prefix:    prefix,
+			PathStyle: in.PathStyle,
+		})
 	}
 	if in.Protocol == "ftp" || in.Protocol == "sftp" {
 		port := in.Port
@@ -218,7 +265,6 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 			endpoint.RawPath = ""
 		}
 	}
-	fingerprint := ""
 	previous, _ := url.Parse(old.Endpoint)
 	if in.Protocol == "sftp" && in.Password == "" && sameChannelServer(previous, endpoint) {
 		fingerprint = old.Fingerprint
@@ -234,8 +280,11 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 		}
 		in.Password = password
 	}
+	if in.Protocol == "s3" && in.Password == "" {
+		return channelTarget{}, errors.New("请填写 Secret Access Key")
+	}
 	row := backupChannel{ID: old.ID, Name: in.Name, Protocol: in.Protocol, Endpoint: endpoint.String(), Username: in.Username, Fingerprint: fingerprint, Enabled: in.Enabled}
-	return channelTarget{backupChannel: row, url: endpoint, password: in.Password, storage: s}, nil
+	return channelTarget{backupChannel: row, url: endpoint, password: in.Password, storage: s, unsaved: true}, nil
 }
 
 func (m *Module) saveChannel(c *gin.Context) {
@@ -276,7 +325,13 @@ func (m *Module) saveChannel(c *gin.Context) {
 	} else {
 		err = db.Transaction(func(tx *gorm.DB) error {
 			previousURL, _ := url.Parse(old.Endpoint)
-			if old.Protocol != row.Protocol || !sameChannelServer(previousURL, target.url) || path.Clean("/"+previousURL.Path) != target.remotePath("") {
+			locationChanged := old.Protocol != row.Protocol || !sameChannelServer(previousURL, target.url)
+			if row.Protocol == "s3" {
+				locationChanged = locationChanged || old.Fingerprint != row.Fingerprint
+			} else {
+				locationChanged = locationChanged || path.Clean("/"+previousURL.Path) != target.remotePath("")
+			}
+			if locationChanged {
 				if err := checkChannelLocation(tx, row.ID); err != nil {
 					return err
 				}

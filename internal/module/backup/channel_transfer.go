@@ -31,6 +31,7 @@ type channelTarget struct {
 	url      *url.URL
 	password string
 	storage  *channelStorage
+	unsaved  bool
 }
 
 var errChannelMissing = localize.Error("error.remote_backup_channel_does_not_exist")
@@ -125,8 +126,8 @@ func (target channelTarget) sftp(ctx context.Context) (*sftp.Client, error) {
 		_ = session.Close()
 		return nil, localize.Error("error.sftp_subsystem_not_available")
 	}
-	// 首次认证成功后自动记录主机公钥，后续连接校验服务器身份。
-	if target.Fingerprint == "" && target.storage != nil {
+	// 首次认证成功后自动记录主机公钥，后续连接校验服务器身份（草稿测试不写库）。
+	if !target.unsaved && target.ID != "" && target.Fingerprint == "" && target.storage != nil {
 		result := target.storage.db.WithContext(ctx).Model(&backupChannel{}).
 			Where("id = ? AND endpoint = ? AND (fingerprint = '' OR fingerprint = ?)", target.ID, target.Endpoint, fingerprint).
 			Update("fingerprint", fingerprint)
@@ -299,6 +300,8 @@ func (target channelTarget) test(ctx context.Context) error {
 			}
 		}
 		return localize.Error("error.could_not_access_webdav_backup_directory_check")
+	case "s3":
+		return target.s3Test(ctx)
 	default:
 		return localize.Error("error.backup_channel_type_invalid")
 	}
@@ -377,6 +380,10 @@ func (s *channelStorage) Upload(ctx context.Context, id, key string, source io.R
 			return "", err
 		}
 		res.Close()
+	case "s3":
+		if err := target.s3Upload(ctx, key, source); err != nil {
+			return "", err
+		}
 	}
 	return key, nil
 }
@@ -436,6 +443,12 @@ func (s *channelStorage) Open(ctx context.Context, id, key string) (reader io.Re
 			return nil, err
 		}
 		return channelDownload{file, func() { _ = client.Close(); cancel() }}, nil
+	case "s3":
+		res, err := target.s3Open(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		return channelDownload{res, cancel}, nil
 	default:
 		res, err := target.webdav(ctx, http.MethodGet, key, nil)
 		if err != nil {
@@ -487,6 +500,8 @@ func (s *channelStorage) Delete(ctx context.Context, id, key string) error {
 			return nil
 		}
 		return err
+	case "s3":
+		return target.s3Delete(ctx, key)
 	default:
 		res, err := target.webdav(ctx, http.MethodDelete, key, nil)
 		if err != nil {

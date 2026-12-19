@@ -171,10 +171,15 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 	defer file.Close()
 	name := m.StorageName(storageID)
 	var channel backupChannel
-	if m.db.Select("protocol", "endpoint").First(&channel, "id = ?", storageID).Error == nil {
+	if m.db.Select("protocol", "endpoint", "fingerprint").First(&channel, "id = ?", storageID).Error == nil {
 		protocol := strings.ToUpper(channel.Protocol)
-		if channel.Protocol == "webdav" {
+		switch {
+		case channel.Protocol == "webdav":
 			protocol = "WebDAV"
+		case channel.Protocol == "s3":
+			protocol = "S3"
+		case strings.HasPrefix(channel.Protocol, PluginProtocolPrefix):
+			protocol = "插件"
 		}
 		name = protocol + " 存储「" + name + "」"
 	}
@@ -187,7 +192,10 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 	elapsed := time.Since(started)
 	speed := float64(row.Size) / max(elapsed.Seconds(), 0.001) / (1 << 20)
 	destination := key
-	if endpoint, err := url.Parse(channel.Endpoint); err == nil && endpoint.Host != "" {
+	if channel.Protocol == "s3" {
+		meta := parseS3Metadata(channel.Fingerprint)
+		destination = "s3://" + meta.Bucket + "/" + s3ObjectKey(meta.Prefix, key)
+	} else if endpoint, err := url.Parse(channel.Endpoint); err == nil && endpoint.Host != "" {
 		destination = path.Join("/", endpoint.Path, key)
 	}
 	log.Event(localize.New("task.uploaded_to_in_seconds_mib_s_average", fmt.Sprintf("%s", name), fmt.Sprintf("%s", destination), fmt.Sprintf("%.2f", elapsed.Seconds()), fmt.Sprintf("%.2f", speed)))

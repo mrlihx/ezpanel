@@ -41,11 +41,17 @@ import { useAuth } from '../../stores/auth';
 
 const showPanelMigration = false;
 
-const protocols = { webdav: 'WebDAV', ftp: 'FTP', sftp: 'SFTP' };
+const protocols = {
+  webdav: 'WebDAV',
+  ftp: 'FTP',
+  sftp: 'SFTP',
+  s3: 'S3 兼容存储',
+};
 const examples = {
   webdav: 'https://storage.example.com/backup',
   ftp: 'storage.example.com',
   sftp: 'storage.example.com',
+  s3: 'https://oss-cn-hangzhou.aliyuncs.com',
 };
 
 const importCategoryLabels: [string, string][] = [
@@ -73,7 +79,10 @@ export default function BackupChannels() {
   const [form] = Form.useForm<BackupChannelInput>();
   const protocol = Form.useWatch('protocol', form) ?? 'webdav';
   const builtin =
-    protocol === 'webdav' || protocol === 'ftp' || protocol === 'sftp';
+    protocol === 'webdav' ||
+    protocol === 'ftp' ||
+    protocol === 'sftp' ||
+    protocol === 's3';
   const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
@@ -228,7 +237,7 @@ export default function BackupChannels() {
             title: translate('ui.type'),
             dataIndex: 'protocol',
             render: (value: keyof typeof protocols, row) =>
-              row.provider ?? protocols[value],
+              row.provider ?? protocols[value] ?? value,
           },
           { title: translate('ui.server_address'), dataIndex: 'endpoint' },
           {
@@ -239,7 +248,13 @@ export default function BackupChannels() {
           {
             title: translate('ui.backup_directory'),
             dataIndex: 'directory',
-            render: (value: string | undefined) => value ?? '—',
+            render: (value: string | undefined, row) => {
+              if (row.protocol === 's3') {
+                if (!row.bucket) return value || '—';
+                return value ? `${row.bucket}/${value}` : row.bucket;
+              }
+              return value ?? '—';
+            },
           },
           {
             title: translate('ui.account_number'),
@@ -311,6 +326,7 @@ export default function BackupChannels() {
         ]}
       />
       <Modal
+        width={640}
         title={
           editing
             ? translate('ui.modify_backup_channel')
@@ -365,7 +381,23 @@ export default function BackupChannels() {
                   'port',
                   next === 'sftp' ? 22 : next === 'ftp' ? 21 : undefined,
                 );
-                if (next === 'webdav' || protocol === 'webdav' || !builtin)
+                if (next === 's3') {
+                  form.setFieldValue('region', 'us-east-1');
+                  form.setFieldValue('directory', '');
+                  form.setFieldValue('pathStyle', false);
+                } else if (
+                  protocol === 's3' &&
+                  (next === 'ftp' || next === 'sftp')
+                ) {
+                  form.setFieldValue('directory', '/');
+                }
+                if (
+                  next === 'webdav' ||
+                  protocol === 'webdav' ||
+                  next === 's3' ||
+                  protocol === 's3' ||
+                  !builtin
+                )
                   form.setFieldValue('endpoint', '');
               }}
               options={[
@@ -422,7 +454,82 @@ export default function BackupChannels() {
               )}
             </Form.Item>
           ))}
-          {builtin && (
+          {builtin && protocol === 's3' && (
+            <>
+              <Form.Item
+                name="endpoint"
+                label="Endpoint 地址"
+                rules={[{ required: true, whitespace: true }]}
+                preserve={false}
+                extra="支持阿里云 OSS、腾讯云 COS、Cloudflare R2、AWS S3、华为云 OBS、MinIO、RustFS 等"
+              >
+                <Input placeholder={examples.s3} maxLength={4096} />
+              </Form.Item>
+              <Form.Item
+                name="bucket"
+                label="存储桶 (Bucket)"
+                rules={[{ required: true, whitespace: true }]}
+                preserve={false}
+              >
+                <Input placeholder="my-backup-bucket" maxLength={63} />
+              </Form.Item>
+              <Form.Item
+                name="region"
+                label="区域 (Region)"
+                initialValue="us-east-1"
+                preserve={false}
+              >
+                <Input
+                  placeholder="us-east-1（Cloudflare R2 填 auto）"
+                  maxLength={64}
+                />
+              </Form.Item>
+              <Form.Item
+                name="username"
+                label="Access Key ID"
+                rules={[{ required: true, whitespace: true }]}
+                preserve={false}
+              >
+                <Input autoComplete="off" maxLength={256} />
+              </Form.Item>
+              <Form.Item
+                name="password"
+                label="Secret Access Key"
+                rules={[{ required: !editing || editing.protocol !== 's3' }]}
+                preserve={false}
+              >
+                <Input.Password
+                  autoComplete="new-password"
+                  placeholder={
+                    editing
+                      ? translate(
+                          'ui.leave_empty_to_use_the_password_already_available',
+                        )
+                      : undefined
+                  }
+                />
+              </Form.Item>
+              <Form.Item
+                name="directory"
+                label="目录前缀"
+                preserve={false}
+                extra="选填，例如 ezpanel；留空则存放在存储桶根目录"
+              >
+                <Input placeholder="ezpanel" maxLength={1024} />
+              </Form.Item>
+              <Form.Item
+                name="pathStyle"
+                label="路径风格"
+                valuePropName="checked"
+                initialValue={false}
+                preserve={false}
+                extra="MinIO / RustFS 等自建服务建议开启；阿里云 OSS / 腾讯云 COS 请关闭"
+              >
+                <Switch />
+              </Form.Item>
+            </>
+          )}
+          {builtin && protocol !== 's3' && (
             <>
               <Form.Item
                 name="endpoint"
