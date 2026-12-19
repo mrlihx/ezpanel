@@ -57,6 +57,14 @@ type channelSettings struct {
 	BotToken string `json:",omitempty"`
 	ChatID   string `json:",omitempty"`
 	APIBase  string `json:",omitempty"`
+
+	SignSecret     string   `json:",omitempty"`
+	MentionAll     bool     `json:",omitempty"`
+	MentionMode    string   `json:",omitempty"`
+	MentionTargets []string `json:",omitempty"`
+	MsgType        string   `json:",omitempty"`
+	ContextToken   string   `json:",omitempty"`
+	SyncCursor     string   `json:",omitempty"`
 }
 
 type channelDTO struct {
@@ -87,10 +95,31 @@ type channelDTO struct {
 
 	WebhookAddress string `json:"webhookAddress,omitempty"`
 
-	BotToken    string `json:"botToken,omitempty"`
-	HasBotToken bool   `json:"hasBotToken,omitempty"`
-	ChatID      string `json:"chatId,omitempty"`
-	APIBase     string `json:"apiBase,omitempty"`
+	BotToken        string `json:"botToken,omitempty"`
+	HasBotToken     bool   `json:"hasBotToken,omitempty"`
+	ChatID          string `json:"chatId,omitempty"`
+	APIBase         string `json:"apiBase,omitempty"`
+	SignSecret      string   `json:"signSecret,omitempty"`
+	HasSignSecret   bool     `json:"hasSignSecret,omitempty"`
+	ClearSignSecret bool     `json:"clearSignSecret,omitempty"`
+	MentionAll      bool     `json:"mentionAll,omitempty"`
+	MentionMode     string   `json:"mentionMode,omitempty"`
+	MentionTargets  []string `json:"mentionTargets,omitempty"`
+	MsgType         string   `json:"msgType,omitempty"`
+	ContextToken    string   `json:"contextToken,omitempty"`
+	HasContextToken bool     `json:"hasContextToken,omitempty"`
+}
+
+func resolvedMentionMode(s channelSettings) string {
+	switch s.MentionMode {
+	case "all", "users", "none":
+		return s.MentionMode
+	default:
+		if s.MentionAll {
+			return "all"
+		}
+		return "none"
+	}
 }
 
 func (item channel) dto(settings channelSettings) channelDTO {
@@ -109,6 +138,36 @@ func (item channel) dto(settings channelSettings) channelDTO {
 		dto.APIBase = settings.APIBase
 		dto.VerifyTLS = &settings.VerifyTLS
 		dto.HasBotToken = settings.BotToken != ""
+	} else if item.Kind == "wecom" {
+		dto.HasURL = settings.URL != ""
+		dto.MentionMode = resolvedMentionMode(settings)
+		dto.MentionAll = dto.MentionMode == "all"
+		dto.MentionTargets = settings.MentionTargets
+		dto.MsgType = settings.MsgType
+		if dto.MsgType == "" {
+			dto.MsgType = "markdown"
+		}
+		dto.VerifyTLS = &settings.VerifyTLS
+	} else if item.Kind == "dingtalk" {
+		dto.HasURL = settings.URL != ""
+		dto.HasSignSecret = settings.SignSecret != ""
+		dto.MentionMode = resolvedMentionMode(settings)
+		dto.MentionAll = dto.MentionMode == "all"
+		dto.MentionTargets = settings.MentionTargets
+		dto.VerifyTLS = &settings.VerifyTLS
+	} else if item.Kind == "feishu" {
+		dto.HasURL = settings.URL != ""
+		dto.HasSignSecret = settings.SignSecret != ""
+		dto.MentionMode = resolvedMentionMode(settings)
+		dto.MentionAll = dto.MentionMode == "all"
+		dto.MentionTargets = settings.MentionTargets
+		dto.VerifyTLS = &settings.VerifyTLS
+	} else if item.Kind == "weixin_clawbot" {
+		dto.ChatID = settings.ChatID
+		dto.APIBase = settings.APIBase
+		dto.VerifyTLS = &settings.VerifyTLS
+		dto.HasBotToken = settings.BotToken != ""
+		dto.HasContextToken = settings.ContextToken != ""
 	} else {
 		dto.Target = settings.Target
 	}
@@ -200,16 +259,8 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		if value := strings.TrimSpace(in.URL); value != "" {
 			s.URL = value
 		}
-		u, err := url.Parse(s.URL)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
-			(u.Scheme != "http" && u.Scheme != "https") || strings.Contains(u.Hostname(), "%") {
-			return s, localize.Error("error.webhook_addresses_should_be_http_or_https")
-		}
-		if raw := u.Port(); raw != "" {
-			port, err := strconv.Atoi(raw)
-			if err != nil || port < 1 || port > 65535 {
-				return s, localize.Error("error.the_webbook_port_is_invalid")
-			}
+		if err := validateHTTPChannelURL(s.URL); err != nil {
+			return s, err
 		}
 		s.Method = strings.ToUpper(strings.TrimSpace(in.Method))
 		switch s.Method {
@@ -283,22 +334,142 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		if apiBase == "" {
 			apiBase = "https://api.telegram.org"
 		}
-		u, err := url.Parse(apiBase)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
-			(u.Scheme != "http" && u.Scheme != "https") || strings.Contains(u.Hostname(), "%") {
-			return s, localize.Error("error.webhook_addresses_should_be_http_or_https")
+		if err := validateHTTPChannelURL(apiBase); err != nil {
+			return s, err
 		}
-		if rawPort := u.Port(); rawPort != "" {
-			port, err := strconv.Atoi(rawPort)
-			if err != nil || port < 1 || port > 65535 {
-				return s, localize.Error("error.webhook_addresses_should_be_http_or_https")
+		s.APIBase = apiBase
+		return s, nil
+	case "wecom", "dingtalk", "feishu":
+		s := channelSettings{
+			URL:        old.URL,
+			SignSecret: old.SignSecret,
+			VerifyTLS:  true,
+		}
+		if old.URL != "" {
+			s.VerifyTLS = old.VerifyTLS
+		}
+		if in.VerifyTLS != nil {
+			s.VerifyTLS = *in.VerifyTLS
+		}
+		if value := strings.TrimSpace(in.URL); value != "" {
+			s.URL = value
+		}
+		if err := validateHTTPChannelURL(s.URL); err != nil {
+			return s, err
+		}
+		mode := strings.TrimSpace(in.MentionMode)
+		if mode == "" {
+			if in.MentionAll {
+				mode = "all"
+			} else {
+				mode = "none"
 			}
+		}
+		switch mode {
+		case "none", "all", "users":
+		default:
+			return s, errors.New("无效的提醒方式")
+		}
+		s.MentionMode = mode
+		s.MentionAll = mode == "all"
+		if mode == "users" {
+			seen := make(map[string]struct{}, len(in.MentionTargets))
+			for _, rawTarget := range in.MentionTargets {
+				t := strings.TrimSpace(rawTarget)
+				if t == "" || strings.IndexFunc(t, unicode.IsControl) >= 0 {
+					continue
+				}
+				if _, ok := seen[t]; ok {
+					continue
+				}
+				seen[t] = struct{}{}
+				s.MentionTargets = append(s.MentionTargets, t)
+				if len(s.MentionTargets) >= 50 {
+					break
+				}
+			}
+			if len(s.MentionTargets) == 0 {
+				return s, errors.New("选择指定用户提醒时，请至少填写一个用户")
+			}
+		}
+		if kind == "wecom" {
+			msgType := strings.ToLower(strings.TrimSpace(in.MsgType))
+			if msgType == "" {
+				msgType = "markdown"
+			}
+			if msgType != "markdown" && msgType != "text" {
+				return s, errors.New("发送类型仅支持 markdown 或 text")
+			}
+			s.MsgType = msgType
+			s.SignSecret = ""
+		} else {
+			if in.ClearSignSecret && strings.TrimSpace(in.SignSecret) != "" {
+				return s, errors.New("清除已有签名密钥时不能同时填写新密钥")
+			}
+			if in.ClearSignSecret {
+				s.SignSecret = ""
+			} else if value := strings.TrimSpace(in.SignSecret); value != "" {
+				s.SignSecret = value
+			}
+		}
+		return s, nil
+	case "weixin_clawbot":
+		s := channelSettings{
+			BotToken:     old.BotToken,
+			ChatID:       old.ChatID,
+			APIBase:      old.APIBase,
+			ContextToken: old.ContextToken,
+			SyncCursor:   old.SyncCursor,
+			VerifyTLS:    true,
+		}
+		if old.BotToken != "" {
+			s.VerifyTLS = old.VerifyTLS
+		}
+		if in.VerifyTLS != nil {
+			s.VerifyTLS = *in.VerifyTLS
+		}
+		if value := strings.TrimSpace(in.BotToken); value != "" {
+			s.BotToken = value
+		}
+		if value := strings.TrimSpace(in.ChatID); value != "" {
+			s.ChatID = value
+		}
+		if value := strings.TrimSpace(in.ContextToken); value != "" {
+			s.ContextToken = value
+		}
+		if s.BotToken == "" || strings.ContainsAny(s.BotToken, " \t\r\n") {
+			return s, localize.Error("error.please_enter_a_valid_informant")
+		}
+		if s.ChatID == "" || len(s.ChatID) > 256 || strings.ContainsAny(s.ChatID, " \t\r\n") {
+			return s, localize.Error("error.please_enter_a_valid_informant")
+		}
+		apiBase := strings.TrimRight(strings.TrimSpace(in.APIBase), "/")
+		if apiBase == "" {
+			apiBase = clawbotDefaultAPIBase
+		}
+		if err := validateHTTPChannelURL(apiBase); err != nil {
+			return s, err
 		}
 		s.APIBase = apiBase
 		return s, nil
 	default:
 		return channelSettings{}, localize.Error("error.the_type_of_alarm_channel_is_not")
 	}
+}
+
+func validateHTTPChannelURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
+		(u.Scheme != "http" && u.Scheme != "https") || strings.Contains(u.Hostname(), "%") {
+		return localize.Error("error.webhook_addresses_should_be_http_or_https")
+	}
+	if rawPort := u.Port(); rawPort != "" {
+		port, err := strconv.Atoi(rawPort)
+		if err != nil || port < 1 || port > 65535 {
+			return localize.Error("error.the_webbook_port_is_invalid")
+		}
+	}
+	return nil
 }
 
 func parseWebhookParams(raw string) (map[string]any, error) {
@@ -344,8 +515,145 @@ func (m *Module) channelRoutes(r *gin.RouterGroup) {
 	r.GET("/channels", m.listChannels)
 	r.POST("/channels", m.saveChannel)
 	r.PUT("/channels/:id", m.saveChannel)
+	r.PATCH("/channels/:id", m.setChannelEnabled)
 	r.DELETE("/channels/:id", m.deleteChannel)
 	r.POST("/channels/:id/test", m.testChannel)
+	r.POST("/clawbot/qrcode", m.clawbotQRCode)
+	r.GET("/clawbot/qrcode/status", m.clawbotQRCodeStatus)
+	r.POST("/clawbot/sync-session", m.clawbotSyncSession)
+}
+
+func (m *Module) setChannelEnabled(c *gin.Context) {
+	var in struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	var item channel
+	if err := m.db.WithContext(c.Request.Context()).First(&item, "id = ?", c.Param("id")).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.FailEvent(c, response.NotFound, "api.there_s_no_police_channel")
+		} else {
+			response.FailEvent(c, response.System, "api.failed_to_save_alarm_channels")
+		}
+		return
+	}
+	c.Set("panel.auditName", item.Name)
+	if err := m.db.WithContext(c.Request.Context()).Model(&item).Update("enabled", in.Enabled).Error; err != nil {
+		response.FailEvent(c, response.System, "api.failed_to_save_alarm_channels")
+		return
+	}
+	response.OK(c, gin.H{"id": item.ID, "enabled": in.Enabled})
+}
+
+func (m *Module) clawbotQRCode(c *gin.Context) {
+	var in struct {
+		APIBase   string `json:"apiBase"`
+		VerifyTLS *bool  `json:"verifyTLS"`
+	}
+	_ = c.ShouldBindJSON(&in)
+	apiBase := clawbotBaseURL(in.APIBase)
+	if err := validateHTTPChannelURL(apiBase); err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	verifyTLS := true
+	if in.VerifyTLS != nil {
+		verifyTLS = *in.VerifyTLS
+	}
+	res, err := m.fetchClawbotQRCode(c.Request.Context(), apiBase, verifyTLS)
+	if err != nil {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, res)
+}
+
+func (m *Module) clawbotQRCodeStatus(c *gin.Context) {
+	qrcode := strings.TrimSpace(c.Query("qrcode"))
+	if qrcode == "" {
+		response.Fail(c, response.Invalid, "缺少二维码标识")
+		return
+	}
+	apiBase := clawbotBaseURL(c.Query("apiBase"))
+	if err := validateHTTPChannelURL(apiBase); err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	verifyTLS := c.Query("verifyTLS") != "false"
+	res, err := m.pollClawbotQRCodeStatus(c.Request.Context(), apiBase, qrcode, verifyTLS)
+	if err != nil {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	response.OK(c, res)
+}
+
+func (m *Module) clawbotSyncSession(c *gin.Context) {
+	var in struct {
+		ChannelID string `json:"channelId"`
+		BotToken  string `json:"botToken"`
+		ChatID    string `json:"chatId"`
+		APIBase   string `json:"apiBase"`
+		VerifyTLS *bool  `json:"verifyTLS"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	var item channel
+	var settings channelSettings
+	if id := strings.TrimSpace(in.ChannelID); id != "" {
+		if err := m.db.WithContext(c.Request.Context()).First(&item, "id = ? AND kind = ?", id, "weixin_clawbot").Error; err == nil {
+			if loaded, derr := item.readSettings(m.cfg.AESKey); derr == nil {
+				settings = loaded
+			}
+		}
+	}
+	botToken := strings.TrimSpace(in.BotToken)
+	if botToken == "" {
+		botToken = settings.BotToken
+	}
+	if botToken == "" {
+		response.Fail(c, response.Invalid, "请先扫码绑定或填写 Bot Token")
+		return
+	}
+	chatID := strings.TrimSpace(in.ChatID)
+	if chatID == "" {
+		chatID = settings.ChatID
+	}
+	apiBase := clawbotBaseURL(in.APIBase)
+	if strings.TrimSpace(in.APIBase) == "" && settings.APIBase != "" {
+		apiBase = clawbotBaseURL(settings.APIBase)
+	}
+	if err := validateHTTPChannelURL(apiBase); err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	verifyTLS := true
+	if in.VerifyTLS != nil {
+		verifyTLS = *in.VerifyTLS
+	} else if settings.BotToken != "" {
+		verifyTLS = settings.VerifyTLS
+	}
+	res, err := m.fetchClawbotSession(c.Request.Context(), apiBase, botToken, settings.SyncCursor, chatID, verifyTLS, 5*time.Second)
+	if err != nil {
+		response.Fail(c, response.System, err.Error())
+		return
+	}
+	if item.ID != "" && (res.ContextToken != "" || res.SyncCursor != settings.SyncCursor) {
+		if res.ContextToken != "" {
+			settings.ContextToken = res.ContextToken
+		}
+		if res.SyncCursor != "" {
+			settings.SyncCursor = res.SyncCursor
+		}
+		if settings.ChatID == "" && res.UserID != "" {
+			settings.ChatID = res.UserID
+		}
+		m.persistClawbotSettings(c.Request.Context(), item, settings)
+	}
+	response.OK(c, res)
 }
 
 func (m *Module) listChannels(c *gin.Context) {
@@ -382,6 +690,16 @@ func (m *Module) listChannels(c *gin.Context) {
 		}
 		if showWebhookAddress && item.Kind == "telegram" {
 			dto.BotToken = settings.BotToken
+		}
+		if showWebhookAddress && (item.Kind == "wecom" || item.Kind == "dingtalk" || item.Kind == "feishu") {
+			dto.WebhookAddress = settings.URL
+			if item.Kind == "dingtalk" || item.Kind == "feishu" {
+				dto.SignSecret = settings.SignSecret
+			}
+		}
+		if showWebhookAddress && item.Kind == "weixin_clawbot" {
+			dto.BotToken = settings.BotToken
+			dto.ContextToken = settings.ContextToken
 		}
 		list = append(list, dto)
 	}

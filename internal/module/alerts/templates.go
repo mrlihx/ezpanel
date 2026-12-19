@@ -80,14 +80,27 @@ const defaultWebhookBodyTemplate = `【{{title}}】
 时间：{{time}}
 详情：{{message}}`
 
+const defaultMarkdownBodyTemplate = `- 主机：{{host}} ({{ip}})
+- 时间：{{time}}
+- 详情：{{message}}`
+
+func isValidTemplateKind(kind string) bool {
+	switch kind {
+	case "email", "webhook", "telegram", "wecom", "dingtalk", "feishu", "weixin_clawbot":
+		return true
+	default:
+		return false
+	}
+}
+
 func defaultNotificationTemplate(kind string) notificationTemplate {
 	switch kind {
 	case "email":
 		return notificationTemplate{Kind: "email", Title: defaultEmailTitleTemplate, Body: defaultEmailBodyTemplate}
-	case "webhook":
-		return notificationTemplate{Kind: "webhook", Title: defaultWebhookTitleTemplate, Body: defaultWebhookBodyTemplate}
-	case "telegram":
-		return notificationTemplate{Kind: "telegram", Title: defaultWebhookTitleTemplate, Body: defaultWebhookBodyTemplate}
+	case "webhook", "telegram", "weixin_clawbot":
+		return notificationTemplate{Kind: kind, Title: defaultWebhookTitleTemplate, Body: defaultWebhookBodyTemplate}
+	case "wecom", "dingtalk", "feishu":
+		return notificationTemplate{Kind: kind, Title: defaultWebhookTitleTemplate, Body: defaultMarkdownBodyTemplate}
 	default:
 		return notificationTemplate{Kind: kind, Title: "{{title}}", Body: "{{message}}"}
 	}
@@ -127,24 +140,20 @@ func (m *Module) loadTemplate(ctx context.Context, kind string) notificationTemp
 
 func (m *Module) getTemplates(c *gin.Context) {
 	ctx := c.Request.Context()
-	emailTpl := m.loadTemplate(ctx, "email")
-	webhookTpl := m.loadTemplate(ctx, "webhook")
-	telegramTpl := m.loadTemplate(ctx, "telegram")
-	response.OK(c, gin.H{
-		"email":    emailTpl,
-		"webhook":  webhookTpl,
-		"telegram": telegramTpl,
-		"defaults": gin.H{
-			"email":    defaultNotificationTemplate("email"),
-			"webhook":  defaultNotificationTemplate("webhook"),
-			"telegram": defaultNotificationTemplate("telegram"),
-		},
-	})
+	kinds := []string{"email", "webhook", "telegram", "wecom", "dingtalk", "feishu", "weixin_clawbot"}
+	res := gin.H{}
+	defaults := gin.H{}
+	for _, k := range kinds {
+		res[k] = m.loadTemplate(ctx, k)
+		defaults[k] = defaultNotificationTemplate(k)
+	}
+	res["defaults"] = defaults
+	response.OK(c, res)
 }
 
 func (m *Module) saveTemplate(c *gin.Context) {
 	kind := c.Param("kind")
-	if kind != "email" && kind != "webhook" && kind != "telegram" {
+	if !isValidTemplateKind(kind) {
 		response.FailEvent(c, response.Invalid, "error.the_type_of_alarm_channel_is_not")
 		return
 	}
@@ -177,7 +186,7 @@ func (m *Module) saveTemplate(c *gin.Context) {
 
 func (m *Module) resetTemplate(c *gin.Context) {
 	kind := c.Param("kind")
-	if kind != "email" && kind != "webhook" && kind != "telegram" {
+	if !isValidTemplateKind(kind) {
 		response.FailEvent(c, response.Invalid, "error.the_type_of_alarm_channel_is_not")
 		return
 	}
@@ -230,7 +239,7 @@ func isHTMLTemplate(body string) bool {
 }
 
 func (m *Module) renderNotification(ctx context.Context, kind, title, message string) (string, string, bool) {
-	if kind != "email" && kind != "webhook" && kind != "telegram" {
+	if !isValidTemplateKind(kind) {
 		return title, message, false
 	}
 	tpl := m.loadTemplate(ctx, kind)

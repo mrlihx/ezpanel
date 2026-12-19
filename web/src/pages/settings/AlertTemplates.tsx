@@ -137,9 +137,13 @@ export default function AlertTemplates() {
           disabled={save.isPending || reset.isPending}
           onChange={setKind}
           options={[
-            { label: '邮箱通知模板', value: 'email' },
-            { label: 'Webhook 通知模板', value: 'webhook' },
-            { label: 'Telegram 通知模板', value: 'telegram' },
+            { label: '邮箱', value: 'email' },
+            { label: 'Webhook', value: 'webhook' },
+            { label: 'Telegram', value: 'telegram' },
+            { label: '企业微信', value: 'wecom' },
+            { label: '钉钉', value: 'dingtalk' },
+            { label: '飞书', value: 'feishu' },
+            { label: '微信 ClawBot', value: 'weixin_clawbot' },
           ]}
         />
         <Space>
@@ -171,7 +175,15 @@ export default function AlertTemplates() {
                 ? '邮箱模板编辑（支持 HTML）'
                 : kind === 'telegram'
                   ? 'Telegram 模板编辑'
-                  : 'Webhook 模板编辑'
+                  : kind === 'wecom'
+                    ? '企业微信模板编辑（支持 Markdown）'
+                    : kind === 'dingtalk'
+                      ? '钉钉模板编辑（支持 Markdown）'
+                      : kind === 'feishu'
+                        ? '飞书卡片模板编辑（支持 Markdown）'
+                        : kind === 'weixin_clawbot'
+                          ? '微信 ClawBot 模板编辑'
+                          : 'Webhook 模板编辑'
             }
             loading={query.isLoading}
           >

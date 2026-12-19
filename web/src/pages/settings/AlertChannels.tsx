@@ -1,6 +1,15 @@
 import { t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
-import { useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import {
+  ApiOutlined,
+  AppstoreOutlined,
+  DingdingOutlined,
+  MailOutlined,
+  PlusOutlined,
+  WechatOutlined,
+  WechatWorkOutlined,
+} from '@ant-design/icons';
 import {
   Alert,
   App,
@@ -11,9 +20,12 @@ import {
   Input,
   InputNumber,
   Modal,
+  QRCode,
+  Radio,
   Select,
   Space,
   Switch,
+  Table,
   Tag,
   Typography,
 } from 'antd';
@@ -22,7 +34,11 @@ import {
   alertChannelName,
   alertChannels,
   deleteAlertChannel,
+  fetchClawbotQRCode,
+  pollClawbotQRCodeStatus,
   saveAlertChannel,
+  setAlertChannelEnabled,
+  syncClawbotSession,
   testAlertChannel,
   type AlertChannel,
   type AlertChannelInput,
@@ -30,8 +46,227 @@ import {
 } from '../../api/alerts';
 import { usePluginList } from '../../api/plugin';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
-import ContentSizedTable from '../../components/ContentSizedTable';
 import { LAYOUT, SPACING } from '../../styles/tokens';
+
+type ChannelMeta = {
+  kind: AlertChannelKind;
+  label: string;
+  description: string;
+  icon: ReactNode;
+  iconBg: string;
+  available: boolean;
+};
+
+function FeishuBrandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+      <path
+        d="M5.2 4.2L15.4 9.5C16.2 9.9 16.5 10.9 16 11.7L12.6 17.1C11.9 18.2 10.4 18.6 9.3 17.9L5.2 15.2C4.6 14.8 4.2 14.1 4.2 13.4V5.1C4.2 4.3 4.8 3.9 5.2 4.2Z"
+        fill="#00D6B9"
+      />
+      <path
+        d="M19.8 7.6L11.7 12.1L10.3 18.3C10.1 19.1 10.9 19.7 11.6 19.4L19.1 15.6C19.7 15.3 20.1 14.7 20.1 14V8.2C20.1 7.7 20.1 7.4 19.8 7.6Z"
+        fill="#3370FF"
+      />
+      <path
+        d="M11.7 12.1L16 11.7L12.6 17.1C12.1 17.9 11.2 18.3 10.3 18.3L11.7 12.1Z"
+        fill="#1456F0"
+      />
+    </svg>
+  );
+}
+
+function TelegramBrandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+      <path
+        d="M20.665 3.717L2.935 10.554c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
+function channelMetaDefaults(
+  kind: AlertChannelKind,
+  label: string,
+): ChannelMeta {
+  switch (kind) {
+    case 'email':
+      return {
+        kind,
+        label,
+        description: 'SMTP 邮件消息通道，用于接收面板告警与报告推送',
+        icon: <MailOutlined />,
+        iconBg: '#1677ff',
+        available: true,
+      };
+    case 'wecom':
+      return {
+        kind,
+        label,
+        description: '企业微信群机器人消息通道，支持 Markdown 与 @提醒',
+        icon: <WechatWorkOutlined />,
+        iconBg: '#2b7bf5',
+        available: true,
+      };
+    case 'dingtalk':
+      return {
+        kind,
+        label,
+        description: '钉钉群机器人消息通道，支持安全加签与 @提醒',
+        icon: <DingdingOutlined />,
+        iconBg: '#0089ff',
+        available: true,
+      };
+    case 'feishu':
+      return {
+        kind,
+        label,
+        description: '飞书 / Lark 群机器人消息通道，支持交互卡片与签名校验',
+        icon: <FeishuBrandIcon />,
+        iconBg: '#eef6ff',
+        available: true,
+      };
+    case 'weixin_clawbot':
+      return {
+        kind,
+        label,
+        description: '微信 ClawBot（iLink 协议）个人微信消息通道，支持扫码绑定',
+        icon: <WechatOutlined />,
+        iconBg: '#07c160',
+        available: true,
+      };
+    case 'telegram':
+      return {
+        kind,
+        label,
+        description: 'Telegram Bot 消息通道，支持个人、群组与频道推送',
+        icon: <TelegramBrandIcon />,
+        iconBg: 'linear-gradient(135deg, #2aabee 0%, #229ed9 100%)',
+        available: true,
+      };
+    case 'webhook':
+      return {
+        kind,
+        label,
+        description:
+          '自定义 HTTP / Webhook 通道，可接入 Bark、Discord、ntfy 等',
+        icon: <ApiOutlined />,
+        iconBg: '#597ef7',
+        available: true,
+      };
+    default:
+      return {
+        kind,
+        label,
+        description: '扩展插件提供的通知渠道',
+        icon: <AppstoreOutlined />,
+        iconBg: '#722ed1',
+        available: true,
+      };
+  }
+}
+
+function formatMentionSummary(row: AlertChannel) {
+  const mode = row.mentionMode ?? (row.mentionAll ? 'all' : 'none');
+  if (mode === 'all') return <Tag color="blue">@所有人</Tag>;
+  if (mode === 'users') {
+    const count = row.mentionTargets?.length ?? 0;
+    return <Tag color="cyan">指定 {count} 人</Tag>;
+  }
+  return <Typography.Text type="secondary">不提醒</Typography.Text>;
+}
+
+function MentionFields({
+  kind,
+  form,
+}: {
+  kind: 'wecom' | 'dingtalk' | 'feishu';
+  form: ReturnType<typeof Form.useForm<AlertChannelInput>>[0];
+}) {
+  const mentionMode = Form.useWatch('mentionMode', form) ?? 'none';
+  const placeholder =
+    kind === 'dingtalk'
+      ? '请输入钉钉手机号或 UserID'
+      : kind === 'wecom'
+        ? '请输入企业微信手机号或 UserID'
+        : '请输入飞书用户 OpenID（如 ou_xxxx）';
+  return (
+    <>
+      <Form.Item
+        name="mentionMode"
+        label="提醒"
+        extra="「不提醒」仍会正常推送消息到群内，仅不 @ 任何成员"
+      >
+        <Radio.Group
+          optionType="button"
+          buttonStyle="solid"
+          onChange={(e) => {
+            if (e.target.value === 'users') {
+              const cur = form.getFieldValue('mentionTargets') as
+                string[] | undefined;
+              if (!cur || cur.length === 0) {
+                form.setFieldValue('mentionTargets', ['']);
+              }
+            }
+          }}
+          options={[
+            { value: 'all', label: '所有用户(@所有人)' },
+            { value: 'users', label: '指定用户' },
+            { value: 'none', label: '不提醒' },
+          ]}
+        />
+      </Form.Item>
+      {mentionMode === 'users' && (
+        <Form.Item label="指定用户" required>
+          <Form.List name="mentionTargets">
+            {(fields, { add, remove }) => (
+              <Flex vertical gap={SPACING.sm}>
+                {fields.map((field) => (
+                  <Flex key={field.key} align="center" gap={SPACING.sm}>
+                    <Form.Item
+                      {...field}
+                      noStyle
+                      rules={[
+                        {
+                          required: true,
+                          whitespace: true,
+                          message: '请输入用户标识',
+                        },
+                      ]}
+                    >
+                      <Input autoComplete="off" placeholder={placeholder} />
+                    </Form.Item>
+                    {fields.length > 1 && (
+                      <Button
+                        type="link"
+                        danger
+                        size="small"
+                        onClick={() => remove(field.name)}
+                      >
+                        删除
+                      </Button>
+                    )}
+                  </Flex>
+                ))}
+                <div>
+                  <Button
+                    size="small"
+                    icon={<PlusOutlined />}
+                    onClick={() => add('')}
+                  >
+                    添加指定用户
+                  </Button>
+                </div>
+              </Flex>
+            )}
+          </Form.List>
+        </Form.Item>
+      )}
+    </>
+  );
+}
 
 function AlertChannelEditor({
   kind,
@@ -50,10 +285,121 @@ function AlertChannelEditor({
   onClose: () => void;
   onSave: (data: AlertChannelInput) => void;
 }) {
+  const { message } = App.useApp();
   const [form] = Form.useForm<AlertChannelInput>();
   const method = Form.useWatch('method', form) ?? channel?.method ?? 'POST';
   const format = Form.useWatch('format', form) ?? channel?.format ?? 'json';
   const clearPassword = Form.useWatch('clearPassword', form);
+  const clearSignSecret = Form.useWatch('clearSignSecret', form);
+  const [qrState, setQrState] = useState<{
+    qrcode: string;
+    content: string;
+    status: string;
+  } | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [syncingSession, setSyncingSession] = useState(false);
+
+  const qrCodeId = qrState?.qrcode;
+
+  useEffect(() => {
+    if (!qrCodeId || kind !== 'weixin_clawbot') return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!active) return;
+      try {
+        const res = await pollClawbotQRCodeStatus({
+          qrcode: qrCodeId,
+          apiBase: form.getFieldValue('apiBase'),
+          verifyTLS: form.getFieldValue('verifyTLS'),
+        });
+        if (!active) return;
+        if (res.status === 'confirmed' && res.botToken) {
+          form.setFieldsValue({
+            botToken: res.botToken,
+            ...(res.ilinkUserId ? { chatId: res.ilinkUserId } : {}),
+            ...(res.baseUrl ? { apiBase: res.baseUrl } : {}),
+          });
+          setQrState(null);
+          void message.success('扫码绑定成功，已自动填入凭证');
+          return;
+        }
+        if (res.status === 'expired') {
+          setQrState(null);
+          void message.warning('二维码已过期，请重新获取');
+          return;
+        }
+        setQrState((prev) =>
+          prev ? { ...prev, status: res.status || 'wait' } : prev,
+        );
+      } catch {
+        // 轮询偶发失败时不打断扫码流程
+      }
+      if (active) {
+        timer = setTimeout(() => void poll(), 2000);
+      }
+    };
+    timer = setTimeout(() => void poll(), 1500);
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [qrCodeId, kind, form, message]);
+
+  const startClawbotQR = async () => {
+    setQrLoading(true);
+    try {
+      const res = await fetchClawbotQRCode({
+        apiBase: form.getFieldValue('apiBase'),
+        verifyTLS: form.getFieldValue('verifyTLS'),
+      });
+      setQrState({
+        qrcode: res.qrcode,
+        content: res.qrcodeImgContent,
+        status: 'wait',
+      });
+    } catch {
+      // request() 已统一弹出错误提示
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  const handleSyncClawbotSession = async () => {
+    setSyncingSession(true);
+    try {
+      const res = await syncClawbotSession({
+        channelId: channel?.id,
+        botToken: form.getFieldValue('botToken'),
+        chatId: form.getFieldValue('chatId'),
+        apiBase: form.getFieldValue('apiBase'),
+        verifyTLS: form.getFieldValue('verifyTLS'),
+      });
+      if (res.contextToken) {
+        form.setFieldsValue({
+          contextToken: res.contextToken,
+          ...(res.userId && !form.getFieldValue('chatId')
+            ? { chatId: res.userId }
+            : {}),
+        });
+        void message.success('已同步到最新会话上下文');
+      } else {
+        void message.info(
+          '未检测到新消息，请先在微信中向 ClawBot 发送任意一条消息后再试',
+        );
+      }
+    } catch {
+      // request() 已统一弹出错误提示
+    } finally {
+      setSyncingSession(false);
+    }
+  };
+
+  const isWideModal = !kind.startsWith('plugin:');
+
+  const initialMentionMode =
+    channel?.mentionMode ?? (channel?.mentionAll ? 'all' : 'none');
+
   return (
     <Modal
       title={translate(
@@ -62,11 +408,7 @@ function AlertChannelEditor({
         label,
       )}
       open
-      width={
-        kind === 'email' || kind === 'webhook' || kind === 'telegram'
-          ? LAYOUT.alertChannelModalWidth
-          : LAYOUT.modalWidth
-      }
+      width={isWideModal ? LAYOUT.alertChannelModalWidth : LAYOUT.modalWidth}
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => form.submit()}
@@ -81,6 +423,12 @@ function AlertChannelEditor({
                 ...(channel.webhookAddress
                   ? { url: channel.webhookAddress }
                   : {}),
+                mentionMode: initialMentionMode,
+                mentionTargets:
+                  channel.mentionTargets && channel.mentionTargets.length > 0
+                    ? channel.mentionTargets
+                    : [''],
+                msgType: channel.msgType || 'markdown',
               }
             : {
                 enabled: true,
@@ -89,18 +437,38 @@ function AlertChannelEditor({
                 smtpMode: 'starttls',
                 method: 'POST',
                 format: 'json',
-                apiBase: 'https://api.telegram.org',
+                apiBase:
+                  kind === 'weixin_clawbot'
+                    ? 'https://ilinkai.weixin.qq.com'
+                    : 'https://api.telegram.org',
+                mentionMode: 'none',
+                mentionTargets: [''],
+                msgType: 'markdown',
                 verifyTLS: true,
               }
         }
-        onFinish={(values) => onSave({ ...values, kind })}
+        onFinish={(values) => {
+          const cleanedTargets =
+            values.mentionMode === 'users'
+              ? (values.mentionTargets ?? [])
+                  .map((item) => item.trim())
+                  .filter(Boolean)
+              : [];
+          onSave({
+            ...values,
+            enabled: channel ? channel.enabled : true,
+            mentionTargets: cleanedTargets,
+            mentionAll: values.mentionMode === 'all',
+            kind,
+          });
+        }}
       >
         <Form.Item
           name="name"
           label={translate('ui.configure_name')}
           rules={[{ required: true, whitespace: true }]}
         >
-          <Input maxLength={64} />
+          <Input maxLength={64} placeholder="机器人名称或备注" />
         </Form.Item>
         {kind === 'email' ? (
           <>
@@ -335,6 +703,275 @@ function AlertChannelEditor({
               <Switch />
             </Form.Item>
           </>
+        ) : kind === 'wecom' ? (
+          <>
+            <Form.Item
+              name="url"
+              label="Webhook 地址"
+              rules={[
+                {
+                  required: !channel?.hasURL,
+                  whitespace: true,
+                  message: '请输入企业微信群机器人 Webhook 地址',
+                },
+              ]}
+              extra="在企业微信群中添加自定义机器人后获取，例如 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+            >
+              <Input.TextArea
+                rows={2}
+                autoComplete="off"
+                placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+              />
+            </Form.Item>
+            <MentionFields kind="wecom" form={form} />
+            <Form.Item
+              name="msgType"
+              label="发送类型"
+              extra="企业微信 @所有人 或 @手机号 时将自动以文本方式发送以确保提醒生效"
+            >
+              <Select
+                options={[
+                  { value: 'markdown', label: 'Markdown' },
+                  { value: 'text', label: '纯文本 (text)' },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item
+              name="verifyTLS"
+              label={translate('ui.validation')}
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </>
+        ) : kind === 'dingtalk' ? (
+          <>
+            <Form.Item
+              name="url"
+              label="Webhook 地址"
+              rules={[
+                {
+                  required: !channel?.hasURL,
+                  whitespace: true,
+                  message: '请输入钉钉群机器人 Webhook 地址',
+                },
+              ]}
+              extra="在钉钉群机器人设置中获取，例如 https://oapi.dingtalk.com/robot/send?access_token=..."
+            >
+              <Input.TextArea
+                rows={2}
+                autoComplete="off"
+                placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."
+              />
+            </Form.Item>
+            <Form.Item
+              name="signSecret"
+              label="加签密钥"
+              extra="若钉钉机器人启用了「加签」安全设置，请填入 SEC 开头的密钥（选填）"
+            >
+              <Input.Password
+                autoComplete="new-password"
+                disabled={clearSignSecret}
+                placeholder={
+                  channel?.hasSignSecret
+                    ? '留空沿用已有加签密钥'
+                    : '例如 SECxxxxxxxx...'
+                }
+              />
+            </Form.Item>
+            {channel?.hasSignSecret && (
+              <Form.Item
+                name="clearSignSecret"
+                valuePropName="checked"
+                label="已有加签密钥"
+              >
+                <Checkbox
+                  onChange={(event) => {
+                    if (event.target.checked)
+                      form.setFieldValue('signSecret', undefined);
+                  }}
+                >
+                  清除已有加签密钥
+                </Checkbox>
+              </Form.Item>
+            )}
+            <MentionFields kind="dingtalk" form={form} />
+            <Form.Item
+              name="verifyTLS"
+              label={translate('ui.validation')}
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </>
+        ) : kind === 'feishu' ? (
+          <>
+            <Form.Item
+              name="url"
+              label="Webhook 地址"
+              rules={[
+                {
+                  required: !channel?.hasURL,
+                  whitespace: true,
+                  message: '请输入飞书/Lark 群机器人 Webhook 地址',
+                },
+              ]}
+              extra="在飞书群添加自定义机器人后获取，例如 https://open.feishu.cn/open-apis/bot/v2/hook/..."
+            >
+              <Input.TextArea
+                rows={2}
+                autoComplete="off"
+                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+              />
+            </Form.Item>
+            <Form.Item
+              name="signSecret"
+              label="签名密钥"
+              extra="若飞书机器人开启了「签名校验」，请填入对应密钥（选填）"
+            >
+              <Input.Password
+                autoComplete="new-password"
+                disabled={clearSignSecret}
+                placeholder={
+                  channel?.hasSignSecret
+                    ? '留空沿用已有签名密钥'
+                    : '选填，留空则不启用签名校验'
+                }
+              />
+            </Form.Item>
+            {channel?.hasSignSecret && (
+              <Form.Item
+                name="clearSignSecret"
+                valuePropName="checked"
+                label="已有签名密钥"
+              >
+                <Checkbox
+                  onChange={(event) => {
+                    if (event.target.checked)
+                      form.setFieldValue('signSecret', undefined);
+                  }}
+                >
+                  清除已有签名密钥
+                </Checkbox>
+              </Form.Item>
+            )}
+            <MentionFields kind="feishu" form={form} />
+            <Form.Item
+              name="verifyTLS"
+              label={translate('ui.validation')}
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </>
+        ) : kind === 'weixin_clawbot' ? (
+          <>
+            <Form.Item label="扫码绑定">
+              <Flex vertical gap={SPACING.sm}>
+                <Space wrap>
+                  <Button
+                    loading={qrLoading}
+                    onClick={() => void startClawbotQR()}
+                  >
+                    {qrState ? '刷新二维码' : '微信扫码获取凭证'}
+                  </Button>
+                  {qrState && (
+                    <Button onClick={() => setQrState(null)}>取消扫码</Button>
+                  )}
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    使用微信扫码确认后，将自动填入 Bot Token 与接收用户 ID
+                  </Typography.Text>
+                </Space>
+                {qrState && (
+                  <Flex align="center" gap={SPACING.md}>
+                    <QRCode value={qrState.content} size={160} />
+                    <Flex vertical gap={4}>
+                      <Typography.Text strong>
+                        {qrState.status === 'scaned'
+                          ? '已扫码，请在微信上点击确认'
+                          : '请使用微信扫描二维码'}
+                      </Typography.Text>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12 }}
+                      >
+                        授权完成后会自动填充下方配置，无需手动复制。
+                      </Typography.Text>
+                    </Flex>
+                  </Flex>
+                )}
+              </Flex>
+            </Form.Item>
+            <Form.Item
+              name="botToken"
+              label="Bot Token"
+              rules={[
+                {
+                  required: !channel?.hasBotToken,
+                  whitespace: true,
+                  message: '请扫码获取或输入微信 ClawBot Token',
+                },
+              ]}
+            >
+              <Input
+                autoComplete="off"
+                placeholder="扫码自动获取，或手动填入 bot_token"
+              />
+            </Form.Item>
+            <Form.Item
+              name="chatId"
+              label="接收用户 ID"
+              rules={[
+                {
+                  required: true,
+                  whitespace: true,
+                  message: '请输入接收通知的微信用户 ID（ilink_user_id）',
+                },
+              ]}
+              extra="扫码绑定后自动获取，格式通常为 xxx@im.wechat"
+            >
+              <Input
+                autoComplete="off"
+                placeholder="例如 o9cq809L...@im.wechat"
+              />
+            </Form.Item>
+            <Form.Item
+              label="会话上下文"
+              extra="微信 iLink 协议要求携带最近 24 小时内用户与机器人互动产生的 context_token；若发送提示上下文过期，先在微信给机器人发任意消息再点「同步会话」"
+            >
+              <Flex gap={SPACING.sm}>
+                <Form.Item name="contextToken" noStyle>
+                  <Input
+                    autoComplete="off"
+                    placeholder="选填；点击右侧「同步会话」自动拉取"
+                  />
+                </Form.Item>
+                <Button
+                  loading={syncingSession}
+                  onClick={() => void handleSyncClawbotSession()}
+                >
+                  同步会话
+                </Button>
+              </Flex>
+            </Form.Item>
+            <Form.Item
+              name="apiBase"
+              label="API 地址"
+              extra="默认 https://ilinkai.weixin.qq.com"
+            >
+              <Input
+                autoComplete="off"
+                placeholder="https://ilinkai.weixin.qq.com"
+              />
+            </Form.Item>
+            <Form.Item
+              name="verifyTLS"
+              label={translate('ui.validation')}
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </>
         ) : (
           <Form.Item
             name="target"
@@ -348,13 +985,6 @@ function AlertChannelEditor({
             />
           </Form.Item>
         )}
-        <Form.Item
-          name="enabled"
-          label={translate('ui.enable_configuration')}
-          valuePropName="checked"
-        >
-          <Switch />
-        </Form.Item>
         <Form.Item
           name="isDefault"
           label={translate('ui.set_as_default')}
@@ -370,6 +1000,7 @@ function AlertChannelEditor({
 export default function AlertChannels() {
   const { message, modal } = App.useApp();
   const client = useQueryClient();
+  const [managingKind, setManagingKind] = useState<AlertChannelKind>();
   const [editing, setEditing] = useState<{
     kind: AlertChannelKind;
     channel?: AlertChannel;
@@ -393,6 +1024,14 @@ export default function AlertChannels() {
       await refresh();
     },
   });
+  const toggleEnabled = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      setAlertChannelEnabled(id, enabled),
+    onSuccess: async (_, vars) => {
+      void message.success(vars.enabled ? '已启用该渠道' : '已停用该渠道');
+      await refresh();
+    },
+  });
   const test = useMutation({
     mutationFn: testAlertChannel,
     onSuccess: ({ success, error }) => {
@@ -405,31 +1044,50 @@ export default function AlertChannels() {
     },
   });
   const list = channels.data?.list ?? [];
-  const groups = new Map<
-    AlertChannelKind,
-    { label: string; available: boolean }
-  >([
-    ['email', { label: alertChannelName('email'), available: true }],
-    ['webhook', { label: alertChannelName('webhook'), available: true }],
-    ['telegram', { label: alertChannelName('telegram'), available: true }],
-  ]);
+  const builtinKinds: AlertChannelKind[] = [
+    'email',
+    'wecom',
+    'dingtalk',
+    'feishu',
+    'weixin_clawbot',
+    'telegram',
+    'webhook',
+  ];
+  const groups = new Map<AlertChannelKind, ChannelMeta>(
+    builtinKinds.map((kind) => [
+      kind,
+      channelMetaDefaults(kind, alertChannelName(kind)),
+    ]),
+  );
   for (const plugin of plugins.data ?? []) {
     if (plugin.notificationProvider) {
-      groups.set(`plugin:${plugin.id}`, {
-        label: plugin.notificationProvider.title,
+      const pKind: AlertChannelKind = `plugin:${plugin.id}`;
+      groups.set(pKind, {
+        ...channelMetaDefaults(pKind, plugin.notificationProvider.title),
         available: plugin.runtimeStatus === 'running',
       });
     }
   }
   for (const row of list) {
-    if (!groups.has(row.kind))
+    if (!groups.has(row.kind)) {
       groups.set(row.kind, {
-        label: alertChannelName(row.kind),
+        ...channelMetaDefaults(row.kind, alertChannelName(row.kind)),
         available: false,
       });
+    }
   }
+
+  const visibleMetas = [...groups.values()].filter(
+    (meta) =>
+      meta.available || list.some((channel) => channel.kind === meta.kind),
+  );
+  const managingMeta = managingKind ? groups.get(managingKind) : undefined;
+  const managingRows = managingKind
+    ? list.filter((channel) => channel.kind === managingKind)
+    : [];
+
   return (
-    <Flex vertical gap={SPACING.xl}>
+    <Flex vertical gap={SPACING.lg}>
       {channels.error && (
         <Alert
           type="error"
@@ -442,45 +1100,135 @@ export default function AlertChannels() {
           }
         />
       )}
-      {[...groups].map(([kind, { label, available }]) => {
-        const rows = list.filter((channel) => channel.kind === kind);
-        if (!available && !rows.length) return null;
-        return (
-          <Flex key={kind} vertical gap={SPACING.md}>
-            <Flex align="center" gap={SPACING.md} justify="space-between" wrap>
-              <Typography.Title level={5} style={{ margin: 0 }}>
-                {label}
-              </Typography.Title>
+      <Table<ChannelMeta>
+        rowKey="kind"
+        size="middle"
+        loading={channels.isLoading}
+        dataSource={visibleMetas}
+        pagination={false}
+        columns={[
+          {
+            title: '告警模块',
+            dataIndex: 'label',
+            width: '40%',
+            render: (_: string, meta) => (
+              <Flex align="center" gap={SPACING.md}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: meta.iconBg,
+                    color: '#fff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 18,
+                    flexShrink: 0,
+                  }}
+                >
+                  {meta.icon}
+                </div>
+                <Flex vertical gap={2}>
+                  <Typography.Text strong>{meta.label}</Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {meta.description}
+                  </Typography.Text>
+                </Flex>
+              </Flex>
+            ),
+          },
+          {
+            title: '配置情况',
+            key: 'status',
+            render: (_, meta) => {
+              const rows = list.filter((c) => c.kind === meta.kind);
+              if (rows.length === 0) {
+                return <Typography.Text type="danger">未配置</Typography.Text>;
+              }
+              const enabledCount = rows.filter((r) => r.enabled).length;
+              const previewNames = rows
+                .slice(0, 3)
+                .map((r) => `【${r.name}】`)
+                .join('、');
+              const suffix = rows.length > 3 ? ` 等 ${rows.length} 个配置` : '';
+              return (
+                <Space size={SPACING.xs} wrap>
+                  <Tag color={enabledCount > 0 ? 'success' : 'default'}>
+                    已配置 {rows.length} 个
+                  </Tag>
+                  <Typography.Text>
+                    {previewNames}
+                    {suffix}
+                  </Typography.Text>
+                </Space>
+              );
+            },
+          },
+          {
+            title: '操作',
+            key: 'action',
+            width: 100,
+            align: 'right',
+            render: (_, meta) => (
+              <Button
+                type="link"
+                disabled={
+                  !channels.data ||
+                  (!meta.available && !list.some((c) => c.kind === meta.kind))
+                }
+                onClick={() => setManagingKind(meta.kind)}
+              >
+                配置
+              </Button>
+            ),
+          },
+        ]}
+      />
+
+      {managingKind && managingMeta && (
+        <Modal
+          title={`${managingMeta.label}配置`}
+          open
+          width={860}
+          footer={null}
+          onCancel={() => setManagingKind(undefined)}
+        >
+          <Flex vertical gap={SPACING.md}>
+            <div>
               <Button
                 type="primary"
-                disabled={!channels.data || !available}
-                onClick={() => setEditing({ kind })}
+                icon={<PlusOutlined />}
+                disabled={!managingMeta.available}
+                onClick={() => setEditing({ kind: managingKind })}
               >
-                {translate('ui.add_2')}
-                {label}
-                {translate('ui.configuration')}
+                添加
               </Button>
-            </Flex>
-            <ContentSizedTable<AlertChannel>
-              fillColumn={kind === 'webhook' ? 'webhookAddress' : 'name'}
+            </div>
+            <Table<AlertChannel>
               rowKey="id"
               size="middle"
               loading={channels.isLoading}
-              dataSource={rows}
+              dataSource={managingRows}
               pagination={false}
-              locale={{ emptyText: translate('ui.not_yet_configure', label) }}
+              locale={{
+                emptyText: translate(
+                  'ui.not_yet_configure',
+                  managingMeta.label,
+                ),
+              }}
               columns={[
                 {
                   title: translate('ui.configure_name'),
                   dataIndex: 'name',
                   render: (name: string, row) => (
-                    <Space size={SPACING.sm}>
+                    <Space size={SPACING.xs}>
                       {name}
                       {row.isDefault && <Tag>{translate('ui.default')}</Tag>}
                     </Space>
                   ),
                 },
-                ...(kind === 'email'
+                ...(managingKind === 'email'
                   ? [
                       {
                         title: translate('ui.sender_address'),
@@ -493,19 +1241,21 @@ export default function AlertChannels() {
                         render: (value?: string[]) => value?.join(', ') || '—',
                       },
                     ]
-                  : kind === 'webhook'
+                  : managingKind === 'webhook'
                     ? [
                         {
                           title: translate('ui.webhook_address'),
                           dataIndex: 'webhookAddress',
+                          ellipsis: true,
                           render: (value?: string) => value || '—',
                         },
                         {
                           title: translate('ui.method_of_request_2'),
                           dataIndex: 'method',
+                          width: 90,
                         },
                       ]
-                    : kind === 'telegram'
+                    : managingKind === 'telegram'
                       ? [
                           {
                             title: 'Chat ID',
@@ -515,36 +1265,100 @@ export default function AlertChannels() {
                           {
                             title: 'API 地址',
                             dataIndex: 'apiBase',
+                            ellipsis: true,
                             render: (value?: string) =>
                               value || 'https://api.telegram.org',
                           },
                         ]
-                      : [
-                          {
-                            title: translate('ui.notification_of_targets'),
-                            dataIndex: 'target',
-                          },
-                        ]),
+                      : managingKind === 'wecom' ||
+                          managingKind === 'dingtalk' ||
+                          managingKind === 'feishu'
+                        ? [
+                            {
+                              title: 'Webhook 地址',
+                              dataIndex: 'webhookAddress',
+                              ellipsis: true,
+                              render: (value?: string) => value || '—',
+                            },
+                            {
+                              title: '提醒',
+                              key: 'mention',
+                              width: 110,
+                              render: (_: unknown, row: AlertChannel) =>
+                                formatMentionSummary(row),
+                            },
+                            ...(managingKind !== 'wecom'
+                              ? [
+                                  {
+                                    title: '签名校验',
+                                    dataIndex: 'hasSignSecret',
+                                    width: 96,
+                                    render: (value?: boolean) =>
+                                      value ? (
+                                        <Tag color="green">已配置</Tag>
+                                      ) : (
+                                        '未配置'
+                                      ),
+                                  },
+                                ]
+                              : []),
+                          ]
+                        : managingKind === 'weixin_clawbot'
+                          ? [
+                              {
+                                title: '接收用户 ID',
+                                dataIndex: 'chatId',
+                                ellipsis: true,
+                                render: (value?: string) => value || '—',
+                              },
+                              {
+                                title: '会话上下文',
+                                dataIndex: 'hasContextToken',
+                                width: 100,
+                                render: (value?: boolean) =>
+                                  value ? (
+                                    <Tag color="green">已同步</Tag>
+                                  ) : (
+                                    <Tag color="warning">待同步</Tag>
+                                  ),
+                              },
+                            ]
+                          : [
+                              {
+                                title: translate('ui.notification_of_targets'),
+                                dataIndex: 'target',
+                              },
+                            ]),
                 {
                   title: translate('ui.status_3'),
                   dataIndex: 'enabled',
-                  render: (enabled: boolean) => (
-                    <Tag color={enabled ? 'success' : 'default'}>
-                      {enabled
-                        ? translate('ui.enabled_2')
-                        : translate('ui.disabled_2')}
-                    </Tag>
+                  width: 84,
+                  render: (enabled: boolean, row) => (
+                    <Switch
+                      size="small"
+                      checked={enabled}
+                      loading={
+                        toggleEnabled.isPending &&
+                        toggleEnabled.variables?.id === row.id
+                      }
+                      onChange={(checked) =>
+                        toggleEnabled.mutate({ id: row.id, enabled: checked })
+                      }
+                    />
                   ),
                 },
                 {
                   title: translate('ui.actions_2'),
                   key: 'actions',
+                  width: 180,
                   render: (_, row) => (
                     <Space size={SPACING.xs}>
                       <Button
                         type="link"
                         size="small"
-                        onClick={() => setEditing({ kind, channel: row })}
+                        onClick={() =>
+                          setEditing({ kind: managingKind, channel: row })
+                        }
                       >
                         {translate('ui.edit_2')}
                       </Button>
@@ -598,19 +1412,18 @@ export default function AlertChannels() {
               ]}
             />
           </Flex>
-        );
-      })}
+        </Modal>
+      )}
+
       {editing && (
         <AlertChannelEditor
-          {...editing}
+          key={`${editing.kind}:${editing.channel?.id ?? 'new'}`}
+          kind={editing.kind}
           label={
             groups.get(editing.kind)?.label ?? alertChannelName(editing.kind)
           }
-          defaultChannel={
-            !list.some(
-              (channel) => channel.kind === editing.kind && channel.isDefault,
-            )
-          }
+          channel={editing.channel}
+          defaultChannel={!list.some((row) => row.kind === editing.kind)}
           saving={save.isPending}
           onClose={() => setEditing(undefined)}
           onSave={(data) => save.mutate(data)}

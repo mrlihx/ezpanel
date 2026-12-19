@@ -3,8 +3,10 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"slices"
 	"sort"
@@ -332,6 +334,308 @@ func compareComposeService(name, image, target, hash string, actual []previewCon
 
 // 仓库 manifest 的 config.digest 与本地容器的 ImageID 使用同一口径。
 func previewImageID(ctx context.Context, binary string, env []string, image, platform string) string {
+	mirrors, proxyURL := readDockerDaemonPreviewConfig("/etc/docker/daemon.json")
+	if id := previewImageIDViaRegistry(ctx, image, platform, mirrors, proxyURL); id != "" {
+		return id
+	}
+	return previewImageIDViaCLI(ctx, binary, env, image, platform)
+}
+
+func readDockerDaemonPreviewConfig(path string) (mirrors []string, proxyURL string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, ""
+	}
+	var daemon struct {
+		RegistryMirrors []string `json:"registry-mirrors"`
+		Proxies         struct {
+			HTTP  string `json:"http-proxy"`
+			HTTPS string `json:"https-proxy"`
+		} `json:"proxies"`
+	}
+	if json.Unmarshal(data, &daemon) != nil {
+		return nil, ""
+	}
+	for _, raw := range daemon.RegistryMirrors {
+		u := strings.TrimRight(strings.TrimSpace(raw), "/")
+		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+			mirrors = append(mirrors, u)
+		}
+	}
+	proxyURL = strings.TrimSpace(daemon.Proxies.HTTPS)
+	if proxyURL == "" {
+		proxyURL = strings.TrimSpace(daemon.Proxies.HTTP)
+	}
+	return mirrors, proxyURL
+}
+
+func parseImageReference(raw string) (registry, repo, ref string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", ""
+	}
+	if base, digest, ok := strings.Cut(s, "@"); ok {
+		s, ref = base, digest
+		// 同时携带 tag 与 digest（如 nginx:1.25@sha256:...）时，需剥离 repo 末尾的 :tag。
+		if lastColon := strings.LastIndexByte(s, ':'); lastColon > strings.LastIndexByte(s, '/') {
+			s = s[:lastColon]
+		}
+	} else {
+		lastSlash := strings.LastIndexByte(s, '/')
+		lastColon := strings.LastIndexByte(s, ':')
+		if lastColon > lastSlash {
+			s, ref = s[:lastColon], s[lastColon+1:]
+		} else {
+			ref = "latest"
+		}
+	}
+	first, rest, hasSlash := strings.Cut(s, "/")
+	if hasSlash && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		registry = strings.ToLower(first)
+		repo = rest
+	} else {
+		registry = "registry-1.docker.io"
+		repo = s
+	}
+	if registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io" {
+		registry = "registry-1.docker.io"
+		if !strings.Contains(repo, "/") {
+			repo = "library/" + repo
+		}
+	}
+	return registry, repo, ref
+}
+
+func previewImageIDViaRegistry(ctx context.Context, image, platform string, mirrors []string, proxyRaw string) string {
+	registry, repo, ref := parseImageReference(image)
+	if registry == "" || repo == "" || ref == "" {
+		return ""
+	}
+	bases := make([]string, 0, len(mirrors)+1)
+	if registry == "registry-1.docker.io" {
+		bases = append(bases, mirrors...)
+		bases = append(bases, "https://registry-1.docker.io")
+	} else {
+		bases = append(bases, "https://"+registry)
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
+	if proxyRaw != "" {
+		if pu, err := url.Parse(proxyRaw); err == nil {
+			transport.Proxy = http.ProxyURL(pu)
+		}
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
+
+	for _, base := range bases {
+		if ctx.Err() != nil {
+			return ""
+		}
+		if id := fetchManifestConfigDigest(ctx, client, base, repo, ref, platform); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+const ociManifestAccept = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+
+func fetchManifestConfigDigest(ctx context.Context, client *http.Client, base, repo, ref, platform string) string {
+	raw, token := registryGetManifest(ctx, client, base, repo, ref, "")
+	if len(raw) == 0 {
+		return ""
+	}
+	var manifest struct {
+		Config    struct{ Digest string }
+		Manifests []struct {
+			Digest   string
+			Platform struct{ OS, Architecture, Variant string }
+		}
+	}
+	if json.Unmarshal(raw, &manifest) != nil {
+		return ""
+	}
+	if len(manifest.Manifests) == 0 {
+		return manifest.Config.Digest
+	}
+	digest := matchManifestPlatform(manifest.Manifests, platform)
+	if digest == "" {
+		return ""
+	}
+	subRaw, _ := registryGetManifest(ctx, client, base, repo, digest, token)
+	if len(subRaw) == 0 {
+		return ""
+	}
+	manifest.Config.Digest = ""
+	if json.Unmarshal(subRaw, &manifest) != nil {
+		return ""
+	}
+	return manifest.Config.Digest
+}
+
+func registryGetManifest(ctx context.Context, client *http.Client, base, repo, ref, token string) ([]byte, string) {
+	endpoint := strings.TrimRight(base, "/") + "/v2/" + repo + "/manifests/" + ref
+	doReq := func(bearer string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", ociManifestAccept)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		return client.Do(req)
+	}
+	resp, err := doReq(token)
+	if err != nil {
+		return nil, token
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		challenge := resp.Header.Get("WWW-Authenticate")
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		newToken := fetchRegistryBearerToken(ctx, client, challenge)
+		if newToken == "" {
+			return nil, ""
+		}
+		token = newToken
+		resp, err = doReq(token)
+		if err != nil {
+			return nil, token
+		}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, token
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, token
+	}
+	return data, token
+}
+
+func parseBearerChallenge(header string) map[string]string {
+	header = strings.TrimSpace(header)
+	if len(header) < 7 || !strings.EqualFold(header[:7], "Bearer ") {
+		return nil
+	}
+	rest := header[7:]
+	out := make(map[string]string)
+	for len(rest) > 0 {
+		rest = strings.TrimLeft(rest, " ,")
+		eq := strings.IndexByte(rest, '=')
+		if eq <= 0 {
+			break
+		}
+		key := strings.ToLower(strings.TrimSpace(rest[:eq]))
+		rest = rest[eq+1:]
+		var val string
+		if strings.HasPrefix(rest, `"`) {
+			rest = rest[1:]
+			end := strings.IndexByte(rest, '"')
+			if end < 0 {
+				break
+			}
+			val = rest[:end]
+			rest = rest[end+1:]
+		} else {
+			comma := strings.IndexByte(rest, ',')
+			if comma < 0 {
+				val = strings.TrimSpace(rest)
+				rest = ""
+			} else {
+				val = strings.TrimSpace(rest[:comma])
+				rest = rest[comma+1:]
+			}
+		}
+		out[key] = val
+	}
+	return out
+}
+
+func fetchRegistryBearerToken(ctx context.Context, client *http.Client, challenge string) string {
+	params := parseBearerChallenge(challenge)
+	realm := params["realm"]
+	if realm == "" {
+		return ""
+	}
+	u, err := url.Parse(realm)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	q := u.Query()
+	if svc := params["service"]; svc != "" {
+		q.Set("service", svc)
+	}
+	if scope := params["scope"]; scope != "" {
+		q.Set("scope", scope)
+	}
+	u.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var body struct {
+		Token       string `json:"token"`
+		AccessToken string `json:"access_token"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) != nil {
+		return ""
+	}
+	if body.Token != "" {
+		return body.Token
+	}
+	return body.AccessToken
+}
+
+func matchManifestPlatform(manifests []struct {
+	Digest   string
+	Platform struct{ OS, Architecture, Variant string }
+}, platform string) string {
+	if platform == "" {
+		platform = runtime.GOOS + "/" + runtime.GOARCH
+	}
+	parts := strings.Split(platform, "/")
+	if len(parts) < 2 || len(parts) > 3 {
+		return ""
+	}
+	var candidates []string
+	for _, item := range manifests {
+		p := item.Platform
+		if p.OS != parts[0] || p.Architecture != parts[1] {
+			continue
+		}
+		if len(parts) == 3 && p.Variant != parts[2] {
+			continue
+		}
+		candidates = append(candidates, item.Digest)
+	}
+	if len(candidates) == 1 {
+		return candidates[0]
+	}
+	// 当仅指定 linux/arm64 但存在多个 variant 时，优先匹配空 variant 或 v8。
+	if len(parts) == 2 && parts[1] == "arm64" && len(candidates) > 1 {
+		for _, item := range manifests {
+			if item.Platform.OS == parts[0] && item.Platform.Architecture == parts[1] && (item.Platform.Variant == "" || item.Platform.Variant == "v8") {
+				return item.Digest
+			}
+		}
+	}
+	return ""
+}
+
+func previewImageIDViaCLI(ctx context.Context, binary string, env []string, image, platform string) string {
 	if binary == "" {
 		binary = "docker"
 	}
@@ -355,24 +659,7 @@ func previewImageID(ctx context.Context, binary string, env []string, image, pla
 	if len(manifest.Manifests) == 0 {
 		return manifest.Config.Digest
 	}
-	if platform == "" {
-		platform = runtime.GOOS + "/" + runtime.GOARCH
-	}
-	parts := strings.Split(platform, "/")
-	if len(parts) < 2 || len(parts) > 3 {
-		return ""
-	}
-	digest := ""
-	for _, item := range manifest.Manifests {
-		p := item.Platform
-		if p.OS != parts[0] || p.Architecture != parts[1] || (len(parts) == 3 && p.Variant != parts[2]) {
-			continue
-		}
-		if digest != "" {
-			return ""
-		}
-		digest = item.Digest
-	}
+	digest := matchManifestPlatform(manifest.Manifests, platform)
 	if digest == "" {
 		return ""
 	}

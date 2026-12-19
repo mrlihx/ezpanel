@@ -4,12 +4,34 @@ import { request } from './client';
 const alerts = '/api/settings/alerts';
 
 export type AlertChannelKind =
-  'email' | 'webhook' | 'telegram' | `plugin:${string}`;
+  | 'email'
+  | 'webhook'
+  | 'telegram'
+  | 'wecom'
+  | 'dingtalk'
+  | 'feishu'
+  | 'weixin_clawbot'
+  | `plugin:${string}`;
 
 export function alertChannelName(kind: AlertChannelKind) {
-  if (kind === 'email') return translate('ui.email_address');
-  if (kind === 'telegram') return 'Telegram';
-  return kind === 'webhook' ? 'Webhook' : kind.slice(7);
+  switch (kind) {
+    case 'email':
+      return translate('ui.email_address');
+    case 'webhook':
+      return 'Webhook';
+    case 'telegram':
+      return 'Telegram';
+    case 'wecom':
+      return '企业微信';
+    case 'dingtalk':
+      return '钉钉';
+    case 'feishu':
+      return '飞书';
+    case 'weixin_clawbot':
+      return '微信 ClawBot';
+    default:
+      return kind.startsWith('plugin:') ? kind.slice(7) : kind;
+  }
 }
 
 export function alertChannelOptionLabel(channel: {
@@ -17,16 +39,7 @@ export function alertChannelOptionLabel(channel: {
   name: string;
   enabled?: boolean;
 }) {
-  const typeLabel =
-    channel.kind === 'email'
-      ? translate('ui.email_address')
-      : channel.kind === 'webhook'
-        ? 'Webhook'
-        : channel.kind === 'telegram'
-          ? 'Telegram'
-          : channel.kind.startsWith('plugin:')
-            ? channel.kind.slice(7)
-            : channel.kind;
+  const typeLabel = alertChannelName(channel.kind as AlertChannelKind);
   const full = `[${typeLabel}] ${channel.name}`;
   return channel.enabled === false ? translate('ui.disable', full) : full;
 }
@@ -53,12 +66,19 @@ export type AlertChannelInput = {
   botToken?: string;
   chatId?: string;
   apiBase?: string;
+  signSecret?: string;
+  clearSignSecret?: boolean;
+  mentionAll?: boolean;
+  mentionMode?: 'none' | 'all' | 'users';
+  mentionTargets?: string[];
+  msgType?: 'markdown' | 'text';
+  contextToken?: string;
   target?: string;
 };
 
 export type AlertChannel = Omit<
   AlertChannelInput,
-  'password' | 'clearPassword' | 'url'
+  'password' | 'clearPassword' | 'clearSignSecret' | 'url'
 > & {
   id: string;
   hasPassword?: boolean;
@@ -67,6 +87,8 @@ export type AlertChannel = Omit<
   hasParams?: boolean;
   hasHeaders?: boolean;
   hasBotToken?: boolean;
+  hasSignSecret?: boolean;
+  hasContextToken?: boolean;
 };
 
 export type AlertRuleKind =
@@ -131,6 +153,13 @@ export function deleteAlertChannel(id: string) {
   return request(`${alerts}/channels/${id}`, { method: 'DELETE' });
 }
 
+export function setAlertChannelEnabled(id: string, enabled: boolean) {
+  return request<{ id: string; enabled: boolean }>(`${alerts}/channels/${id}`, {
+    method: 'PATCH',
+    data: { enabled },
+  });
+}
+
 export function testAlertChannel(id: string) {
   return request<{ success: boolean; error?: string }>(
     `${alerts}/channels/${id}/test`,
@@ -138,7 +167,59 @@ export function testAlertChannel(id: string) {
   );
 }
 
-export type AlertTemplateKind = 'email' | 'webhook' | 'telegram';
+export function fetchClawbotQRCode(data?: {
+  apiBase?: string;
+  verifyTLS?: boolean;
+}) {
+  return request<{ qrcode: string; qrcodeImgContent: string }>(
+    `${alerts}/clawbot/qrcode`,
+    { method: 'POST', data: data ?? {} },
+  );
+}
+
+export function pollClawbotQRCodeStatus(params: {
+  qrcode: string;
+  apiBase?: string;
+  verifyTLS?: boolean;
+}) {
+  return request<{
+    status: string;
+    botToken?: string;
+    ilinkBotId?: string;
+    ilinkUserId?: string;
+    baseUrl?: string;
+  }>(`${alerts}/clawbot/qrcode/status`, {
+    params: {
+      qrcode: params.qrcode,
+      apiBase: params.apiBase || '',
+      verifyTLS: params.verifyTLS === false ? 'false' : 'true',
+    },
+    silentError: true,
+  });
+}
+
+export function syncClawbotSession(data: {
+  channelId?: string;
+  botToken?: string;
+  chatId?: string;
+  apiBase?: string;
+  verifyTLS?: boolean;
+}) {
+  return request<{
+    userId?: string;
+    contextToken?: string;
+    syncCursor?: string;
+  }>(`${alerts}/clawbot/sync-session`, { method: 'POST', data });
+}
+
+export type AlertTemplateKind =
+  | 'email'
+  | 'webhook'
+  | 'telegram'
+  | 'wecom'
+  | 'dingtalk'
+  | 'feishu'
+  | 'weixin_clawbot';
 
 export type AlertTemplate = {
   kind: AlertTemplateKind;
@@ -147,15 +228,11 @@ export type AlertTemplate = {
   updatedAt?: string;
 };
 
-export type AlertTemplatesResponse = {
-  email: AlertTemplate;
-  webhook: AlertTemplate;
-  telegram: AlertTemplate;
-  defaults: {
-    email: AlertTemplate;
-    webhook: AlertTemplate;
-    telegram: AlertTemplate;
-  };
+export type AlertTemplatesResponse = Record<
+  AlertTemplateKind,
+  AlertTemplate
+> & {
+  defaults: Record<AlertTemplateKind, AlertTemplate>;
 };
 
 export function alertTemplates() {

@@ -47,6 +47,18 @@ func (m *Module) send(ctx context.Context, item channel, title, message string) 
 	case "telegram":
 		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "telegram", title, message)
 		return m.sendTelegram(ctx, settings, renderedTitle, renderedBody)
+	case "wecom":
+		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "wecom", title, message)
+		return m.sendWeCom(ctx, settings, renderedTitle, renderedBody)
+	case "dingtalk":
+		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "dingtalk", title, message)
+		return m.sendDingTalk(ctx, settings, renderedTitle, renderedBody)
+	case "feishu":
+		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "feishu", title, message)
+		return m.sendFeishu(ctx, settings, renderedTitle, renderedBody)
+	case "weixin_clawbot":
+		renderedTitle, renderedBody, _ := m.renderNotification(ctx, "weixin_clawbot", title, message)
+		return m.sendWeixinClawbot(ctx, item, settings, renderedTitle, renderedBody)
 	default:
 		return localize.Error("error.the_type_of_alarm_channel_is_not")
 	}
@@ -244,19 +256,8 @@ func (m *Module) sendTelegram(ctx context.Context, s channelSettings, title, mes
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	transport := &http.Transport{
-		DialContext:       m.dialDelivery,
-		DisableKeepAlives: true,
-		TLSClientConfig:   &tls.Config{InsecureSkipVerify: !s.VerifyTLS},
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   deliveryTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client, cleanup := m.newDeliveryHTTPClient(s.VerifyTLS, deliveryTimeout)
+	defer cleanup()
 	res, err := client.Do(req)
 	if err != nil {
 		switch {
