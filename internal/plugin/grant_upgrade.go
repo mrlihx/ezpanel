@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"errors"
+	"ezpanel/internal/localize"
 	"reflect"
 	"slices"
 	"sort"
@@ -143,7 +144,7 @@ func (m *Module) reconcileGrants(tx *gorm.DB, id string, before, after Manifest)
 		}
 	}
 	for ids := range slices.Chunk(revoked, 500) {
-		if err := tx.Model(&eventDelivery{}).Where("id IN ?", ids).Updates(map[string]any{"status": "skipped", "last_error": "插件授权已变化", "updated_at": time.Now().UTC()}).Error; err != nil {
+		if err := tx.Model(&eventDelivery{}).Where("id IN ?", ids).Updates(map[string]any{"status": "skipped", "last_error": localize.Encode(localize.New("plugin.grant_changed")), "updated_at": time.Now().UTC()}).Error; err != nil {
 			return err
 		}
 	}

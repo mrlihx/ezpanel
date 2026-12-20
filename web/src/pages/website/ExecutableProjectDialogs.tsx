@@ -50,6 +50,8 @@ export function executableProjectDialogs(
       { key: 'ssl' },
       { key: 'redirect' },
       { key: 'extras' },
+      { key: 'traffic-limit' },
+      { key: 'hotlink' },
       { key: 'runtime-load' },
       { key: 'runtime-service' },
       { key: 'runtime-logs', label: translate('ui.project_log') },

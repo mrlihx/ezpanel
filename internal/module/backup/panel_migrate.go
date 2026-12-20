@@ -410,9 +410,10 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 		"wafPolicies":    0,
 	}
 
+	locale := localize.FromRequest(c.Request)
 	warnings := []string{
-		"MCP 令牌、Basic Auth、运行环境变量、代理自定义请求头及渠道凭据须在目标机重新配置。",
-		"新导入的网站、计划任务和告警规则默认停用。HTTPS 需要重新部署证书，计划任务需检查并保存后再启用。",
+		locale.Render(localize.New("backup.migration.credentials")),
+		locale.Render(localize.New("backup.migration.disabled")),
 	}
 	sites := []store.Website{}
 	if wantSection("websites") {
@@ -427,7 +428,7 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 				row, err = m.migrationSite(row)
 			}
 			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("网站 %q 配置无效：%v", item.Name, err))
+				warnings = append(warnings, locale.Render(localize.New("backup.migration.site_invalid", item.Name, err)))
 				skipped["websites"]++
 				continue
 			}
@@ -490,7 +491,7 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 				return err
 			}
 			if count > 0 {
-				warnings = append(warnings, fmt.Sprintf("网站 %q 正在运行或重名，已跳过。", row.Name))
+				warnings = append(warnings, locale.Render(localize.New("backup.migration.site_skipped", row.Name)))
 				skipped["websites"]++
 				continue
 			}
@@ -690,11 +691,11 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 	}
 	if !preview && imported["wafPolicies"] > 0 && m.migrationWAF != nil {
 		if err := m.migrationWAF(c.Request.Context(), true); err != nil {
-			warnings = append(warnings, "WAF 策略已保存，但运行配置同步失败，请在 WAF 页面重新应用。")
+			warnings = append(warnings, locale.Render(localize.New("backup.migration.waf_apply")))
 		}
 	}
 	if skipped["certificates"] > 0 {
-		warnings = append(warnings, "未恢复的证书请从原服务器单独导出并在目标机重新导入。")
+		warnings = append(warnings, locale.Render(localize.New("backup.migration.certificates")))
 	}
 
 	total := 0

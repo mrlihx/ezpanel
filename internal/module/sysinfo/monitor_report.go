@@ -130,9 +130,9 @@ func (m *Module) saveMonitorReport(c *gin.Context) {
 		_ = m.db.WithContext(ctx).Delete(&store.Setting{}, "key = ?", monitorReportSlot).Error
 	}
 	if cfg.Enabled {
-		c.Set("panel.auditName", fmt.Sprintf("开启 · %s %s", cfg.Cycle, cfg.Time))
+		c.Set("panel.auditName", localize.Encode(localize.New("monitor.audit.report_enabled", localize.New("monitor.audit.cycle."+cfg.Cycle), cfg.Time)))
 	} else {
-		c.Set("panel.auditName", "关闭")
+		c.Set("panel.auditName", localize.Encode(localize.New("monitor.audit.report_disabled")))
 	}
 	response.OK(c, cfg)
 }
@@ -383,5 +383,5 @@ func (m *Module) sendMonitorReport(ctx context.Context, cfg monitorReportRecord,
 	if m.monitorReports.send == nil {
 		return errors.New("monitor reporter not configured")
 	}
-	return m.monitorReports.send(ctx, "monitor-report", cfg.ChannelIDs, title, strings.Join(lines, "\n"))
+	return m.monitorReports.send(localize.WithLocale(ctx, locale), "monitor-report", cfg.ChannelIDs, title, strings.Join(lines, "\n"))
 }

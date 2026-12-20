@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { certificateBrands, type CertificateBrandId } from '../api/certificate';
+import { bi } from '../i18n';
 
 export const FALLBACK_CERTIFICATE_BRANDS: Array<{
   id: CertificateBrandId;
@@ -136,12 +137,14 @@ export default function CertificateBrandCards({
                   type="secondary"
                   style={{ fontSize: 12, lineHeight: 1.4 }}
                 >
-                  {available ? '可申请' : '未配置 EAB，暂不可选'}
+                  {available
+                    ? bi('可申请', 'Available')
+                    : bi('未配置 EAB，暂不可选', 'EAB not configured')}
                 </Typography.Text>
               </div>
               {!available && (
                 <Tag color="default" style={{ marginInlineEnd: 0 }}>
-                  未配置
+                  {bi('未配置', 'Not Configured')}
                 </Tag>
               )}
             </div>
@@ -151,11 +154,17 @@ export default function CertificateBrandCards({
       {selectedMeta?.requiresEab && !selectedMeta.configured && (
         <div style={{ marginTop: 8 }}>
           <Typography.Text type="warning" style={{ fontSize: 12 }}>
-            尚未配置 {selectedMeta.name} 的 EAB 凭据，请先前往{' '}
+            {bi(
+              `尚未配置 ${selectedMeta.name} 的 EAB 凭据，请先前往 `,
+              `EAB credentials for ${selectedMeta.name} are not configured. Go to `,
+            )}
             <Link to="/domains/certificates/brands" onClick={onNavigateBrands}>
-              域名证书 → SSL 证书 → 证书品牌
-            </Link>{' '}
-            完成配置。
+              {bi(
+                '域名证书 → SSL 证书 → 证书品牌',
+                'Domains & SSL → SSL Certificates → Certificate Brands',
+              )}
+            </Link>
+            {bi(' 完成配置。', ' to configure them.')}
           </Typography.Text>
         </div>
       )}

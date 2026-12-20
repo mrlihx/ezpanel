@@ -3,7 +3,8 @@ package domain
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
+
 	"net/http"
 	"time"
 
@@ -159,7 +160,7 @@ func (m *Module) providerCapabilities(ctx context.Context, provider string) []st
 func (m *Module) newDNSClient(ctx context.Context, provider string, creds ProviderCredentials) (dnsClient, error) {
 	if pluginID, ok := IsPluginProvider(provider); ok {
 		if m.pluginDNS == nil {
-			return nil, errors.New("插件服务不可用")
+			return nil, localize.Error("domain.plugin_unavailable")
 		}
 		caps := m.providerCapabilities(ctx, provider)
 		return newPluginDNSClient(m.pluginDNS, pluginID, creds.PluginFields, caps), nil
@@ -183,6 +184,6 @@ func (m *Module) newDNSClient(ctx context.Context, provider string, creds Provid
 	case ProviderBaiduYun:
 		return newBaiduYunClient(m.client, creds.AccessKeyID, creds.AccessKeySecret), nil
 	default:
-		return nil, errors.New("不支持的服务商类型")
+		return nil, localize.Error("domain.provider_unsupported")
 	}
 }

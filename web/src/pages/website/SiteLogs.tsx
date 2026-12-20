@@ -185,6 +185,7 @@ export default function SiteLogs({
         fill
         key={`${type}:${lines}`}
         content={logs.data?.content}
+        downloadPath={logs.data?.path}
         loading={
           logs.isFetching || (auto && logs.isPending && !connectionError)
         }

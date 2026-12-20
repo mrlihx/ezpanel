@@ -192,7 +192,7 @@ func (m *Module) triggerAlertCheck(c *gin.Context) {
 		return
 	}
 	tracker := newNodeAlertTracker()
-	checked, alerted := m.runAlertCycle(c.Request.Context(), cfg, tracker, true)
+	checked, alerted := m.runAlertCycle(localize.WithLocale(c.Request.Context(), localize.FromRequest(c.Request)), cfg, tracker, true)
 	response.OK(c, gin.H{"checked": checked, "alertsSent": alerted})
 }
 
@@ -274,6 +274,11 @@ func (m *Module) RunAlertMonitor(ctx context.Context) {
 }
 
 func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker *nodeAlertTracker, forceCheck bool) (int, int) {
+	locale := localize.ContextLocale(ctx)
+	if !locale.Valid() {
+		locale = store.SystemLocale(m.db)
+	}
+	ctx = localize.WithLocale(ctx, locale)
 	if m.db == nil {
 		return 0, 0
 	}
@@ -306,7 +311,7 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 			if decErr != nil {
 				m.evictSummary(n.ID)
 				nextStatus = statusAuthError
-				errText = localize.Chinese.Render(localize.New("error.node_token_decrypt_failed"))
+				errText = locale.Render(localize.New("error.node_token_decrypt_failed"))
 			} else {
 				snap, latency, _, status, err := m.probeSummary(ctx, n.Endpoint, token, n.TLSMode, n.CertFingerprint, "zh-CN")
 				if err == nil {
@@ -325,7 +330,7 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 					if status != "" {
 						nextStatus = status
 					}
-					errText = response.Summary(localize.Chinese.RenderError(err))
+					errText = response.Summary(locale.RenderError(err))
 					_ = m.db.Model(&Node{}).Where("id = ?", n.ID).Updates(map[string]any{
 						"last_status":     nextStatus,
 						"last_latency_ms": latency,
@@ -371,11 +376,11 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 				mu.Unlock()
 
 				if shouldNotifyOffline {
-					title := localize.Chinese.Render(localize.New("node.alert.offline_title", n.Name))
-					msg := localize.Chinese.Render(localize.New("node.alert.offline_body", n.Name, n.Endpoint, nextStatus, errText))
+					title := locale.Render(localize.New("node.alert.offline_title", n.Name))
+					msg := locale.Render(localize.New("node.alert.offline_body", n.Name, n.Endpoint, nextStatus, errText))
 					if !forceCheck && cfg.OfflineMinutes > 0 {
 						mins := max(cfg.OfflineMinutes, int(offlineDuration.Minutes()))
-						msg = fmt.Sprintf("%s\n持续离线时长：约 %d 分钟（阈值：%d 分钟）", msg, mins, cfg.OfflineMinutes)
+						msg = msg + "\n" + locale.Render(localize.New("node.alert.offline_duration", mins, cfg.OfflineMinutes))
 					}
 					if m.alertSender.SendSystemNotice(ctx, "node.offline."+n.ID, cfg.ChannelIDs, title, msg) == nil {
 						mu.Lock()
@@ -383,8 +388,8 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 						mu.Unlock()
 					}
 				} else if shouldNotifyRecover {
-					title := localize.Chinese.Render(localize.New("node.alert.recovered_title", n.Name))
-					msg := localize.Chinese.Render(localize.New("node.alert.recovered_body", n.Name, n.Endpoint))
+					title := locale.Render(localize.New("node.alert.recovered_title", n.Name))
+					msg := locale.Render(localize.New("node.alert.recovered_body", n.Name, n.Endpoint))
 					if m.alertSender.SendSystemNotice(ctx, "node.recovered."+n.ID, cfg.ChannelIDs, title, msg) == nil {
 						mu.Lock()
 						alertsSent++
@@ -407,12 +412,12 @@ func (m *Module) runAlertCycle(ctx context.Context, cfg NodeAlertConfig, tracker
 					}
 					mu.Unlock()
 					if !alreadyToday {
-						title := localize.Chinese.Render(localize.New("node.alert.expiry_title", n.Name))
+						title := locale.Render(localize.New("node.alert.expiry_title", n.Name))
 						var msg string
 						if daysLeft < 0 {
-							msg = localize.Chinese.Render(localize.New("node.alert.expired_body", n.Name, n.Endpoint, fmt.Sprintf("%d", -daysLeft)))
+							msg = locale.Render(localize.New("node.alert.expired_body", n.Name, n.Endpoint, fmt.Sprintf("%d", -daysLeft)))
 						} else {
-							msg = localize.Chinese.Render(localize.New("node.alert.expiring_body", n.Name, n.Endpoint, fmt.Sprintf("%d", daysLeft), n.ExpiresAt.Format("2006-01-02")))
+							msg = locale.Render(localize.New("node.alert.expiring_body", n.Name, n.Endpoint, fmt.Sprintf("%d", daysLeft), n.ExpiresAt.Format("2006-01-02")))
 						}
 						if m.alertSender.SendSystemNotice(ctx, "node.expiry."+n.ID, cfg.ChannelIDs, title, msg) == nil {
 							mu.Lock()

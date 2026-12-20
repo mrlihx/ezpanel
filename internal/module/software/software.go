@@ -449,12 +449,10 @@ func (m *Module) versions(c *gin.Context) {
 	}
 	meta := m.packages.VersionInfo(id, choice)
 	locale := localize.FromRequest(c.Request)
-	if locale == localize.English {
-		rows = slices.Clone(rows)
-		for i := range rows {
-			rows[i].Source = locale.Record(rows[i].Source)
-			rows[i].UnavailableReason = locale.Record(rows[i].UnavailableReason)
-		}
+	rows = slices.Clone(rows)
+	for i := range rows {
+		rows[i].Source = locale.Record(rows[i].Source)
+		rows[i].UnavailableReason = locale.Record(rows[i].UnavailableReason)
 	}
 	response.OK(c, gin.H{"list": rows, "syncedAt": meta.SyncedAt, "notice": locale.Record(meta.Notice)})
 }

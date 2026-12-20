@@ -1,4 +1,4 @@
-import { t as translate } from '../i18n';
+import { bi, t as translate } from '../i18n';
 import { request } from './client';
 
 const alerts = '/api/settings/alerts';
@@ -22,13 +22,13 @@ export function alertChannelName(kind: AlertChannelKind) {
     case 'telegram':
       return 'Telegram';
     case 'wecom':
-      return '企业微信';
+      return bi('企业微信', 'WeCom');
     case 'dingtalk':
-      return '钉钉';
+      return bi('钉钉', 'DingTalk');
     case 'feishu':
-      return '飞书';
+      return bi('飞书', 'Feishu / Lark');
     case 'weixin_clawbot':
-      return '微信 ClawBot';
+      return bi('微信 ClawBot', 'WeChat ClawBot');
     default:
       return kind.startsWith('plugin:') ? kind.slice(7) : kind;
   }

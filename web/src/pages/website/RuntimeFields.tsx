@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { t } from '../../i18n';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -548,7 +548,7 @@ export default function RuntimeFields({
                   : runtime === 'go'
                     ? translate('ui.project_implementation_documents')
                     : runtime === 'dotnet'
-                      ? 'DLL 入口文件'
+                      ? bi('DLL 入口文件', 'DLL Entry File')
                       : runtime === 'java'
                         ? translate('ui.jar_file')
                         : translate('ui.entry_file')
@@ -602,9 +602,15 @@ export default function RuntimeFields({
                             tomcat ? 'war' : 'jar',
                           )
                         : runtime === 'dotnet'
-                          ? '选填，例如 MyApp.dll（也可直接在下方填启动命令）'
+                          ? bi(
+                              '选填，例如 MyApp.dll（也可直接在下方填启动命令）',
+                              'Optional, e.g. MyApp.dll (or enter startup command below)',
+                            )
                           : runtime === 'bun'
-                            ? '选填，例如 index.ts（也可直接在下方填启动命令）'
+                            ? bi(
+                                '选填，例如 index.ts（也可直接在下方填启动命令）',
+                                'Optional, e.g. index.ts (or enter startup command below)',
+                              )
                             : translate('ui.select_file_from_project_directory')
                     }
                   />

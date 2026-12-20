@@ -76,7 +76,7 @@ func parseExpiresAtInput(raw *string) (*time.Time, error) {
 		utc := t.UTC()
 		return &utc, nil
 	}
-	return nil, errors.New("到期时间格式无效，请使用 YYYY-MM-DD")
+	return nil, localize.Error("domain.expiry_format")
 }
 
 func normalizeDomainName(raw string) string {
@@ -92,46 +92,47 @@ func normalizeDomainName(raw string) string {
 
 func (m *Module) listProviderTypes(c *gin.Context) {
 	ctx := c.Request.Context()
+	locale := localize.FromRequest(c.Request)
 	types := []PluginProviderSpec{
 		{
 			Type:         ProviderCloudflare,
-			Name:         "Cloudflare",
-			Description:  "使用 Cloudflare API Token 对接（需具备 Zone:Read 与 DNS:Edit 权限）",
+			Name:         locale.Render(localize.New("domain.type.cloudflare.name")),
+			Description:  locale.Render(localize.New("domain.type.cloudflare.description")),
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "proxy"},
 		},
 		{
 			Type:         ProviderAliyun,
-			Name:         "阿里云",
-			Description:  "使用阿里云 RAM AccessKey ID 与 AccessKey Secret 对接（需 AliyunDNSFullAccess）",
+			Name:         locale.Render(localize.New("domain.type.aliyun.name")),
+			Description:  locale.Render(localize.New("domain.type.aliyun.description")),
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "line", "status"},
 		},
 		{
 			Type:         ProviderDNSPod,
-			Name:         "腾讯云",
-			Description:  "支持腾讯云 API 密钥（SecretId + SecretKey）与 DNSPod Token 两种接入方式",
+			Name:         locale.Render(localize.New("domain.type.dnspod.name")),
+			Description:  locale.Render(localize.New("domain.type.dnspod.description")),
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "line", "status"},
 		},
 		{
 			Type:         ProviderHuaweiCloud,
-			Name:         "华为云",
-			Description:  "使用华为云访问密钥（AK / SK）对接公网域名解析（需 DNS FullAccess 权限）",
+			Name:         locale.Render(localize.New("domain.type.huaweicloud.name")),
+			Description:  locale.Render(localize.New("domain.type.huaweicloud.description")),
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "line", "status"},
 		},
 		{
 			Type:         ProviderVolcengine,
-			Name:         "火山引擎",
-			Description:  "使用火山引擎访问密钥（AccessKey ID / Secret Access Key）对接云解析 DNS",
+			Name:         locale.Render(localize.New("domain.type.volcengine.name")),
+			Description:  locale.Render(localize.New("domain.type.volcengine.description")),
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "line", "status"},
 		},
 		{
 			Type:         ProviderBaiduYun,
-			Name:         "百度云",
-			Description:  "使用百度智能云访问密钥（Access Key / Secret Key）对接云解析 DNS",
+			Name:         locale.Render(localize.New("domain.type.baiduyun.name")),
+			Description:  locale.Render(localize.New("domain.type.baiduyun.description")),
 			Fields:       []PluginProviderField{},
 			Capabilities: []string{"zones", "records", "line", "status"},
 		},
@@ -148,7 +149,7 @@ func (m *Module) listProviders(c *gin.Context) {
 	ctx := c.Request.Context()
 	var providers []DNSProvider
 	if err := m.db.WithContext(ctx).Order("created_at DESC, id DESC").Find(&providers).Error; err != nil {
-		response.Fail(c, response.Internal, "读取服务商列表失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	counts := map[string]int64{}
@@ -183,25 +184,25 @@ func (m *Module) createProvider(c *gin.Context) {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Provider = strings.ToLower(strings.TrimSpace(in.Provider))
 	if in.Name == "" {
-		response.Fail(c, response.Invalid, "请填写服务商名称")
+		response.FailEvent(c, response.Invalid, "domain.provider_name_required")
 		return
 	}
 	if !validProviderType(in.Provider) {
-		response.Fail(c, response.Invalid, "不支持的服务商类型")
+		response.FailEvent(c, response.Invalid, "domain.provider_unsupported")
 		return
 	}
 	if err := validateCredentials(in.Provider, in.Credentials); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	plain, err := marshalCredentials(in.Credentials)
 	if err != nil {
-		response.Fail(c, response.Internal, "保存凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	enc, err := store.Encrypt(m.cfg.Current().AESKey, plain)
 	if err != nil {
-		response.Fail(c, response.Internal, "加密凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	now := time.Now().UTC()
@@ -216,7 +217,7 @@ func (m *Module) createProvider(c *gin.Context) {
 		UpdatedAt:      now,
 	}
 	if err := m.db.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "创建服务商失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.add_provider", fmt.Sprintf("%s (%s)", row.Name, row.Provider)))
@@ -228,9 +229,9 @@ func (m *Module) updateProvider(c *gin.Context) {
 	var old DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&old, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "服务商不存在")
+			response.FailEvent(c, response.NotFound, "domain.provider_not_found")
 		} else {
-			response.Fail(c, response.Internal, "读取服务商失败")
+			response.Fail(c, response.Internal, "")
 		}
 		return
 	}
@@ -240,7 +241,7 @@ func (m *Module) updateProvider(c *gin.Context) {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		response.Fail(c, response.Invalid, "请填写服务商名称")
+		response.FailEvent(c, response.Invalid, "domain.provider_name_required")
 		return
 	}
 	creds, err := m.decryptCredentials(old.CredentialsEnc)
@@ -296,17 +297,17 @@ func (m *Module) updateProvider(c *gin.Context) {
 		}
 	}
 	if err := validateCredentials(old.Provider, creds); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	plain, err := marshalCredentials(creds)
 	if err != nil {
-		response.Fail(c, response.Internal, "保存凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	enc, err := store.Encrypt(m.cfg.Current().AESKey, plain)
 	if err != nil {
-		response.Fail(c, response.Internal, "加密凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	old.Name = in.Name
@@ -315,7 +316,7 @@ func (m *Module) updateProvider(c *gin.Context) {
 	old.Remark = strings.TrimSpace(in.Remark)
 	old.UpdatedAt = time.Now().UTC()
 	if err := m.db.WithContext(c.Request.Context()).Save(&old).Error; err != nil {
-		response.Fail(c, response.Internal, "更新服务商失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.edit_provider", old.Name))
@@ -328,22 +329,22 @@ func (m *Module) deleteProvider(c *gin.Context) {
 	id := c.Param("id")
 	var count int64
 	if err := m.db.WithContext(c.Request.Context()).Model(&HostedDomain{}).Where("provider_id = ?", id).Count(&count).Error; err != nil {
-		response.Fail(c, response.Internal, "检查关联域名失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if count > 0 {
-		response.Fail(c, response.Conflict, "该服务商下还有托管域名，请先移除关联域名后再删除")
+		response.FailEvent(c, response.Conflict, "domain.provider_has_domains")
 		return
 	}
 	var existingProvider DNSProvider
 	_ = m.db.WithContext(c.Request.Context()).First(&existingProvider, "id = ?", id).Error
 	res := m.db.WithContext(c.Request.Context()).Delete(&DNSProvider{}, "id = ?", id)
 	if res.Error != nil {
-		response.Fail(c, response.Internal, "删除服务商失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if res.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_not_found")
 		return
 	}
 	if existingProvider.Name != "" {
@@ -359,16 +360,16 @@ func (m *Module) testProviderDraft(c *gin.Context) {
 	}
 	in.Provider = strings.ToLower(strings.TrimSpace(in.Provider))
 	if err := validateCredentials(in.Provider, in.Credentials); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	client, err := m.newDNSClient(c.Request.Context(), in.Provider, in.Credentials)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := client.Test(c.Request.Context()); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"ok": true})
@@ -377,21 +378,21 @@ func (m *Module) testProviderDraft(c *gin.Context) {
 func (m *Module) testProvider(c *gin.Context) {
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_not_found")
 		return
 	}
 	creds, err := m.decryptCredentials(p.CredentialsEnc)
 	if err != nil {
-		response.Fail(c, response.Internal, "读取服务商凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	client, err := m.newDNSClient(c.Request.Context(), p.Provider, creds)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	if err := client.Test(c.Request.Context()); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, gin.H{"ok": true})
@@ -404,7 +405,7 @@ func (m *Module) listDomains(c *gin.Context) {
 		q = q.Where("provider_id = ?", pid)
 	}
 	if err := q.Find(&domains).Error; err != nil {
-		response.Fail(c, response.Internal, "读取域名列表失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	var providers []DNSProvider
@@ -435,24 +436,24 @@ func (m *Module) createDomain(c *gin.Context) {
 	in.ProviderID = strings.TrimSpace(in.ProviderID)
 	name := normalizeDomainName(in.Domain)
 	if in.ProviderID == "" || name == "" || !strings.Contains(name, ".") {
-		response.Fail(c, response.Invalid, "请选择服务商并填写有效的域名")
+		response.FailEvent(c, response.Invalid, "domain.domain_required")
 		return
 	}
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", in.ProviderID).Error; err != nil {
-		response.Fail(c, response.NotFound, "所选服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_selection_missing")
 		return
 	}
 	expiresAt, err := parseExpiresAtInput(in.ExpiresAt)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	var dup int64
 	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDomain{}).
 		Where("provider_id = ? AND domain = ?", p.ID, name).Count(&dup).Error
 	if dup > 0 {
-		response.Fail(c, response.Conflict, "该服务商下已添加此域名")
+		response.FailEvent(c, response.Conflict, "domain.domain_duplicate")
 		return
 	}
 	now := time.Now().UTC()
@@ -495,7 +496,7 @@ func (m *Module) createDomain(c *gin.Context) {
 		}
 	}
 	if err := m.db.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "添加域名失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if initialRecords != nil {
@@ -517,15 +518,15 @@ func (m *Module) getProvider(c *gin.Context) {
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", c.Param("id")).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Fail(c, response.NotFound, "服务商不存在")
+			response.FailEvent(c, response.NotFound, "domain.provider_not_found")
 		} else {
-			response.Fail(c, response.Internal, "读取服务商失败")
+			response.Fail(c, response.Internal, "")
 		}
 		return
 	}
 	creds, err := m.decryptCredentials(p.CredentialsEnc)
 	if err != nil {
-		response.Fail(c, response.Internal, "读取服务商凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	var count int64
@@ -545,22 +546,22 @@ func (m *Module) getProvider(c *gin.Context) {
 func (m *Module) listRemoteDomains(c *gin.Context) {
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_not_found")
 		return
 	}
 	creds, err := m.decryptCredentials(p.CredentialsEnc)
 	if err != nil {
-		response.Fail(c, response.Internal, "读取服务商凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	client, err := m.newDNSClient(c.Request.Context(), p.Provider, creds)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	zones, err := client.ListZones(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	var existing []HostedDomain
@@ -600,12 +601,12 @@ func (m *Module) batchCreateDomains(c *gin.Context) {
 	}
 	in.ProviderID = strings.TrimSpace(in.ProviderID)
 	if in.ProviderID == "" || len(in.Domains) == 0 {
-		response.Fail(c, response.Invalid, "请选择服务商与至少一个域名")
+		response.FailEvent(c, response.Invalid, "domain.domains_select")
 		return
 	}
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", in.ProviderID).Error; err != nil {
-		response.Fail(c, response.NotFound, "所选服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_selection_missing")
 		return
 	}
 	var client dnsClient
@@ -710,19 +711,19 @@ func (m *Module) batchCreateDomains(c *gin.Context) {
 func (m *Module) syncDomainWHOIS(c *gin.Context) {
 	var row HostedDomain
 	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "域名不存在")
+		response.FailEvent(c, response.NotFound, "domain.not_found")
 		return
 	}
 	exp, err := m.LookupDomainExpiry(c.Request.Context(), row.Domain)
 	if err != nil || exp == nil {
-		response.Fail(c, response.System, "未能通过 WHOIS 获取到域名到期时间，请稍后重试或检查服务器出站网络")
+		response.FailEvent(c, response.System, "domain.whois_missing_expiry")
 		return
 	}
 	row.ExpiresAt = exp
 	row.ExpiresAuto = true
 	row.UpdatedAt = time.Now().UTC()
 	if err := m.db.WithContext(c.Request.Context()).Save(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "保存到期时间失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.sync_whois", row.Domain))
@@ -739,7 +740,7 @@ func (m *Module) syncDomainWHOIS(c *gin.Context) {
 func (m *Module) updateDomain(c *gin.Context) {
 	var row HostedDomain
 	if err := m.db.WithContext(c.Request.Context()).First(&row, "id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "域名不存在")
+		response.FailEvent(c, response.NotFound, "domain.not_found")
 		return
 	}
 	var in struct {
@@ -754,19 +755,19 @@ func (m *Module) updateDomain(c *gin.Context) {
 	}
 	if in.ExpiresAt != nil {
 		if row.ExpiresAuto {
-			response.Fail(c, response.Invalid, "WHOIS 自动获取的到期时间不允许手动修改")
+			response.FailEvent(c, response.Invalid, "domain.whois_read_only")
 			return
 		}
 		exp, err := parseExpiresAtInput(in.ExpiresAt)
 		if err != nil {
-			response.Fail(c, response.Invalid, err.Error())
+			response.FailError(c, response.Invalid, err)
 			return
 		}
 		row.ExpiresAt = exp
 	}
 	row.UpdatedAt = time.Now().UTC()
 	if err := m.db.WithContext(c.Request.Context()).Save(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "更新域名信息失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.edit_domain", row.Domain))
@@ -785,11 +786,11 @@ func (m *Module) deleteDomain(c *gin.Context) {
 	_ = m.db.WithContext(c.Request.Context()).First(&existing, "id = ?", c.Param("id")).Error
 	res := m.db.WithContext(c.Request.Context()).Delete(&HostedDomain{}, "id = ?", c.Param("id"))
 	if res.Error != nil {
-		response.Fail(c, response.Internal, "删除域名失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if res.RowsAffected == 0 {
-		response.Fail(c, response.NotFound, "域名不存在")
+		response.FailEvent(c, response.NotFound, "domain.not_found")
 		return
 	}
 	if existing.Domain != "" {
@@ -803,22 +804,22 @@ func (m *Module) deleteDomain(c *gin.Context) {
 func (m *Module) loadDomainClient(c *gin.Context) (HostedDomain, DNSProvider, dnsClient, bool) {
 	var dom HostedDomain
 	if err := m.db.WithContext(c.Request.Context()).First(&dom, "id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "域名不存在")
+		response.FailEvent(c, response.NotFound, "domain.not_found")
 		return dom, DNSProvider{}, nil, false
 	}
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", dom.ProviderID).Error; err != nil {
-		response.Fail(c, response.NotFound, "关联服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_link_missing")
 		return dom, p, nil, false
 	}
 	creds, err := m.decryptCredentials(p.CredentialsEnc)
 	if err != nil {
-		response.Fail(c, response.Internal, "读取服务商凭据失败")
+		response.Fail(c, response.Internal, "")
 		return dom, p, nil, false
 	}
 	client, err := m.newDNSClient(c.Request.Context(), p.Provider, creds)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return dom, p, nil, false
 	}
 	return dom, p, client, true
@@ -886,17 +887,17 @@ func (m *Module) loadDomainRecordsFromDB(ctx context.Context, domainID string) (
 func (m *Module) listRecords(c *gin.Context) {
 	var dom HostedDomain
 	if err := m.db.WithContext(c.Request.Context()).First(&dom, "id = ?", c.Param("id")).Error; err != nil {
-		response.Fail(c, response.NotFound, "域名不存在")
+		response.FailEvent(c, response.NotFound, "domain.not_found")
 		return
 	}
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", dom.ProviderID).Error; err != nil {
-		response.Fail(c, response.NotFound, "关联服务商不存在")
+		response.FailEvent(c, response.NotFound, "domain.provider_link_missing")
 		return
 	}
 	records, err := m.loadDomainRecordsFromDB(c.Request.Context(), dom.ID)
 	if err != nil {
-		response.Fail(c, response.Internal, "读取解析记录失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	// 兼容升级前已导入的域名：若数据库尚未缓存解析记录且远端记录数 > 0，首次自动回填一次。
@@ -929,14 +930,14 @@ func (m *Module) syncRecords(c *gin.Context) {
 	}
 	records, err := client.ListRecords(c.Request.Context(), dom)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	if records == nil {
 		records = []DNSRecord{}
 	}
 	if err := m.replaceDomainRecords(c.Request.Context(), dom.ID, records); err != nil {
-		response.Fail(c, response.Internal, "保存解析记录失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.sync_records", dom.Domain))
@@ -956,14 +957,14 @@ func validateRecordInput(in *DNSRecordInput) error {
 	}
 	in.Type = strings.ToUpper(strings.TrimSpace(in.Type))
 	if in.Type == "" {
-		return errors.New("请选择记录类型")
+		return localize.Error("domain.record_type_required")
 	}
 	in.Value = strings.TrimSpace(in.Value)
 	if in.Value == "" {
-		return errors.New("请填写记录值")
+		return localize.Error("domain.record_value_required")
 	}
 	if in.TTL < 0 {
-		return errors.New("TTL 不能为负数")
+		return localize.Error("domain.record_ttl_negative")
 	}
 	return nil
 }
@@ -978,12 +979,12 @@ func (m *Module) createRecord(c *gin.Context) {
 		return
 	}
 	if err := validateRecordInput(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	rec, err := client.CreateRecord(c.Request.Context(), dom, in)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.add_record", dom.Domain, rec.Type, rec.Host, rec.Value))
@@ -1033,7 +1034,7 @@ func (m *Module) updateRecord(c *gin.Context) {
 	}
 	recordID := strings.TrimSpace(c.Param("recordId"))
 	if recordID == "" {
-		response.Fail(c, response.Invalid, "记录 ID 不能为空")
+		response.FailEvent(c, response.Invalid, "domain.record_id_required")
 		return
 	}
 	var in DNSRecordInput
@@ -1041,12 +1042,12 @@ func (m *Module) updateRecord(c *gin.Context) {
 		return
 	}
 	if err := validateRecordInput(&in); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	rec, err := client.UpdateRecord(c.Request.Context(), dom, recordID, in)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	c.Set("panel.auditEvent", localize.New("audit.domain.edit_record", dom.Domain, rec.Type, rec.Host, rec.Value))
@@ -1075,13 +1076,13 @@ func (m *Module) deleteRecord(c *gin.Context) {
 	}
 	recordID := strings.TrimSpace(c.Param("recordId"))
 	if recordID == "" {
-		response.Fail(c, response.Invalid, "记录 ID 不能为空")
+		response.FailEvent(c, response.Invalid, "domain.record_id_required")
 		return
 	}
 	var existing HostedDNSRecord
 	_ = m.db.WithContext(c.Request.Context()).First(&existing, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
 	if err := client.DeleteRecord(c.Request.Context(), dom, recordID); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	if existing.Host != "" {
@@ -1126,26 +1127,26 @@ func (m *Module) saveExpiryAlert(c *gin.Context) {
 		return
 	}
 	if in.Days < 1 || in.Days > 365 {
-		response.Fail(c, response.Invalid, "提前告警天数须在 1 到 365 之间")
+		response.FailEvent(c, response.Invalid, "domain.alert_days_range")
 		return
 	}
 	if in.ChannelIDs == nil {
 		in.ChannelIDs = []string{}
 	}
 	if in.Enabled && len(in.ChannelIDs) == 0 {
-		response.Fail(c, response.Invalid, "启用到期告警时请至少选择一个通知渠道")
+		response.FailEvent(c, response.Invalid, "domain.alert_channel_required")
 		return
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
-		response.Fail(c, response.Internal, "保存告警配置失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	if err := m.db.WithContext(c.Request.Context()).Save(&store.Setting{
 		Key:   domainExpiryAlertKey,
 		Value: string(raw),
 	}).Error; err != nil {
-		response.Fail(c, response.Internal, "保存告警配置失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	response.OK(c, in)
@@ -1220,17 +1221,19 @@ func (m *Module) checkDomainExpiryAlertsAt(ctx context.Context, now time.Time) {
 	if len(expiring) == 0 {
 		return
 	}
+	locale := store.SystemLocale(m.db)
+	ctx = localize.WithLocale(ctx, locale)
 	lines := make([]string, 0, len(expiring))
 	for _, d := range expiring {
 		daysLeft := int(d.ExpiresAt.Sub(now).Hours() / 24)
 		dateStr := d.ExpiresAt.Format("2006-01-02")
 		if daysLeft < 0 {
-			lines = append(lines, fmt.Sprintf("- %s（到期日：%s，已过期 %d 天）", d.Domain, dateStr, -daysLeft))
+			lines = append(lines, locale.Render(localize.New("domain.notice.expired", d.Domain, dateStr, -daysLeft)))
 		} else {
-			lines = append(lines, fmt.Sprintf("- %s（到期日：%s，剩余 %d 天）", d.Domain, dateStr, daysLeft))
+			lines = append(lines, locale.Render(localize.New("domain.notice.expiring", d.Domain, dateStr, daysLeft)))
 		}
 	}
-	title := fmt.Sprintf("域名到期告警（%d 个域名即将到期或已过期）", len(expiring))
+	title := locale.Render(localize.New("domain.notice.title", len(expiring)))
 	msg := strings.Join(lines, "\n")
 	if err := m.alertSender(ctx, "domain-expiry", cfg.ChannelIDs, title, msg); err == nil {
 		for _, d := range expiring {
@@ -1257,7 +1260,7 @@ func (m *Module) setRecordStatus(c *gin.Context) {
 	var existing HostedDNSRecord
 	_ = m.db.WithContext(c.Request.Context()).First(&existing, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
 	if err := client.SetRecordStatus(c.Request.Context(), dom, recordID, in.Enabled); err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	recType := existing.Type

@@ -22,6 +22,7 @@ import {
   saveCloudflaredConfig,
 } from '../../api/software';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
+import { bi } from '../../i18n';
 import {
   appSettingsModalStyles,
   type ApplicationSettingsProps,
@@ -72,7 +73,12 @@ export default function CloudflaredSettings({
       form.setFieldValue('token', undefined);
       form.setFieldValue('clearToken', false);
       void message.success(
-        vars.restart ? '配置已保存并重启隧道服务' : '隧道配置已保存',
+        vars.restart
+          ? bi(
+              '配置已保存并重启隧道服务',
+              'Configuration saved and tunnel service restarted',
+            )
+          : bi('隧道配置已保存', 'Tunnel configuration saved'),
       );
       await Promise.all([
         queryClient.invalidateQueries({
@@ -89,7 +95,7 @@ export default function CloudflaredSettings({
     <Modal
       open
       centered
-      title={`${app.name} 服务设置`}
+      title={bi(`${app.name} 服务设置`, `${app.name} Service Settings`)}
       width={1040}
       styles={appSettingsModalStyles}
       footer={null}
@@ -106,19 +112,21 @@ export default function CloudflaredSettings({
         items={[
           {
             key: 'service',
-            label: '服务管理',
+            label: bi('服务管理', 'Service'),
             children: (
               <div className="app-settings-stack">
                 <div className="app-settings-toolbar">
                   <Typography.Text type="secondary">
-                    Cloudflare Tunnel 宿主机守护进程，无需公网 IP
-                    即可安全穿透本机与内网服务。
+                    {bi(
+                      'Cloudflare Tunnel 宿主机守护进程，无需公网 IP 即可安全穿透本机与内网服务。',
+                      'Cloudflare Tunnel host daemon for securely exposing local and private services without a public IP.',
+                    )}
                   </Typography.Text>
                   <Button
                     onClick={() => void configQuery.refetch()}
                     loading={configQuery.isFetching}
                   >
-                    刷新
+                    {bi('刷新', 'Refresh')}
                   </Button>
                 </div>
 
@@ -127,7 +135,11 @@ export default function CloudflaredSettings({
                     <Space size="small" wrap>
                       <Badge
                         status={isRunning ? 'success' : 'default'}
-                        text={isRunning ? '运行中' : '已停止'}
+                        text={
+                          isRunning
+                            ? bi('运行中', 'Running')
+                            : bi('已停止', 'Stopped')
+                        }
                       />
                       {app.version && (
                         <Tag color="blue" style={{ marginInlineEnd: 0 }}>
@@ -138,8 +150,8 @@ export default function CloudflaredSettings({
                         color={configQuery.data?.hasToken ? 'green' : 'warning'}
                       >
                         {configQuery.data?.hasToken
-                          ? '已配置 Token'
-                          : '未配置 Token'}
+                          ? bi('已配置 Token', 'Token Configured')
+                          : bi('未配置 Token', 'Token Not Configured')}
                       </Tag>
                     </Space>
                     <Space wrap>
@@ -149,13 +161,13 @@ export default function CloudflaredSettings({
                             disabled={busy}
                             onClick={() => control('restart')}
                           >
-                            重启
+                            {bi('重启', 'Restart')}
                           </Button>
                           <Button
                             disabled={busy}
                             onClick={() => control('stop')}
                           >
-                            停止
+                            {bi('停止', 'Stop')}
                           </Button>
                         </>
                       ) : (
@@ -164,28 +176,30 @@ export default function CloudflaredSettings({
                           disabled={busy}
                           onClick={() => control('start')}
                         >
-                          启动
+                          {bi('启动', 'Start')}
                         </Button>
                       )}
                       <Button danger disabled={busy} onClick={uninstall}>
-                        卸载
+                        {bi('卸载', 'Uninstall')}
                       </Button>
                     </Space>
                   </div>
                 </div>
 
                 <Descriptions bordered size="small" column={1}>
-                  <Descriptions.Item label="安装目录">
+                  <Descriptions.Item
+                    label={bi('安装目录', 'Install Directory')}
+                  >
                     <Typography.Text code>
                       {app.installDir || '—'}
                     </Typography.Text>
                   </Descriptions.Item>
-                  <Descriptions.Item label="配置文件">
+                  <Descriptions.Item label={bi('配置文件', 'Config File')}>
                     <Typography.Text code>
                       {configQuery.data?.envPath || '—'}
                     </Typography.Text>
                   </Descriptions.Item>
-                  <Descriptions.Item label="日志文件">
+                  <Descriptions.Item label={bi('日志文件', 'Log File')}>
                     <Typography.Text code>
                       {configQuery.data?.logPath || '—'}
                     </Typography.Text>
@@ -196,13 +210,15 @@ export default function CloudflaredSettings({
           },
           {
             key: 'config',
-            label: '隧道配置',
+            label: bi('隧道配置', 'Tunnel Config'),
             children: (
               <div className="app-settings-stack">
                 <div className="app-settings-toolbar">
                   <Typography.Text type="secondary">
-                    在 Cloudflare Zero Trust 控制台创建 Tunnel 后，复制 --token
-                    后的密钥填入下方。
+                    {bi(
+                      '在 Cloudflare Zero Trust 控制台创建 Tunnel 后，复制 --token 后的密钥填入下方。',
+                      'After creating a Tunnel in the Cloudflare Zero Trust dashboard, copy the token after --token and paste it below.',
+                    )}
                   </Typography.Text>
                   <Space>
                     <Button
@@ -214,14 +230,14 @@ export default function CloudflaredSettings({
                         })
                       }
                     >
-                      仅保存
+                      {bi('仅保存', 'Save Only')}
                     </Button>
                     <Button
                       type="primary"
                       loading={saveMutation.isPending}
                       onClick={() => form.submit()}
                     >
-                      保存并重启
+                      {bi('保存并重启', 'Save & Restart')}
                     </Button>
                   </Space>
                 </div>
@@ -229,7 +245,10 @@ export default function CloudflaredSettings({
                 <Alert
                   type="info"
                   showIcon
-                  message="首次填写 Token 后点击「保存并重启」即可自动建立隧道连接。"
+                  message={bi(
+                    '首次填写 Token 后点击「保存并重启」即可自动建立隧道连接。',
+                    'After entering the Token for the first time, click "Save & Restart" to establish the tunnel automatically.',
+                  )}
                 />
 
                 <ApplicationSettingsForm
@@ -243,8 +262,14 @@ export default function CloudflaredSettings({
                     label="Tunnel Token"
                     extra={
                       configQuery.data?.hasToken
-                        ? '已保存 Token，留空将沿用现有配置'
-                        : '从 Cloudflare Zero Trust → Networks → Tunnels 获取'
+                        ? bi(
+                            '已保存 Token，留空将沿用现有配置',
+                            'Token saved; leave empty to keep the current configuration',
+                          )
+                        : bi(
+                            '从 Cloudflare Zero Trust → Networks → Tunnels 获取',
+                            'Obtained from Cloudflare Zero Trust → Networks → Tunnels',
+                          )
                     }
                   >
                     <Input.Password
@@ -252,15 +277,21 @@ export default function CloudflaredSettings({
                       disabled={clearToken}
                       placeholder={
                         configQuery.data?.hasToken
-                          ? '留空沿用已有 Tunnel Token'
-                          : '请输入 eyJhIjoi... 开头的 Tunnel Token'
+                          ? bi(
+                              '留空沿用已有 Tunnel Token',
+                              'Leave empty to keep existing Tunnel Token',
+                            )
+                          : bi(
+                              '请输入 eyJhIjoi... 开头的 Tunnel Token',
+                              'Enter the Tunnel Token starting with eyJhIjoi...',
+                            )
                       }
                     />
                   </Form.Item>
                   {configQuery.data?.hasToken && (
                     <Form.Item
                       name="clearToken"
-                      label="已有 Token"
+                      label={bi('已有 Token', 'Existing Token')}
                       valuePropName="checked"
                     >
                       <Checkbox
@@ -269,18 +300,27 @@ export default function CloudflaredSettings({
                             form.setFieldValue('token', undefined);
                         }}
                       >
-                        清除已保存的 Tunnel Token
+                        {bi(
+                          '清除已保存的 Tunnel Token',
+                          'Clear saved Tunnel Token',
+                        )}
                       </Checkbox>
                     </Form.Item>
                   )}
                   <Form.Item
                     name="extraArgs"
-                    label="附加参数"
-                    extra="选填，例如 --protocol http2（部分网络 UDP 受限时推荐）"
+                    label={bi('附加参数', 'Extra Arguments')}
+                    extra={bi(
+                      '选填，例如 --protocol http2（部分网络 UDP 受限时推荐）',
+                      'Optional, e.g. --protocol http2 (recommended when UDP is restricted)',
+                    )}
                   >
                     <Input
                       autoComplete="off"
-                      placeholder="例如 --protocol http2"
+                      placeholder={bi(
+                        '例如 --protocol http2',
+                        'e.g. --protocol http2',
+                      )}
                     />
                   </Form.Item>
                 </ApplicationSettingsForm>
@@ -289,7 +329,7 @@ export default function CloudflaredSettings({
           },
           {
             key: 'logs',
-            label: '运行日志',
+            label: bi('运行日志', 'Logs'),
             children: (
               <Suspense fallback={<Skeleton active />}>
                 <SoftwareLogContent url="/api/software/cloudflared/logs?source=file" />

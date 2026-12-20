@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
@@ -45,7 +45,7 @@ const protocols = {
   webdav: 'WebDAV',
   ftp: 'FTP',
   sftp: 'SFTP',
-  s3: 'S3 兼容存储',
+  s3: bi('S3 兼容存储', 'S3 Compatible'),
 };
 const examples = {
   webdav: 'https://storage.example.com/backup',
@@ -458,16 +458,19 @@ export default function BackupChannels() {
             <>
               <Form.Item
                 name="endpoint"
-                label="Endpoint 地址"
+                label={bi('Endpoint 地址', 'Endpoint URL')}
                 rules={[{ required: true, whitespace: true }]}
                 preserve={false}
-                extra="支持阿里云 OSS、腾讯云 COS、Cloudflare R2、AWS S3、华为云 OBS、MinIO、RustFS 等"
+                extra={bi(
+                  '支持阿里云 OSS、腾讯云 COS、Cloudflare R2、AWS S3、华为云 OBS、MinIO、RustFS 等',
+                  'Supports AWS S3, Cloudflare R2, Aliyun OSS, Tencent COS, Huawei OBS, MinIO, RustFS, etc.',
+                )}
               >
                 <Input placeholder={examples.s3} maxLength={4096} />
               </Form.Item>
               <Form.Item
                 name="bucket"
-                label="存储桶 (Bucket)"
+                label={bi('存储桶 (Bucket)', 'Bucket')}
                 rules={[{ required: true, whitespace: true }]}
                 preserve={false}
               >
@@ -475,12 +478,15 @@ export default function BackupChannels() {
               </Form.Item>
               <Form.Item
                 name="region"
-                label="区域 (Region)"
+                label={bi('区域 (Region)', 'Region')}
                 initialValue="us-east-1"
                 preserve={false}
               >
                 <Input
-                  placeholder="us-east-1（Cloudflare R2 填 auto）"
+                  placeholder={bi(
+                    'us-east-1（Cloudflare R2 填 auto）',
+                    'us-east-1 (use "auto" for Cloudflare R2)',
+                  )}
                   maxLength={64}
                 />
               </Form.Item>
@@ -511,19 +517,25 @@ export default function BackupChannels() {
               </Form.Item>
               <Form.Item
                 name="directory"
-                label="目录前缀"
+                label={bi('目录前缀', 'Path Prefix')}
                 preserve={false}
-                extra="选填，例如 ezpanel；留空则存放在存储桶根目录"
+                extra={bi(
+                  '选填，例如 ezpanel；留空则存放在存储桶根目录',
+                  'Optional, e.g. ezpanel; leave blank to store in bucket root',
+                )}
               >
                 <Input placeholder="ezpanel" maxLength={1024} />
               </Form.Item>
               <Form.Item
                 name="pathStyle"
-                label="路径风格"
+                label={bi('路径风格', 'Path Style')}
                 valuePropName="checked"
                 initialValue={false}
                 preserve={false}
-                extra="MinIO / RustFS 等自建服务建议开启；阿里云 OSS / 腾讯云 COS 请关闭"
+                extra={bi(
+                  'MinIO / RustFS 等自建服务建议开启；阿里云 OSS / 腾讯云 COS 请关闭',
+                  'Enable for self-hosted MinIO / RustFS; disable for Aliyun OSS / Tencent COS',
+                )}
               >
                 <Switch />
               </Form.Item>

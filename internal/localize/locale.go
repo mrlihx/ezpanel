@@ -25,8 +25,13 @@ func WithLocale(ctx context.Context, locale Locale) context.Context {
 	return context.WithValue(ctx, localeKey{}, locale)
 }
 
+func ContextLocale(ctx context.Context) Locale {
+	locale, _ := ctx.Value(localeKey{}).(Locale)
+	return locale
+}
+
 func InContext(ctx context.Context) Locale {
-	if locale, ok := ctx.Value(localeKey{}).(Locale); ok {
+	if locale := ContextLocale(ctx); locale.Valid() {
 		return locale
 	}
 	return Chinese
@@ -36,7 +41,7 @@ var slot = regexp.MustCompile(`\{([0-9]+)\}`)
 var runtimeMessage = regexp.MustCompile(`(?:^| )msg=("(?:\\.|[^"\\])*"|[^ ]+)`)
 
 func FromRequest(request *http.Request) Locale {
-	if locale, _ := request.Context().Value(localeKey{}).(Locale); locale.Valid() {
+	if locale := ContextLocale(request.Context()); locale.Valid() {
 		return locale
 	}
 	if strings.Contains(request.Header.Get("Accept"), "text/event-stream") {

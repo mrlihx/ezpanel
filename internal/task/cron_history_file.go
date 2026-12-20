@@ -25,6 +25,32 @@ const (
 	maxNonCronTaskRows      = 500
 )
 
+// cronHistoryRecord 用于 JSONL 持久化，显式保留 store.Task 中标记为 json:"-" 的日志定位字段，
+// 避免归档后读不到执行日志。
+type cronHistoryRecord struct {
+	store.Task
+	LogPath  string `json:"logPath,omitempty"`
+	LogStart int64  `json:"logStart,omitempty"`
+	LogSize  *int64 `json:"logSize,omitempty"`
+}
+
+func toCronHistoryRecord(row store.Task) cronHistoryRecord {
+	return cronHistoryRecord{
+		Task:     row,
+		LogPath:  row.LogPath,
+		LogStart: row.LogStart,
+		LogSize:  row.LogSize,
+	}
+}
+
+func (r cronHistoryRecord) toTask() store.Task {
+	t := r.Task
+	t.LogPath = r.LogPath
+	t.LogStart = r.LogStart
+	t.LogSize = r.LogSize
+	return t
+}
+
 func countFileLines(path string) int {
 	f, err := os.Open(path)
 	if err != nil {
@@ -67,9 +93,9 @@ func (m *Manager) readCronHistoryFile(cronJobID string) []store.Task {
 		if line == "" {
 			continue
 		}
-		var item store.Task
+		var item cronHistoryRecord
 		if json.Unmarshal([]byte(line), &item) == nil && item.ID != "" {
-			rows = append(rows, item)
+			rows = append(rows, item.toTask())
 		}
 	}
 	return rows
@@ -89,7 +115,7 @@ func (m *Manager) rewriteCronHistoryFile(cronJobID string, rows []store.Task) er
 	_ = tmp.Chmod(0600)
 	w := bufio.NewWriter(tmp)
 	for _, item := range rows {
-		raw, err := json.Marshal(item)
+		raw, err := json.Marshal(toCronHistoryRecord(item))
 		if err != nil {
 			continue
 		}
@@ -124,7 +150,7 @@ func (m *Manager) archiveCronRun(row store.Task, maxKeep int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(row)
+	raw, err := json.Marshal(toCronHistoryRecord(row))
 	if err != nil {
 		return err
 	}

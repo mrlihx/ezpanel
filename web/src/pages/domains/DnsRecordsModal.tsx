@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { bi } from '../../i18n';
 import {
   Alert,
   App,
@@ -46,42 +47,42 @@ const RECORD_TYPES = [
 ] as const;
 
 const ALIYUN_LINES = [
-  { value: 'default', label: '默认' },
-  { value: 'telecom', label: '电信' },
-  { value: 'unicom', label: '联通' },
-  { value: 'mobile', label: '移动' },
-  { value: 'edu', label: '教育网' },
-  { value: 'oversea', label: '境外' },
+  { value: 'default', label: bi('默认', 'Default') },
+  { value: 'telecom', label: bi('电信', 'China Telecom') },
+  { value: 'unicom', label: bi('联通', 'China Unicom') },
+  { value: 'mobile', label: bi('移动', 'China Mobile') },
+  { value: 'edu', label: bi('教育网', 'CERNET') },
+  { value: 'oversea', label: bi('境外', 'Overseas') },
 ];
 
 const DNSPOD_LINES = [
-  { value: '默认', label: '默认' },
-  { value: '电信', label: '电信' },
-  { value: '联通', label: '联通' },
-  { value: '移动', label: '移动' },
-  { value: '教育网', label: '教育网' },
-  { value: '境外', label: '境外' },
+  { value: '默认', label: bi('默认', 'Default') },
+  { value: '电信', label: bi('电信', 'China Telecom') },
+  { value: '联通', label: bi('联通', 'China Unicom') },
+  { value: '移动', label: bi('移动', 'China Mobile') },
+  { value: '教育网', label: bi('教育网', 'CERNET') },
+  { value: '境外', label: bi('境外', 'Overseas') },
 ];
 
 const CF_TTL_OPTIONS = [
-  { value: 1, label: '自动' },
-  { value: 60, label: '1 分钟 (60)' },
-  { value: 120, label: '2 分钟 (120)' },
-  { value: 300, label: '5 分钟 (300)' },
-  { value: 600, label: '10 分钟 (600)' },
-  { value: 1800, label: '30 分钟 (1800)' },
-  { value: 3600, label: '1 小时 (3600)' },
-  { value: 86400, label: '1 天 (86400)' },
+  { value: 1, label: bi('自动', 'Auto') },
+  { value: 60, label: bi('1 分钟 (60)', '1 min (60)') },
+  { value: 120, label: bi('2 分钟 (120)', '2 min (120)') },
+  { value: 300, label: bi('5 分钟 (300)', '5 min (300)') },
+  { value: 600, label: bi('10 分钟 (600)', '10 min (600)') },
+  { value: 1800, label: bi('30 分钟 (1800)', '30 min (1800)') },
+  { value: 3600, label: bi('1 小时 (3600)', '1 hr (3600)') },
+  { value: 86400, label: bi('1 天 (86400)', '1 day (86400)') },
 ];
 
 const STD_TTL_OPTIONS = [
-  { value: 600, label: '10 分钟 (600)' },
-  { value: 60, label: '1 分钟 (60)' },
-  { value: 120, label: '2 分钟 (120)' },
-  { value: 300, label: '5 分钟 (300)' },
-  { value: 1800, label: '30 分钟 (1800)' },
-  { value: 3600, label: '1 小时 (3600)' },
-  { value: 86400, label: '1 天 (86400)' },
+  { value: 600, label: bi('10 分钟 (600)', '10 min (600)') },
+  { value: 60, label: bi('1 分钟 (60)', '1 min (60)') },
+  { value: 120, label: bi('2 分钟 (120)', '2 min (120)') },
+  { value: 300, label: bi('5 分钟 (300)', '5 min (300)') },
+  { value: 1800, label: bi('30 分钟 (1800)', '30 min (1800)') },
+  { value: 3600, label: bi('1 小时 (3600)', '1 hr (3600)') },
+  { value: 86400, label: bi('1 天 (86400)', '1 day (86400)') },
 ];
 
 type DraftRecord = {
@@ -107,32 +108,33 @@ function providerLabel(
     case 'cloudflare':
       return { text: 'Cloudflare', color: 'orange' };
     case 'aliyun':
-      return { text: '阿里云', color: 'blue' };
+      return { text: bi('阿里云', 'Alibaba Cloud'), color: 'blue' };
     case 'dnspod':
     case 'tencentcloud':
-      return { text: '腾讯云', color: 'geekblue' };
+      return { text: bi('腾讯云', 'Tencent Cloud'), color: 'geekblue' };
     case 'huaweicloud':
-      return { text: '华为云', color: 'red' };
+      return { text: bi('华为云', 'Huawei Cloud'), color: 'red' };
     case 'volcengine':
-      return { text: '火山引擎', color: 'cyan' };
+      return { text: bi('火山引擎', 'Volcengine'), color: 'cyan' };
     case 'baiduyun':
-      return { text: '百度云', color: 'blue' };
+      return { text: bi('百度云', 'Baidu Cloud'), color: 'blue' };
     default:
       return { text: name || type.replace(/^plugin:/, ''), color: 'purple' };
   }
 }
 
 function lineLabel(providerType: DNSProviderType, line?: string): string {
-  if (!line) return '默认';
+  if (!line) return bi('默认', 'Default');
   if (providerType === 'aliyun') {
     const found = ALIYUN_LINES.find((o) => o.value === line);
     return found ? found.label : line;
   }
-  return line;
+  const found = DNSPOD_LINES.find((o) => o.value === line);
+  return found ? found.label : line;
 }
 
 function formatTTL(providerType: DNSProviderType, ttl: number): string {
-  if (providerType === 'cloudflare' && ttl === 1) return '自动';
+  if (providerType === 'cloudflare' && ttl === 1) return bi('自动', 'Auto');
   return `${ttl}s`;
 }
 
@@ -216,7 +218,7 @@ export default function DnsRecordsModal({
       const host = draft.host.trim() || '@';
       const value = draft.value.trim();
       if (!value) {
-        throw new Error('请填写记录值');
+        throw new Error(bi('请填写记录值', 'Please enter a record value'));
       }
       const payload = {
         host,
@@ -238,7 +240,9 @@ export default function DnsRecordsModal({
     },
     onSuccess: async () => {
       message.success(
-        editingId === NEW_ROW_ID ? '解析记录已添加' : '解析记录已更新',
+        editingId === NEW_ROW_ID
+          ? bi('解析记录已添加', 'DNS record added')
+          : bi('解析记录已更新', 'DNS record updated'),
       );
       setEditingId(null);
       setDraft(null);
@@ -256,7 +260,7 @@ export default function DnsRecordsModal({
         queryClient.setQueryData(['domain-records', domain.id], data);
       }
       await queryClient.invalidateQueries({ queryKey: ['hosted-domains'] });
-      message.success('解析记录已同步');
+      message.success(bi('解析记录已同步', 'DNS records synced'));
     },
   });
 
@@ -266,7 +270,7 @@ export default function DnsRecordsModal({
       await deleteDNSRecord(domain.id, recordId);
     },
     onSuccess: async () => {
-      message.success('解析记录已删除');
+      message.success(bi('解析记录已删除', 'DNS record deleted'));
       await invalidateAll();
     },
   });
@@ -283,7 +287,7 @@ export default function DnsRecordsModal({
       await setDNSRecordStatus(domain.id, recordId, enabled);
     },
     onSuccess: async () => {
-      message.success('记录状态已更新');
+      message.success(bi('记录状态已更新', 'Record status updated'));
       await invalidateAll();
     },
   });
@@ -324,8 +328,21 @@ export default function DnsRecordsModal({
 
   const dataSource = useMemo(() => {
     const raw = recordsQuery.data?.records ?? [];
+    const apexDomain = (domain?.domain ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/\.$/, '');
     const kw = keyword.trim().toLowerCase();
     const filtered = raw.filter((r) => {
+      const upperType = r.type.toUpperCase();
+      const normalizedHost = r.host.trim().toLowerCase().replace(/\.$/, '');
+      const isApex =
+        normalizedHost === '' ||
+        normalizedHost === '@' ||
+        (apexDomain !== '' && normalizedHost === apexDomain);
+      if ((upperType === 'NS' || upperType === 'SOA') && isApex) {
+        return false;
+      }
       if (typeFilter !== 'all' && r.type !== typeFilter) return false;
       if (!kw) return true;
       return (
@@ -352,11 +369,18 @@ export default function DnsRecordsModal({
       return [newRow, ...filtered];
     }
     return filtered;
-  }, [recordsQuery.data?.records, keyword, typeFilter, editingId, draft]);
+  }, [
+    recordsQuery.data?.records,
+    domain?.domain,
+    keyword,
+    typeFilter,
+    editingId,
+    draft,
+  ]);
 
   const columns: ColumnsType<DNSRecord> = [
     {
-      title: '主机记录',
+      title: bi('主机记录', 'Host'),
       dataIndex: 'host',
       width: 150,
       render: (val: string, record) => {
@@ -379,7 +403,7 @@ export default function DnsRecordsModal({
       },
     },
     {
-      title: '记录类型',
+      title: bi('记录类型', 'Type'),
       dataIndex: 'type',
       width: 108,
       render: (val: string, record) => {
@@ -406,7 +430,7 @@ export default function DnsRecordsModal({
     ...(supportsLine
       ? [
           {
-            title: '线路类型',
+            title: bi('线路类型', 'Line'),
             dataIndex: 'line',
             width: 112,
             render: (val: string | undefined, record: DNSRecord) => {
@@ -432,7 +456,7 @@ export default function DnsRecordsModal({
     ...(supportsProxy
       ? [
           {
-            title: '代理',
+            title: bi('代理', 'Proxy'),
             dataIndex: 'proxied',
             width: 82,
             align: 'center' as const,
@@ -459,17 +483,19 @@ export default function DnsRecordsModal({
               }
               return val ? (
                 <Tag color="orange" style={{ marginInlineEnd: 0 }}>
-                  已代理
+                  {bi('已代理', 'Proxied')}
                 </Tag>
               ) : (
-                <Tag style={{ marginInlineEnd: 0 }}>仅 DNS</Tag>
+                <Tag style={{ marginInlineEnd: 0 }}>
+                  {bi('仅 DNS', 'DNS Only')}
+                </Tag>
               );
             },
           },
         ]
       : []),
     {
-      title: '记录值',
+      title: bi('记录值', 'Value'),
       dataIndex: 'value',
       width: 280,
       render: (val: string, record) => {
@@ -477,7 +503,10 @@ export default function DnsRecordsModal({
           return (
             <Input
               size="small"
-              placeholder="IP 地址、域名或文本内容"
+              placeholder={bi(
+                'IP 地址、域名或文本内容',
+                'IP address, domain, or text',
+              )}
               value={draft.value}
               onChange={(e) => setDraft({ ...draft, value: e.target.value })}
             />
@@ -491,7 +520,7 @@ export default function DnsRecordsModal({
       },
     },
     {
-      title: 'MX 优先级',
+      title: bi('MX 优先级', 'MX Priority'),
       dataIndex: 'mx',
       width: 96,
       align: 'center',
@@ -542,7 +571,7 @@ export default function DnsRecordsModal({
       },
     },
     {
-      title: '备注',
+      title: bi('备注', 'Remark'),
       dataIndex: 'remark',
       width: 150,
       ellipsis: true,
@@ -551,7 +580,7 @@ export default function DnsRecordsModal({
           return (
             <Input
               size="small"
-              placeholder="可选备注"
+              placeholder={bi('可选备注', 'Optional remark')}
               value={draft.remark}
               onChange={(e) => setDraft({ ...draft, remark: e.target.value })}
             />
@@ -565,7 +594,7 @@ export default function DnsRecordsModal({
       },
     },
     {
-      title: '状态',
+      title: bi('状态', 'Status'),
       dataIndex: 'status',
       width: 84,
       align: 'center',
@@ -574,7 +603,7 @@ export default function DnsRecordsModal({
         if (record.id === NEW_ROW_ID) {
           return (
             <Tag color="success" style={{ marginInlineEnd: 0 }}>
-              启用
+              {bi('启用', 'Enabled')}
             </Tag>
           );
         }
@@ -583,7 +612,13 @@ export default function DnsRecordsModal({
             statusMutation.isPending &&
             statusMutation.variables?.recordId === record.id;
           return (
-            <Tooltip title={enabled ? '点击停用' : '点击启用'}>
+            <Tooltip
+              title={
+                enabled
+                  ? bi('点击停用', 'Click to disable')
+                  : bi('点击启用', 'Click to enable')
+              }
+            >
               <Tag
                 color={enabled ? 'success' : 'default'}
                 style={{
@@ -601,7 +636,7 @@ export default function DnsRecordsModal({
                   }
                 }}
               >
-                {enabled ? '启用' : '停用'}
+                {enabled ? bi('启用', 'Enabled') : bi('停用', 'Disabled')}
               </Tag>
             </Tooltip>
           );
@@ -611,13 +646,13 @@ export default function DnsRecordsModal({
             color={enabled ? 'success' : 'default'}
             style={{ marginInlineEnd: 0 }}
           >
-            {enabled ? '启用' : '停用'}
+            {enabled ? bi('启用', 'Enabled') : bi('停用', 'Disabled')}
           </Tag>
         );
       },
     },
     {
-      title: '更新时间',
+      title: bi('更新时间', 'Updated At'),
       dataIndex: 'updatedAt',
       width: 162,
       render: (val: string) =>
@@ -630,7 +665,7 @@ export default function DnsRecordsModal({
         ),
     },
     {
-      title: '操作',
+      title: bi('操作', 'Actions'),
       key: 'actions',
       width: 132,
       fixed: 'right',
@@ -644,7 +679,7 @@ export default function DnsRecordsModal({
                 loading={saveMutation.isPending}
                 onClick={() => void saveMutation.mutateAsync()}
               >
-                保存
+                {bi('保存', 'Save')}
               </Button>
               <Button
                 type="link"
@@ -652,7 +687,7 @@ export default function DnsRecordsModal({
                 disabled={saveMutation.isPending}
                 onClick={cancelEdit}
               >
-                取消
+                {bi('取消', 'Cancel')}
               </Button>
             </Space>
           );
@@ -665,13 +700,13 @@ export default function DnsRecordsModal({
               disabled={editingId !== null}
               onClick={() => startEdit(record)}
             >
-              编辑
+              {bi('编辑', 'Edit')}
             </Button>
             <Popconfirm
-              title="确定删除该解析记录？"
+              title={bi('确定删除该解析记录？', 'Delete this DNS record?')}
               description={`${record.host} (${record.type}) → ${record.value}`}
-              okText="删除"
-              cancelText="取消"
+              okText={bi('删除', 'Delete')}
+              cancelText={bi('取消', 'Cancel')}
               okButtonProps={{ danger: true }}
               onConfirm={() => deleteMutation.mutateAsync(record.id)}
             >
@@ -685,7 +720,7 @@ export default function DnsRecordsModal({
                   deleteMutation.variables === record.id
                 }
               >
-                删除
+                {bi('删除', 'Delete')}
               </Button>
             </Popconfirm>
           </Space>
@@ -717,7 +752,7 @@ export default function DnsRecordsModal({
       title={
         domain && (
           <Space size="small" wrap>
-            <span>域名解析</span>
+            <span>{bi('域名解析', 'DNS Records')}</span>
             <Typography.Text code>{domain.domain}</Typography.Text>
             <Tag color={badge.color}>{badge.text}</Tag>
             {domain.providerName && (
@@ -734,7 +769,10 @@ export default function DnsRecordsModal({
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="当前插件仅声明了 ACME DNS-01 自动验证能力，未实现解析记录列表与编辑接口；你仍可在域名列表直接一键申请 SSL 证书。"
+          message={bi(
+            '当前插件仅声明了 ACME DNS-01 自动验证能力，未实现解析记录列表与编辑接口；你仍可在域名列表直接一键申请 SSL 证书。',
+            'This plugin only supports ACME DNS-01 automatic validation and does not implement DNS record listing or editing. You can still issue SSL certificates directly from the domain list.',
+          )}
         />
       )}
 
@@ -752,14 +790,14 @@ export default function DnsRecordsModal({
             disabled={!supportsRecords || editingId === NEW_ROW_ID}
             onClick={startCreate}
           >
-            新增解析记录
+            {bi('新增解析记录', 'Add Record')}
           </Button>
           <Button
             icon={<RotateCw size={14} />}
             loading={syncMutation.isPending}
             onClick={() => syncMutation.mutate()}
           >
-            同步解析记录
+            {bi('同步解析记录', 'Sync Records')}
           </Button>
         </Space>
         <Space wrap>
@@ -768,14 +806,17 @@ export default function DnsRecordsModal({
             value={typeFilter}
             onChange={setTypeFilter}
             options={[
-              { value: 'all', label: '全部类型' },
+              { value: 'all', label: bi('全部类型', 'All Types') },
               ...RECORD_TYPES.map((t) => ({ value: t, label: t })),
             ]}
           />
           <Input
             allowClear
             prefix={<Search size={14} />}
-            placeholder="搜索主机记录、记录值、备注"
+            placeholder={bi(
+              '搜索主机记录、记录值、备注',
+              'Search host, value, or remark',
+            )}
             style={{ width: 240 }}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
@@ -794,7 +835,7 @@ export default function DnsRecordsModal({
           pagination={{
             defaultPageSize: 20,
             showSizeChanger: true,
-            showTotal: (total) => `共 ${total} 条记录`,
+            showTotal: (total) => bi(`共 ${total} 条记录`, `${total} records`),
           }}
         />
       </div>

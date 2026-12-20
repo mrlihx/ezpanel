@@ -2,7 +2,8 @@ package domain
 
 import (
 	"context"
-	"errors"
+
+	"ezpanel/internal/localize"
 	"strings"
 
 	"ezpanel/internal/module/certificate"
@@ -37,7 +38,7 @@ func (c *compositeDNSProviders) ChangeDNSRecord(ctx context.Context, id, action 
 	if c.fallback != nil {
 		return c.fallback.ChangeDNSRecord(ctx, id, action, record)
 	}
-	return errors.New("DNS 服务商不可用")
+	return localize.Error("domain.provider_unavailable")
 }
 
 func (m *Module) acmeDNSReady(domainID string) bool {
@@ -55,15 +56,15 @@ func (m *Module) acmeDNSReady(domainID string) bool {
 func (m *Module) acmeChangeDNSRecord(ctx context.Context, domainID, action string, record certificate.DNSRecord) error {
 	var dom HostedDomain
 	if err := m.db.WithContext(ctx).First(&dom, "id = ?", domainID).Error; err != nil {
-		return errors.New("托管域名不存在")
+		return localize.Error("domain.hosted_not_found")
 	}
 	var p DNSProvider
 	if err := m.db.WithContext(ctx).First(&p, "id = ?", dom.ProviderID).Error; err != nil {
-		return errors.New("关联 DNS 服务商不存在")
+		return localize.Error("domain.dns_provider_link_missing")
 	}
 	creds, err := m.decryptCredentials(p.CredentialsEnc)
 	if err != nil {
-		return errors.New("读取 DNS 服务商凭据失败")
+		return localize.Error("domain.credentials_read")
 	}
 	client, err := m.newDNSClient(ctx, p.Provider, creds)
 	if err != nil {
@@ -155,6 +156,6 @@ func (m *Module) acmeChangeDNSRecord(ctx context.Context, domainID, action strin
 		}
 		return firstErr
 	default:
-		return errors.New("不支持的 DNS 验证操作")
+		return localize.Error("domain.acme_action_unsupported")
 	}
 }

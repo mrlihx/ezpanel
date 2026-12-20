@@ -28,3 +28,17 @@ func TestGzipDictionariesMatchJSONSources(t *testing.T) {
 		}
 	}
 }
+
+func TestDictionariesHaveMatchingKeys(t *testing.T) {
+	zh, en := chineseMessages(), englishMessages()
+	for code := range zh {
+		if en[code] == "" {
+			t.Errorf("missing English translation: %s", code)
+		}
+	}
+	for code := range en {
+		if zh[code] == "" {
+			t.Errorf("missing Chinese translation: %s", code)
+		}
+	}
+}

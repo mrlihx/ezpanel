@@ -100,7 +100,7 @@ func cloudflaredReleases(body []byte) ([]Release, error) {
 			if asset.Name == wantAsset && asset.BrowserDownloadURL != "" {
 				rows = append(rows, Release{
 					Version: ver,
-					Source:  "Cloudflare 官方源",
+					Source:  localize.Encode(localize.New("software.repository.cloudflared")),
 					Method:  "binary",
 					URL:     asset.BrowserDownloadURL,
 				})
@@ -109,7 +109,7 @@ func cloudflaredReleases(body []byte) ([]Release, error) {
 		}
 	}
 	if len(rows) == 0 {
-		return nil, errors.New("未找到适用于当前架构的 cloudflared 发布版本")
+		return nil, localize.Error("cloudflared.release_missing")
 	}
 	return rows, nil
 }
@@ -136,13 +136,14 @@ WantedBy=multi-user.target
 func (m *Manager) cloudflaredStatus(ctx context.Context) (State, error) {
 	a, _ := app("cloudflared")
 	state := State{
-		ID:          a.id,
-		Name:        a.name,
-		Category:    a.category,
-		Description: a.description,
-		PkgManager:  "Cloudflare 官方源",
-		InstallDir:  m.layout().AppDir("cloudflared"),
-		Unit:        cloudflaredUnitName,
+		ID:             a.id,
+		Name:           a.name,
+		Category:       a.category,
+		Description:    a.description,
+		PkgManager:     "Cloudflare 官方源",
+		PkgManagerCode: "software.repository.cloudflared",
+		InstallDir:     m.layout().AppDir("cloudflared"),
+		Unit:           cloudflaredUnitName,
 	}
 	bin := m.CloudflaredBinary()
 	if _, err := os.Stat(bin); err == nil {
@@ -209,7 +210,7 @@ func (m *Manager) installCloudflared(ctx context.Context, version string, updati
 		}
 
 		dlURL := applyGitHubProxy(target.URL, choice.GitHubProxy)
-		log(fmt.Sprintf("正在下载 cloudflared %s ...", target.Version))
+		localize.Emit(ctx, log, localize.New("cloudflared.log.download", target.Version))
 		root := m.layout().AppDir("cloudflared")
 		binDir := filepath.Join(root, "bin")
 		logDir := m.layout().AppLogDir("cloudflared")
@@ -223,7 +224,7 @@ func (m *Manager) installCloudflared(ctx context.Context, version string, updati
 		tmpPath := filepath.Join(binDir, ".cloudflared.download")
 		defer os.Remove(tmpPath)
 		if err := m.downloadFileHTTP(ctx, dlURL, tmpPath, 150<<20); err != nil {
-			return fmt.Errorf("下载 cloudflared 失败: %w", err)
+			return localize.Wrap("cloudflared.download_failed", 0, err)
 		}
 		if err := os.Chmod(tmpPath, 0755); err != nil {
 			return err
@@ -261,7 +262,7 @@ func (m *Manager) installCloudflared(ctx context.Context, version string, updati
 				_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "restart", cloudflaredUnitName)
 			}
 		}
-		log(fmt.Sprintf("cloudflared %s 安装完成，请在设置中填入 Tunnel Token 后启动服务", target.Version))
+		localize.Emit(ctx, log, localize.New("cloudflared.log.installed", target.Version))
 		return nil
 	})
 	if err != nil {
@@ -290,7 +291,7 @@ func (m *Manager) cloudflaredService(ctx context.Context, action string) (State,
 	}
 	if action != "stop" {
 		if cfg, err := m.CloudflaredConfig(); err == nil && !cfg.HasToken {
-			return State{}, errors.New("请先在隧道配置中填入 Cloudflare Tunnel Token 后再启动")
+			return State{}, localize.Error("cloudflared.token_required")
 		}
 	}
 	if action == "start" || action == "restart" {
@@ -301,7 +302,7 @@ func (m *Manager) cloudflaredService(ctx context.Context, action string) (State,
 		if msg == "" {
 			msg = err.Error()
 		}
-		return State{}, fmt.Errorf("操作 cloudflared 服务失败: %s", msg)
+		return State{}, localize.Error("cloudflared.service_action_failed", msg)
 	}
 	return m.cloudflaredStatus(ctx)
 }
@@ -342,13 +343,13 @@ func (m *Manager) SaveCloudflaredConfig(ctx context.Context, token string, clear
 	token = strings.TrimSpace(token)
 	extraArgs = strings.TrimSpace(extraArgs)
 	if clearToken && token != "" {
-		return CloudflaredConfig{}, errors.New("清除已有 Token 时不能同时填写新 Token")
+		return CloudflaredConfig{}, localize.Error("cloudflared.clear_token_conflict")
 	}
 	if strings.IndexFunc(token, unicode.IsControl) >= 0 || strings.ContainsAny(token, " \t'\"`$;|&<>") {
-		return CloudflaredConfig{}, errors.New("Tunnel Token 格式无效")
+		return CloudflaredConfig{}, localize.Error("cloudflared.token_invalid")
 	}
 	if strings.IndexFunc(extraArgs, unicode.IsControl) >= 0 || strings.ContainsAny(extraArgs, "`$;|&<>") {
-		return CloudflaredConfig{}, errors.New("附加参数包含非法字符")
+		return CloudflaredConfig{}, localize.Error("cloudflared.args_invalid")
 	}
 
 	existingToken := ""
@@ -376,7 +377,7 @@ func (m *Manager) SaveCloudflaredConfig(ctx context.Context, token string, clear
 	if restart && finalToken != "" {
 		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "enable", cloudflaredUnitName)
 		if out, err := m.Run(ctx, 20*time.Second, nil, "systemctl", "restart", cloudflaredUnitName); err != nil {
-			return CloudflaredConfig{}, fmt.Errorf("配置已保存，但重启服务失败: %s", strings.TrimSpace(out.Stderr))
+			return CloudflaredConfig{}, localize.Error("cloudflared.restart_failed", strings.TrimSpace(out.Stderr))
 		}
 	}
 	return m.CloudflaredConfig()

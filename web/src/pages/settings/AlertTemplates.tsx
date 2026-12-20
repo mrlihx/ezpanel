@@ -22,20 +22,24 @@ import {
   saveAlertTemplate,
   type AlertTemplateKind,
 } from '../../api/alerts';
+import { bi } from '../../i18n';
 import { SPACING } from '../../styles/tokens';
 
 const TEMPLATE_VARIABLES = [
-  { key: '{{title}}', label: '告警标题' },
-  { key: '{{message}}', label: '告警详情' },
-  { key: '{{host}}', label: '主机名' },
-  { key: '{{ip}}', label: '服务器 IP' },
-  { key: '{{time}}', label: '触发时间' },
-  { key: '{{panel}}', label: '面板名称' },
+  { key: '{{title}}', label: bi('告警标题', 'Alert Title') },
+  { key: '{{message}}', label: bi('告警详情', 'Alert Details') },
+  { key: '{{host}}', label: bi('主机名', 'Hostname') },
+  { key: '{{ip}}', label: bi('服务器 IP', 'Server IP') },
+  { key: '{{time}}', label: bi('触发时间', 'Triggered At') },
+  { key: '{{panel}}', label: bi('面板名称', 'Panel Name') },
 ];
 
 const SAMPLE_VALUES: Record<string, string> = {
-  '{{title}}': '主机磁盘使用率过高',
-  '{{message}}': '挂载点 / 当前使用率 91.5%，已超过设定阈值 85%',
+  '{{title}}': bi('主机磁盘使用率过高', 'High Host Disk Usage'),
+  '{{message}}': bi(
+    '挂载点 / 当前使用率 91.5%，已超过设定阈值 85%',
+    'Mount point / usage is at 91.5%, exceeding the 85% threshold',
+  ),
   '{{host}}': 'prod-web-01',
   '{{ip}}': '203.0.113.10',
   '{{time}}': '2026-12-18 14:30:00',
@@ -81,7 +85,7 @@ export default function AlertTemplates() {
       values: { title: string; body: string };
     }) => saveAlertTemplate(payload.targetKind, payload.values),
     onSuccess: async () => {
-      void message.success('通知模板已保存');
+      void message.success(bi('通知模板已保存', 'Notification template saved'));
       await client.invalidateQueries({
         queryKey: ['settings-alerts', 'templates'],
       });
@@ -95,7 +99,9 @@ export default function AlertTemplates() {
       if (targetKind === kind) {
         form.setFieldsValue({ title: tpl.title, body: tpl.body });
       }
-      void message.success('已恢复内置默认模板');
+      void message.success(
+        bi('已恢复内置默认模板', 'Restored built-in default template'),
+      );
       await client.invalidateQueries({
         queryKey: ['settings-alerts', 'templates'],
       });
@@ -117,16 +123,22 @@ export default function AlertTemplates() {
       <Alert
         type="info"
         showIcon
-        message="面板内所有告警任务、拨测、WAF、多机节点、域名到期与 SSH 登录告警均会按对应渠道类型套用此处的通知模板。"
+        message={bi(
+          '面板内所有告警任务、拨测、WAF、多机节点、域名到期与 SSH 登录告警均会按对应渠道类型套用此处的通知模板。',
+          'All alert tasks, probes, WAF, multi-node, domain expiry, and SSH login alerts use the templates configured here based on channel type.',
+        )}
       />
       {query.isError && (
         <Alert
           type="error"
           showIcon
-          message="加载通知模板失败"
+          message={bi(
+            '加载通知模板失败',
+            'Failed to load notification templates',
+          )}
           action={
             <Button size="small" onClick={() => void query.refetch()}>
-              重试
+              {bi('重试', 'Retry')}
             </Button>
           }
         />
@@ -137,22 +149,28 @@ export default function AlertTemplates() {
           disabled={save.isPending || reset.isPending}
           onChange={setKind}
           options={[
-            { label: '邮箱', value: 'email' },
+            { label: bi('邮箱', 'Email'), value: 'email' },
             { label: 'Webhook', value: 'webhook' },
             { label: 'Telegram', value: 'telegram' },
-            { label: '企业微信', value: 'wecom' },
-            { label: '钉钉', value: 'dingtalk' },
-            { label: '飞书', value: 'feishu' },
-            { label: '微信 ClawBot', value: 'weixin_clawbot' },
+            { label: bi('企业微信', 'WeCom'), value: 'wecom' },
+            { label: bi('钉钉', 'DingTalk'), value: 'dingtalk' },
+            { label: bi('飞书', 'Feishu'), value: 'feishu' },
+            {
+              label: bi('微信 ClawBot', 'WeChat ClawBot'),
+              value: 'weixin_clawbot',
+            },
           ]}
         />
         <Space>
           <Popconfirm
-            title="确认恢复为面板内置默认模板？"
+            title={bi(
+              '确认恢复为面板内置默认模板？',
+              'Restore the built-in default template?',
+            )}
             onConfirm={() => reset.mutate(kind)}
           >
             <Button loading={reset.isPending} disabled={query.isError}>
-              恢复默认模板
+              {bi('恢复默认模板', 'Reset to Default')}
             </Button>
           </Popconfirm>
           <Button
@@ -161,7 +179,7 @@ export default function AlertTemplates() {
             disabled={query.isError}
             onClick={() => form.submit()}
           >
-            保存模板
+            {bi('保存模板', 'Save Template')}
           </Button>
         </Space>
       </Flex>
@@ -172,18 +190,33 @@ export default function AlertTemplates() {
             size="small"
             title={
               kind === 'email'
-                ? '邮箱模板编辑（支持 HTML）'
+                ? bi(
+                    '邮箱模板编辑（支持 HTML）',
+                    'Email Template Editor (HTML supported)',
+                  )
                 : kind === 'telegram'
-                  ? 'Telegram 模板编辑'
+                  ? bi('Telegram 模板编辑', 'Telegram Template Editor')
                   : kind === 'wecom'
-                    ? '企业微信模板编辑（支持 Markdown）'
+                    ? bi(
+                        '企业微信模板编辑（支持 Markdown）',
+                        'WeCom Template Editor (Markdown supported)',
+                      )
                     : kind === 'dingtalk'
-                      ? '钉钉模板编辑（支持 Markdown）'
+                      ? bi(
+                          '钉钉模板编辑（支持 Markdown）',
+                          'DingTalk Template Editor (Markdown supported)',
+                        )
                       : kind === 'feishu'
-                        ? '飞书卡片模板编辑（支持 Markdown）'
+                        ? bi(
+                            '飞书卡片模板编辑（支持 Markdown）',
+                            'Feishu Card Template Editor (Markdown supported)',
+                          )
                         : kind === 'weixin_clawbot'
-                          ? '微信 ClawBot 模板编辑'
-                          : 'Webhook 模板编辑'
+                          ? bi(
+                              '微信 ClawBot 模板编辑',
+                              'WeChat ClawBot Template Editor',
+                            )
+                          : bi('Webhook 模板编辑', 'Webhook Template Editor')
             }
             loading={query.isLoading}
           >
@@ -194,12 +227,15 @@ export default function AlertTemplates() {
             >
               <Form.Item
                 name="title"
-                label="通知标题模板"
+                label={bi('通知标题模板', 'Notification Title Template')}
                 rules={[
                   {
                     required: true,
                     whitespace: true,
-                    message: '请输入标题模板',
+                    message: bi(
+                      '请输入标题模板',
+                      'Please enter a title template',
+                    ),
                   },
                 ]}
               >
@@ -207,18 +243,21 @@ export default function AlertTemplates() {
               </Form.Item>
               <Form.Item
                 name="body"
-                label="通知正文模板"
+                label={bi('通知正文模板', 'Notification Body Template')}
                 rules={[
                   {
                     required: true,
                     whitespace: true,
-                    message: '请输入正文模板',
+                    message: bi(
+                      '请输入正文模板',
+                      'Please enter a body template',
+                    ),
                   },
                 ]}
                 extra={
                   <Space size={[6, 6]} wrap style={{ marginTop: 8 }}>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      点击插入变量：
+                      {bi('点击插入变量：', 'Click to insert variable:')}
                     </Typography.Text>
                     {TEMPLATE_VARIABLES.map((v) => (
                       <Tag
@@ -247,11 +286,11 @@ export default function AlertTemplates() {
           </Card>
         </Col>
         <Col xs={24} lg={12}>
-          <Card size="small" title="实时预览">
+          <Card size="small" title={bi('实时预览', 'Live Preview')}>
             <Flex vertical gap={SPACING.md}>
               <div>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  标题预览
+                  {bi('标题预览', 'Title Preview')}
                 </Typography.Text>
                 <div
                   style={{
@@ -267,7 +306,7 @@ export default function AlertTemplates() {
               </div>
               <div>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  正文预览
+                  {bi('正文预览', 'Body Preview')}
                 </Typography.Text>
                 {isHtmlPreview ? (
                   <iframe

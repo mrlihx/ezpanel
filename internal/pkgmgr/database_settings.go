@@ -220,9 +220,6 @@ func (m *Manager) databaseConfigMount(id, instance string) []string {
 }
 
 func (m *Manager) prepareDatabaseConfig(id, instance string) error {
-	if id == "mysql" {
-		return nil
-	}
 	if id == "memcached" {
 		if err := m.prepareMemcachedLog(instance); err != nil {
 			return err
@@ -237,7 +234,11 @@ func (m *Manager) prepareDatabaseConfig(id, instance string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(databaseConfigurations[id].defaults), 0644); err != nil {
+	content := databaseConfigurations[id].defaults
+	if id == "mysql" {
+		content = renderDefaultMySQLConfig(HostMySQLTuningProfile())
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		return err
 	}
 	return os.Chmod(path, 0644)

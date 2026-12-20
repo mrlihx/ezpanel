@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
@@ -156,13 +157,13 @@ func (c *huaweiCloudClient) do(ctx context.Context, method, path string, query u
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("请求华为云 DNS API 失败: %w", err)
+		return localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.huaweicloud"), err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("读取华为云 DNS 响应失败: %w", err)
+		return localize.Wrap("domain.provider.read", 1, localize.New("domain.provider.huaweicloud"), err)
 	}
 	if resp.StatusCode >= 400 {
 		var apiErr struct {
@@ -176,14 +177,14 @@ func (c *huaweiCloudClient) do(ctx context.Context, method, path string, query u
 				msg = apiErr.ErrMsg
 			}
 			if msg != "" {
-				return fmt.Errorf("华为云 DNS API 错误（%s）: %s", apiErr.Code, msg)
+				return localize.Error("domain.provider.error", localize.New("domain.provider.huaweicloud"), apiErr.Code, msg)
 			}
 		}
-		return fmt.Errorf("华为云 DNS API 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return localize.Error("domain.provider.http_detail", localize.New("domain.provider.huaweicloud"), resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("解析华为云 DNS 响应失败: %w", err)
+			return localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.huaweicloud"), err)
 		}
 	}
 	return nil
@@ -203,7 +204,7 @@ func (c *huaweiCloudClient) resolveZoneID(ctx context.Context, zone HostedDomain
 			return z.RemoteID, nil
 		}
 	}
-	return "", fmt.Errorf("在华为云 DNS 中未找到域名 %s", zone.Domain)
+	return "", localize.Error("domain.provider.domain_not_found", localize.New("domain.provider.huaweicloud"), zone.Domain)
 }
 
 func (c *huaweiCloudClient) Test(ctx context.Context) error {

@@ -2,7 +2,7 @@ package certificate
 
 import (
 	"context"
-	"fmt"
+
 	"net"
 	"slices"
 	"strings"
@@ -101,14 +101,14 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 			if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "remove", record); err != nil {
 				log.Event(localize.New("task.could_not_clear_dns_validation_record", record.Name))
 			} else {
-				log.Line(fmt.Sprintf("已清理临时 DNS TXT 记录: %s = %s", record.Name, record.Value))
+				log.Event(localize.New("certificate.log.dns_record_removed", record.Name, record.Value))
 			}
 		}
 	}
 	for _, item := range challenges {
 		record := DNSRecord{Name: item.RecordName, Value: item.Value}
 		records = append(records, record)
-		log.Line(fmt.Sprintf("正在提交 DNS TXT 记录 (%s): %s = %s", pluginID, record.Name, record.Value))
+		log.Event(localize.New("certificate.log.dns_record_submitted", pluginID, record.Name, record.Value))
 		if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "present", record); err != nil {
 			return cleanup, err
 		}
@@ -116,7 +116,7 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 	if len(records) == 0 {
 		return cleanup, nil
 	}
-	log.Line(fmt.Sprintf("已提交 %d 条 DNS TXT 记录，开始等待 DNS 解析生效...", len(records)))
+	log.Event(localize.New("certificate.log.dns_records_waiting", len(records)))
 	wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(5 * time.Second)
@@ -125,7 +125,7 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 		authServers := findAuthoritativeNS(wait, record.Name)
 		for {
 			if lookupTXTMatched(wait, record.Name, record.Value, authServers) {
-				log.Line(fmt.Sprintf("DNS TXT 记录已生效: %s = %s", record.Name, record.Value))
+				log.Event(localize.New("certificate.log.dns_record_active", record.Name, record.Value))
 				break
 			}
 			select {

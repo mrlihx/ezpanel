@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"ezpanel/internal/store"
 	"fmt"
 	"io"
 	"mime"
@@ -29,7 +30,18 @@ var (
 	errDeliveryPanel    = localize.Error("error.disable_access_to_panels_host_api_or")
 )
 
+// 无请求的后台通知沿用系统管理员的面板语言，定时报表可显式指定自己的语言。
+func (m *Module) noticeLocale(ctx context.Context) localize.Locale {
+	if locale := localize.ContextLocale(ctx); locale.Valid() {
+		return locale
+	}
+	return store.SystemLocale(m.db)
+}
+
 func (m *Module) send(ctx context.Context, item channel, title, message string) error {
+	locale := m.noticeLocale(ctx)
+	ctx = localize.WithLocale(ctx, locale)
+	title, message = locale.Record(title), locale.Record(message)
 	settings, err := item.readSettings(m.cfg.AESKey)
 	if err != nil {
 		return err
@@ -266,12 +278,12 @@ func (m *Module) sendTelegram(ctx context.Context, s channelSettings, title, mes
 		case errors.Is(err, errDeliveryMetadata):
 			return errDeliveryMetadata
 		default:
-			return fmt.Errorf("Telegram 连接失败，请检查网络或 API 地址")
+			return localize.Error("alert.telegram_connect")
 		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("Telegram 返回 HTTP %d，请检查 Bot Token 与 Chat ID", res.StatusCode)
+		return localize.Error("alert.telegram_http", res.StatusCode)
 	}
 	return nil
 }
@@ -481,6 +493,7 @@ func (m *Module) SendSelectedSystemNotice(ctx context.Context, ruleID string, ch
 }
 
 func (m *Module) sendSystemNotice(ctx context.Context, ruleID string, channelIDs []string, title, message string, requireSelected bool) error {
+	ctx = localize.WithLocale(ctx, m.noticeLocale(ctx))
 	uniqueIDs := make([]string, 0, len(channelIDs))
 	seen := make(map[string]struct{}, len(channelIDs))
 	for _, id := range channelIDs {

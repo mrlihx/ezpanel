@@ -447,15 +447,16 @@ func (m *Module) evaluateSimulationRequest(ctx context.Context, req SimulateRequ
 }
 
 func (m *Module) buildAttackDigest(ctx context.Context, freq string) (string, string, error) {
+	locale := localize.InContext(ctx)
 	if freq != "weekly" {
 		freq = "daily"
 	}
 	now := time.Now()
 	window := 24 * time.Hour
-	label := "每日"
+	label := locale.Render(localize.New("waf.notice.daily"))
 	if freq == "weekly" {
 		window = 7 * 24 * time.Hour
-		label = "每周"
+		label = locale.Render(localize.New("waf.notice.weekly"))
 	}
 	since := now.Add(-window).Unix()
 
@@ -466,14 +467,14 @@ func (m *Module) buildAttackDigest(ctx context.Context, freq string) (string, st
 		return "", "", err
 	}
 
-	periodLabel := map[string]string{"daily": "近 24 小时", "weekly": "近 7 天"}[freq]
-	title := fmt.Sprintf("WAF %s攻击摘要报告（%s）", label, now.Format("2006-01-02"))
+	periodLabel := locale.Render(localize.New("waf.notice.period." + freq))
+	title := locale.Render(localize.New("waf.notice.digest_title", label, now.Format("2006-01-02")))
 	var b strings.Builder
-	fmt.Fprintf(&b, "统计周期：%s（%s ~ %s）\n", periodLabel, now.Add(-window).Format("2006-01-02 15:04"), now.Format("2006-01-02 15:04"))
+	b.WriteString(locale.Render(localize.New("waf.notice.digest_period", periodLabel, now.Add(-window).Format("2006-01-02 15:04"), now.Format("2006-01-02 15:04"))))
 
 	if totalBlocked == 0 {
-		fmt.Fprintf(&b, "总体概览：共拦截 0 次恶意请求，涉及 0 个站点、0 个来源 IP")
-		b.WriteString("\n\n本周期内未检测到恶意攻击拦截，各站点防护运行正常。")
+		b.WriteString(locale.Render(localize.New("waf.notice.totals", 0, 0, 0)))
+		b.WriteString(locale.Render(localize.New("waf.notice.no_blocks")))
 		return title, b.String(), nil
 	}
 
@@ -522,10 +523,10 @@ func (m *Module) buildAttackDigest(ctx context.Context, freq string) (string, st
 		Count int64
 	}
 
-	fmt.Fprintf(&b, "总体概览：共拦截 %d 次恶意请求，涉及 %d 个站点、%d 个来源 IP", totalBlocked, totalUniqueSites, totalUniqueIPs)
+	b.WriteString(locale.Render(localize.New("waf.notice.totals", totalBlocked, totalUniqueSites, totalUniqueIPs)))
 
 	if len(topSites) > 0 {
-		b.WriteString("\n\n【分站点攻击摘要】")
+		b.WriteString(locale.Render(localize.New("waf.notice.digest_sites")))
 		for i, s := range topSites {
 			var siteIPCount int64
 			_ = m.wafDB.WithContext(ctx).Model(&Event{}).
@@ -550,25 +551,25 @@ func (m *Module) buildAttackDigest(ctx context.Context, freq string) (string, st
 				Where("occurred_at >= ? AND action != 'observe' AND domain = ? AND uri != ''", since, s.Domain).
 				Group("uri").Order("count DESC").Limit(2).Scan(&siteURIs).Error
 
-			fmt.Fprintf(&b, "\n%d. 站点 %s：拦截 %d 次（%d 个攻击 IP）", i+1, s.Domain, s.Count, siteIPCount)
+			b.WriteString(locale.Render(localize.New("waf.notice.site_totals", i+1, s.Domain, s.Count, siteIPCount)))
 			if len(siteGroups) > 0 {
 				parts := make([]string, 0, len(siteGroups))
 				for _, g := range siteGroups {
 					parts = append(parts, fmt.Sprintf("%s(%d)", g.RuleGroup, g.Count))
 				}
-				fmt.Fprintf(&b, "\n   - 主要攻击类型：%s", strings.Join(parts, "、"))
+				b.WriteString(locale.Render(localize.New("waf.notice.site_types", strings.Join(parts, "、"))))
 			}
 			if len(siteIPs) > 0 {
 				parts := make([]string, 0, len(siteIPs))
 				for _, ip := range siteIPs {
-					loc := strings.TrimSpace(geoip.Location(ip.ClientIP))
+					loc := strings.TrimSpace(geoip.LocationFor(ip.ClientIP, locale))
 					if loc != "" {
 						parts = append(parts, fmt.Sprintf("%s[%s](%d)", ip.ClientIP, loc, ip.Count))
 					} else {
 						parts = append(parts, fmt.Sprintf("%s(%d)", ip.ClientIP, ip.Count))
 					}
 				}
-				fmt.Fprintf(&b, "\n   - 高频来源 IP：%s", strings.Join(parts, "、"))
+				b.WriteString(locale.Render(localize.New("waf.notice.site_sources", strings.Join(parts, "、"))))
 			}
 			if len(siteURIs) > 0 {
 				parts := make([]string, 0, len(siteURIs))
@@ -579,25 +580,25 @@ func (m *Module) buildAttackDigest(ctx context.Context, freq string) (string, st
 					}
 					parts = append(parts, fmt.Sprintf("%s(%d)", uri, u.Count))
 				}
-				fmt.Fprintf(&b, "\n   - 高频受攻击路径：%s", strings.Join(parts, "、"))
+				b.WriteString(locale.Render(localize.New("waf.notice.site_paths", strings.Join(parts, "、"))))
 			}
 		}
 	}
 
 	if len(topGroups) > 0 {
-		b.WriteString("\n\n【全局主要攻击类型 Top 5】")
+		b.WriteString(locale.Render(localize.New("waf.notice.digest_types")))
 		for i, g := range topGroups {
-			fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, g.RuleGroup, g.Count)
+			b.WriteString(locale.Render(localize.New("waf.notice.count", i+1, g.RuleGroup, g.Count)))
 		}
 	}
 	if len(topIPs) > 0 {
-		b.WriteString("\n\n【全局高频攻击来源 IP Top 5】")
+		b.WriteString(locale.Render(localize.New("waf.notice.digest_sources")))
 		for i, ip := range topIPs {
-			loc := strings.TrimSpace(geoip.Location(ip.ClientIP))
+			loc := strings.TrimSpace(geoip.LocationFor(ip.ClientIP, locale))
 			if loc != "" {
-				fmt.Fprintf(&b, "\n  %d. %s [%s]（%d 次）", i+1, ip.ClientIP, loc, ip.Count)
+				b.WriteString(locale.Render(localize.New("waf.notice.count_geo", i+1, ip.ClientIP, loc, ip.Count)))
 			} else {
-				fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, ip.ClientIP, ip.Count)
+				b.WriteString(locale.Render(localize.New("waf.notice.count", i+1, ip.ClientIP, ip.Count)))
 			}
 		}
 	}
@@ -616,6 +617,7 @@ func (m *Module) testDigest(c *gin.Context) {
 	if freq != "weekly" {
 		freq = "daily"
 	}
+	ctx = localize.WithLocale(ctx, localize.FromRequest(c.Request))
 	title, body, err := m.buildAttackDigest(ctx, freq)
 	if err != nil {
 		response.FailEvent(c, response.System, "api.failed_to_generate_the_attack_summary", err.Error())
@@ -666,6 +668,7 @@ func (m *Module) maybeSendDigest(ctx context.Context) {
 		return
 	}
 
+	ctx = localize.WithLocale(ctx, store.SystemLocale(m.db))
 	title, body, err := m.buildAttackDigest(ctx, freq)
 	if err != nil {
 		slog.Warn("runtime.failed_to_generate_waf_periodic_attack_summary", "error", err)

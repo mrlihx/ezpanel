@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
@@ -130,23 +131,23 @@ func (c *tencentCloudClient) call(ctx context.Context, action string, body any, 
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("请求腾讯云 DNS API 失败: %w", err)
+		return localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.tencentcloud"), err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("读取腾讯云 DNS 响应失败: %w", err)
+		return localize.Wrap("domain.provider.read", 1, localize.New("domain.provider.tencentcloud"), err)
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("腾讯云 DNS API 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return localize.Error("domain.provider.http_detail", localize.New("domain.provider.tencentcloud"), resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 
 	var envelope struct {
 		Response json.RawMessage `json:"Response"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return fmt.Errorf("解析腾讯云 DNS 响应失败: %w", err)
+		return localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.tencentcloud"), err)
 	}
 	var errCheck struct {
 		Error *tcAPIError `json:"Error"`
@@ -156,7 +157,7 @@ func (c *tencentCloudClient) call(ctx context.Context, action string, body any, 
 	}
 	if out != nil && len(envelope.Response) > 0 {
 		if err := json.Unmarshal(envelope.Response, out); err != nil {
-			return fmt.Errorf("解析腾讯云 DNS 返回数据失败: %w", err)
+			return localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.tencentcloud"), err)
 		}
 	}
 	return nil
@@ -358,7 +359,7 @@ func (c *tencentCloudClient) CreateRecord(ctx context.Context, zone HostedDomain
 func parseTCRecordID(recordID string) (uint64, error) {
 	id, err := strconv.ParseUint(strings.TrimSpace(recordID), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("无效的记录 ID: %s", recordID)
+		return 0, localize.Error("domain.invalid_record_id", recordID)
 	}
 	return id, nil
 }

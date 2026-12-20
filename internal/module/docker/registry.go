@@ -171,7 +171,7 @@ func (m *Module) testRegistry(c *gin.Context) {
 			fail(c, err)
 			return
 		}
-		response.OK(c, gin.H{"status": "Docker Hub可访问"})
+		response.OK(c, gin.H{"status": localize.FromRequest(c.Request).Render(localize.New("docker.registry.hub_reachable"))})
 		return
 	}
 	var out struct{ Status string }

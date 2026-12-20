@@ -93,7 +93,7 @@ func (m *Module) deleteDatabase(ctx context.Context, s store.DBServer, name stri
 				return err
 			}
 		}
-		if err := store.DisableTargetJobs(tx, "backup_db", s.ID, name, "数据库已删除"); err != nil {
+		if err := store.DisableTargetJobs(tx, "backup_db", s.ID, name, "cron.target.database_deleted"); err != nil {
 			return err
 		}
 		if err := tx.Where("engine = ? AND server_id = ? AND name = ?", "mysql", s.ID, name).Delete(&databaseRecord{}).Error; err != nil {

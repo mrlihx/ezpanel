@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,7 +74,7 @@ func (c *dnspodClient) post(ctx context.Context, endpoint string, extra map[stri
 	req.Header.Set("User-Agent", "EzPanel/1.0 (panel@ezpanel.local)")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("腾讯云 DNSPod 请求失败: %w", err)
+		return "", localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.dnspod"), err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -84,7 +85,7 @@ func (c *dnspodClient) post(ctx context.Context, endpoint string, extra map[stri
 		Status dnspodStatus `json:"status"`
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
-		return "", fmt.Errorf("腾讯云 DNSPod 响应解析失败 (HTTP %d)", resp.StatusCode)
+		return "", localize.Error("domain.provider.http", localize.New("domain.provider.dnspod"), resp.StatusCode)
 	}
 	code := strings.TrimSpace(head.Status.Code)
 	allowed := code == "1"
@@ -101,11 +102,11 @@ func (c *dnspodClient) post(ctx context.Context, endpoint string, extra map[stri
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return code, fmt.Errorf("腾讯云 DNSPod 错误 (%s): %s", code, msg)
+		return code, localize.Error("domain.provider.error", localize.New("domain.provider.dnspod"), code, msg)
 	}
 	if out != nil && code == "1" {
 		if err := json.Unmarshal(data, out); err != nil {
-			return code, fmt.Errorf("腾讯云 DNSPod 数据解析失败: %w", err)
+			return code, localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.dnspod"), err)
 		}
 	}
 	return code, nil

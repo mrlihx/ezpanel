@@ -16,6 +16,7 @@ import {
   Typography,
 } from 'antd';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import LogText from '../../components/LogText';
 import {
   getSystemdLogs,
   listSystemdServices,
@@ -397,26 +398,22 @@ export default function ToolSystemdPanel({ active }: { active: boolean }) {
             )}
           />
         ) : (
-          <pre
+          <LogText
+            follow={false}
             style={{
-              margin: 0,
               padding: 12,
-              background: '#111827',
-              color: '#e5e7eb',
+              paddingTop: 42,
               borderRadius: 6,
               fontSize: 12,
               lineHeight: 1.5,
               maxHeight: 'calc(100vh - 140px)',
-              overflow: 'auto',
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-all',
             }}
           >
             {logsQuery.isPending
               ? translate('ui.loading_log')
               : logsQuery.data?.content?.trim() ||
                 translate('ui.no_log_output_for_now')}
-          </pre>
+          </LogText>
         )}
       </Drawer>
     </Space>

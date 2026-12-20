@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -50,7 +50,7 @@ const ROLE_LABELS: Record<PanelRole, { label: string; color: string }> = {
 };
 
 export const PERMISSION_MODULES: { value: string; label: string }[] = [
-  { value: 'domain', label: '域名' },
+  { value: 'domain', label: bi('域名', 'Domains') },
   { value: 'website', label: translate('ui.websites_2') },
   { value: 'certificate', label: translate('ui.ssl_certificate') },
   { value: 'database', label: translate('ui.databases_2') },

@@ -78,12 +78,12 @@ func (m *Module) phpRoutes(r *gin.RouterGroup) {
 		response.OK(c, data)
 	})
 	p.GET("/info", func(c *gin.Context) {
-		data, err := m.packages.PHPInfo(c.Request.Context(), c.Param("id"))
+		data, err := m.packages.PHPInfoDetail(c.Request.Context(), c.Param("id"))
 		if err != nil {
 			response.FailError(c, response.System, err)
 			return
 		}
-		response.OK(c, gin.H{"content": data})
+		response.OK(c, data)
 	})
 }
 func phpConfigKind(c *gin.Context) (string, bool) {

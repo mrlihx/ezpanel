@@ -1,7 +1,5 @@
 import { t as translate } from '../../i18n';
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useLogScroll } from '../../hooks/useLogScroll';
 import {
   Alert,
   App,
@@ -9,7 +7,6 @@ import {
   DatePicker,
   Empty,
   Flex,
-  Grid,
   Modal,
   Popover,
   Segmented,
@@ -18,16 +15,12 @@ import {
   Switch,
   Typography,
 } from 'antd';
-import { ChevronDown, Maximize2, Minimize2, RotateCw } from 'lucide-react';
+import { ChevronDown, RotateCw } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { request } from '../../api/client';
-import {
-  LAYOUT,
-  MONO_FONT,
-  SPACING,
-  TERMINAL_COLORS,
-} from '../../styles/tokens';
+import LogText from '../../components/LogText';
+import { LAYOUT, SPACING } from '../../styles/tokens';
 import { formatSize } from '../../utils/format';
 
 type LogView = {
@@ -52,13 +45,13 @@ export default function LogsDrawer({
   onRun: () => Promise<void>;
 }) {
   const { modal } = App.useApp();
-  const [period, setPeriod] = useState('3');
+  const [period, setPeriod] = useState('1');
   const [dates, setDates] = useState<[string, string]>();
   const client = useQueryClient();
   const [auto, setAuto] = useState(true);
   const [starting, setStarting] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
-  const { md } = Grid.useBreakpoint();
+  const [logResetKey, setLogResetKey] = useState(0);
+  const reset = () => setLogResetKey((k) => k + 1);
   const endpoint = '/api/crons/' + id;
   const logKey = ['cron-log-view', id];
   const rangeReady = period !== 'custom' || !!dates;
@@ -88,11 +81,6 @@ export default function LogsDrawer({
     retry: false,
   });
   const data = query.data;
-  const {
-    ref: output,
-    onScroll,
-    reset,
-  } = useLogScroll<HTMLPreElement>(data?.log);
   return (
     <Modal
       open
@@ -176,9 +164,9 @@ export default function LogsDrawer({
                 setStarting(true);
                 try {
                   await onRun();
-                  const queryKey = [...logKey, '3'];
+                  const queryKey = [...logKey, '1'];
                   await client.cancelQueries({ queryKey });
-                  setPeriod('3');
+                  setPeriod('1');
                   reset();
                   setAuto(true);
                   void client.invalidateQueries({ queryKey });
@@ -197,6 +185,7 @@ export default function LogsDrawer({
               setPeriod(value);
             }}
             options={[
+              { value: '1', label: translate('ui.last_24_hours') },
               { value: '3', label: translate('ui.about_three_days') },
               { value: '7', label: translate('ui.almost_seven_days') },
               { value: '30', label: translate('ui.almost_30_days') },
@@ -233,72 +222,19 @@ export default function LogsDrawer({
         ) : query.isPending ? (
           <Skeleton active />
         ) : (
-          (() => {
-            const logNode = (
-              <div
-                className={[
-                  'panel-log-box-host',
-                  fullscreen && 'panel-log-box-host--fullscreen',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              >
-                {(!md || fullscreen) && (
-                  <button
-                    type="button"
-                    className="panel-log-fullscreen-btn"
-                    aria-label={
-                      fullscreen
-                        ? translate('ui.exit_full_screen_of_the_log')
-                        : translate('ui.full_screen_view_log')
-                    }
-                    onClick={() => setFullscreen((v) => !v)}
-                  >
-                    {fullscreen ? (
-                      <Minimize2 size={14} strokeWidth={2} />
-                    ) : (
-                      <Maximize2 size={14} strokeWidth={2} />
-                    )}
-                    <span>
-                      {fullscreen
-                        ? translate('ui.exit_full_screen')
-                        : translate('ui.fullscreen')}
-                    </span>
-                  </button>
-                )}
-                <pre
-                  ref={output}
-                  aria-label={translate('ui.task_log')}
-                  tabIndex={0}
-                  className="panel-scroll-box"
-                  onScroll={onScroll}
-                  style={{
-                    margin: 0,
-                    background: TERMINAL_COLORS.background,
-                    color: TERMINAL_COLORS.foreground,
-                    fontFamily: MONO_FONT,
-                    padding: SPACING.md,
-                    paddingTop: fullscreen ? 52 : SPACING.md,
-                    borderRadius: fullscreen ? 0 : 14,
-                    height: fullscreen ? '100%' : 'min(56vh, 580px)',
-                    flex: fullscreen ? 1 : undefined,
-                    minHeight: fullscreen ? 0 : undefined,
-                    overflow: 'auto',
-                    overscrollBehavior: 'contain',
-                    WebkitOverflowScrolling: 'touch',
-                    touchAction: 'pan-y',
-                    whiteSpace: 'pre-wrap',
-                    overflowWrap: 'anywhere',
-                  }}
-                >
-                  {data?.log || translate('ui.no_log_for_selected_period')}
-                </pre>
-              </div>
-            );
-            return fullscreen && typeof document !== 'undefined'
-              ? createPortal(logNode, document.body)
-              : logNode;
-          })()
+          <LogText
+            key={logResetKey}
+            downloadPath={data?.path}
+            downloadSize={data?.size}
+            aria-label={translate('ui.task_log')}
+            style={{
+              padding: SPACING.md,
+              paddingTop: 42,
+              height: 'min(56vh, 580px)',
+            }}
+          >
+            {data?.log || translate('ui.no_log_for_selected_period')}
+          </LogText>
         )}
         {data?.localPath && (
           <Link

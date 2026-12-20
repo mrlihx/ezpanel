@@ -51,6 +51,8 @@ export function ProxySettingsModal(props: ProjectSettingsProps) {
     'ssl',
     'redirect',
     'extras',
+    'traffic-limit',
+    'hotlink',
     'logs',
     'config',
     'snapshots',

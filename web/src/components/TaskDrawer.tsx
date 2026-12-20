@@ -1,22 +1,19 @@
 import { t as translate } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Alert,
   Button,
   Drawer,
   Flex,
-  Grid,
   Tag,
   Typography,
   List,
   Popconfirm,
 } from 'antd';
-import { Maximize2, Minimize2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { cancelTask, subscribeTask, type Task } from '../api/task';
-import { LAYOUT, MONO_FONT, SPACING, TERMINAL_COLORS } from '../styles/tokens';
-import { useLogScroll } from '../hooks/useLogScroll';
+import LogText from './LogText';
+import { LAYOUT, SPACING } from '../styles/tokens';
 import { formatTime } from '../utils/format';
 const states = {
   running: { label: translate('ui.in_progress'), color: 'processing' },
@@ -113,9 +110,6 @@ export function TaskContent({
   const [logs, setLogs] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [fullscreen, setFullscreen] = useState(false);
-  const { md } = Grid.useBreakpoint();
-  const { ref: logRef, onScroll, reset } = useLogScroll<HTMLPreElement>(logs);
   const callbacks = useRef({ onSuccess, onSettled });
   useEffect(() => {
     callbacks.current = { onSuccess, onSettled };
@@ -147,7 +141,6 @@ export function TaskContent({
         <Button
           size="small"
           onClick={() => {
-            reset();
             setTask(undefined);
             setLogs([]);
             setError('');
@@ -159,93 +152,33 @@ export function TaskContent({
       }
     />
   );
-  useEffect(() => {
-    if (!fullscreen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreen]);
-  const outputNode = (
-    <div
-      className={[
-        'panel-log-box-host',
-        fullscreen && 'panel-log-box-host--fullscreen',
-      ]
-        .filter(Boolean)
-        .join(' ')}
-      style={
-        !fullscreen && fit
+  const output = (
+    <LogText
+      key={`${taskId}:${attempt}`}
+      aria-label={translate('ui.task_log')}
+      hostStyle={
+        fit
           ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }
           : undefined
       }
+      style={{
+        padding: SPACING.lg,
+        paddingTop: 42,
+        height: fit
+          ? undefined
+          : logsOnly
+            ? LAYOUT.messageBoxHeight
+            : LAYOUT.taskLogHeight,
+        flex: fit ? 1 : undefined,
+        minHeight: fit ? 0 : undefined,
+      }}
     >
-      {(!md || fullscreen) && (
-        <button
-          type="button"
-          className="panel-log-fullscreen-btn"
-          aria-label={
-            fullscreen
-              ? translate('ui.exit_full_screen_of_the_log')
-              : translate('ui.full_screen_view_log')
-          }
-          onClick={() => setFullscreen((v) => !v)}
-        >
-          {fullscreen ? (
-            <Minimize2 size={14} strokeWidth={2} />
-          ) : (
-            <Maximize2 size={14} strokeWidth={2} />
-          )}
-          <span>
-            {fullscreen
-              ? translate('ui.exit_full_screen')
-              : translate('ui.fullscreen')}
-          </span>
-        </button>
-      )}
-      <pre
-        ref={logRef}
-        tabIndex={0}
-        aria-label={translate('ui.task_log')}
-        className="panel-scroll-box"
-        onScroll={onScroll}
-        style={{
-          fontFamily: MONO_FONT,
-          background: TERMINAL_COLORS.background,
-          color: TERMINAL_COLORS.foreground,
-          padding: SPACING.lg,
-          paddingTop: fullscreen ? 52 : SPACING.lg,
-          borderRadius: fullscreen ? 0 : 14,
-          height: fullscreen
-            ? '100%'
-            : fit
-              ? undefined
-              : logsOnly
-                ? LAYOUT.messageBoxHeight
-                : LAYOUT.taskLogHeight,
-          flex: fullscreen || fit ? 1 : undefined,
-          minHeight: fullscreen || fit ? 0 : undefined,
-          overflow: 'auto',
-          overscrollBehavior: 'contain',
-          WebkitOverflowScrolling: 'touch',
-          touchAction: 'pan-y',
-          whiteSpace: 'pre-wrap',
-          overflowWrap: 'anywhere',
-          margin: 0,
-        }}
-      >
-        {logs.join('\n') ||
-          (logsOnly && !task && !error
-            ? translate('ui.loading_logs')
-            : translate('ui.no_logs'))}
-      </pre>
-    </div>
+      {logs.join('\n') ||
+        (logsOnly && !task && !error
+          ? translate('ui.loading_logs')
+          : translate('ui.no_logs'))}
+    </LogText>
   );
-  const output =
-    fullscreen && typeof document !== 'undefined'
-      ? createPortal(outputNode, document.body)
-      : outputNode;
   if (logsOnly) {
     return (
       <Flex

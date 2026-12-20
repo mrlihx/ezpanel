@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import LogPathLink from '../../components/LogPathLink';
 import LogText from '../../components/LogText';
 import { lazy, Suspense, useState } from 'react';
@@ -39,6 +39,13 @@ import {
 import { FTPServiceSettings, FTPUsers } from './FTPVisual';
 import RsyncVisual from './RsyncVisual';
 import RsyncWorkspace from './RsyncWorkspace';
+import {
+  OpenRestyDefaultPagesPanel,
+  OpenRestyDefaultSitePanel,
+  OpenRestyLoadPanel,
+  OpenRestyPerformancePanel,
+  OpenRestyTLSPanel,
+} from './OpenRestyAdvancedPanels';
 import './apps.css';
 const FRPSettings = lazy(() => import('./FRPSettings'));
 const SyncthingSettings = lazy(() => import('./SyncthingSettings'));
@@ -515,6 +522,28 @@ function GenericSettings({
                 },
               ]
             : []),
+          ...(app.id === 'openresty'
+            ? [
+                {
+                  key: 'default-pages',
+                  label: bi('默认页面', 'Default Pages'),
+                  disabled: !app.manageable,
+                  children: <OpenRestyDefaultPagesPanel />,
+                },
+                {
+                  key: 'default-site',
+                  label: translate('ui.default_site'),
+                  disabled: !app.manageable,
+                  children: <OpenRestyDefaultSitePanel />,
+                },
+                {
+                  key: 'tls',
+                  label: translate('ui.tls_settings'),
+                  disabled: !app.manageable,
+                  children: <OpenRestyTLSPanel />,
+                },
+              ]
+            : []),
           ...(!fail2ban
             ? [
                 {
@@ -649,12 +678,30 @@ function GenericSettings({
                 },
               ]
             : []),
+          ...(app.id === 'openresty'
+            ? [
+                {
+                  key: 'load',
+                  label: translate('ui.load_status'),
+                  disabled: !app.manageable,
+                  children: <OpenRestyLoadPanel active={tab === 'load'} />,
+                },
+                {
+                  key: 'performance',
+                  label: translate('ui.performance_adjustment'),
+                  disabled: !app.manageable,
+                  children: <OpenRestyPerformancePanel />,
+                },
+              ]
+            : []),
           {
             key: 'logs',
             label:
               app.id === 'supervisor'
                 ? translate('ui.logs')
-                : translate('ui.runtime_logs'),
+                : app.id === 'openresty'
+                  ? translate('ui.error_logs')
+                  : translate('ui.runtime_logs'),
             disabled: !app.manageable || app.running === null,
             children:
               app.id === 'supervisor' ? (
@@ -689,6 +736,8 @@ function GenericSettings({
                     <Alert type="error" message={logs.error.message} />
                   )}
                   <LogText
+                    downloadPath={logs.data?.path}
+                    downloadSize={logs.data?.size}
                     style={{
                       height: 'max(360px, calc(72dvh - 125px))',
                       overflow: 'auto',

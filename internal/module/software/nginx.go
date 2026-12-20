@@ -24,6 +24,9 @@ func (m *Module) nginxRoutes(r *gin.RouterGroup) {
 	r.GET("/nginx/performance", m.nginxPerformance)
 	r.PUT("/nginx/performance", m.saveNginxPerformance)
 	r.GET("/nginx/error-log", m.nginxErrorLog)
+	r.GET("/openresty/load", m.openrestyLoad)
+	r.GET("/openresty/performance", m.openrestyPerformance)
+	r.PUT("/openresty/performance", m.saveOpenrestyPerformance)
 }
 
 func (m *Module) nginxUnit(ctx context.Context) (string, error) {
@@ -114,7 +117,7 @@ func (m *Module) nginxLoad(c *gin.Context) {
 		out["uptimeSeconds"] = max(int64(0), time.Now().Unix()-started/1000)
 	}
 	if !metricsOK || !socketsOK {
-		out["notice"] = out["notice"].(string) + " 部分数据无法读取或进程刚发生变化，对应指标显示未知，请刷新。"
+		out["notice"] = out["notice"].(string) + localize.FromRequest(c.Request).Render(localize.New("software.nginx.load_partial"))
 	}
 	response.OK(c, out)
 }

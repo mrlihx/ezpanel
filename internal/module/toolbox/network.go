@@ -54,7 +54,11 @@ func (m *Module) testDNS(c *gin.Context) {
 		return
 	}
 	locale := localize.FromRequest(c.Request)
-	providers := dnsProviders
+	providers := slices.Clone(dnsProviders)
+	for i := range providers {
+		provider := &providers[i]
+		provider.Name = locale.Label("toolbox.provider.dns."+provider.ID, provider.Name)
+	}
 	if !in.Recommend {
 		if len(in.Servers) < 1 || len(in.Servers) > 2 {
 			response.FailEvent(c, response.Invalid, "api.please_enter_1_to_2_dns_ips")
@@ -192,7 +196,7 @@ func aptFiles() ([]string, error) {
 	}
 	return out, nil
 }
-func (m *Module) readMirrors() (any, error) {
+func (m *Module) readMirrors(locale localize.Locale) (any, error) {
 	id, code, e := systemInfo()
 	if e != nil {
 		return nil, e
@@ -255,8 +259,14 @@ func (m *Module) readMirrors() (any, error) {
 			}
 		}
 	}
+	providers := slices.Clone(mirrorProviders)
+	for i := range providers {
+		provider := &providers[i]
+		provider.Name = locale.Label("toolbox.provider.mirror."+provider.ID, provider.Name)
+	}
+
 	return gin.H{"os": id, "codename": code, "supported": supported, "files": rows, "pip": string(pip), "pipIndex": pipIndex,
-		"systemSources": sources, "systemProvider": providerID, "providers": mirrorProviders}, nil
+		"systemSources": sources, "systemProvider": providerID, "providers": providers}, nil
 }
 
 func repoSources(path, content string) []string {
@@ -354,7 +364,7 @@ func (m *Module) testMirrors(c *gin.Context) {
 			client := &http.Client{Timeout: 10 * time.Second}
 			begin := time.Now()
 			res, e := client.Do(req)
-			row := gin.H{"id": p.ID, "name": p.Name, "url": url, "reachable": false, "complete": false, "latency": nil, "speed": nil, "error": ""}
+			row := gin.H{"id": p.ID, "name": localize.FromRequest(c.Request).Label("toolbox.provider.mirror."+p.ID, p.Name), "url": url, "reachable": false, "complete": false, "latency": nil, "speed": nil, "error": ""}
 			if e == nil {
 				defer res.Body.Close()
 				headers := time.Since(begin)

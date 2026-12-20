@@ -1,8 +1,12 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { useState } from 'react';
 import { App, Button, Divider, Popover, Space, Tag } from 'antd';
-import { Pause, Play } from 'lucide-react';
-import { changeWebsiteService, type Website } from '../../api/website';
+import { Pause, Play, Wrench } from 'lucide-react';
+import {
+  changeWebsiteService,
+  setSiteMaintenance,
+  type Website,
+} from '../../api/website';
 
 const labels = {
   start: translate('ui.start'),
@@ -30,14 +34,42 @@ export default function WebsiteStatus({
     ? (site.runtimeRunning ?? site.effectiveRunning)
     : site.effectiveRunning;
   const needsSetup = managed && !site.runtimeConfigured;
+  const inMaintenance =
+    Boolean(site.maintenanceEnabled) && !needsSetup && site.enabled;
   const disabled = busy || !manageable;
   const status = needsSetup
     ? translate('ui.to_be_configured')
-    : running
-      ? translate('ui.running_2')
-      : site.enabled
-        ? translate('ui.not_run')
-        : translate('ui.stopped');
+    : inMaintenance
+      ? bi('维护', 'Maintenance')
+      : running
+        ? translate('ui.running_2')
+        : managed
+          ? bi('未启动', 'Not Started')
+          : site.enabled
+            ? translate('ui.not_run')
+            : translate('ui.stopped');
+
+  async function exitMaintenance() {
+    setBusy(true);
+    try {
+      await setSiteMaintenance(site.id, false);
+      void message.success(
+        bi(
+          `已关闭「${site.name}」的维护模式，恢复正常访问`,
+          `Maintenance mode disabled for "${site.name}"`,
+        ),
+      );
+    } catch (error) {
+      void message.error(
+        error instanceof Error
+          ? error.message
+          : translate('ui.operation_failed'),
+      );
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  }
 
   async function execute(action: Action) {
     setOpen(false);
@@ -66,31 +98,60 @@ export default function WebsiteStatus({
       className="website-status-button"
       disabled={disabled}
       loading={busy}
-      aria-expanded={managed && !needsSetup ? open : undefined}
+      aria-expanded={
+        managed && running && !needsSetup && !inMaintenance ? open : undefined
+      }
       onClick={
         needsSetup
           ? onSettings
-          : !managed
+          : inMaintenance
             ? () => {
-                const action = site.enabled ? 'stop' : 'start';
                 modal.confirm({
-                  title: translate(
-                    'ui.confirm_action_on_target',
-                    labels[action],
-                    site.name,
+                  title: bi(
+                    `确认关闭「${site.name}」的维护模式并恢复正常访问？`,
+                    `Disable maintenance mode for "${site.name}" and restore normal access?`,
                   ),
-                  okText: labels[action],
-                  okButtonProps: { danger: action === 'stop' },
-                  onOk: () => execute(action),
+                  okText: bi('恢复正常', 'Restore'),
+                  onOk: () => exitMaintenance(),
                 });
               }
-            : undefined
+            : !managed || !running
+              ? () => {
+                  const action: Action = managed
+                    ? 'start'
+                    : site.enabled
+                      ? 'stop'
+                      : 'start';
+                  modal.confirm({
+                    title: translate(
+                      'ui.confirm_action_on_target',
+                      labels[action],
+                      site.name,
+                    ),
+                    okText: labels[action],
+                    okButtonProps: { danger: action === 'stop' },
+                    onOk: () => execute(action),
+                  });
+                }
+              : undefined
       }
     >
-      <Tag color={running ? 'success' : needsSetup ? 'warning' : 'default'}>
+      <Tag
+        color={
+          inMaintenance
+            ? 'warning'
+            : running
+              ? 'success'
+              : needsSetup
+                ? 'warning'
+                : 'error'
+        }
+      >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           {status}
-          {running ? (
+          {inMaintenance ? (
+            <Wrench size={11} strokeWidth={2.2} />
+          ) : running ? (
             <Play size={11} strokeWidth={2.2} fill="currentColor" />
           ) : (
             <Pause size={11} strokeWidth={2.2} />
@@ -99,9 +160,10 @@ export default function WebsiteStatus({
       </Tag>
     </Button>
   );
-  if (!managed || needsSetup || disabled) return button;
+  if (!managed || !running || needsSetup || inMaintenance || disabled)
+    return button;
 
-  const actions: Action[] = running ? ['stop', 'restart'] : ['start'];
+  const actions: Action[] = ['stop', 'restart'];
   return (
     <Popover
       placement="right"

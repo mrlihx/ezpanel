@@ -142,7 +142,9 @@ func (p permissionPreview) presentation(locale localize.Locale) permissionPrevie
 	}
 	for i := range p.Capabilities {
 		p.Capabilities[i].Label = locale.Label(p.Capabilities[i].Label, p.Capabilities[i].Label)
-
+		for j, item := range p.Capabilities[i].Items {
+			p.Capabilities[i].Items[j] = locale.Record(item)
+		}
 	}
 	for i := range p.RuntimeRisks {
 		p.RuntimeRisks[i].Label = locale.Label(p.RuntimeRisks[i].Label, p.RuntimeRisks[i].Label)

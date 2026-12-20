@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import LogPathLink from '../../components/LogPathLink';
 import LogText from '../../components/LogText';
@@ -37,13 +37,13 @@ import {
   phpExtensions,
   changePHPExtension,
   phpLoad,
-  phpInfo,
   phpCLI,
   setDefaultPHPCLI,
   type PHPConfigKind,
   type PHPExtensionOption,
   type PHPExtension,
 } from '../../api/php';
+import PHPInfoVisual from './PHPInfoVisual';
 import {
   appSettingsModalStyles,
   type ApplicationSettingsProps,
@@ -147,12 +147,12 @@ export default function PHPSettings(props: ApplicationSettingsProps) {
           {
             key: 'logs',
             label: translate('ui.runtime_logs'),
-            children: <PHPText id={app.id} kind="logs" onNavigate={onClose} />,
+            children: <PHPLogs id={app.id} onNavigate={onClose} />,
           },
           {
             key: 'info',
             label: 'phpinfo',
-            children: <PHPText id={app.id} kind="info" />,
+            children: <PHPInfoVisual id={app.id} />,
           },
         ]}
       />
@@ -588,6 +588,120 @@ const performanceFields = [
     translate('ui.on_demand_e_g_10s'),
   ],
 ] as const;
+const phpConcurrencyPresets = [
+  {
+    key: '512m',
+    label: translate('ui.512mb_ram'),
+    pm: 'ondemand',
+    max_children: '15',
+    start_servers: '5',
+    min_spare_servers: '3',
+    max_spare_servers: '10',
+    max_requests: '500',
+    process_idle_timeout: '10s',
+  },
+  {
+    key: '1g',
+    label: translate('ui.1gb_ram'),
+    pm: 'dynamic',
+    max_children: '25',
+    start_servers: '6',
+    min_spare_servers: '4',
+    max_spare_servers: '15',
+    max_requests: '500',
+  },
+  {
+    key: '2g',
+    label: translate('ui.2gb_ram'),
+    pm: 'dynamic',
+    max_children: '50',
+    start_servers: '12',
+    min_spare_servers: '8',
+    max_spare_servers: '30',
+    max_requests: '1000',
+  },
+  {
+    key: '4g',
+    label: translate('ui.4gb_ram'),
+    pm: 'dynamic',
+    max_children: '100',
+    start_servers: '25',
+    min_spare_servers: '15',
+    max_spare_servers: '60',
+    max_requests: '1000',
+  },
+  {
+    key: '8g',
+    label: translate('ui.8gb_ram'),
+    pm: 'dynamic',
+    max_children: '180',
+    start_servers: '40',
+    min_spare_servers: '25',
+    max_spare_servers: '100',
+    max_requests: '1000',
+  },
+  {
+    key: '16g',
+    label: bi('16GB 内存', '16GB RAM'),
+    pm: 'dynamic',
+    max_children: '300',
+    start_servers: '60',
+    min_spare_servers: '40',
+    max_spare_servers: '160',
+    max_requests: '1500',
+  },
+  {
+    key: '32g',
+    label: bi('32GB 内存', '32GB RAM'),
+    pm: 'dynamic',
+    max_children: '500',
+    start_servers: '100',
+    min_spare_servers: '60',
+    max_spare_servers: '260',
+    max_requests: '2000',
+  },
+  {
+    key: '48g',
+    label: bi('48GB 内存', '48GB RAM'),
+    pm: 'dynamic',
+    max_children: '700',
+    start_servers: '140',
+    min_spare_servers: '80',
+    max_spare_servers: '360',
+    max_requests: '2000',
+  },
+  {
+    key: '64g',
+    label: bi('64GB 内存', '64GB RAM'),
+    pm: 'dynamic',
+    max_children: '900',
+    start_servers: '180',
+    min_spare_servers: '100',
+    max_spare_servers: '460',
+    max_requests: '2500',
+  },
+  {
+    key: '96g',
+    label: bi('96GB 内存', '96GB RAM'),
+    pm: 'dynamic',
+    max_children: '1200',
+    start_servers: '240',
+    min_spare_servers: '140',
+    max_spare_servers: '600',
+    max_requests: '3000',
+  },
+  {
+    key: '128g',
+    label: bi('128GB 内存', '128GB RAM'),
+    pm: 'dynamic',
+    max_children: '1600',
+    start_servers: '320',
+    min_spare_servers: '180',
+    max_spare_servers: '800',
+    max_requests: '3000',
+  },
+] as const;
+
 function SettingsForm({
   id,
   kind,
@@ -661,24 +775,34 @@ function SettingsForm({
                   <Select
                     placeholder={translate('ui.select_preset_by_memory')}
                     style={{ maxWidth: 350 }}
-                    onChange={(value) => {
-                      const n = Number(value);
+                    onChange={(key) => {
+                      const preset = phpConcurrencyPresets.find(
+                        (item) => item.key === key,
+                      );
+                      if (!preset) return;
                       form.setFieldsValue({
-                        pm: 'dynamic',
-                        'pm.max_children': String(n),
-                        'pm.start_servers': String(Math.min(n, 5)),
-                        'pm.min_spare_servers': String(Math.min(n, 5)),
-                        'pm.max_spare_servers': String(Math.min(n, 20)),
+                        pm: preset.pm,
+                        'pm.max_children': preset.max_children,
+                        'pm.start_servers': preset.start_servers,
+                        'pm.min_spare_servers': preset.min_spare_servers,
+                        'pm.max_spare_servers': preset.max_spare_servers,
+                        'pm.max_requests': preset.max_requests,
+                        ...('process_idle_timeout' in preset
+                          ? {
+                              'pm.process_idle_timeout':
+                                preset.process_idle_timeout,
+                            }
+                          : {}),
                       });
                       setDirty(true);
                     }}
-                    options={[
-                      { value: 10, label: translate('ui.512mb_ram') },
-                      { value: 20, label: translate('ui.1gb_ram') },
-                      { value: 50, label: translate('ui.2gb_ram') },
-                      { value: 100, label: translate('ui.4gb_ram') },
-                      { value: 200, label: translate('ui.8gb_ram') },
-                    ]}
+                    options={phpConcurrencyPresets.map((item) => ({
+                      value: item.key,
+                      label: bi(
+                        `${item.label}（最大 ${item.max_children} 进程）`,
+                        `${item.label} (max ${item.max_children} workers)`,
+                      ),
+                    }))}
                   />
                 </Form.Item>
                 <Form.Item label={translate('ui.connection_details')}>
@@ -1273,33 +1397,16 @@ function LoadStatus({ id, busy }: { id: string; busy: boolean }) {
     </Space>
   );
 }
-function PHPText({
-  id,
-  kind,
-  onNavigate,
-}: {
-  id: string;
-  kind: 'info' | 'logs';
-  onNavigate?: () => void;
-}) {
+function PHPLogs({ id, onNavigate }: { id: string; onNavigate?: () => void }) {
   const query = useQuery({
-    queryKey: ['php-text', id, kind],
-    queryFn: () => (kind === 'info' ? phpInfo(id) : applicationLogs(id)),
+    queryKey: ['php-text', id, 'logs'],
+    queryFn: () => applicationLogs(id),
   });
-  const logData =
-    kind === 'logs'
-      ? (query.data as
-          { path?: string; size?: number; content?: string } | undefined)
-      : undefined;
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="middle">
       <div className="app-settings-toolbar">
         <Typography.Text type="secondary">
-          {kind === 'info'
-            ? translate(
-                'ui.shows_cli_phpinfo_for_this_version_excluding_environment',
-              )
-            : translate('ui.log_recent_24h_hint')}
+          {translate('ui.log_recent_24h_hint')}
         </Typography.Text>
         <Button
           icon={<ReloadOutlined />}
@@ -1309,22 +1416,18 @@ function PHPText({
           {translate('ui.refresh_2')}
         </Button>
       </div>
-      {kind === 'logs' && (
-        <LogPathLink
-          path={logData?.path}
-          size={logData?.size}
-          onNavigate={onNavigate}
-        />
-      )}
+      <LogPathLink
+        path={query.data?.path}
+        size={query.data?.size}
+        onNavigate={onNavigate}
+      />
       {query.error && <Alert type="error" message={query.error.message} />}
       <LogText
-        key={kind}
-        follow={kind === 'logs'}
-        aria-label={
-          kind === 'info'
-            ? translate('ui.php_info')
-            : translate('ui.log_contents')
-        }
+        key="logs"
+        follow
+        downloadPath={query.data?.path}
+        downloadSize={query.data?.size}
+        aria-label={translate('ui.log_contents')}
         style={{
           fontFamily: MONO_FONT,
           background: TERMINAL_COLORS.background,

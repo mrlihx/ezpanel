@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
@@ -96,7 +96,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: 'SMTP 邮件消息通道，用于接收面板告警与报告推送',
+        description: bi(
+          'SMTP 邮件消息通道，用于接收面板告警与报告推送',
+          'SMTP email channel for receiving panel alerts and reports',
+        ),
         icon: <MailOutlined />,
         iconBg: '#1677ff',
         available: true,
@@ -105,7 +108,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: '企业微信群机器人消息通道，支持 Markdown 与 @提醒',
+        description: bi(
+          '企业微信群机器人消息通道，支持 Markdown 与 @提醒',
+          'WeCom group bot channel supporting Markdown and @mentions',
+        ),
         icon: <WechatWorkOutlined />,
         iconBg: '#2b7bf5',
         available: true,
@@ -114,7 +120,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: '钉钉群机器人消息通道，支持安全加签与 @提醒',
+        description: bi(
+          '钉钉群机器人消息通道，支持安全加签与 @提醒',
+          'DingTalk group bot channel supporting signature verification and @mentions',
+        ),
         icon: <DingdingOutlined />,
         iconBg: '#0089ff',
         available: true,
@@ -123,7 +132,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: '飞书 / Lark 群机器人消息通道，支持交互卡片与签名校验',
+        description: bi(
+          '飞书 / Lark 群机器人消息通道，支持交互卡片与签名校验',
+          'Feishu / Lark group bot channel supporting interactive cards and signature verification',
+        ),
         icon: <FeishuBrandIcon />,
         iconBg: '#eef6ff',
         available: true,
@@ -132,7 +144,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: '微信 ClawBot（iLink 协议）个人微信消息通道，支持扫码绑定',
+        description: bi(
+          '微信 ClawBot（iLink 协议）个人微信消息通道，支持扫码绑定',
+          'WeChat ClawBot (iLink protocol) personal WeChat channel with QR code binding',
+        ),
         icon: <WechatOutlined />,
         iconBg: '#07c160',
         available: true,
@@ -141,7 +156,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: 'Telegram Bot 消息通道，支持个人、群组与频道推送',
+        description: bi(
+          'Telegram Bot 消息通道，支持个人、群组与频道推送',
+          'Telegram Bot channel supporting direct chats, groups, and channels',
+        ),
         icon: <TelegramBrandIcon />,
         iconBg: 'linear-gradient(135deg, #2aabee 0%, #229ed9 100%)',
         available: true,
@@ -150,8 +168,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description:
+        description: bi(
           '自定义 HTTP / Webhook 通道，可接入 Bark、Discord、ntfy 等',
+          'Custom HTTP / Webhook channel compatible with Bark, Discord, ntfy, etc.',
+        ),
         icon: <ApiOutlined />,
         iconBg: '#597ef7',
         available: true,
@@ -160,7 +180,10 @@ function channelMetaDefaults(
       return {
         kind,
         label,
-        description: '扩展插件提供的通知渠道',
+        description: bi(
+          '扩展插件提供的通知渠道',
+          'Notification channel provided by an extension plugin',
+        ),
         icon: <AppstoreOutlined />,
         iconBg: '#722ed1',
         available: true,
@@ -170,12 +193,16 @@ function channelMetaDefaults(
 
 function formatMentionSummary(row: AlertChannel) {
   const mode = row.mentionMode ?? (row.mentionAll ? 'all' : 'none');
-  if (mode === 'all') return <Tag color="blue">@所有人</Tag>;
+  if (mode === 'all') return <Tag color="blue">{bi('@所有人', '@All')}</Tag>;
   if (mode === 'users') {
     const count = row.mentionTargets?.length ?? 0;
-    return <Tag color="cyan">指定 {count} 人</Tag>;
+    return <Tag color="cyan">{bi(`指定 ${count} 人`, `${count} user(s)`)}</Tag>;
   }
-  return <Typography.Text type="secondary">不提醒</Typography.Text>;
+  return (
+    <Typography.Text type="secondary">
+      {bi('不提醒', 'No mention')}
+    </Typography.Text>
+  );
 }
 
 function MentionFields({
@@ -188,16 +215,25 @@ function MentionFields({
   const mentionMode = Form.useWatch('mentionMode', form) ?? 'none';
   const placeholder =
     kind === 'dingtalk'
-      ? '请输入钉钉手机号或 UserID'
+      ? bi('请输入钉钉手机号或 UserID', 'Enter DingTalk phone number or UserID')
       : kind === 'wecom'
-        ? '请输入企业微信手机号或 UserID'
-        : '请输入飞书用户 OpenID（如 ou_xxxx）';
+        ? bi(
+            '请输入企业微信手机号或 UserID',
+            'Enter WeCom phone number or UserID',
+          )
+        : bi(
+            '请输入飞书用户 OpenID（如 ou_xxxx）',
+            'Enter Feishu user OpenID (e.g. ou_xxxx)',
+          );
   return (
     <>
       <Form.Item
         name="mentionMode"
-        label="提醒"
-        extra="「不提醒」仍会正常推送消息到群内，仅不 @ 任何成员"
+        label={bi('提醒', 'Mention')}
+        extra={bi(
+          '「不提醒」仍会正常推送消息到群内，仅不 @ 任何成员',
+          '"No mention" still sends messages to the group without @mentioning anyone',
+        )}
       >
         <Radio.Group
           optionType="button"
@@ -212,14 +248,17 @@ function MentionFields({
             }
           }}
           options={[
-            { value: 'all', label: '所有用户(@所有人)' },
-            { value: 'users', label: '指定用户' },
-            { value: 'none', label: '不提醒' },
+            {
+              value: 'all',
+              label: bi('所有用户(@所有人)', 'All users (@all)'),
+            },
+            { value: 'users', label: bi('指定用户', 'Specific users') },
+            { value: 'none', label: bi('不提醒', 'No mention') },
           ]}
         />
       </Form.Item>
       {mentionMode === 'users' && (
-        <Form.Item label="指定用户" required>
+        <Form.Item label={bi('指定用户', 'Specific Users')} required>
           <Form.List name="mentionTargets">
             {(fields, { add, remove }) => (
               <Flex vertical gap={SPACING.sm}>
@@ -232,7 +271,10 @@ function MentionFields({
                         {
                           required: true,
                           whitespace: true,
-                          message: '请输入用户标识',
+                          message: bi(
+                            '请输入用户标识',
+                            'Please enter a user identifier',
+                          ),
                         },
                       ]}
                     >
@@ -245,7 +287,7 @@ function MentionFields({
                         size="small"
                         onClick={() => remove(field.name)}
                       >
-                        删除
+                        {bi('删除', 'Remove')}
                       </Button>
                     )}
                   </Flex>
@@ -256,7 +298,7 @@ function MentionFields({
                     icon={<PlusOutlined />}
                     onClick={() => add('')}
                   >
-                    添加指定用户
+                    {bi('添加指定用户', 'Add User')}
                   </Button>
                 </div>
               </Flex>
@@ -321,12 +363,22 @@ function AlertChannelEditor({
             ...(res.baseUrl ? { apiBase: res.baseUrl } : {}),
           });
           setQrState(null);
-          void message.success('扫码绑定成功，已自动填入凭证');
+          void message.success(
+            bi(
+              '扫码绑定成功，已自动填入凭证',
+              'QR code bound successfully; credentials filled automatically',
+            ),
+          );
           return;
         }
         if (res.status === 'expired') {
           setQrState(null);
-          void message.warning('二维码已过期，请重新获取');
+          void message.warning(
+            bi(
+              '二维码已过期，请重新获取',
+              'QR code expired, please generate a new one',
+            ),
+          );
           return;
         }
         setQrState((prev) =>
@@ -382,10 +434,15 @@ function AlertChannelEditor({
             ? { chatId: res.userId }
             : {}),
         });
-        void message.success('已同步到最新会话上下文');
+        void message.success(
+          bi('已同步到最新会话上下文', 'Synced to the latest session context'),
+        );
       } else {
         void message.info(
-          '未检测到新消息，请先在微信中向 ClawBot 发送任意一条消息后再试',
+          bi(
+            '未检测到新消息，请先在微信中向 ClawBot 发送任意一条消息后再试',
+            'No new message detected. Send any message to ClawBot in WeChat and try again.',
+          ),
         );
       }
     } catch {
@@ -468,7 +525,10 @@ function AlertChannelEditor({
           label={translate('ui.configure_name')}
           rules={[{ required: true, whitespace: true }]}
         >
-          <Input maxLength={64} placeholder="机器人名称或备注" />
+          <Input
+            maxLength={64}
+            placeholder={bi('机器人名称或备注', 'Bot name or note')}
+          />
         </Form.Item>
         {kind === 'email' ? (
           <>
@@ -659,13 +719,19 @@ function AlertChannelEditor({
                 {
                   required: !channel?.hasBotToken,
                   whitespace: true,
-                  message: '请输入 Telegram Bot Token',
+                  message: bi(
+                    '请输入 Telegram Bot Token',
+                    'Please enter Telegram Bot Token',
+                  ),
                 },
               ]}
             >
               <Input
                 autoComplete="off"
-                placeholder="从 @BotFather 获取，例如 123456:ABC-DEF..."
+                placeholder={bi(
+                  '从 @BotFather 获取，例如 123456:ABC-DEF...',
+                  'Obtained from @BotFather, e.g. 123456:ABC-DEF...',
+                )}
               />
             </Form.Item>
             <Form.Item
@@ -675,20 +741,32 @@ function AlertChannelEditor({
                 {
                   required: true,
                   whitespace: true,
-                  message: '请输入接收通知的 Chat ID',
+                  message: bi(
+                    '请输入接收通知的 Chat ID',
+                    'Please enter the recipient Chat ID',
+                  ),
                 },
               ]}
-              extra="个人账号或群组/频道的 Chat ID（群组通常为负数，如 -1001234567890）"
+              extra={bi(
+                '个人账号或群组/频道的 Chat ID（群组通常为负数，如 -1001234567890）',
+                'Personal, group, or channel Chat ID (groups are usually negative, e.g. -1001234567890)',
+              )}
             >
               <Input
                 autoComplete="off"
-                placeholder="例如 123456789 或 -1001234567890"
+                placeholder={bi(
+                  '例如 123456789 或 -1001234567890',
+                  'e.g. 123456789 or -1001234567890',
+                )}
               />
             </Form.Item>
             <Form.Item
               name="apiBase"
-              label="API 地址"
-              extra="默认 https://api.telegram.org；若服务器无法直连可填写自建反代地址"
+              label={bi('API 地址', 'API Base URL')}
+              extra={bi(
+                '默认 https://api.telegram.org；若服务器无法直连可填写自建反代地址',
+                'Default: https://api.telegram.org; specify a custom reverse proxy if direct access is unavailable',
+              )}
             >
               <Input
                 autoComplete="off"
@@ -707,15 +785,21 @@ function AlertChannelEditor({
           <>
             <Form.Item
               name="url"
-              label="Webhook 地址"
+              label={bi('Webhook 地址', 'Webhook URL')}
               rules={[
                 {
                   required: !channel?.hasURL,
                   whitespace: true,
-                  message: '请输入企业微信群机器人 Webhook 地址',
+                  message: bi(
+                    '请输入企业微信群机器人 Webhook 地址',
+                    'Please enter the WeCom group bot Webhook URL',
+                  ),
                 },
               ]}
-              extra="在企业微信群中添加自定义机器人后获取，例如 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+              extra={bi(
+                '在企业微信群中添加自定义机器人后获取，例如 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+                'Obtained after adding a custom bot to a WeCom group, e.g. https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+              )}
             >
               <Input.TextArea
                 rows={2}
@@ -726,13 +810,19 @@ function AlertChannelEditor({
             <MentionFields kind="wecom" form={form} />
             <Form.Item
               name="msgType"
-              label="发送类型"
-              extra="企业微信 @所有人 或 @手机号 时将自动以文本方式发送以确保提醒生效"
+              label={bi('发送类型', 'Message Type')}
+              extra={bi(
+                '企业微信 @所有人 或 @手机号 时将自动以文本方式发送以确保提醒生效',
+                'WeCom automatically sends as plain text when @all or @phone is used to ensure mentions work',
+              )}
             >
               <Select
                 options={[
                   { value: 'markdown', label: 'Markdown' },
-                  { value: 'text', label: '纯文本 (text)' },
+                  {
+                    value: 'text',
+                    label: bi('纯文本 (text)', 'Plain text (text)'),
+                  },
                 ]}
               />
             </Form.Item>
@@ -748,15 +838,21 @@ function AlertChannelEditor({
           <>
             <Form.Item
               name="url"
-              label="Webhook 地址"
+              label={bi('Webhook 地址', 'Webhook URL')}
               rules={[
                 {
                   required: !channel?.hasURL,
                   whitespace: true,
-                  message: '请输入钉钉群机器人 Webhook 地址',
+                  message: bi(
+                    '请输入钉钉群机器人 Webhook 地址',
+                    'Please enter the DingTalk group bot Webhook URL',
+                  ),
                 },
               ]}
-              extra="在钉钉群机器人设置中获取，例如 https://oapi.dingtalk.com/robot/send?access_token=..."
+              extra={bi(
+                '在钉钉群机器人设置中获取，例如 https://oapi.dingtalk.com/robot/send?access_token=...',
+                'Obtained from DingTalk group bot settings, e.g. https://oapi.dingtalk.com/robot/send?access_token=...',
+              )}
             >
               <Input.TextArea
                 rows={2}
@@ -766,16 +862,22 @@ function AlertChannelEditor({
             </Form.Item>
             <Form.Item
               name="signSecret"
-              label="加签密钥"
-              extra="若钉钉机器人启用了「加签」安全设置，请填入 SEC 开头的密钥（选填）"
+              label={bi('加签密钥', 'Signing Secret')}
+              extra={bi(
+                '若钉钉机器人启用了「加签」安全设置，请填入 SEC 开头的密钥（选填）',
+                'If signature verification is enabled for the DingTalk bot, enter the secret starting with SEC (optional)',
+              )}
             >
               <Input.Password
                 autoComplete="new-password"
                 disabled={clearSignSecret}
                 placeholder={
                   channel?.hasSignSecret
-                    ? '留空沿用已有加签密钥'
-                    : '例如 SECxxxxxxxx...'
+                    ? bi(
+                        '留空沿用已有加签密钥',
+                        'Leave empty to keep existing signing secret',
+                      )
+                    : bi('例如 SECxxxxxxxx...', 'e.g. SECxxxxxxxx...')
                 }
               />
             </Form.Item>
@@ -783,7 +885,7 @@ function AlertChannelEditor({
               <Form.Item
                 name="clearSignSecret"
                 valuePropName="checked"
-                label="已有加签密钥"
+                label={bi('已有加签密钥', 'Existing Signing Secret')}
               >
                 <Checkbox
                   onChange={(event) => {
@@ -791,7 +893,7 @@ function AlertChannelEditor({
                       form.setFieldValue('signSecret', undefined);
                   }}
                 >
-                  清除已有加签密钥
+                  {bi('清除已有加签密钥', 'Clear existing signing secret')}
                 </Checkbox>
               </Form.Item>
             )}
@@ -808,15 +910,21 @@ function AlertChannelEditor({
           <>
             <Form.Item
               name="url"
-              label="Webhook 地址"
+              label={bi('Webhook 地址', 'Webhook URL')}
               rules={[
                 {
                   required: !channel?.hasURL,
                   whitespace: true,
-                  message: '请输入飞书/Lark 群机器人 Webhook 地址',
+                  message: bi(
+                    '请输入飞书/Lark 群机器人 Webhook 地址',
+                    'Please enter the Feishu / Lark group bot Webhook URL',
+                  ),
                 },
               ]}
-              extra="在飞书群添加自定义机器人后获取，例如 https://open.feishu.cn/open-apis/bot/v2/hook/..."
+              extra={bi(
+                '在飞书群添加自定义机器人后获取，例如 https://open.feishu.cn/open-apis/bot/v2/hook/...',
+                'Obtained after adding a custom bot to a Feishu group, e.g. https://open.feishu.cn/open-apis/bot/v2/hook/...',
+              )}
             >
               <Input.TextArea
                 rows={2}
@@ -826,16 +934,25 @@ function AlertChannelEditor({
             </Form.Item>
             <Form.Item
               name="signSecret"
-              label="签名密钥"
-              extra="若飞书机器人开启了「签名校验」，请填入对应密钥（选填）"
+              label={bi('签名密钥', 'Signing Secret')}
+              extra={bi(
+                '若飞书机器人开启了「签名校验」，请填入对应密钥（选填）',
+                'If signature verification is enabled for the Feishu bot, enter the signing secret (optional)',
+              )}
             >
               <Input.Password
                 autoComplete="new-password"
                 disabled={clearSignSecret}
                 placeholder={
                   channel?.hasSignSecret
-                    ? '留空沿用已有签名密钥'
-                    : '选填，留空则不启用签名校验'
+                    ? bi(
+                        '留空沿用已有签名密钥',
+                        'Leave empty to keep existing signing secret',
+                      )
+                    : bi(
+                        '选填，留空则不启用签名校验',
+                        'Optional; leave empty to disable signature verification',
+                      )
                 }
               />
             </Form.Item>
@@ -843,7 +960,7 @@ function AlertChannelEditor({
               <Form.Item
                 name="clearSignSecret"
                 valuePropName="checked"
-                label="已有签名密钥"
+                label={bi('已有签名密钥', 'Existing Signing Secret')}
               >
                 <Checkbox
                   onChange={(event) => {
@@ -851,7 +968,7 @@ function AlertChannelEditor({
                       form.setFieldValue('signSecret', undefined);
                   }}
                 >
-                  清除已有签名密钥
+                  {bi('清除已有签名密钥', 'Clear existing signing secret')}
                 </Checkbox>
               </Form.Item>
             )}
@@ -866,20 +983,27 @@ function AlertChannelEditor({
           </>
         ) : kind === 'weixin_clawbot' ? (
           <>
-            <Form.Item label="扫码绑定">
+            <Form.Item label={bi('扫码绑定', 'QR Code Binding')}>
               <Flex vertical gap={SPACING.sm}>
                 <Space wrap>
                   <Button
                     loading={qrLoading}
                     onClick={() => void startClawbotQR()}
                   >
-                    {qrState ? '刷新二维码' : '微信扫码获取凭证'}
+                    {qrState
+                      ? bi('刷新二维码', 'Refresh QR Code')
+                      : bi('微信扫码获取凭证', 'Scan with WeChat to Bind')}
                   </Button>
                   {qrState && (
-                    <Button onClick={() => setQrState(null)}>取消扫码</Button>
+                    <Button onClick={() => setQrState(null)}>
+                      {bi('取消扫码', 'Cancel')}
+                    </Button>
                   )}
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    使用微信扫码确认后，将自动填入 Bot Token 与接收用户 ID
+                    {bi(
+                      '使用微信扫码确认后，将自动填入 Bot Token 与接收用户 ID',
+                      'After scanning and confirming in WeChat, Bot Token and Recipient User ID will be filled automatically',
+                    )}
                   </Typography.Text>
                 </Space>
                 {qrState && (
@@ -888,14 +1012,23 @@ function AlertChannelEditor({
                     <Flex vertical gap={4}>
                       <Typography.Text strong>
                         {qrState.status === 'scaned'
-                          ? '已扫码，请在微信上点击确认'
-                          : '请使用微信扫描二维码'}
+                          ? bi(
+                              '已扫码，请在微信上点击确认',
+                              'Scanned, please confirm in WeChat',
+                            )
+                          : bi(
+                              '请使用微信扫描二维码',
+                              'Please scan the QR code with WeChat',
+                            )}
                       </Typography.Text>
                       <Typography.Text
                         type="secondary"
                         style={{ fontSize: 12 }}
                       >
-                        授权完成后会自动填充下方配置，无需手动复制。
+                        {bi(
+                          '授权完成后会自动填充下方配置，无需手动复制。',
+                          'Credentials below will be filled automatically once authorized.',
+                        )}
                       </Typography.Text>
                     </Flex>
                   </Flex>
@@ -909,55 +1042,79 @@ function AlertChannelEditor({
                 {
                   required: !channel?.hasBotToken,
                   whitespace: true,
-                  message: '请扫码获取或输入微信 ClawBot Token',
+                  message: bi(
+                    '请扫码获取或输入微信 ClawBot Token',
+                    'Please scan QR code or enter WeChat ClawBot Token',
+                  ),
                 },
               ]}
             >
               <Input
                 autoComplete="off"
-                placeholder="扫码自动获取，或手动填入 bot_token"
+                placeholder={bi(
+                  '扫码自动获取，或手动填入 bot_token',
+                  'Filled via QR scan, or enter bot_token manually',
+                )}
               />
             </Form.Item>
             <Form.Item
               name="chatId"
-              label="接收用户 ID"
+              label={bi('接收用户 ID', 'Recipient User ID')}
               rules={[
                 {
                   required: true,
                   whitespace: true,
-                  message: '请输入接收通知的微信用户 ID（ilink_user_id）',
+                  message: bi(
+                    '请输入接收通知的微信用户 ID（ilink_user_id）',
+                    'Please enter the recipient WeChat user ID (ilink_user_id)',
+                  ),
                 },
               ]}
-              extra="扫码绑定后自动获取，格式通常为 xxx@im.wechat"
+              extra={bi(
+                '扫码绑定后自动获取，格式通常为 xxx@im.wechat',
+                'Automatically filled after QR binding, usually formatted as xxx@im.wechat',
+              )}
             >
               <Input
                 autoComplete="off"
-                placeholder="例如 o9cq809L...@im.wechat"
+                placeholder={bi(
+                  '例如 o9cq809L...@im.wechat',
+                  'e.g. o9cq809L...@im.wechat',
+                )}
               />
             </Form.Item>
             <Form.Item
-              label="会话上下文"
-              extra="微信 iLink 协议要求携带最近 24 小时内用户与机器人互动产生的 context_token；若发送提示上下文过期，先在微信给机器人发任意消息再点「同步会话」"
+              label={bi('会话上下文', 'Session Context')}
+              extra={bi(
+                '微信 iLink 协议要求携带最近 24 小时内用户与机器人互动产生的 context_token；若发送提示上下文过期，先在微信给机器人发任意消息再点「同步会话」',
+                'The WeChat iLink protocol requires a context_token from user-bot interaction within the last 24 hours. If sending reports an expired context, send any message to the bot in WeChat and click "Sync Session".',
+              )}
             >
               <Flex gap={SPACING.sm}>
                 <Form.Item name="contextToken" noStyle>
                   <Input
                     autoComplete="off"
-                    placeholder="选填；点击右侧「同步会话」自动拉取"
+                    placeholder={bi(
+                      '选填；点击右侧「同步会话」自动拉取',
+                      'Optional; click "Sync Session" on the right to fetch',
+                    )}
                   />
                 </Form.Item>
                 <Button
                   loading={syncingSession}
                   onClick={() => void handleSyncClawbotSession()}
                 >
-                  同步会话
+                  {bi('同步会话', 'Sync Session')}
                 </Button>
               </Flex>
             </Form.Item>
             <Form.Item
               name="apiBase"
-              label="API 地址"
-              extra="默认 https://ilinkai.weixin.qq.com"
+              label={bi('API 地址', 'API Base URL')}
+              extra={bi(
+                '默认 https://ilinkai.weixin.qq.com',
+                'Default: https://ilinkai.weixin.qq.com',
+              )}
             >
               <Input
                 autoComplete="off"
@@ -1028,7 +1185,11 @@ export default function AlertChannels() {
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       setAlertChannelEnabled(id, enabled),
     onSuccess: async (_, vars) => {
-      void message.success(vars.enabled ? '已启用该渠道' : '已停用该渠道');
+      void message.success(
+        vars.enabled
+          ? bi('已启用该渠道', 'Channel enabled')
+          : bi('已停用该渠道', 'Channel disabled'),
+      );
       await refresh();
     },
   });
@@ -1108,7 +1269,7 @@ export default function AlertChannels() {
         pagination={false}
         columns={[
           {
-            title: '告警模块',
+            title: bi('告警模块', 'Alert Module'),
             dataIndex: 'label',
             width: '40%',
             render: (_: string, meta) => (
@@ -1139,23 +1300,33 @@ export default function AlertChannels() {
             ),
           },
           {
-            title: '配置情况',
+            title: bi('配置情况', 'Configuration'),
             key: 'status',
             render: (_, meta) => {
               const rows = list.filter((c) => c.kind === meta.kind);
               if (rows.length === 0) {
-                return <Typography.Text type="danger">未配置</Typography.Text>;
+                return (
+                  <Typography.Text type="danger">
+                    {bi('未配置', 'Not configured')}
+                  </Typography.Text>
+                );
               }
               const enabledCount = rows.filter((r) => r.enabled).length;
               const previewNames = rows
                 .slice(0, 3)
-                .map((r) => `【${r.name}】`)
-                .join('、');
-              const suffix = rows.length > 3 ? ` 等 ${rows.length} 个配置` : '';
+                .map((r) => bi(`【${r.name}】`, `[${r.name}]`))
+                .join(bi('、', ', '));
+              const suffix =
+                rows.length > 3
+                  ? bi(` 等 ${rows.length} 个配置`, ` and ${rows.length} total`)
+                  : '';
               return (
                 <Space size={SPACING.xs} wrap>
                   <Tag color={enabledCount > 0 ? 'success' : 'default'}>
-                    已配置 {rows.length} 个
+                    {bi(
+                      `已配置 ${rows.length} 个`,
+                      `${rows.length} configured`,
+                    )}
                   </Tag>
                   <Typography.Text>
                     {previewNames}
@@ -1166,7 +1337,7 @@ export default function AlertChannels() {
             },
           },
           {
-            title: '操作',
+            title: bi('操作', 'Actions'),
             key: 'action',
             width: 100,
             align: 'right',
@@ -1179,7 +1350,7 @@ export default function AlertChannels() {
                 }
                 onClick={() => setManagingKind(meta.kind)}
               >
-                配置
+                {bi('配置', 'Configure')}
               </Button>
             ),
           },
@@ -1188,7 +1359,10 @@ export default function AlertChannels() {
 
       {managingKind && managingMeta && (
         <Modal
-          title={`${managingMeta.label}配置`}
+          title={bi(
+            `${managingMeta.label}配置`,
+            `${managingMeta.label} Configuration`,
+          )}
           open
           width={860}
           footer={null}
@@ -1202,7 +1376,7 @@ export default function AlertChannels() {
                 disabled={!managingMeta.available}
                 onClick={() => setEditing({ kind: managingKind })}
               >
-                添加
+                {bi('添加', 'Add')}
               </Button>
             </div>
             <Table<AlertChannel>
@@ -1263,7 +1437,7 @@ export default function AlertChannels() {
                             render: (value?: string) => value || '—',
                           },
                           {
-                            title: 'API 地址',
+                            title: bi('API 地址', 'API Base URL'),
                             dataIndex: 'apiBase',
                             ellipsis: true,
                             render: (value?: string) =>
@@ -1275,13 +1449,13 @@ export default function AlertChannels() {
                           managingKind === 'feishu'
                         ? [
                             {
-                              title: 'Webhook 地址',
+                              title: bi('Webhook 地址', 'Webhook URL'),
                               dataIndex: 'webhookAddress',
                               ellipsis: true,
                               render: (value?: string) => value || '—',
                             },
                             {
-                              title: '提醒',
+                              title: bi('提醒', 'Mention'),
                               key: 'mention',
                               width: 110,
                               render: (_: unknown, row: AlertChannel) =>
@@ -1290,14 +1464,16 @@ export default function AlertChannels() {
                             ...(managingKind !== 'wecom'
                               ? [
                                   {
-                                    title: '签名校验',
+                                    title: bi('签名校验', 'Signature'),
                                     dataIndex: 'hasSignSecret',
                                     width: 96,
                                     render: (value?: boolean) =>
                                       value ? (
-                                        <Tag color="green">已配置</Tag>
+                                        <Tag color="green">
+                                          {bi('已配置', 'Configured')}
+                                        </Tag>
                                       ) : (
-                                        '未配置'
+                                        bi('未配置', 'Not configured')
                                       ),
                                   },
                                 ]
@@ -1306,20 +1482,24 @@ export default function AlertChannels() {
                         : managingKind === 'weixin_clawbot'
                           ? [
                               {
-                                title: '接收用户 ID',
+                                title: bi('接收用户 ID', 'Recipient User ID'),
                                 dataIndex: 'chatId',
                                 ellipsis: true,
                                 render: (value?: string) => value || '—',
                               },
                               {
-                                title: '会话上下文',
+                                title: bi('会话上下文', 'Session Context'),
                                 dataIndex: 'hasContextToken',
                                 width: 100,
                                 render: (value?: boolean) =>
                                   value ? (
-                                    <Tag color="green">已同步</Tag>
+                                    <Tag color="green">
+                                      {bi('已同步', 'Synced')}
+                                    </Tag>
                                   ) : (
-                                    <Tag color="warning">待同步</Tag>
+                                    <Tag color="warning">
+                                      {bi('待同步', 'Pending')}
+                                    </Tag>
                                   ),
                               },
                             ]

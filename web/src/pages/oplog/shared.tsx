@@ -74,6 +74,8 @@ export function LogOutput({
       >
         <LogText
           className="logs-output"
+          downloadPath={data?.path}
+          downloadSize={data?.size}
           tabIndex={0}
           aria-label={translate('ui.log_contents')}
         >

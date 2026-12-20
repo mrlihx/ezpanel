@@ -51,6 +51,8 @@ export function PythonSettingsModal(props: ProjectSettingsProps) {
     { key: 'ssl' },
     { key: 'redirect' },
     { key: 'extras' },
+    { key: 'traffic-limit' },
+    { key: 'hotlink' },
     ...(launch === 'uwsgi' || launch === 'gunicorn'
       ? [
           {

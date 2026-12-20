@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import {
@@ -35,12 +35,12 @@ import { LAYOUT, SPACING } from '../../styles/tokens';
 import { formatTime } from '../../utils/format';
 
 const kinds: Record<AlertRuleKind, string> = {
-  resource: '主机资源阈值',
-  docker: 'Docker 容器异常',
+  resource: bi('主机资源阈值', 'Host Resource Threshold'),
+  docker: bi('Docker 容器异常', 'Docker Container Error'),
   service: translate('ui.the_service_is_abnormal'),
   project: translate('ui.project_anomaly'),
-  port: '端口 / 进程存活',
-  bandwidth: '网络带宽突增',
+  port: bi('端口 / 进程存活', 'Port / Process Alive'),
+  bandwidth: bi('网络带宽突增', 'Bandwidth Spike'),
   plugin: translate('ui.plugin_test'),
   certificate: translate('ui.certificate_expiration'),
 };
@@ -158,12 +158,17 @@ function AlertRuleEditor({
         <Form.Item
           name="target"
           label={
-            kind === 'port' ? '端口或进程名' : translate('ui.check_object')
+            kind === 'port'
+              ? bi('端口或进程名', 'Port or Process')
+              : translate('ui.check_object')
           }
           rules={[{ required: true, whitespace: kind === 'port' }]}
           extra={
             kind === 'port'
-              ? '支持 tcp:端口号（如 tcp:6379 或直接填 6379）或 proc:进程名（如 proc:nginx）'
+              ? bi(
+                  '支持 tcp:端口号（如 tcp:6379 或直接填 6379）或 proc:进程名（如 proc:nginx）',
+                  'Supports tcp:port (e.g. tcp:6379 or 6379) or proc:name (e.g. proc:nginx)',
+                )
               : targets.error && (
                   <Button
                     type="link"
@@ -177,7 +182,13 @@ function AlertRuleEditor({
           }
         >
           {kind === 'port' ? (
-            <Input placeholder="tcp:6379 或 proc:nginx" maxLength={128} />
+            <Input
+              placeholder={bi(
+                'tcp:6379 或 proc:nginx',
+                'tcp:6379 or proc:nginx',
+              )}
+              maxLength={128}
+            />
           ) : (
             <Select
               showSearch
@@ -199,7 +210,7 @@ function AlertRuleEditor({
         {kind === 'resource' && (
           <Form.Item
             name="threshold"
-            label="触发阈值"
+            label={bi('触发阈值', 'Threshold')}
             rules={[
               {
                 required: true,
@@ -221,7 +232,7 @@ function AlertRuleEditor({
         {kind === 'bandwidth' && (
           <Form.Item
             name="threshold"
-            label="带宽阈值"
+            label={bi('带宽阈值', 'Bandwidth Threshold')}
             rules={[{ required: true, type: 'number', min: 0.1, max: 100000 }]}
           >
             <InputNumber

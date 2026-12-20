@@ -14,8 +14,8 @@ import (
 	"github.com/shirou/gopsutil/v3/cpu"
 	"github.com/shirou/gopsutil/v3/disk"
 	"github.com/shirou/gopsutil/v3/load"
-	gopsnet "github.com/shirou/gopsutil/v3/net"
 	"github.com/shirou/gopsutil/v3/mem"
+	gopsnet "github.com/shirou/gopsutil/v3/net"
 	"github.com/shirou/gopsutil/v3/process"
 )
 
@@ -23,9 +23,9 @@ func (m *Module) extendedTargets(ctx context.Context, kind string) ([]target, er
 	switch kind {
 	case "resource":
 		rows := []target{
-			{ID: "cpu", Name: "CPU 使用率 (%)"},
-			{ID: "memory", Name: "内存使用率 (%)"},
-			{ID: "load", Name: "系统 1 分钟负载"},
+			{ID: "cpu", Name: localize.Encode(localize.New("alert.target.cpu_option"))},
+			{ID: "memory", Name: localize.Encode(localize.New("alert.target.memory_option"))},
+			{ID: "load", Name: localize.Encode(localize.New("alert.target.load"))},
 		}
 		if parts, err := disk.PartitionsWithContext(ctx, false); err == nil {
 			seen := make(map[string]struct{}, len(parts))
@@ -38,12 +38,12 @@ func (m *Module) extendedTargets(ctx context.Context, kind string) ([]target, er
 					continue
 				}
 				seen[mp] = struct{}{}
-				rows = append(rows, target{ID: "disk:" + mp, Name: "磁盘使用率 · " + mp + " (%)"})
+				rows = append(rows, target{ID: "disk:" + mp, Name: localize.Encode(localize.New("alert.target.disk_option", mp))})
 			}
 		}
 		return rows, nil
 	case "docker":
-		rows := []target{{ID: "all", Name: "全部 Docker 容器"}}
+		rows := []target{{ID: "all", Name: localize.Encode(localize.New("alert.target.containers"))}}
 		if bin, err := executor.LookPath("docker"); err == nil {
 			if res, err := executor.Run(ctx, 10*time.Second, bin, "ps", "-a", "--format", "{{.Names}}"); err == nil {
 				for line := range strings.SplitSeq(res.Stdout, "\n") {
@@ -58,7 +58,7 @@ func (m *Module) extendedTargets(ctx context.Context, kind string) ([]target, er
 	case "port":
 		return []target{}, nil
 	case "bandwidth":
-		rows := []target{{ID: "all", Name: "全部网卡总带宽 (MB/s)"}}
+		rows := []target{{ID: "all", Name: localize.Encode(localize.New("alert.target.bandwidth_option"))}}
 		if stats, err := gopsnet.IOCountersWithContext(ctx, true); err == nil {
 			for _, s := range stats {
 				if s.Name == "" || s.Name == "lo" || strings.HasPrefix(s.Name, "lo") {
@@ -93,39 +93,39 @@ func checkResourceTarget(ctx context.Context, targetID string, threshold float64
 	case targetID == "cpu":
 		vals, err := cpu.PercentWithContext(ctx, 500*time.Millisecond, false)
 		if err != nil || len(vals) == 0 {
-			return "CPU 使用率", "", fmt.Errorf("无法读取 CPU 使用率")
+			return localize.Encode(localize.New("alert.target.cpu")), "", localize.Error("alert.cpu_read")
 		}
 		if vals[0] >= threshold {
-			return "CPU 使用率", fmt.Sprintf("CPU 使用率当前为 %.1f%%，已超过阈值 %.1f%%", vals[0], threshold), nil
+			return localize.Encode(localize.New("alert.target.cpu")), localize.Encode(localize.New("alert.problem.resource", localize.New("alert.target.cpu"), fmt.Sprintf("%.1f", vals[0]), fmt.Sprintf("%.1f", threshold))), nil
 		}
-		return "CPU 使用率", "", nil
+		return localize.Encode(localize.New("alert.target.cpu")), "", nil
 	case targetID == "memory":
 		vm, err := mem.VirtualMemoryWithContext(ctx)
 		if err != nil {
-			return "内存使用率", "", fmt.Errorf("无法读取内存使用率")
+			return localize.Encode(localize.New("alert.target.memory")), "", localize.Error("alert.memory_read")
 		}
 		if vm.UsedPercent >= threshold {
-			return "内存使用率", fmt.Sprintf("内存使用率当前为 %.1f%%，已超过阈值 %.1f%%", vm.UsedPercent, threshold), nil
+			return localize.Encode(localize.New("alert.target.memory")), localize.Encode(localize.New("alert.problem.resource", localize.New("alert.target.memory"), fmt.Sprintf("%.1f", vm.UsedPercent), fmt.Sprintf("%.1f", threshold))), nil
 		}
-		return "内存使用率", "", nil
+		return localize.Encode(localize.New("alert.target.memory")), "", nil
 	case targetID == "load":
 		avg, err := load.AvgWithContext(ctx)
 		if err != nil {
-			return "系统 1 分钟负载", "", fmt.Errorf("无法读取系统负载")
+			return localize.Encode(localize.New("alert.target.load")), "", localize.Error("alert.load_read")
 		}
 		if avg.Load1 >= threshold {
-			return "系统 1 分钟负载", fmt.Sprintf("系统 1 分钟负载当前为 %.2f，已超过阈值 %.2f", avg.Load1, threshold), nil
+			return localize.Encode(localize.New("alert.target.load")), localize.Encode(localize.New("alert.problem.load", fmt.Sprintf("%.2f", avg.Load1), fmt.Sprintf("%.2f", threshold))), nil
 		}
-		return "系统 1 分钟负载", "", nil
+		return localize.Encode(localize.New("alert.target.load")), "", nil
 	case strings.HasPrefix(targetID, "disk:"):
 		mount := strings.TrimPrefix(targetID, "disk:")
 		usage, err := disk.UsageWithContext(ctx, mount)
 		if err != nil {
-			return "磁盘 " + mount, "", fmt.Errorf("无法读取磁盘 %s 使用率", mount)
+			return localize.Encode(localize.New("alert.target.disk", mount)), "", localize.Error("alert.disk_read", mount)
 		}
-		label := "磁盘 " + mount
+		label := localize.Encode(localize.New("alert.target.disk", mount))
 		if usage.UsedPercent >= threshold {
-			return label, fmt.Sprintf("%s 使用率当前为 %.1f%%，已超过阈值 %.1f%%", label, usage.UsedPercent, threshold), nil
+			return label, localize.Encode(localize.New("alert.problem.resource", localize.New("alert.target.disk_usage", mount), fmt.Sprintf("%.1f", usage.UsedPercent), fmt.Sprintf("%.1f", threshold))), nil
 		}
 		return label, "", nil
 	default:
@@ -136,12 +136,12 @@ func checkResourceTarget(ctx context.Context, targetID string, threshold float64
 func checkDockerTarget(ctx context.Context, targetID string) (string, string, error) {
 	bin, err := executor.LookPath("docker")
 	if err != nil {
-		return targetID, "", fmt.Errorf("未安装 Docker")
+		return targetID, "", localize.Error("alert.docker_missing")
 	}
 	if targetID == "all" {
 		res, err := executor.Run(ctx, 10*time.Second, bin, "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}")
 		if err != nil {
-			return "全部 Docker 容器", "", fmt.Errorf("无法读取 Docker 容器列表")
+			return localize.Encode(localize.New("alert.target.containers")), "", localize.Error("alert.containers_read")
 		}
 		var bad []string
 		for line := range strings.SplitSeq(res.Stdout, "\n") {
@@ -161,13 +161,13 @@ func checkDockerTarget(ctx context.Context, targetID string) (string, string, er
 			}
 		}
 		if len(bad) > 0 {
-			return "全部 Docker 容器", "检测到异常容器：" + strings.Join(bad, "；"), nil
+			return localize.Encode(localize.New("alert.target.containers")), localize.Encode(localize.New("alert.problem.containers_unhealthy", strings.Join(bad, ", "))), nil
 		}
-		return "全部 Docker 容器", "", nil
+		return localize.Encode(localize.New("alert.target.containers")), "", nil
 	}
 	res, err := executor.Run(ctx, 10*time.Second, bin, "inspect", "--format", "{{.State.Status}}\t{{.State.OOMKilled}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}", "--", targetID)
 	if err != nil {
-		return targetID, fmt.Sprintf("Docker 容器 %s 不存在或无法读取状态", targetID), nil
+		return targetID, localize.Encode(localize.New("alert.problem.container_unavailable", targetID)), nil
 	}
 	parts := strings.Split(strings.TrimSpace(res.Stdout), "\t")
 	state := ""
@@ -184,12 +184,12 @@ func checkDockerTarget(ctx context.Context, targetID string) (string, string, er
 	}
 	if state != "running" {
 		if oom == "true" {
-			return targetID, fmt.Sprintf("Docker 容器 %s 已停止运行（触发 OOMKilled）", targetID), nil
+			return targetID, localize.Encode(localize.New("alert.problem.container_oom", targetID)), nil
 		}
-		return targetID, fmt.Sprintf("Docker 容器 %s 当前状态异常：%s", targetID, state), nil
+		return targetID, localize.Encode(localize.New("alert.problem.container_state", targetID, state)), nil
 	}
 	if health == "unhealthy" {
-		return targetID, fmt.Sprintf("Docker 容器 %s 健康检查异常（unhealthy）", targetID), nil
+		return targetID, localize.Encode(localize.New("alert.problem.container_health", targetID)), nil
 	}
 	return targetID, "", nil
 }
@@ -200,24 +200,24 @@ func checkPortOrProcessTarget(ctx context.Context, targetID string) (string, str
 		if procName == "" {
 			return "", "", localize.Error("error.please_select_a_valid_informant")
 		}
-		label := "进程 " + procName
+		label := localize.Encode(localize.New("alert.target.process", procName))
 		procs, err := process.ProcessesWithContext(ctx)
 		if err != nil {
-			return label, "", fmt.Errorf("无法读取进程列表")
+			return label, "", localize.Error("alert.processes_read")
 		}
 		for _, p := range procs {
 			if n, err := p.NameWithContext(ctx); err == nil && strings.EqualFold(strings.TrimSpace(n), procName) {
 				return label, "", nil
 			}
 		}
-		return label, fmt.Sprintf("进程 %s 未运行", procName), nil
+		return label, localize.Encode(localize.New("alert.problem.process_stopped", procName)), nil
 	}
 	rawPort := strings.TrimPrefix(targetID, "tcp:")
 	port, err := strconv.Atoi(strings.TrimSpace(rawPort))
 	if err != nil || port < 1 || port > 65535 {
 		return "", "", localize.Error("error.please_select_a_valid_informant")
 	}
-	label := fmt.Sprintf("TCP 端口 %d", port)
+	label := localize.Encode(localize.New("alert.target.port", port))
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
 	for _, host := range []string{"127.0.0.1", "::1"} {
 		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
@@ -226,14 +226,14 @@ func checkPortOrProcessTarget(ctx context.Context, targetID string) (string, str
 			return label, "", nil
 		}
 	}
-	return label, fmt.Sprintf("本地 %s 监听无响应", label), nil
+	return label, localize.Encode(localize.New("alert.problem.port_unresponsive", localize.StoredArgument(label))), nil
 }
 
 func checkBandwidthTarget(ctx context.Context, targetID string, threshold float64) (string, string, error) {
 	perNIC := targetID != "all"
 	s1, err := gopsnet.IOCountersWithContext(ctx, perNIC)
 	if err != nil {
-		return targetID, "", fmt.Errorf("无法读取网卡流量")
+		return targetID, "", localize.Error("alert.network_read")
 	}
 	timer := time.NewTimer(time.Second)
 	select {
@@ -244,7 +244,7 @@ func checkBandwidthTarget(ctx context.Context, targetID string, threshold float6
 	}
 	s2, err := gopsnet.IOCountersWithContext(ctx, perNIC)
 	if err != nil {
-		return targetID, "", fmt.Errorf("无法读取网卡流量")
+		return targetID, "", localize.Error("alert.network_read")
 	}
 	find := func(list []gopsnet.IOCountersStat) (uint64, uint64, bool) {
 		if !perNIC {
@@ -263,7 +263,7 @@ func checkBandwidthTarget(ctx context.Context, targetID string, threshold float6
 	r1, t1, ok1 := find(s1)
 	r2, t2, ok2 := find(s2)
 	if !ok1 || !ok2 {
-		return targetID, "", fmt.Errorf("未找到网卡 %s", targetID)
+		return targetID, "", localize.Error("alert.interface_missing", targetID)
 	}
 	var rxBytes, txBytes uint64
 	if r2 >= r1 {
@@ -274,12 +274,12 @@ func checkBandwidthTarget(ctx context.Context, targetID string, threshold float6
 	}
 	rxMB := float64(rxBytes) / (1024 * 1024)
 	txMB := float64(txBytes) / (1024 * 1024)
-	label := "全部网卡"
+	label := localize.Encode(localize.New("alert.target.interfaces"))
 	if perNIC {
-		label = "网卡 " + targetID
+		label = localize.Encode(localize.New("alert.target.interface", targetID))
 	}
 	if rxMB >= threshold || txMB >= threshold {
-		return label, fmt.Sprintf("%s 当前带宽 入站 %.2f MB/s / 出站 %.2f MB/s，已超过阈值 %.2f MB/s", label, rxMB, txMB, threshold), nil
+		return label, localize.Encode(localize.New("alert.problem.bandwidth", localize.StoredArgument(label), fmt.Sprintf("%.2f", rxMB), fmt.Sprintf("%.2f", txMB), fmt.Sprintf("%.2f", threshold))), nil
 	}
 	return label, "", nil
 }

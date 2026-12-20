@@ -413,6 +413,9 @@ func (m *Module) handleListCredentials(c *gin.Context) {
 	}
 	out := make([]credentialView, 0, len(rows))
 	for _, row := range rows {
+		if row.ID == "legacy-managed" && row.Name == "兼容凭据" {
+			row.Name = localize.FromRequest(c.Request).Render(localize.New("mcp.credential.legacy"))
+		}
 		out = append(out, toCredentialView(row, ""))
 	}
 	response.OK(c, gin.H{"list": out})

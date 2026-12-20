@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -18,7 +18,7 @@ import {
   type TableColumnsType,
   Grid,
 } from 'antd';
-import { Plus, RotateCw, Settings } from 'lucide-react';
+import { Plus, RotateCw, Settings, Terminal } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useLocation,
@@ -57,7 +57,7 @@ import { executableProjectDialogs } from './ExecutableProjectDialogs';
 import { NodeAddModal, NodeSettingsModal } from './NodeProjectDialogs';
 import { PythonAddModal, PythonSettingsModal } from './PythonProjectDialogs';
 import { ProxyAddModal, ProxySettingsModal } from './ProxyProjectDialogs';
-import WebsiteAdvancedModal from './WebsiteAdvancedModal';
+import PhpCliModal from './PhpCliModal';
 import ApplicationServiceControl from '../apps/ApplicationServiceControl';
 import { useRoutedTab } from '../../hooks/useRoutedTab';
 import RouteNotFound from '../../router/RouteNotFound';
@@ -72,8 +72,8 @@ const projectLabels = {
   python: translate('ui.python_projects'),
   nodejs: translate('ui.node_js_projects'),
   java: translate('ui.java_projects'),
-  dotnet: '.NET 项目',
-  bun: 'Bun 项目',
+  dotnet: bi('.NET 项目', '.NET Projects'),
+  bun: bi('Bun 项目', 'Bun Projects'),
 };
 
 const runtimeNames: Partial<Record<Website['projectType'], string>> = {
@@ -162,7 +162,7 @@ export default function WebsitePage() {
     : undefined;
   const [deleting, setDeleting] = useState<Website>();
   const [backups, setBackups] = useState<Website>();
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [phpCliOpen, setPhpCliOpen] = useState(false);
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [confirmName, setConfirmName] = useState('');
   const [error, setError] = useState('');
@@ -483,6 +483,7 @@ export default function WebsitePage() {
           }
         >
           <Typography.Link
+            type={row.sslEnabled ? undefined : 'warning'}
             onClick={() =>
               setSettings({
                 id: row.id,
@@ -682,11 +683,11 @@ export default function WebsitePage() {
                 </Button>
                 {projectType === 'php' && (
                   <Button
-                    icon={<Settings size={16} strokeWidth={1.9} />}
+                    icon={<Terminal size={16} strokeWidth={1.9} />}
                     disabled={!env.data.manageable}
-                    onClick={() => setAdvancedOpen(true)}
+                    onClick={() => setPhpCliOpen(true)}
                   >
-                    {translate('ui.advanced_settings')}
+                    PHP CLI
                   </Button>
                 )}
                 <ApplicationServiceControl
@@ -942,9 +943,7 @@ export default function WebsitePage() {
           }
         />
       )}
-      {advancedOpen && (
-        <WebsiteAdvancedModal onClose={() => setAdvancedOpen(false)} />
-      )}
+      {phpCliOpen && <PhpCliModal onClose={() => setPhpCliOpen(false)} />}
       <SiteWAFConfigModal
         siteId={wafSite?.id}
         siteName={wafSite?.name}

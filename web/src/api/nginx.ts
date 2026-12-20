@@ -56,3 +56,54 @@ export const nginxErrorLog = () =>
     files: { path: string; content: string; notice: string }[];
     notice: string;
   }>('/api/software/nginx/error-log', { silentError: true });
+
+export type OpenRestyLoad = {
+  running: boolean;
+  activeConnections: number | null;
+  accepts: number | null;
+  handled: number | null;
+  requests: number | null;
+  reading: number | null;
+  writing: number | null;
+  waiting: number | null;
+  qps: number | null;
+  uptimeSeconds: number | null;
+  workers: number;
+  workerCpuPercent: number;
+  workerMemoryBytes: number;
+  stubStatusAvailable: boolean;
+};
+
+export type OpenRestyPerformanceValues = Partial<
+  Record<
+    | 'worker_processes'
+    | 'worker_rlimit_nofile'
+    | 'worker_connections'
+    | 'keepalive_timeout'
+    | 'server_tokens'
+    | 'client_max_body_size'
+    | 'server_names_hash_bucket_size'
+    | 'client_header_buffer_size'
+    | 'client_body_buffer_size',
+    string
+  >
+>;
+
+export const openrestyLoad = () =>
+  request<OpenRestyLoad>('/api/software/openresty/load', { silentError: true });
+
+export const openrestyPerformance = () =>
+  request<{
+    values: OpenRestyPerformanceValues;
+    revision: string;
+    path: string;
+  }>('/api/software/openresty/performance', { silentError: true });
+
+export const saveOpenrestyPerformance = (
+  values: OpenRestyPerformanceValues,
+  revision: string,
+) =>
+  request('/api/software/openresty/performance', {
+    method: 'PUT',
+    data: { values, revision },
+  });

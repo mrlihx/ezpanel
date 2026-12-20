@@ -178,16 +178,6 @@ func ValidatePHPValues(kind string, values map[string]string, current map[string
 	return nil
 }
 
-func (m *Manager) PHPInfo(ctx context.Context, id string) (string, error) {
-	result, err := m.docker(ctx, 15*time.Second, "exec", "ezpanel-"+id, "php", "-c", m.phpDirectory(id)+"/php.ini", "-r", "phpinfo(INFO_GENERAL | INFO_CONFIGURATION | INFO_MODULES);")
-	if err != nil {
-		return "", err
-	}
-	if result.Truncated {
-		return "", localize.Error("error.php_information_exceeding_1mib_limit")
-	}
-	return result.Stdout, nil
-}
 func (m *Manager) PHPExtensions(ctx context.Context, id string) ([]PHPExtension, error) {
 	result, err := m.docker(ctx, 15*time.Second, "exec", "ezpanel-"+id, "php", "-c", m.phpDirectory(id)+"/php.ini", "-r", `$r=[];$seen=[];foreach(array_merge(get_loaded_extensions(),get_loaded_extensions(true)) as $n){if(isset($seen[$n]))continue;$seen[$n]=true;$r[]=array('name'=>$n,'version'=>phpversion($n)?:'');}echo json_encode($r);`)
 	if err != nil {

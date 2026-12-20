@@ -42,7 +42,7 @@ func (m *Module) saveCloudflaredConfig(c *gin.Context) {
 	}
 	cfg, err := m.packages.SaveCloudflaredConfig(c.Request.Context(), in.Token, in.ClearToken, in.ExtraArgs, in.Restart)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	response.OK(c, cfg)
@@ -67,7 +67,7 @@ func (m *Module) tailscaleUp(c *gin.Context) {
 	}
 	st, err := m.packages.TailscaleUp(c.Request.Context(), in)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, st)
@@ -79,7 +79,7 @@ func (m *Module) tailscaleDown(c *gin.Context) {
 	}
 	st, err := m.packages.TailscaleDown(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, st)
@@ -91,7 +91,7 @@ func (m *Module) tailscaleLogout(c *gin.Context) {
 	}
 	st, err := m.packages.TailscaleLogout(c.Request.Context())
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, st)

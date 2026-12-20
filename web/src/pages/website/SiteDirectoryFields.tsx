@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { useState } from 'react';
 import { Button, Form, Input, Space } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
@@ -37,7 +37,7 @@ export default function SiteDirectoryFields({
           label={
             project
               ? translate('ui.catalogue_of_items')
-              : translate('ui.root_directory')
+              : bi('网站根目录', 'Website Root')
           }
           required
         >

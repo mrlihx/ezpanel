@@ -3,7 +3,8 @@ package domain
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
+
 	"strings"
 	"time"
 )
@@ -99,40 +100,40 @@ func validateCredentials(provider string, creds ProviderCredentials) error {
 	switch provider {
 	case ProviderCloudflare:
 		if strings.TrimSpace(creds.APIToken) == "" {
-			return errors.New("请填写 Cloudflare API Token")
+			return localize.Error("domain.cloudflare_token_required")
 		}
 	case ProviderAliyun:
 		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
-			return errors.New("请填写阿里云 AccessKey ID 与 AccessKey Secret")
+			return localize.Error("domain.aliyun_credentials_required")
 		}
 	case ProviderHuaweiCloud:
 		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
-			return errors.New("请填写华为云 Access Key ID（AK）与 Secret Access Key（SK）")
+			return localize.Error("domain.huawei_credentials_required")
 		}
 	case ProviderVolcengine:
 		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
-			return errors.New("请填写火山引擎 AccessKey ID 与 Secret Access Key")
+			return localize.Error("domain.volcengine_credentials_required")
 		}
 	case ProviderBaiduYun:
 		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.AccessKeySecret) == "" {
-			return errors.New("请填写百度云 Access Key（AK）与 Secret Key（SK）")
+			return localize.Error("domain.baidu_credentials_required")
 		}
 	case ProviderDNSPod:
 		if dnspodUsesAPIKey(creds) {
 			if strings.TrimSpace(creds.SecretID) == "" || strings.TrimSpace(creds.SecretKey) == "" {
-				return errors.New("请填写腾讯云 API SecretId 与 SecretKey")
+				return localize.Error("domain.tencent_credentials_required")
 			}
 		} else {
 			if strings.TrimSpace(creds.TokenID) == "" || strings.TrimSpace(creds.Token) == "" {
-				return errors.New("请填写腾讯云 DNSPod Token ID 与 Token")
+				return localize.Error("domain.dnspod_credentials_required")
 			}
 		}
 	case ProviderTencentCloud:
 		if strings.TrimSpace(creds.SecretID) == "" || strings.TrimSpace(creds.SecretKey) == "" {
-			return errors.New("请填写腾讯云 API SecretId 与 SecretKey")
+			return localize.Error("domain.tencent_credentials_required")
 		}
 	default:
-		return errors.New("不支持的服务商类型")
+		return localize.Error("domain.provider_unsupported")
 	}
 	return nil
 }

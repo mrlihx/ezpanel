@@ -15,7 +15,7 @@ func (m *Manager) DatabaseInstanceLog(ctx context.Context, id string, row Databa
 	if path == "" || path == "stderr" {
 		result, err := m.ReadContainerLog(ctx, row.ContainerID)
 		body := result.Stdout + result.Stderr
-		return logview.Text{Path: "容器日志", Content: strings.ToValidUTF8(body, "�"), Size: int64(len(body)), Truncated: result.Truncated}, err
+		return logview.Text{Path: localize.InContext(ctx).Render(localize.New("database.logs.container")), Content: strings.ToValidUTF8(body, "�"), Size: int64(len(body)), Truncated: result.Truncated}, err
 	}
 	if local := m.mountedDatabaseLogPath(id, row, path); local != "" {
 		out, err := logview.ReadRecent(local, logview.DefaultRecentAge, logview.DefaultRecentMaxBytes)

@@ -11,7 +11,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"ezpanel/internal/localize"
+
 	"io"
 	"net/http"
 	"net/url"
@@ -47,14 +48,14 @@ func (m *Module) newDeliveryHTTPClient(verifyTLS bool, timeout time.Duration) (*
 	return client, transport.CloseIdleConnections
 }
 
-func wrapDeliveryNetErr(channelName string, err error) error {
+func wrapDeliveryNetErr(channelCode string, err error) error {
 	switch {
 	case errors.Is(err, errDeliveryPanel):
 		return errDeliveryPanel
 	case errors.Is(err, errDeliveryMetadata):
 		return errDeliveryMetadata
 	default:
-		return fmt.Errorf("%s连接失败，请检查网络或地址配置", channelName)
+		return localize.Error("alert.delivery_connection_failed", localize.New(channelCode))
 	}
 }
 
@@ -176,19 +177,19 @@ func (m *Module) sendWeCom(ctx context.Context, s channelSettings, title, messag
 	defer cleanup()
 	res, err := client.Do(req)
 	if err != nil {
-		return wrapDeliveryNetErr("企业微信", err)
+		return wrapDeliveryNetErr("alert.channel.wecom", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("企业微信返回 HTTP %d，请检查 Webhook 地址", res.StatusCode)
+		return localize.Error("alert.webhook_http", localize.New("alert.channel.wecom"), res.StatusCode)
 	}
 	var resp struct {
 		ErrCode int    `json:"errcode"`
 		ErrMsg  string `json:"errmsg"`
 	}
 	if err := json.Unmarshal(raw, &resp); err == nil && resp.ErrCode != 0 {
-		return fmt.Errorf("企业微信返回错误（%d）: %s", resp.ErrCode, resp.ErrMsg)
+		return localize.Error("alert.provider_error", localize.New("alert.channel.wecom"), resp.ErrCode, resp.ErrMsg)
 	}
 	return nil
 }
@@ -207,7 +208,7 @@ func signDingTalk(secret string, tsMilli int64) (timestamp, sign string) {
 func (m *Module) sendDingTalk(ctx context.Context, s channelSettings, title, message string) error {
 	u, err := url.Parse(s.URL)
 	if err != nil {
-		return fmt.Errorf("钉钉 Webhook 地址无效")
+		return localize.Error("alert.dingtalk_url_invalid")
 	}
 	if secret := strings.TrimSpace(s.SignSecret); secret != "" {
 		ts, sign := signDingTalk(secret, time.Now().UnixMilli())
@@ -280,19 +281,19 @@ func (m *Module) sendDingTalk(ctx context.Context, s channelSettings, title, mes
 	defer cleanup()
 	res, err := client.Do(req)
 	if err != nil {
-		return wrapDeliveryNetErr("钉钉", err)
+		return wrapDeliveryNetErr("alert.channel.dingtalk", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("钉钉返回 HTTP %d，请检查 Webhook 地址", res.StatusCode)
+		return localize.Error("alert.webhook_http", localize.New("alert.channel.dingtalk"), res.StatusCode)
 	}
 	var resp struct {
 		ErrCode int    `json:"errcode"`
 		ErrMsg  string `json:"errmsg"`
 	}
 	if err := json.Unmarshal(raw, &resp); err == nil && resp.ErrCode != 0 {
-		return fmt.Errorf("钉钉返回错误（%d）: %s", resp.ErrCode, resp.ErrMsg)
+		return localize.Error("alert.provider_error", localize.New("alert.channel.dingtalk"), resp.ErrCode, resp.ErrMsg)
 	}
 	return nil
 }
@@ -374,12 +375,12 @@ func (m *Module) sendFeishu(ctx context.Context, s channelSettings, title, messa
 	defer cleanup()
 	res, err := client.Do(req)
 	if err != nil {
-		return wrapDeliveryNetErr("飞书", err)
+		return wrapDeliveryNetErr("alert.channel.feishu", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("飞书返回 HTTP %d，请检查 Webhook 地址", res.StatusCode)
+		return localize.Error("alert.webhook_http", localize.New("alert.channel.feishu"), res.StatusCode)
 	}
 	var resp struct {
 		Code          int    `json:"code"`
@@ -389,10 +390,10 @@ func (m *Module) sendFeishu(ctx context.Context, s channelSettings, title, messa
 	}
 	if err := json.Unmarshal(raw, &resp); err == nil {
 		if resp.Code != 0 {
-			return fmt.Errorf("飞书返回错误（%d）: %s", resp.Code, resp.Msg)
+			return localize.Error("alert.provider_error", localize.New("alert.channel.feishu"), resp.Code, resp.Msg)
 		}
 		if resp.StatusCode != 0 {
-			return fmt.Errorf("飞书返回错误（%d）: %s", resp.StatusCode, resp.StatusMessage)
+			return localize.Error("alert.provider_error", localize.New("alert.channel.feishu"), resp.StatusCode, resp.StatusMessage)
 		}
 	}
 	return nil
@@ -451,12 +452,12 @@ func (m *Module) fetchClawbotQRCode(ctx context.Context, apiBase string, verifyT
 	defer cleanup()
 	res, err := client.Do(req)
 	if err != nil {
-		return clawbotQRCodeResult{}, wrapDeliveryNetErr("微信 ClawBot", err)
+		return clawbotQRCodeResult{}, wrapDeliveryNetErr("alert.channel.weixin", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return clawbotQRCodeResult{}, fmt.Errorf("获取微信 ClawBot 二维码失败（HTTP %d）", res.StatusCode)
+		return clawbotQRCodeResult{}, localize.Error("alert.weixin_qr_http", res.StatusCode)
 	}
 	var resp struct {
 		QRCode           string `json:"qrcode"`
@@ -465,13 +466,13 @@ func (m *Module) fetchClawbotQRCode(ctx context.Context, apiBase string, verifyT
 		ErrMsg           string `json:"errmsg"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return clawbotQRCodeResult{}, fmt.Errorf("解析微信 ClawBot 二维码响应失败")
+		return clawbotQRCodeResult{}, localize.Error("alert.weixin_qr_parse")
 	}
 	if resp.Ret != 0 {
-		return clawbotQRCodeResult{}, fmt.Errorf("微信 ClawBot 返回错误（%d）: %s", resp.Ret, resp.ErrMsg)
+		return clawbotQRCodeResult{}, localize.Error("alert.provider_error", localize.New("alert.channel.weixin"), resp.Ret, resp.ErrMsg)
 	}
 	if resp.QRCode == "" || resp.QRCodeImgContent == "" {
-		return clawbotQRCodeResult{}, fmt.Errorf("微信 ClawBot 未返回有效二维码")
+		return clawbotQRCodeResult{}, localize.Error("alert.weixin_qr_empty")
 	}
 	return clawbotQRCodeResult{
 		QRCode:           resp.QRCode,
@@ -504,12 +505,12 @@ func (m *Module) pollClawbotQRCodeStatus(ctx context.Context, apiBase, qrcode st
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
 			return clawbotQRStatusResult{Status: "wait"}, nil
 		}
-		return clawbotQRStatusResult{}, wrapDeliveryNetErr("微信 ClawBot", err)
+		return clawbotQRStatusResult{}, wrapDeliveryNetErr("alert.channel.weixin", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return clawbotQRStatusResult{}, fmt.Errorf("查询扫码状态失败（HTTP %d）", res.StatusCode)
+		return clawbotQRStatusResult{}, localize.Error("alert.weixin_qr_status_http", res.StatusCode)
 	}
 	var resp struct {
 		Status      string `json:"status"`
@@ -519,7 +520,7 @@ func (m *Module) pollClawbotQRCodeStatus(ctx context.Context, apiBase, qrcode st
 		BaseURL     string `json:"baseurl"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return clawbotQRStatusResult{}, fmt.Errorf("解析扫码状态失败")
+		return clawbotQRStatusResult{}, localize.Error("alert.weixin_qr_status_parse")
 	}
 	if resp.Status == "" {
 		resp.Status = "wait"
@@ -563,12 +564,12 @@ func (m *Module) fetchClawbotSession(ctx context.Context, apiBase, botToken, syn
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
 			return clawbotSessionResult{SyncCursor: syncCursor}, nil
 		}
-		return clawbotSessionResult{}, wrapDeliveryNetErr("微信 ClawBot", err)
+		return clawbotSessionResult{}, wrapDeliveryNetErr("alert.channel.weixin", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 2<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return clawbotSessionResult{}, fmt.Errorf("同步微信 ClawBot 会话失败（HTTP %d）", res.StatusCode)
+		return clawbotSessionResult{}, localize.Error("alert.weixin_sync_http", res.StatusCode)
 	}
 	var resp struct {
 		Ret           int    `json:"ret"`
@@ -581,17 +582,17 @@ func (m *Module) fetchClawbotSession(ctx context.Context, apiBase, botToken, syn
 		} `json:"msgs"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return clawbotSessionResult{}, fmt.Errorf("解析微信 ClawBot 会话响应失败")
+		return clawbotSessionResult{}, localize.Error("alert.weixin_sync_parse")
 	}
 	if resp.Ret == -14 || (resp.ErrCode != nil && *resp.ErrCode == -14) {
-		return clawbotSessionResult{}, fmt.Errorf("微信 ClawBot 登录态已过期，请重新扫码绑定")
+		return clawbotSessionResult{}, localize.Error("alert.weixin_expired")
 	}
 	if resp.Ret != 0 || (resp.ErrCode != nil && *resp.ErrCode != 0) {
 		code := resp.Ret
 		if resp.ErrCode != nil && *resp.ErrCode != 0 {
 			code = *resp.ErrCode
 		}
-		return clawbotSessionResult{}, fmt.Errorf("微信 ClawBot 返回错误（%d）: %s", code, resp.ErrMsg)
+		return clawbotSessionResult{}, localize.Error("alert.provider_error", localize.New("alert.channel.weixin"), code, resp.ErrMsg)
 	}
 
 	out := clawbotSessionResult{SyncCursor: syncCursor}
@@ -666,12 +667,12 @@ func (m *Module) postClawbotMessage(ctx context.Context, apiBase string, s chann
 	defer cleanup()
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, "", wrapDeliveryNetErr("微信 ClawBot", err)
+		return 0, "", wrapDeliveryNetErr("alert.channel.weixin", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return 0, "", fmt.Errorf("微信 ClawBot 返回 HTTP %d，请检查 Bot Token 与接收用户 ID", res.StatusCode)
+		return 0, "", localize.Error("alert.weixin_send_http", res.StatusCode)
 	}
 	var resp struct {
 		Ret     int    `json:"ret"`
@@ -724,13 +725,13 @@ func (m *Module) sendWeixinClawbot(ctx context.Context, item channel, s channelS
 		}
 	}
 	if code == -14 {
-		return fmt.Errorf("微信 ClawBot 登录态已过期，请重新扫码绑定")
+		return localize.Error("alert.weixin_expired")
 	}
 	if code == -2 {
-		return fmt.Errorf("微信 ClawBot 会话上下文缺失或已过期（%s），请先在微信中向机器人发送任意消息后点击「同步会话」", errmsg)
+		return localize.Error("alert.weixin_context_missing", errmsg)
 	}
 	if code != 0 {
-		return fmt.Errorf("微信 ClawBot 返回错误（%d）: %s", code, errmsg)
+		return localize.Error("alert.provider_error", localize.New("alert.channel.weixin"), code, errmsg)
 	}
 	return nil
 }

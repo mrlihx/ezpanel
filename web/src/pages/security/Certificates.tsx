@@ -1,3 +1,4 @@
+import { bi } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -179,7 +180,7 @@ export default function Certificates() {
           },
           {
             key: 'brands',
-            label: '证书品牌',
+            label: bi('证书品牌', 'CA Brands'),
             children: <CertificateBrands />,
           },
         ]}

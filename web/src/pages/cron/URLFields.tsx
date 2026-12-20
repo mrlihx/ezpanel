@@ -13,7 +13,8 @@ import {
 } from 'antd';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { testCronURL, type CronInput } from '../../api/cron';
-import { MONO_FONT, SPACING, TERMINAL_COLORS } from '../../styles/tokens';
+import LogText from '../../components/LogText';
+import { SPACING } from '../../styles/tokens';
 
 export default function URLFields() {
   const form = Form.useFormInstance<CronInput>();
@@ -161,21 +162,17 @@ export default function URLFields() {
           <Typography.Text strong>
             {translate('ui.response_content')}
           </Typography.Text>
-          <pre
+          <LogText
+            follow={false}
             style={{
               maxHeight: '45vh',
-              overflow: 'auto',
-              whiteSpace: 'pre-wrap',
-              overflowWrap: 'anywhere',
-              fontFamily: MONO_FONT,
               padding: SPACING.md,
+              paddingTop: 42,
               borderRadius: 6,
-              background: TERMINAL_COLORS.background,
-              color: TERMINAL_COLORS.foreground,
             }}
           >
             {result.body || translate('ui.no_response_at_this_time')}
-          </pre>
+          </LogText>
           {result.truncated && (
             <Typography.Text type="secondary">
               {translate('ui.the_response_content_is_shown_in_front_of')}

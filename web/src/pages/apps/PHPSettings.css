@@ -38,3 +38,8 @@
 .php-extension-settings > .content-sized-table .ant-table-content {
   max-height: 100%;
 }
+
+.phpinfo-descriptions table {
+  table-layout: fixed;
+  width: 100%;
+}

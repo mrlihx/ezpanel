@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -338,7 +338,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
             },
           },
           {
-            title: '证书',
+            title: bi('证书', 'SSL'),
             dataIndex: 'lastCertDays',
             width: 72,
             render: (days: number | null, row) => {
@@ -382,7 +382,7 @@ export default function AlertUptime({ active }: { active: boolean }) {
                       loading={checkingId === row.id}
                       onClick={() => void handleCheck(row)}
                     >
-                      检测
+                      {bi('检测', 'Check')}
                     </Button>
                   </Tooltip>
                 )}

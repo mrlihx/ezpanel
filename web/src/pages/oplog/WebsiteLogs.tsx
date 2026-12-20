@@ -269,6 +269,8 @@ function SiteLogs({
               <WebsiteLogContent
                 key={kind}
                 content={query.data?.content}
+                downloadPath={query.data?.path}
+                downloadSize={query.data?.size}
                 loading={query.isFetching}
                 truncated={query.data?.truncated}
                 dark

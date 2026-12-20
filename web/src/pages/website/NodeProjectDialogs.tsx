@@ -51,6 +51,8 @@ export function NodeSettingsModal(props: ProjectSettingsProps) {
     { key: 'ssl' },
     { key: 'redirect' },
     { key: 'extras' },
+    { key: 'traffic-limit' },
+    { key: 'hotlink' },
     { key: 'dependencies', label: translate('ui.module_management') },
     { key: 'runtime-load' },
     { key: 'runtime-service' },

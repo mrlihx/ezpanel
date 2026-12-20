@@ -2,6 +2,7 @@ package website
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -110,6 +111,11 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/:id/diagnose", m.diagnoseSite)
 	r.GET("/:id/extras", m.getExtras)
 	r.PUT("/:id/extras", m.saveExtras)
+	r.PUT("/:id/traffic-limit", m.saveTrafficLimit)
+	r.PUT("/:id/hotlink", m.saveHotlink)
+	r.GET("/:id/subdirs", m.listSiteSubdirs)
+	r.PUT("/:id/run-directory", m.saveRunDirectory)
+	r.PUT("/:id/maintenance", m.toggleMaintenance)
 }
 func failure(c *gin.Context, e error) {
 	event, _ := localize.ErrorEvent(e)
@@ -222,6 +228,22 @@ func (m *Module) list(c *gin.Context) {
 	if err := m.db.Select("id, root").Where("root <> ?", "").Find(&allRoots).Error; err != nil {
 		allRoots = nil
 	}
+	maintenanceMap := map[string]bool{}
+	if len(ids) > 0 {
+		keys := make([]string, len(ids))
+		for i, id := range ids {
+			keys[i] = websiteExtrasSettingPrefix + id
+		}
+		var extrasRows []store.Setting
+		if m.db.Where("key IN ?", keys).Find(&extrasRows).Error == nil {
+			for _, s := range extrasRows {
+				var ex WebsiteExtras
+				if json.Unmarshal([]byte(s.Value), &ex) == nil && ex.MaintenanceEnabled {
+					maintenanceMap[strings.TrimPrefix(s.Key, websiteExtrasSettingPrefix)] = true
+				}
+			}
+		}
+	}
 	items := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
 		projectRunning := projectStates[row.ID].Running
@@ -229,8 +251,11 @@ func (m *Module) list(c *gin.Context) {
 		if row.RuntimeVersion != "" {
 			item["runtimeRunning"] = projectRunning
 		}
+		item["maintenanceEnabled"] = maintenanceMap[row.ID]
 		item["backupCount"] = backups[row.ID]
-		item["dailyTraffic"], item["trafficNotice"] = m.dailyTraffic(row.ID, siteLogDirectory(row))
+		bytes, reason := m.dailyTraffic(row.ID, siteLogDirectory(row))
+		item["dailyTraffic"] = bytes
+		item["trafficNotice"] = localize.FromRequest(c.Request).Label(reason, "")
 		items = append(items, item)
 	}
 	response.OK(c, gin.H{"list": items, "total": total})
@@ -253,6 +278,9 @@ func (m *Module) detail(c *gin.Context) {
 	row, ok := m.row(c)
 	if ok {
 		out := m.view(row, m.running(c.Request.Context()), localize.FromRequest(c.Request))
+		if ex, err := m.loadWebsiteExtras(row.ID); err == nil {
+			out["maintenanceEnabled"] = ex.MaintenanceEnabled
+		}
 		out["logDirectory"] = filepath.Join(siteLogRoot, siteLogDirectory(row))
 		if row.RuntimeVersion != "" {
 			c.Header("Cache-Control", "no-store")
@@ -350,7 +378,7 @@ func prepareRoot(row *store.Website, siteRoot, oldRoot string, defaultIndex ...s
 		cleanup()
 		return func() {}, localize.Error("error.default_page_creation_failed_please_checkpoint_directory")
 	}
-	content := defaultPageTemplates["index"]
+	content := defaultPageHTML("index", localize.Chinese)
 	if len(defaultIndex) > 0 && defaultIndex[0] != "" {
 		content = defaultIndex[0]
 	}
@@ -396,7 +424,7 @@ func (m *Module) create(c *gin.Context) {
 	if row.RuntimeEnvironment != "" {
 		row.Enabled = false
 	}
-	cleanup, e := prepareRoot(&row, m.cfg.Current().SiteRoot, "", m.readDefaultPage("index"))
+	cleanup, e := prepareRoot(&row, m.cfg.Current().SiteRoot, "", m.readDefaultPage("index", localize.FromRequest(c.Request)))
 	if e != nil {
 		failure(c, e)
 		return
@@ -455,7 +483,7 @@ func (m *Module) update(c *gin.Context) {
 	if row.Root != old.Root {
 		row.RootCreatedByPanel = false
 	}
-	cleanup, e := prepareRoot(&row, m.cfg.Current().SiteRoot, old.Root, m.readDefaultPage("index"))
+	cleanup, e := prepareRoot(&row, m.cfg.Current().SiteRoot, old.Root, m.readDefaultPage("index", localize.FromRequest(c.Request)))
 	if e != nil {
 		failure(c, e)
 		return
@@ -836,10 +864,10 @@ func (m *Module) delete(c *gin.Context) {
 
 func (m *Module) deleteRecord(row store.Website) error {
 	if err := m.db.Transaction(func(tx *gorm.DB) error {
-		if e := store.DisableTargetJobs(tx, "backup_site", row.ID, "", "静态网站已删除"); e != nil {
+		if e := store.DisableTargetJobs(tx, "backup_site", row.ID, "", "cron.target.site_deleted"); e != nil {
 			return e
 		}
-		if e := store.DisableTargetJobs(tx, "restart_project", row.ID, "", "项目已删除"); e != nil {
+		if e := store.DisableTargetJobs(tx, "restart_project", row.ID, "", "cron.target.project_deleted"); e != nil {
 			return e
 		}
 		if e := tx.Delete(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID}).Error; e != nil {

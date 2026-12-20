@@ -29,9 +29,9 @@ import (
 const (
 	maxBundleBytes     = 8 << 20
 	githubCatalogRoot  = "https://raw.githubusercontent.com/mrlihx/ezpanel/catalog-data/"
-	giteeCatalogRoot   = "https://gitee.com/api/v5/repos/mrlihx/ezpanel/contents/"
+	giteeCatalogRoot   = "https://gitee.com/mrlihx/ezpanel/raw/catalog-data/"
 	githubCatalogIndex = githubCatalogRoot + "index.json"
-	giteeCatalogIndex  = giteeCatalogRoot + "index.json?ref=catalog-data"
+	giteeCatalogIndex  = giteeCatalogRoot + "index.json"
 )
 
 type envelope struct {
@@ -299,17 +299,6 @@ func fetchCatalog(ctx context.Context, url string) ([]byte, error) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return nil, localize.Error("error.directory_server_returns_http", fmt.Sprintf("%d", res.StatusCode))
-	}
-	if strings.HasPrefix(url, giteeCatalogRoot) {
-		// Gitee 的内容接口将文件字节封装为 Base64。
-		var file struct {
-			Encoding string `json:"encoding"`
-			Content  []byte `json:"content"`
-		}
-		if err := json.NewDecoder(io.LimitReader(res.Body, 2*maxBundleBytes)).Decode(&file); err != nil || file.Encoding != "base64" || len(file.Content) == 0 || len(file.Content) > maxBundleBytes {
-			return nil, localize.Error("error.gitee_directory_file_response_invalid")
-		}
-		return file.Content, nil
 	}
 	return readLimited(res.Body)
 }

@@ -102,6 +102,14 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 			return "website", withBracket("audit.change_website_re_direction_rules", site), false
 		case strings.HasSuffix(path, "/extras"):
 			return "website", withBracket("audit.modify_website_advanced_and_maintenance_settings", site), false
+		case strings.HasSuffix(path, "/traffic-limit"):
+			return "website", withBracket("audit.website_traffic_limit", site), false
+		case strings.HasSuffix(path, "/hotlink"):
+			return "website", withBracket("audit.website_hotlink", site), false
+		case strings.HasSuffix(path, "/run-directory"):
+			return "website", withBracket("audit.website_run_directory", site), false
+		case strings.HasSuffix(path, "/maintenance"):
+			return "website", withBracket("audit.website_maintenance", site), false
 		case strings.HasSuffix(path, "/fix-permissions"):
 			return "website", withBracket("audit.fix_site_directory_privileges", site), false
 		case strings.HasSuffix(path, "/logs") && method == "DELETE":
@@ -654,11 +662,11 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 	if module == "sysinfo" {
 		switch {
 		case path == "/api/toolbox/monitor" && method == "PUT":
-			return "toolbox", withBracket("audit.sysinfo.monitor_settings", name), false
+			return "toolbox", localize.Encode(localize.New("audit.sysinfo.monitor_settings.details", localize.StoredArgument(name))), false
 		case path == "/api/toolbox/monitor/history" && method == "DELETE":
 			return "toolbox", localize.Encode(localize.New("audit.sysinfo.monitor_clear")), false
 		case path == "/api/toolbox/monitor/report" && method == "PUT":
-			return "toolbox", withBracket("audit.sysinfo.monitor_report_save", name), false
+			return "toolbox", localize.Encode(localize.New("audit.sysinfo.monitor_report_save.details", localize.StoredArgument(name))), false
 		case path == "/api/toolbox/monitor/report/test" && method == "POST":
 			return "toolbox", localize.Encode(localize.New("audit.sysinfo.monitor_report_test")), false
 		case path == "/api/sysinfo/panel-update/check":
@@ -682,20 +690,20 @@ func classifyAudit(c *gin.Context, module, method, action, name string) (auditMo
 		switch {
 		case path == "/api/backups/channels" && method == "POST":
 			if channelName != "" {
-				return "settings", "新增备份渠道 [" + channelName + "]", false
+				return "settings", withBracket("audit.backup_channel.create", channelName), false
 			}
-			return "settings", "新增备份渠道", false
+			return "settings", withBracket("audit.backup_channel.create", ""), false
 		case path == "/api/backups/channels/test" && method == "POST":
-			return "settings", "测试备份渠道连接", false
+			return "settings", withBracket("audit.backup_channel.test", ""), false
 		case method == "PUT":
 			if channelName != "" {
-				return "settings", "修改备份渠道 [" + channelName + "]", false
+				return "settings", withBracket("audit.backup_channel.update", channelName), false
 			}
-			return "settings", "修改备份渠道", false
+			return "settings", withBracket("audit.backup_channel.update", ""), false
 		case method == "PATCH":
-			return "settings", "切换备份渠道状态 [" + channelName + "]", false
+			return "settings", withBracket("audit.backup_channel.toggle", channelName), false
 		case method == "DELETE":
-			return "settings", "删除备份渠道 [" + channelName + "]", false
+			return "settings", withBracket("audit.backup_channel.delete", channelName), false
 		}
 	}
 
@@ -727,7 +735,7 @@ func isAppConfigRoute(module, path string) bool {
 	}
 	for _, seg := range []string{
 		"/settings", "/options", "/port", "/remote-access",
-		"/config", "/extensions", "/php/", "/nginx/",
+		"/config", "/extensions", "/php/", "/nginx/", "/openresty/",
 		"/frp/", "/ftp/", "/clamav/", "/rsync/", "/supervisor/", "/phpmyadmin/", "/syncthing/",
 	} {
 		if strings.Contains(path, seg) {
@@ -770,7 +778,10 @@ func formatAppConfigTarget(c *gin.Context, method, path, name string) string {
 		return withBracket("audit.modify_application_port", appName)
 	case strings.HasSuffix(path, "/remote-access"):
 		return withBracket("audit.modify_remote_access_settings", appName)
-	case strings.HasSuffix(path, "/options"):
+	case strings.HasSuffix(path, "/options") || strings.HasSuffix(path, "/performance"):
+		if appName == "" && strings.Contains(path, "/openresty/") {
+			appName = "OpenResty"
+		}
 		return withBracket("audit.adjust_applied_performance_parameters", appName)
 	case strings.HasSuffix(path, "/settings") || strings.Contains(path, "/config"):
 		return withBracket("audit.modify_application_profile", appName)

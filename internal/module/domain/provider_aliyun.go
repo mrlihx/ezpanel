@@ -8,7 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"ezpanel/internal/localize"
+
 	"io"
 	"net/http"
 	"net/url"
@@ -90,7 +91,7 @@ func (c *aliyunClient) call(ctx context.Context, action string, extra map[string
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("阿里云 DNS 请求失败: %w", err)
+		return localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.aliyun"), err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -104,13 +105,13 @@ func (c *aliyunClient) call(ctx context.Context, action string, extra map[string
 	_ = json.Unmarshal(data, &errResp)
 	if errResp.Code != "" || resp.StatusCode >= 400 {
 		if errResp.Message != "" {
-			return fmt.Errorf("阿里云 DNS 错误 (%s): %s", errResp.Code, errResp.Message)
+			return localize.Error("domain.provider.error", localize.New("domain.provider.aliyun"), errResp.Code, errResp.Message)
 		}
-		return fmt.Errorf("阿里云 DNS 请求失败 (HTTP %d)", resp.StatusCode)
+		return localize.Error("domain.provider.http", localize.New("domain.provider.aliyun"), resp.StatusCode)
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("阿里云 DNS 响应解析失败: %w", err)
+			return localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.aliyun"), err)
 		}
 	}
 	return nil

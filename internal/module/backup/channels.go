@@ -216,7 +216,7 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 	fingerprint := ""
 	if in.Protocol == "s3" {
 		if endpoint.Path != "" && endpoint.Path != "/" {
-			return channelTarget{}, errors.New("S3 Endpoint 请填写服务根地址（不含路径与存储桶名），例如 https://oss-cn-hangzhou.aliyuncs.com")
+			return channelTarget{}, localize.Error("backup.s3.endpoint_root")
 		}
 		endpoint.Path, endpoint.RawPath = "", ""
 		bucket, err := normalizeS3Bucket(in.Bucket)
@@ -281,7 +281,7 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 		in.Password = password
 	}
 	if in.Protocol == "s3" && in.Password == "" {
-		return channelTarget{}, errors.New("请填写 Secret Access Key")
+		return channelTarget{}, localize.Error("backup.s3.secret_required")
 	}
 	row := backupChannel{ID: old.ID, Name: in.Name, Protocol: in.Protocol, Endpoint: endpoint.String(), Username: in.Username, Fingerprint: fingerprint, Enabled: in.Enabled}
 	return channelTarget{backupChannel: row, url: endpoint, password: in.Password, storage: s, unsaved: true}, nil

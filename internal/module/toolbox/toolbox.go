@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -181,7 +182,13 @@ func (m *Module) read(c *gin.Context) {
 				servers = strings.Fields(strings.TrimPrefix(line, "DNS="))
 			}
 		}
-		data = gin.H{"servers": servers, "content": string(b), "providers": dnsProviders}
+		locale := localize.FromRequest(c.Request)
+		providers := slices.Clone(dnsProviders)
+		for i := range providers {
+			provider := &providers[i]
+			provider.Name = locale.Label("toolbox.provider.dns."+provider.ID, provider.Name)
+		}
+		data = gin.H{"servers": servers, "content": string(b), "providers": providers}
 	case "swap":
 		b, err := os.ReadFile("/proc/swaps")
 		if err != nil {
@@ -226,7 +233,7 @@ func (m *Module) read(c *gin.Context) {
 		e = err
 		data = gin.H{"content": string(b), "revision": revision(b), "path": "/etc/hosts"}
 	case "mirrors":
-		data, e = m.readMirrors()
+		data, e = m.readMirrors(localize.FromRequest(c.Request))
 	case "commands":
 		var row store.Setting
 		err := m.db.Where("key = ?", "toolbox.commands").First(&row).Error

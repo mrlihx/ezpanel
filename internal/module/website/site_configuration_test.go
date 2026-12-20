@@ -201,3 +201,78 @@ func TestManualSiteConfigurationScope(t *testing.T) {
 		t.Fatal("site-level edits and custom includes must remain available")
 	}
 }
+
+func TestTrafficLimitAndHotlinkNginxRendering(t *testing.T) {
+	m := &Module{}
+	site := store.Website{ID: "site123", Enabled: true, Type: "static", PHPVersion: "8.2", Root: "/www/wwwroot/demo", Domains: `["demo.example.com"]`}
+
+	extras := WebsiteExtras{
+		TrafficLimitEnabled: true,
+		TrafficPerServer:    300,
+		TrafficPerIP:        25,
+		TrafficRateKB:       512,
+		HotlinkEnabled:      true,
+		HotlinkSuffixes:     "jpg,png,css",
+		HotlinkDomains:      []string{"desk.lihx.cn", "*.xdemo.top"},
+		HotlinkReturn:       "404",
+		HotlinkAllowEmpty:   true,
+	}
+	cfg := m.renderWithOptions(site, false, extras)
+	for _, want := range []string{
+		"limit_conn_zone $server_name zone=",
+		"limit_conn_zone $binary_remote_addr zone=",
+		"limit_conn ",
+		" 300;",
+		" 25;",
+		"limit_rate 512k;",
+		"location ~* \\.(?:jpg|png|css)$ {",
+		"valid_referers none blocked desk.lihx.cn *.xdemo.top;",
+		"return 404;",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("rendered nginx config missing %q:\n%s", want, cfg)
+		}
+	}
+
+	// Custom local replacement asset should use internal rewrite to avoid redirect loops.
+	extras.HotlinkReturn = "/security.png"
+	extras.HotlinkAllowEmpty = false
+	cfg2 := m.renderWithOptions(site, false, extras)
+	if !strings.Contains(cfg2, `rewrite ^ "/security.png" break;`) {
+		t.Fatalf("expected rewrite for local asset, got:\n%s", cfg2)
+	}
+	if strings.Contains(cfg2, "valid_referers none") {
+		t.Fatalf("expected empty referer disallowed, got:\n%s", cfg2)
+	}
+}
+
+func TestPHPRunDirectoryAndProxyHotlinkRendering(t *testing.T) {
+	m := &Module{}
+	phpSite := store.Website{ID: "php1", Enabled: true, Type: "static", PHPVersion: "8.2", Root: "/www/wwwroot/tp8", Domains: `["tp.example.com"]`}
+	phpCfg := m.renderWithOptions(phpSite, false, WebsiteExtras{RunDirectory: "/public"})
+	if !strings.Contains(phpCfg, "root /www/wwwroot/tp8/public;") {
+		t.Fatalf("expected nginx root to point to run directory, got:\n%s", phpCfg)
+	}
+	if !strings.Contains(phpCfg, `open_basedir=/www/wwwroot/tp8/:/tmp/:/proc/:/etc/ssl/certs/`) {
+		t.Fatalf("expected open_basedir to stay on website root, got:\n%s", phpCfg)
+	}
+	phpNoBasedir := m.renderWithOptions(phpSite, false, WebsiteExtras{RunDirectory: "/public", OpenBasedirDisabled: true})
+	if strings.Contains(phpNoBasedir, "open_basedir") {
+		t.Fatalf("expected open_basedir to be omitted when disabled, got:\n%s", phpNoBasedir)
+	}
+
+	proxySite := store.Website{ID: "go1", Enabled: true, Type: "proxy", ProxyTarget: "http://127.0.0.1:8080", Domains: `["go.example.com"]`}
+	proxyCfg := m.renderWithOptions(proxySite, false, WebsiteExtras{
+		HotlinkEnabled:    true,
+		HotlinkSuffixes:   "jpg,png",
+		HotlinkDomains:    []string{"go.example.com"},
+		HotlinkReturn:     "403",
+		HotlinkAllowEmpty: true,
+	})
+	if strings.Contains(proxyCfg, "location ~* \\.(?:jpg|png)$") {
+		t.Fatalf("proxy site should not hijack static location without proxy_pass:\n%s", proxyCfg)
+	}
+	if !strings.Contains(proxyCfg, "valid_referers none blocked go.example.com;") || !strings.Contains(proxyCfg, `if ($ezpanel_hotlink = "11")`) {
+		t.Fatalf("expected server-level hotlink check for proxy site, got:\n%s", proxyCfg)
+	}
+}

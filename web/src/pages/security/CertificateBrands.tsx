@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { bi } from '../../i18n';
 import {
   Alert,
   App,
@@ -49,7 +50,9 @@ export default function CertificateBrands() {
       });
     },
     onSuccess: async () => {
-      message.success('证书品牌配置已保存');
+      message.success(
+        bi('证书品牌配置已保存', 'Certificate brand settings saved'),
+      );
       setEditing(null);
       form.resetFields();
       await queryClient.invalidateQueries({ queryKey: ['certificate-brands'] });
@@ -66,26 +69,26 @@ export default function CertificateBrands() {
 
   const columns: ColumnsType<CertificateBrand> = [
     {
-      title: '证书品牌',
+      title: bi('证书品牌', 'Brand'),
       dataIndex: 'name',
       width: 150,
       render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
     },
     {
-      title: '配置状态',
+      title: bi('配置状态', 'Status'),
       dataIndex: 'configured',
       width: 110,
       render: (configured: boolean, row) =>
         !row.requiresEab ? (
-          <Tag color="success">免配置</Tag>
+          <Tag color="success">{bi('免配置', 'Ready')}</Tag>
         ) : configured ? (
-          <Tag color="success">已配置</Tag>
+          <Tag color="success">{bi('已配置', 'Configured')}</Tag>
         ) : (
-          <Tag color="default">未配置</Tag>
+          <Tag color="default">{bi('未配置', 'Not Configured')}</Tag>
         ),
     },
     {
-      title: 'ACME 目录地址',
+      title: bi('ACME 目录地址', 'ACME Directory URL'),
       dataIndex: 'directoryUrl',
       render: (val: string) => (
         <Typography.Text code style={{ fontSize: 12 }}>
@@ -94,14 +97,36 @@ export default function CertificateBrands() {
       ),
     },
     {
-      title: '说明',
+      title: bi('说明', 'Description'),
       dataIndex: 'description',
-      render: (val: string) => (
-        <Typography.Text type="secondary">{val}</Typography.Text>
-      ),
+      render: (val: string, row) => {
+        const localized: Record<string, string> = {
+          letsencrypt: bi(
+            '免费公共 CA，无需配置 EAB 凭据，默认即可使用。',
+            'Free public CA. Works out of the box with no EAB credentials required.',
+          ),
+          zerossl: bi(
+            'ZeroSSL ACME 服务，需在 ZeroSSL 开发者后台生成 EAB KID 与 HMAC Key。',
+            'ZeroSSL ACME service. Requires EAB KID and HMAC Key from the ZeroSSL developer console.',
+          ),
+          litessl: bi(
+            'LiteSSL（FreeSSL）ACME 服务，需在控制台获取 EAB KID 与 HMAC Key。',
+            'LiteSSL (FreeSSL) ACME service. Requires EAB KID and HMAC Key from the console.',
+          ),
+          google: bi(
+            'Google Trust Services（Public CA）ACME 服务，需通过 Google Cloud 获取 EAB KID 与 HMAC Key。',
+            'Google Trust Services (Public CA) ACME service. Requires EAB KID and HMAC Key from Google Cloud.',
+          ),
+        };
+        return (
+          <Typography.Text type="secondary">
+            {localized[row.id] ?? val}
+          </Typography.Text>
+        );
+      },
     },
     {
-      title: '更新时间',
+      title: bi('更新时间', 'Updated At'),
       dataIndex: 'updatedAt',
       width: 164,
       render: (val?: string) =>
@@ -114,7 +139,7 @@ export default function CertificateBrands() {
         ),
     },
     {
-      title: '操作',
+      title: bi('操作', 'Actions'),
       key: 'actions',
       width: 180,
       fixed: 'right',
@@ -127,7 +152,7 @@ export default function CertificateBrands() {
               disabled={!isAdmin}
               onClick={() => openEdit(row)}
             >
-              配置 EAB
+              {bi('配置 EAB', 'Configure EAB')}
             </Button>
           )}
           <Button
@@ -139,7 +164,7 @@ export default function CertificateBrands() {
             icon={<ExternalLink size={12} />}
             iconPosition="end"
           >
-            获取凭据
+            {bi('获取凭据', 'Get Credentials')}
           </Button>
         </Space>
       ),
@@ -152,7 +177,10 @@ export default function CertificateBrands() {
         type="info"
         showIcon
         style={{ marginBottom: SPACING.md }}
-        message="Let's Encrypt 默认开箱即用；如需使用 ZeroSSL 或 LiteSSL 签发证书，请先前往对应证书机构后台获取 EAB KID 与 EAB HMAC Key 并在此配置。"
+        message={bi(
+          "Let's Encrypt 默认开箱即用；如需使用 ZeroSSL 或 LiteSSL 签发证书，请先前往对应证书机构后台获取 EAB KID 与 EAB HMAC Key 并在此配置。",
+          "Let's Encrypt works out of the box. To issue certificates with ZeroSSL or LiteSSL, obtain an EAB KID and EAB HMAC Key from the CA dashboard and configure them here.",
+        )}
       />
       <div
         style={{
@@ -166,7 +194,7 @@ export default function CertificateBrands() {
           loading={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          刷新
+          {bi('刷新', 'Refresh')}
         </Button>
       </div>
       <ContentSizedTable<CertificateBrand>
@@ -181,7 +209,14 @@ export default function CertificateBrands() {
 
       <Modal
         open={Boolean(editing)}
-        title={editing ? `配置 ${editing.name} EAB 凭据` : '配置 EAB 凭据'}
+        title={
+          editing
+            ? bi(
+                `配置 ${editing.name} EAB 凭据`,
+                `Configure ${editing.name} EAB Credentials`,
+              )
+            : bi('配置 EAB 凭据', 'Configure EAB Credentials')
+        }
         width={LAYOUT.databaseModalWidth}
         onCancel={() => {
           setEditing(null);
@@ -189,8 +224,8 @@ export default function CertificateBrands() {
         }}
         onOk={() => form.submit()}
         confirmLoading={saveMutation.isPending}
-        okText="保存"
-        cancelText="取消"
+        okText={bi('保存', 'Save')}
+        cancelText={bi('取消', 'Cancel')}
         destroyOnHidden
       >
         {editing && (
@@ -207,7 +242,10 @@ export default function CertificateBrands() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    前往 {editing.name} 获取 EAB 凭据
+                    {bi(
+                      `前往 ${editing.name} 获取 EAB 凭据`,
+                      `Get EAB credentials from ${editing.name}`,
+                    )}
                   </Typography.Link>
                 </Space>
               }
@@ -221,7 +259,7 @@ export default function CertificateBrands() {
               colon={false}
               onFinish={(v) => void saveMutation.mutateAsync(v)}
             >
-              <Form.Item label="ACME 地址">
+              <Form.Item label={bi('ACME 地址', 'ACME URL')}>
                 <Typography.Text code style={{ fontSize: 12 }}>
                   {editing.directoryUrl}
                 </Typography.Text>
@@ -229,12 +267,25 @@ export default function CertificateBrands() {
               <Form.Item
                 name="eabKid"
                 label="EAB KID"
-                extra="两项同时留空保存可清空当前配置"
+                extra={bi(
+                  '两项同时留空保存可清空当前配置',
+                  'Leave both fields empty and save to clear configuration',
+                )}
               >
-                <Input placeholder="输入 EAB Key Identifier (KID)" />
+                <Input
+                  placeholder={bi(
+                    '输入 EAB Key Identifier (KID)',
+                    'Enter EAB Key Identifier (KID)',
+                  )}
+                />
               </Form.Item>
               <Form.Item name="eabHmac" label="EAB HMAC Key">
-                <Input.Password placeholder="输入 Base64 / Base64URL 格式的 EAB HMAC Key" />
+                <Input.Password
+                  placeholder={bi(
+                    '输入 Base64 / Base64URL 格式的 EAB HMAC Key',
+                    'Enter Base64 / Base64URL EAB HMAC Key',
+                  )}
+                />
               </Form.Item>
             </Form>
           </>

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { bi } from '../../i18n';
 import {
   Alert,
   App,
@@ -140,10 +141,17 @@ export default function DomainSslModal({
     mutationFn: async () => {
       if (!domain) return;
       if (coverageDomains.length === 0) {
-        throw new Error('请至少勾选一个覆盖域名');
+        throw new Error(
+          bi('请至少勾选一个覆盖域名', 'Please select at least one domain'),
+        );
       }
       if (effectiveSelected.length > 50) {
-        throw new Error('每次最多选择 50 个域名');
+        throw new Error(
+          bi(
+            '每次最多选择 50 个域名',
+            'You can select up to 50 domains at a time',
+          ),
+        );
       }
       return createCertificateOrder({
         domains: coverageDomains,
@@ -156,7 +164,12 @@ export default function DomainSslModal({
       });
     },
     onSuccess: async (res) => {
-      message.success('SSL 证书申请已提交，正在通过托管 DNS 自动验证签发');
+      message.success(
+        bi(
+          'SSL 证书申请已提交，正在通过托管 DNS 自动验证签发',
+          'SSL certificate request submitted; verifying via hosted DNS',
+        ),
+      );
       await queryClient.invalidateQueries({ queryKey: ['certificates'] });
       await queryClient.invalidateQueries({ queryKey: ['certificate-orders'] });
       handleClose();
@@ -181,7 +194,12 @@ export default function DomainSslModal({
     let next: string[];
     if (checked) {
       if (base.length >= 50) {
-        message.warning('每次最多选择 50 个域名');
+        message.warning(
+          bi(
+            '每次最多选择 50 个域名',
+            'You can select up to 50 domains at a time',
+          ),
+        );
         return;
       }
       next = [...new Set([...base, d])];
@@ -219,7 +237,7 @@ export default function DomainSslModal({
           <div>
             <Space size={8} align="center">
               <span style={{ fontWeight: 600, fontSize: 15 }}>
-                一键申请 SSL 证书
+                {bi('一键申请 SSL 证书', 'Issue SSL Certificate')}
               </span>
               {domain && (
                 <Tag color="blue" style={{ marginInlineEnd: 0 }}>
@@ -229,7 +247,10 @@ export default function DomainSslModal({
             </Space>
             <div>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                选择品牌与覆盖域名，全自动 DNS 验证
+                {bi(
+                  '选择品牌与覆盖域名，全自动 DNS 验证',
+                  'Choose a CA brand and domains for automatic DNS verification',
+                )}
               </Typography.Text>
             </div>
           </div>
@@ -237,7 +258,7 @@ export default function DomainSslModal({
       }
       footer={
         <Space>
-          <Button onClick={handleClose}>取消</Button>
+          <Button onClick={handleClose}>{bi('取消', 'Cancel')}</Button>
           <Button
             type="primary"
             loading={applyMutation.isPending}
@@ -247,7 +268,7 @@ export default function DomainSslModal({
             }
             onClick={() => void applyMutation.mutateAsync()}
           >
-            开始自动签发
+            {bi('开始自动签发', 'Issue Certificate')}
           </Button>
         </Space>
       }
@@ -264,7 +285,7 @@ export default function DomainSslModal({
             message={
               applyMutation.error instanceof Error
                 ? applyMutation.error.message
-                : '提交证书申请失败'
+                : bi('提交证书申请失败', 'Failed to submit certificate request')
             }
           />
         )}
@@ -274,7 +295,8 @@ export default function DomainSslModal({
             strong
             style={{ display: 'block', marginBottom: 8, fontSize: 13 }}
           >
-            <span style={{ color: token.colorError }}>*</span> 证书品牌
+            <span style={{ color: token.colorError }}>*</span>{' '}
+            {bi('证书品牌', 'Certificate Brand')}
           </Typography.Text>
           <CertificateBrandCards
             value={brand}
@@ -288,7 +310,7 @@ export default function DomainSslModal({
             strong
             style={{ display: 'block', marginBottom: 8, fontSize: 13 }}
           >
-            密钥算法
+            {bi('密钥算法', 'Key Algorithm')}
           </Typography.Text>
           <Radio.Group
             value={algorithm}
@@ -308,7 +330,7 @@ export default function DomainSslModal({
             style={{ display: 'block', marginBottom: 8, fontSize: 13 }}
           >
             <span style={{ color: token.colorError }}>*</span>{' '}
-            覆盖域名（可多选）
+            {bi('覆盖域名（可多选）', 'Domains (multi-select)')}
           </Typography.Text>
           <Spin spinning={recordsQuery.isLoading}>
             <div
@@ -344,7 +366,10 @@ export default function DomainSslModal({
                     if (e.target.checked) {
                       if (candidateDomains.length > 50) {
                         void message.warning(
-                          '每次最多选择 50 个域名，已自动选取前 50 个',
+                          bi(
+                            '每次最多选择 50 个域名，已自动选取前 50 个',
+                            'Up to 50 domains per request; selected the first 50',
+                          ),
                         );
                       }
                       setSelectedDomains(candidateDomains.slice(0, 50));
@@ -355,7 +380,7 @@ export default function DomainSslModal({
                   style={{ marginInlineStart: 0 }}
                 >
                   <Typography.Text strong style={{ fontSize: 13 }}>
-                    全选
+                    {bi('全选', 'Select All')}
                   </Typography.Text>
                 </Checkbox>
                 {candidateDomains.map((d) => (
@@ -380,7 +405,10 @@ export default function DomainSslModal({
             type="secondary"
             style={{ fontSize: 12, display: 'block', marginTop: 6 }}
           >
-            从当前域名的解析记录中选择；每次最多 50 个
+            {bi(
+              '从当前域名的解析记录中选择；每次最多 50 个',
+              'Select from DNS records of this domain (up to 50 per request)',
+            )}
           </Typography.Text>
         </div>
 
@@ -389,25 +417,29 @@ export default function DomainSslModal({
             strong
             style={{ display: 'block', marginBottom: 8, fontSize: 13 }}
           >
-            证书类型
+            {bi('证书类型', 'Certificate Type')}
           </Typography.Text>
           <Space align="center" size={8}>
             <Switch checked={autoWildcard} onChange={setAutoWildcard} />
-            <span>自动组合泛域名</span>
+            <span>{bi('自动组合泛域名', 'Auto Wildcard')}</span>
           </Space>
           <Typography.Text
             type="secondary"
             style={{ fontSize: 12, display: 'block', marginTop: 6 }}
           >
-            子域名替换为同级泛域名，例如 xxx.xx.example.com →
-            *.xx.example.com；根域名保留自身并组合泛域名
+            {bi(
+              '子域名替换为同级泛域名，例如 xxx.xx.example.com → *.xx.example.com；根域名保留自身并组合泛域名',
+              'Subdomains are replaced with sibling wildcards (e.g. a.b.example.com → *.b.example.com); root domain includes both root and wildcard',
+            )}
           </Typography.Text>
           <div style={{ marginTop: 6, fontSize: 12 }}>
-            <Typography.Text type="secondary">覆盖范围：</Typography.Text>
+            <Typography.Text type="secondary">
+              {bi('覆盖范围：', 'Coverage: ')}
+            </Typography.Text>
             <Typography.Text strong style={{ fontSize: 12 }}>
               {coverageDomains.length > 0
                 ? coverageDomains.join(' , ')
-                : '未选择'}
+                : bi('未选择', 'None selected')}
             </Typography.Text>
           </div>
         </div>

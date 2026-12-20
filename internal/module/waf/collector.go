@@ -555,40 +555,42 @@ func (m *Module) evaluateAttackAlert(ctx context.Context, targets map[siteIPKey]
 			Where("site_id = ? AND occurred_at >= ? AND action != 'observe' AND uri != ''", siteID, since).
 			Group("uri").Order("count DESC").Limit(3).Scan(&topURIs).Error
 
-		title := fmt.Sprintf("WAF 攻击告警 [%s]：近 %d 秒拦截 %d 次恶意请求", siteLabel, alertCfg.WindowSeconds, count)
+		locale := store.SystemLocale(m.db)
+		noticeCtx := localize.WithLocale(ctx, locale)
+		title := locale.Render(localize.New("waf.notice.alert_title", siteLabel, alertCfg.WindowSeconds, count))
 		var b strings.Builder
-		fmt.Fprintf(&b, "受攻击站点：%s\n", siteLabel)
-		fmt.Fprintf(&b, "统计窗口：近 %d 秒（告警阈值 %d 次）\n", alertCfg.WindowSeconds, alertCfg.Threshold)
-		fmt.Fprintf(&b, "拦截次数：%d 次（涉及 %d 个来源 IP）", count, uniqueIPs)
+		b.WriteString(locale.Render(localize.New("waf.notice.site", siteLabel)))
+		b.WriteString(locale.Render(localize.New("waf.notice.alert_period", alertCfg.WindowSeconds, alertCfg.Threshold)))
+		b.WriteString(locale.Render(localize.New("waf.notice.alert_totals", count, uniqueIPs)))
 		if len(topGroups) > 0 {
-			b.WriteString("\n\n主要攻击类型：")
+			b.WriteString(locale.Render(localize.New("waf.notice.alert_types")))
 			for i, g := range topGroups {
-				fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, g.RuleGroup, g.Count)
+				b.WriteString(locale.Render(localize.New("waf.notice.count", i+1, g.RuleGroup, g.Count)))
 			}
 		}
 		if len(topIPs) > 0 {
-			b.WriteString("\n\n高频攻击来源 IP：")
+			b.WriteString(locale.Render(localize.New("waf.notice.alert_sources")))
 			for i, item := range topIPs {
-				loc := strings.TrimSpace(geoip.Location(item.ClientIP))
+				loc := strings.TrimSpace(geoip.LocationFor(item.ClientIP, locale))
 				if loc != "" {
-					fmt.Fprintf(&b, "\n  %d. %s [%s]（%d 次）", i+1, item.ClientIP, loc, item.Count)
+					b.WriteString(locale.Render(localize.New("waf.notice.count_geo", i+1, item.ClientIP, loc, item.Count)))
 				} else {
-					fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, item.ClientIP, item.Count)
+					b.WriteString(locale.Render(localize.New("waf.notice.count", i+1, item.ClientIP, item.Count)))
 				}
 			}
 		}
 		if len(topURIs) > 0 {
-			b.WriteString("\n\n高频受攻击路径：")
+			b.WriteString(locale.Render(localize.New("waf.notice.alert_paths")))
 			for i, u := range topURIs {
 				uri := u.URI
 				if runes := []rune(uri); len(runes) > 80 {
 					uri = string(runes[:80]) + "..."
 				}
-				fmt.Fprintf(&b, "\n  %d. %s（%d 次）", i+1, uri, u.Count)
+				b.WriteString(locale.Render(localize.New("waf.notice.count", i+1, uri, u.Count)))
 			}
 		}
 		b.WriteString("\n\n请及时登录面板查看 WAF 攻击日志与自动封禁状态。")
-		if err := m.alertSender.SendSystemNotice(ctx, "waf-attack-alert", alertCfg.ChannelIDs, title, b.String()); err != nil {
+		if err := m.alertSender.SendSystemNotice(noticeCtx, "waf-attack-alert", alertCfg.ChannelIDs, title, b.String()); err != nil {
 			slog.Warn("runtime.send_waf_attack_alarm_failed", "siteId", siteID, "error", err)
 		}
 	}

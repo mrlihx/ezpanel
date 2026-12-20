@@ -57,8 +57,20 @@ export const phpLoad = (id: string) =>
     `/api/software/${id}/php/load`,
     { silentError: true },
   );
+export type PHPInfoDetail = {
+  version: string;
+  installDir: string;
+  phpIni: string;
+  memoryLimit: string;
+  uploadMaxFilesize: string;
+  postMaxSize: string;
+  timezone: string;
+  loadedExtensions: string[];
+  content: string;
+  html: string;
+};
 export const phpInfo = (id: string) =>
-  request<{ content: string }>(`/api/software/${id}/php/info`, {
+  request<PHPInfoDetail>(`/api/software/${id}/php/info`, {
     silentError: true,
   });
 export type PHPCLIVersion = {

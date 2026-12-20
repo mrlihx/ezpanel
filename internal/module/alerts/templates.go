@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"errors"
+	"ezpanel/internal/localize"
 	"html"
 	"net"
 	"os"
@@ -29,8 +30,6 @@ type templatePayload struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
 }
-
-const defaultEmailTitleTemplate = "[EzPanel 告警] {{title}}"
 
 const defaultEmailBodyTemplate = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -93,14 +92,26 @@ func isValidTemplateKind(kind string) bool {
 	}
 }
 
-func defaultNotificationTemplate(kind string) notificationTemplate {
+func defaultNotificationTemplate(kind string, locale localize.Locale) notificationTemplate {
+	text := func(key string) string { return locale.Render(localize.New("alert.template." + key)) }
+	plain := strings.NewReplacer("主机：", text("host"), "时间：", text("time"), "详情：", text("details"), "【", text("title_open"), "】", text("title_close"))
 	switch kind {
 	case "email":
-		return notificationTemplate{Kind: "email", Title: defaultEmailTitleTemplate, Body: defaultEmailBodyTemplate}
+		return notificationTemplate{
+			Kind: kind, Title: text("email_subject") + " {{title}}",
+			Body: strings.NewReplacer(
+				"zh-CN", text("language"),
+				"告警通知", text("header"),
+				"主机名称", text("host_name"),
+				"服务器 IP", text("server_ip"),
+				"触发时间", text("trigger_time"),
+				"此邮件由 {{panel}} 自动发送，请勿直接回复。", text("footer"),
+			).Replace(defaultEmailBodyTemplate),
+		}
 	case "webhook", "telegram", "weixin_clawbot":
-		return notificationTemplate{Kind: kind, Title: defaultWebhookTitleTemplate, Body: defaultWebhookBodyTemplate}
+		return notificationTemplate{Kind: kind, Title: defaultWebhookTitleTemplate, Body: plain.Replace(defaultWebhookBodyTemplate)}
 	case "wecom", "dingtalk", "feishu":
-		return notificationTemplate{Kind: kind, Title: defaultWebhookTitleTemplate, Body: defaultMarkdownBodyTemplate}
+		return notificationTemplate{Kind: kind, Title: defaultWebhookTitleTemplate, Body: plain.Replace(defaultMarkdownBodyTemplate)}
 	default:
 		return notificationTemplate{Kind: kind, Title: "{{title}}", Body: "{{message}}"}
 	}
@@ -119,8 +130,8 @@ func (m *Module) templateRoutes(r *gin.RouterGroup) {
 	r.POST("/templates/:kind/reset", m.resetTemplate)
 }
 
-func (m *Module) loadTemplate(ctx context.Context, kind string) notificationTemplate {
-	def := defaultNotificationTemplate(kind)
+func (m *Module) loadTemplate(ctx context.Context, kind string, locale localize.Locale) notificationTemplate {
+	def := defaultNotificationTemplate(kind, locale)
 	if m == nil || m.db == nil {
 		return def
 	}
@@ -129,10 +140,13 @@ func (m *Module) loadTemplate(ctx context.Context, kind string) notificationTemp
 	if err != nil {
 		return def
 	}
-	if strings.TrimSpace(row.Title) == "" {
+	// 历史版本可能把内置模板原样存进了数据库。
+	zh := defaultNotificationTemplate(kind, localize.Chinese)
+	en := defaultNotificationTemplate(kind, localize.English)
+	if strings.TrimSpace(row.Title) == "" || row.Title == zh.Title || row.Title == en.Title {
 		row.Title = def.Title
 	}
-	if strings.TrimSpace(row.Body) == "" {
+	if strings.TrimSpace(row.Body) == "" || row.Body == zh.Body || row.Body == en.Body {
 		row.Body = def.Body
 	}
 	return row
@@ -140,12 +154,13 @@ func (m *Module) loadTemplate(ctx context.Context, kind string) notificationTemp
 
 func (m *Module) getTemplates(c *gin.Context) {
 	ctx := c.Request.Context()
+	locale := localize.FromRequest(c.Request)
 	kinds := []string{"email", "webhook", "telegram", "wecom", "dingtalk", "feishu", "weixin_clawbot"}
 	res := gin.H{}
 	defaults := gin.H{}
 	for _, k := range kinds {
-		res[k] = m.loadTemplate(ctx, k)
-		defaults[k] = defaultNotificationTemplate(k)
+		res[k] = m.loadTemplate(ctx, k, locale)
+		defaults[k] = defaultNotificationTemplate(k, locale)
 	}
 	res["defaults"] = defaults
 	response.OK(c, res)
@@ -164,11 +179,11 @@ func (m *Module) saveTemplate(c *gin.Context) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Body = strings.TrimSpace(in.Body)
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 200 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
-		response.Fail(c, response.Invalid, "模板标题不能为空，且须为 200 字以内的单行文本")
+		response.FailEvent(c, response.Invalid, "alert.template_title_invalid")
 		return
 	}
 	if in.Body == "" || len(in.Body) > 32<<10 {
-		response.Fail(c, response.Invalid, "模板内容不能为空，且长度不能超过 32KB")
+		response.FailEvent(c, response.Invalid, "alert.template_body_invalid")
 		return
 	}
 	row := notificationTemplate{
@@ -194,7 +209,7 @@ func (m *Module) resetTemplate(c *gin.Context) {
 		response.Fail(c, response.Internal, "")
 		return
 	}
-	response.OK(c, defaultNotificationTemplate(kind))
+	response.OK(c, defaultNotificationTemplate(kind, localize.FromRequest(c.Request)))
 }
 
 func (m *Module) templateContext(ctx context.Context) (host, ip, ts, panel string) {
@@ -242,7 +257,7 @@ func (m *Module) renderNotification(ctx context.Context, kind, title, message st
 	if !isValidTemplateKind(kind) {
 		return title, message, false
 	}
-	tpl := m.loadTemplate(ctx, kind)
+	tpl := m.loadTemplate(ctx, kind, localize.InContext(ctx))
 	host, ip, ts, panel := m.templateContext(ctx)
 	plainReplacer := strings.NewReplacer(
 		"{{title}}", title,

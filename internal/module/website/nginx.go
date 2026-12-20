@@ -153,6 +153,7 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool, extras
 	var b strings.Builder
 	b.WriteString("# 由 ezpanel 管理，请通过面板修改。\n")
 	writeProxyZones(&b, row)
+	writeTrafficLimitZones(&b, row, extras)
 	rootProxy := slices.ContainsFunc(row.ProxyRoutes, func(route store.ProxyRoute) bool {
 		return route.Enabled && route.Path == "/"
 	})
@@ -200,15 +201,20 @@ func (m *Module) renderWithOptions(row store.Website, isDefaultSite bool, extras
 			continue
 		}
 		fmt.Fprintf(&b, "    set $ezwaf_site_id %q;\n", row.ID)
-		m.writeWebsiteExtrasDirectives(&b, row, extras, cacheKey)
+		m.writeWebsiteExtrasDirectives(&b, row, extras, cacheKey, row.Type != "static" || rootProxy)
 		if row.Type == "static" {
-			fmt.Fprintf(&b, "    root %s;\n", row.Root)
+			nginxRoot := resolveSiteRunRoot(row.Root, extras.RunDirectory)
+			fmt.Fprintf(&b, "    root %s;\n", nginxRoot)
 			if row.PHPVersion == "" {
 				b.WriteString("    index index.html index.htm;\n    location ~* \\.php(?:/|$) { return 404; }\n")
 			} else {
 				baseDir := strings.TrimRight(row.Root, "/")
 				b.WriteString("    index index.php index.html index.htm;\n")
-				fmt.Fprintf(&b, "    location ~ \\.php$ {\n        try_files $uri =404;\n        include /usr/local/openresty/nginx/conf/fastcgi_params;\n        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        fastcgi_param HTTP_PROXY \"\";\n        fastcgi_param PHP_ADMIN_VALUE \"open_basedir=%s/:/tmp/:/proc/:/etc/ssl/certs/\";\n        fastcgi_pass unix:%s;\n    }\n", baseDir, pkgmgr.PHPSocket(m.cfg.Layout(), row.PHPVersion))
+				openBasedirLine := ""
+				if !extras.OpenBasedirDisabled {
+					openBasedirLine = fmt.Sprintf("        fastcgi_param PHP_ADMIN_VALUE \"open_basedir=%s/:/tmp/:/proc/:/etc/ssl/certs/\";\n", baseDir)
+				}
+				fmt.Fprintf(&b, "    location ~ \\.php$ {\n        try_files $uri =404;\n        include /usr/local/openresty/nginx/conf/fastcgi_params;\n        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        fastcgi_param HTTP_PROXY \"\";\n%s        fastcgi_pass unix:%s;\n    }\n", openBasedirLine, pkgmgr.PHPSocket(m.cfg.Layout(), row.PHPVersion))
 				b.WriteString("    location ~* \\.php(?:/|$) { return 404; }\n")
 			}
 			if !rootProxy {

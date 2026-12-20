@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
@@ -138,13 +139,13 @@ func (c *volcengineClient) call(ctx context.Context, method, action string, extr
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("请求火山引擎 DNS API 失败: %w", err)
+		return localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.volcengine"), err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("读取火山引擎 DNS 响应失败: %w", err)
+		return localize.Wrap("domain.provider.read", 1, localize.New("domain.provider.volcengine"), err)
 	}
 
 	var envelope struct {
@@ -158,14 +159,14 @@ func (c *volcengineClient) call(ctx context.Context, method, action string, extr
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.ResponseMetadata.Error != nil {
 		e := envelope.ResponseMetadata.Error
-		return fmt.Errorf("火山引擎 DNS API 错误（%s）: %s", e.Code, e.Message)
+		return localize.Error("domain.provider.error", localize.New("domain.provider.volcengine"), e.Code, e.Message)
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("火山引擎 DNS API 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return localize.Error("domain.provider.http_detail", localize.New("domain.provider.volcengine"), resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	if out != nil && len(envelope.Result) > 0 {
 		if err := json.Unmarshal(envelope.Result, out); err != nil {
-			return fmt.Errorf("解析火山引擎 DNS 响应失败: %w", err)
+			return localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.volcengine"), err)
 		}
 	}
 	return nil
@@ -187,7 +188,7 @@ func (c *volcengineClient) resolveZID(ctx context.Context, zone HostedDomain) (i
 			return strconv.ParseInt(z.RemoteID, 10, 64)
 		}
 	}
-	return 0, fmt.Errorf("在火山引擎 DNS 中未找到域名 %s", zone.Domain)
+	return 0, localize.Error("domain.provider.domain_not_found", localize.New("domain.provider.volcengine"), zone.Domain)
 }
 
 func (c *volcengineClient) Test(ctx context.Context) error {

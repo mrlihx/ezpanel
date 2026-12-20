@@ -325,7 +325,7 @@ func (m *Module) redisKeyList(c *gin.Context) {
 						}
 						values = values[1:]
 					} else {
-						row["value"] = fmt.Sprintf("%v · %v项", row["type"], row["length"])
+						row["value"] = localize.FromRequest(c.Request).Render(localize.New("database.redis.value_count", row["type"], row["length"]))
 					}
 				}
 			}

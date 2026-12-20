@@ -22,6 +22,10 @@ export function t(code: MessageCode, ...values: unknown[]): string {
   );
 }
 
+export function bi(zhText: string, enText: string): string {
+  return language === 'en' ? enText : zhText;
+}
+
 export const confirmations = {
   database: {
     code: 'confirm.database',

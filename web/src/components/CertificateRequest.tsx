@@ -1,4 +1,4 @@
-import { t as translate } from '../i18n';
+import { bi, t as translate } from '../i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -228,7 +228,10 @@ export default function CertificateRequest({
   );
   const hostedDNSOptions = hostedDomains.map((h) => ({
     value: `domain:${h.id}`,
-    label: `${h.domain}（托管 DNS · ${h.providerName}）`,
+    label: bi(
+      `${h.domain}（托管 DNS · ${h.providerName}）`,
+      `${h.domain} (Hosted DNS · ${h.providerName})`,
+    ),
   }));
   const pluginDNSOptions = (plugins.data ?? []).flatMap((plugin) =>
     plugin.runtimeStatus === 'running' && plugin.dnsProvider
@@ -500,11 +503,11 @@ export default function CertificateRequest({
       </Form.Item>
       {!renewal && method === 'dns-01' && (
         <Form.Item
-          label="自动组合泛域名"
+          label={bi('自动组合泛域名', 'Auto Wildcard')}
           extra={
             domains.length > 0 ? (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                覆盖范围：
+                {bi('覆盖范围：', 'Coverage: ')}
                 {(autoWildcard
                   ? combineWildcardDomains(
                       domains,
@@ -552,7 +555,7 @@ export default function CertificateRequest({
             placeholder={translate('ui.select_a_site_to_verify')}
             options={eligibleSites?.map((site) => ({
               value: site.id,
-              label: `${site.name} · ${site.domains.join('、')}`,
+              label: `${site.name} · ${site.domains.join(bi('、', ', '))}`,
             }))}
           />
         </Form.Item>
@@ -593,7 +596,10 @@ export default function CertificateRequest({
             target="_blank"
             rel="noopener noreferrer"
           >
-            {activeBrandName} 服务条款
+            {bi(
+              `${activeBrandName} 服务条款`,
+              `${activeBrandName} Terms of Service`,
+            )}
           </Typography.Link>
         </Checkbox>
       </Form.Item>
@@ -627,7 +633,10 @@ export default function CertificateRequest({
           <Alert
             type="info"
             showIcon
-            message={`${activeBrandName} 免费证书`}
+            message={bi(
+              `${activeBrandName} 免费证书`,
+              `${activeBrandName} Free Certificate`,
+            )}
             description={translate(
               'ui.http_authentication_requires_domain_name_pointing_to_the',
             )}
@@ -655,7 +664,10 @@ export default function CertificateRequest({
             <Alert
               type="info"
               showIcon
-              message={`${activeBrandName} 免费证书`}
+              message={bi(
+                `${activeBrandName} 免费证书`,
+                `${activeBrandName} Free Certificate`,
+              )}
               description={translate(
                 'ui.http_authentication_requires_domain_name_pointing_to_the',
               )}
@@ -712,7 +724,7 @@ export default function CertificateRequest({
               {
                 title: translate('ui.domain_name'),
                 dataIndex: 'domains',
-                render: (items: string[]) => items.join('、'),
+                render: (items: string[]) => items.join(bi('、', ', ')),
               },
               {
                 title: translate('ui.certificate_brand'),
@@ -728,9 +740,9 @@ export default function CertificateRequest({
                 render: (value: string, row: CertificateOrder) =>
                   value === 'dns-01'
                     ? row.dnsProvider
-                      ? '自动'
+                      ? bi('自动', 'Auto')
                       : translate('ui.manual_dns')
-                    : 'HTTP 验证',
+                    : bi('HTTP 验证', 'HTTP Verification'),
               },
               {
                 title: translate('ui.status_3'),
@@ -826,7 +838,7 @@ export default function CertificateRequest({
                 {
                   key: 'domains',
                   label: translate('ui.domain_name'),
-                  children: activeOrder.domains.join('、'),
+                  children: activeOrder.domains.join(bi('、', ', ')),
                 },
                 {
                   key: 'algorithm',

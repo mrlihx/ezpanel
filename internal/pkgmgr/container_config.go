@@ -81,7 +81,7 @@ func (m *Manager) serviceContainerArgs(id, port string) ([]string, error) {
 			return nil, err
 		}
 		if _, err := os.Stat(l.OpenRestyConfig()); errors.Is(err, os.ErrNotExist) {
-			cfgText := "worker_processes auto;\npid /tmp/ezpanel-openresty.pid;\nerror_log " + containerOpenRestyLog + " notice;\nevents { worker_connections 1024; }\nhttp {\n    include /usr/local/openresty/nginx/conf/mime.types;\n    include " + l.OpenRestyConfDir() + "/*.conf;\n}\n"
+			cfgText := "worker_processes auto;\nworker_rlimit_nofile 65535;\npid /tmp/ezpanel-openresty.pid;\nerror_log " + containerOpenRestyLog + " notice;\nevents { worker_connections 51200; }\nhttp {\n    include /usr/local/openresty/nginx/conf/mime.types;\n    server_tokens off;\n    keepalive_timeout 60;\n    client_max_body_size 50m;\n    server_names_hash_bucket_size 512;\n    client_header_buffer_size 32k;\n    client_body_buffer_size 512k;\n    include " + l.OpenRestyConfDir() + "/*.conf;\n}\n"
 			if err = os.WriteFile(l.OpenRestyConfig(), []byte(cfgText), 0644); err != nil {
 				return nil, err
 			}
@@ -185,6 +185,7 @@ func (m *Manager) serviceContainerArgs(id, port string) ([]string, error) {
 				return nil, err
 			}
 		}
+		fpmProfile := HostPHPFPMProfile()
 		fpm := fmt.Sprintf(`[global]
 daemonize = no
 error_log = %s
@@ -194,10 +195,7 @@ user = www-data
 group = www-data
 listen = %s
 listen.mode = 0666
-pm = ondemand
-pm.max_children = 10
-pm.process_idle_timeout = 10s
-pm.max_requests = 500
+%s
 catch_workers_output = yes
 security.limit_extensions = .php
 pm.status_path = /__ezpanel_fpm_status
@@ -219,7 +217,7 @@ php_admin_value[session.cookie_samesite] = Strict
 php_admin_value[upload_tmp_dir] = %s/tmp
 php_admin_value[upload_max_filesize] = 64M
 php_admin_value[post_max_size] = 64M
-`, containerPHPFPMErrorLog, filepath.Join(socketDir, "fpm.sock"), filepath.Join(socketDir, "phpmyadmin.sock"), appRoot, pmaData, filepath.Dir(m.MySQLSocket()), pmaData, pmaData)
+`, containerPHPFPMErrorLog, filepath.Join(socketDir, "fpm.sock"), formatPHPFPMProcessBlock(fpmProfile), filepath.Join(socketDir, "phpmyadmin.sock"), appRoot, pmaData, filepath.Dir(m.MySQLSocket()), pmaData, pmaData)
 		tz := HostTimezone(m.cfg.Current().Timezone)
 		if tz == "" {
 			tz = "UTC"

@@ -176,7 +176,7 @@ func previewManifestWithDisabled(m Manifest, disabled []string, includeEnabled b
 	for _, job := range m.Jobs {
 		label := job.Title
 		if job.Webhook {
-			label += "（支持 Webhook）"
+			label = localize.Encode(localize.New("plugin.capability.webhook_suffix", label))
 		}
 		jobs = append(jobs, label)
 	}
@@ -184,7 +184,7 @@ func previewManifestWithDisabled(m Manifest, disabled []string, includeEnabled b
 	add("plugin.capability.subscriptions", m.Events...)
 	add("plugin.capability.external_plugin_services", m.Services...)
 	if slices.Contains(m.Permissions, "deployment.hooks") {
-		add("plugin.capability.deployment_of_hooks", "Compose 部署前后回调")
+		add("plugin.capability.deployment_of_hooks", localize.Encode(localize.New("plugin.capability.compose_hook_item")))
 	}
 	checks := make([]string, 0, len(m.Checks))
 	for _, check := range m.Checks {

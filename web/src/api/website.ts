@@ -77,6 +77,7 @@ export type Website = {
   remark: string;
   enabled: boolean;
   effectiveRunning: boolean;
+  maintenanceEnabled?: boolean;
   sslEnabled: boolean;
   forceHttps: boolean;
   rewriteRule: string;
@@ -463,7 +464,8 @@ export const runtimeLoad = (id: string, pid?: number, signal?: AbortSignal) =>
     silentError: true,
   });
 
-export type DefaultPageKind = 'index' | '404' | 'not_found' | 'stopped';
+export type DefaultPageKind =
+  'index' | '404' | 'not_found' | 'stopped' | 'maintenance';
 export type WebsiteAdvancedSettings = {
   pages: Record<DefaultPageKind, string>;
   defaultSiteId: string;
@@ -566,6 +568,17 @@ export type WebsiteExtras = {
   hasBasicAuthPassword: boolean;
   gzipEnabled: boolean;
   staticCacheDays: number;
+  trafficLimitEnabled: boolean;
+  trafficPerServer: number;
+  trafficPerIP: number;
+  trafficRateKB: number;
+  hotlinkEnabled: boolean;
+  hotlinkSuffixes: string;
+  hotlinkDomains: string[];
+  hotlinkReturn: string;
+  hotlinkAllowEmpty: boolean;
+  runDirectory: string;
+  openBasedirEnabled: boolean;
 };
 
 export const siteExtras = (id: string) =>
@@ -575,7 +588,16 @@ export const siteExtras = (id: string) =>
 
 export const saveSiteExtras = (
   id: string,
-  data: Omit<WebsiteExtras, 'hasBasicAuthPassword'> & {
+  data: Pick<
+    WebsiteExtras,
+    | 'maintenanceEnabled'
+    | 'maintenanceHtml'
+    | 'maintenanceAllowIPs'
+    | 'basicAuthEnabled'
+    | 'basicAuthUser'
+    | 'gzipEnabled'
+    | 'staticCacheDays'
+  > & {
     basicAuthPassword?: string;
   },
 ) =>
@@ -584,3 +606,66 @@ export const saveSiteExtras = (
     data,
     silentError: true,
   });
+
+export const saveSiteTrafficLimit = (
+  id: string,
+  data: {
+    enabled: boolean;
+    perServer: number;
+    perIP: number;
+    rateKB: number;
+  },
+) =>
+  request<WebsiteExtras>(
+    `/api/websites/${encodeURIComponent(id)}/traffic-limit`,
+    {
+      method: 'PUT',
+      data,
+      silentError: true,
+    },
+  );
+
+export const saveSiteHotlink = (
+  id: string,
+  data: {
+    enabled: boolean;
+    suffixes: string;
+    domains: string[];
+    return: string;
+    allowEmpty: boolean;
+  },
+) =>
+  request<WebsiteExtras>(`/api/websites/${encodeURIComponent(id)}/hotlink`, {
+    method: 'PUT',
+    data,
+    silentError: true,
+  });
+
+export const siteSubdirs = (id: string) =>
+  request<string[]>(`/api/websites/${encodeURIComponent(id)}/subdirs`, {
+    silentError: true,
+  });
+
+export const saveSiteRunDirectory = (
+  id: string,
+  runDirectory: string,
+  openBasedirEnabled?: boolean,
+) =>
+  request<WebsiteExtras>(
+    `/api/websites/${encodeURIComponent(id)}/run-directory`,
+    {
+      method: 'PUT',
+      data: { runDirectory, openBasedirEnabled },
+      silentError: true,
+    },
+  );
+
+export const setSiteMaintenance = (id: string, enabled: boolean) =>
+  request<WebsiteExtras>(
+    `/api/websites/${encodeURIComponent(id)}/maintenance`,
+    {
+      method: 'PUT',
+      data: { enabled },
+      silentError: true,
+    },
+  );

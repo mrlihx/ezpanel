@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -106,7 +108,9 @@ func (m *Module) logView(c *gin.Context) {
 		}
 		startBound, endBound = start.UTC(), end.AddDate(0, 0, 1).UTC()
 	} else {
-		switch days := c.DefaultQuery("days", "3"); days {
+		switch days := c.DefaultQuery("days", "1"); days {
+		case "1":
+			startBound = time.Now().UTC().Add(-24 * time.Hour)
 		case "3", "7", "30":
 			n, _ := strconv.Atoi(days)
 			startBound = time.Now().UTC().AddDate(0, 0, -n)
@@ -168,12 +172,11 @@ func (m *Module) logView(c *gin.Context) {
 }
 
 func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) (cronLogView, error) {
-	const maxRows = 1000
 	allRows, err := m.tasks.ListCronRuns(job.ID)
 	if err != nil {
 		return cronLogView{}, err
 	}
-	rows := make([]store.Task, 0, min(len(allRows), maxRows+1))
+	rows := make([]store.Task, 0, len(allRows))
 	for _, r := range allRows {
 		if !startBound.IsZero() && r.StartedAt.Before(startBound) {
 			continue
@@ -182,15 +185,11 @@ func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) 
 			continue
 		}
 		rows = append(rows, r)
-		if len(rows) > maxRows {
-			break
-		}
 	}
-	remaining := int64(1 << 20)
-	truncated := len(rows) > maxRows
-	blocks := make([]string, 0, min(len(rows), maxRows))
-	for _, row := range rows[:min(len(rows), maxRows)] {
-		log, err := task.ReadLogTail(row, remaining)
+	truncated := false
+	blocks := make([]string, 0, len(rows))
+	for _, row := range rows {
+		log, err := task.ReadLogTail(row, math.MaxInt64)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -204,10 +203,8 @@ func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) 
 		if log.Content != "" {
 			blocks = append(blocks, log.Content)
 		}
-		remaining -= int64(len(log.Content))
-		if log.Truncated || remaining <= 0 {
+		if log.Truncated {
 			truncated = true
-			break
 		}
 	}
 	slices.Reverse(blocks)
@@ -215,6 +212,20 @@ func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) 
 	var size int64
 	if info, err := os.Stat(path); err == nil {
 		size = info.Size()
+	}
+	// 兼容旧版归档索引未保存 logPath 的记录：若时间范围内存在执行记录但未能按段读取，回退读取共享日志文件。
+	if len(blocks) == 0 && len(rows) > 0 && size > 0 {
+		const fallbackMaxBytes = 16 << 20 // 16 MiB safety cap
+		if f, err := os.Open(path); err == nil {
+			defer f.Close()
+			if size > fallbackMaxBytes {
+				_, _ = f.Seek(size-fallbackMaxBytes, 0)
+				truncated = true
+			}
+			if raw, err := io.ReadAll(io.LimitReader(f, fallbackMaxBytes)); err == nil && len(raw) > 0 {
+				blocks = append(blocks, strings.ToValidUTF8(string(raw), "\uFFFD"))
+			}
+		}
 	}
 	localPath := m.localBackupPath(job.Type, decode(job))
 	return cronLogView{

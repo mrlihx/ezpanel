@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"ezpanel/internal/localize"
 	"strings"
 	"time"
 
@@ -38,7 +39,6 @@ var supportedBrands = []brandSpec{
 		DirectoryURL: acme.LetsEncryptURL,
 		RequiresEAB:  false,
 		GuideURL:     "https://letsencrypt.org/docs/",
-		Description:  "免费公共 CA，无需配置 EAB 凭据，默认即可使用。",
 	},
 	{
 		ID:           BrandZeroSSL,
@@ -46,7 +46,6 @@ var supportedBrands = []brandSpec{
 		DirectoryURL: "https://acme.zerossl.com/v2/DV90",
 		RequiresEAB:  true,
 		GuideURL:     "https://app.zerossl.com/developer",
-		Description:  "ZeroSSL ACME 服务，需在 ZeroSSL 开发者后台生成 EAB KID 与 HMAC Key。",
 	},
 	{
 		ID:           BrandLiteSSL,
@@ -54,7 +53,6 @@ var supportedBrands = []brandSpec{
 		DirectoryURL: "https://acme.litessl.com/acme/v2/directory",
 		RequiresEAB:  true,
 		GuideURL:     "https://freessl.cn/acme-deploy",
-		Description:  "LiteSSL（FreeSSL）ACME 服务，需在控制台获取 EAB KID 与 HMAC Key。",
 	},
 	{
 		ID:           BrandGoogle,
@@ -62,7 +60,6 @@ var supportedBrands = []brandSpec{
 		DirectoryURL: "https://dv.acme-v02.api.pki.goog/directory",
 		RequiresEAB:  true,
 		GuideURL:     "https://cloud.google.com/certificate-manager/docs/public-ca-tutorial",
-		Description:  "Google Trust Services（Public CA）ACME 服务，需通过 Google Cloud 获取 EAB KID 与 HMAC Key。",
 	},
 }
 
@@ -106,7 +103,7 @@ func findBrandSpec(id string) (brandSpec, bool) {
 func decodeEABKey(raw string) ([]byte, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return nil, errors.New("EAB HMAC Key 不能为空")
+		return nil, localize.Error("certificate.eab_key_required")
 	}
 	if b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "=")); err == nil && len(b) > 0 {
 		return b, nil
@@ -117,7 +114,7 @@ func decodeEABKey(raw string) ([]byte, error) {
 	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) > 0 {
 		return b, nil
 	}
-	return nil, errors.New("EAB HMAC Key 格式无效（需为 Base64 / Base64URL 编码）")
+	return nil, localize.Error("certificate.eab_key_invalid")
 }
 
 func (m *Module) ensureBrandTables() {
@@ -130,17 +127,17 @@ func (m *Module) loadBrandEAB(ctx context.Context, brandID string) (kid string, 
 	var cfg CertificateBrandConfig
 	if err := m.db.WithContext(ctx).First(&cfg, "brand = ?", brandID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", nil, errors.New("请先在「安全 → SSL 证书 → 证书品牌」中配置该品牌的 EAB 凭据")
+			return "", nil, localize.Error("certificate.eab_required")
 		}
 		return "", nil, err
 	}
 	kid = strings.TrimSpace(cfg.EabKID)
 	if kid == "" || strings.TrimSpace(cfg.EabHMACEnc) == "" {
-		return "", nil, errors.New("请先在「安全 → SSL 证书 → 证书品牌」中配置完整的 EAB KID 与 HMAC Key")
+		return "", nil, localize.Error("certificate.eab_incomplete")
 	}
 	plainHMAC, err := store.Decrypt(m.cfg.Current().AESKey, cfg.EabHMACEnc)
 	if err != nil {
-		return "", nil, errors.New("读取证书品牌 EAB 凭据失败")
+		return "", nil, localize.Error("certificate.eab_read_failed")
 	}
 	keyBytes, err := decodeEABKey(plainHMAC)
 	if err != nil {
@@ -185,8 +182,10 @@ func (m *Module) listBrands(c *gin.Context) {
 		byID[r.Brand] = r
 	}
 	isAdmin := auth.Current(c).IsAdminSession()
+	locale := localize.FromRequest(c.Request)
 	out := make([]brandView, 0, len(supportedBrands))
 	for _, spec := range supportedBrands {
+		spec.Description = locale.Render(localize.New("certificate.brand." + spec.ID + ".description"))
 		v := brandView{
 			brandSpec:  spec,
 			Configured: !spec.RequiresEAB,
@@ -216,7 +215,7 @@ func (m *Module) saveBrand(c *gin.Context) {
 	}
 	spec, ok := findBrandSpec(c.Param("brand"))
 	if !ok || !spec.RequiresEAB {
-		response.Fail(c, response.Invalid, "该证书品牌无需或不支持配置 EAB 凭据")
+		response.FailEvent(c, response.Invalid, "certificate.eab_unsupported")
 		return
 	}
 	var in struct {
@@ -235,16 +234,16 @@ func (m *Module) saveBrand(c *gin.Context) {
 		return
 	}
 	if kid == "" || hmacRaw == "" {
-		response.Fail(c, response.Invalid, "请同时填写 EAB KID 与 EAB HMAC Key")
+		response.FailEvent(c, response.Invalid, "certificate.eab_pair_required")
 		return
 	}
 	if _, err := decodeEABKey(hmacRaw); err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	enc, err := store.Encrypt(m.cfg.Current().AESKey, hmacRaw)
 	if err != nil {
-		response.Fail(c, response.Internal, "加密保存 EAB 凭据失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	row := CertificateBrandConfig{
@@ -254,7 +253,7 @@ func (m *Module) saveBrand(c *gin.Context) {
 		UpdatedAt:  time.Now().UTC(),
 	}
 	if err := m.db.WithContext(c.Request.Context()).Save(&row).Error; err != nil {
-		response.Fail(c, response.Internal, "保存证书品牌配置失败")
+		response.Fail(c, response.Internal, "")
 		return
 	}
 	// 清空旧品牌 ACME 账号缓存 URI，确保新 EAB 凭据在下次申请时重新注册。

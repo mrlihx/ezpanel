@@ -107,7 +107,7 @@ func WriteOfficialIndex(b *Bundle, source fs.FS, dir, privateKey string) error {
 }
 
 func (s *Store) fetchOfficial(ctx context.Context, name, expected string) ([]byte, error) {
-	urls := [2]string{githubCatalogRoot + name, giteeCatalogRoot + name + "?ref=catalog-data"}
+	urls := [2]string{githubCatalogRoot + name, giteeCatalogRoot + name}
 	if s.resolveOfficialSource(ctx) == "gitee" {
 		urls[0], urls[1] = urls[1], urls[0]
 	}

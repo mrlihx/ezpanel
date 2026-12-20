@@ -148,6 +148,7 @@ func (m *Module) listRules(c *gin.Context) {
 		channels[link.RuleID] = append(channels[link.RuleID], link.ChannelID)
 	}
 	for i := range rows {
+		rows[i].TargetName = localize.FromRequest(c.Request).Record(rows[i].TargetName)
 		rows[i].ChannelIDs = channels[rows[i].ID]
 	}
 	response.OK(c, gin.H{"list": rows, "total": max(total, int64(len(rows)))})
@@ -215,6 +216,7 @@ func (m *Module) saveRule(c *gin.Context) {
 	case err != nil:
 		response.Fail(c, response.Internal, "")
 	default:
+		row.TargetName = localize.FromRequest(c.Request).Record(row.TargetName)
 		response.OK(c, row)
 	}
 }

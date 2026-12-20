@@ -37,12 +37,12 @@ type Module struct {
 	mysqlCloneLocks map[string]*sync.Mutex
 	mysqlReplMetaMu sync.Mutex
 	sqlitePolicy    *pathsafe.Policy
-	db             *gorm.DB
-	cfg            config.Config
-	tasks          *task.Manager
-	packages       *pkgmgr.Manager
-	auth           *auth.Service
-	publicIP       func(context.Context) string
+	db              *gorm.DB
+	cfg             config.Config
+	tasks           *task.Manager
+	packages        *pkgmgr.Manager
+	auth            *auth.Service
+	publicIP        func(context.Context) string
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.Manager, a *auth.Service) *Module {
@@ -55,8 +55,8 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.M
 }
 
 func (m *Module) SetPublicIP(fn func(context.Context) string) { m.publicIP = fn }
-func (m *Module) Name() string  { return "database" }
-func LockKey(sid string) string { return "database:" + sid }
+func (m *Module) Name() string                                { return "database" }
+func LockKey(sid string) string                               { return "database:" + sid }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/db")
 	r.GET("/env", m.environment)
@@ -447,7 +447,7 @@ func (m *Module) deleteServer(c *gin.Context) {
 		if e := tx.Model(&store.DBBackup{}).Where("server_id = ?", s.ID).Update("server_id", nil).Error; e != nil {
 			return e
 		}
-		if e := store.DisableTargetJobs(tx, "backup_db", s.ID, "", "数据库服务器已删除"); e != nil {
+		if e := store.DisableTargetJobs(tx, "backup_db", s.ID, "", "cron.target.server_deleted"); e != nil {
 			return e
 		}
 		return tx.Delete(&s).Error

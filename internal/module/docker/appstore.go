@@ -191,7 +191,7 @@ func (m *Module) execContainerCmd(ctx context.Context, id string, cmd []string) 
 		return "", -1, err
 	}
 	defer res.Body.Close()
-	text, err := readOutput(res.Body)
+	text, err := readOutput(ctx, res.Body)
 	if err != nil {
 		return "", -1, err
 	}

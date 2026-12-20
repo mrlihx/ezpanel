@@ -361,7 +361,7 @@ func (m *Module) upgrade(c *gin.Context) {
 		if e := m.record(&p, op); e != nil {
 			return abortBeforeReplace(errors.Join(localize.Error("error.could_not_record_the_upgrade_phase_of"), e))
 		}
-		rollback := func(message string, cause error) (any, error) {
+		rollback := func(message localize.Event, cause error) (any, error) {
 			m.stop(p.ID)
 			if e := m.restore(p.ID, backup, nil); e != nil {
 				m.setStatus(p.ID, "failed")
@@ -378,15 +378,15 @@ func (m *Module) upgrade(c *gin.Context) {
 		}
 		for _, entry := range u.Manifest.Entry {
 			if e := os.Chmod(filepath.Join(dir, "contents", entry), 0755); e != nil {
-				return rollback("新版入口准备失败", e)
+				return rollback(localize.New("plugin.upgrade.entry"), e)
 			}
 		}
 		pkg := filepath.Join(m.packages(), p.ID)
 		if e := os.RemoveAll(pkg); e != nil {
-			return rollback("旧包移除失败", e)
+			return rollback(localize.New("plugin.upgrade.remove_old"), e)
 		}
 		if e := os.Rename(filepath.Join(dir, "contents"), pkg); e != nil {
-			return rollback("新版包替换失败", e)
+			return rollback(localize.New("plugin.upgrade.replace"), e)
 		}
 		next := p
 		next.Version = u.Manifest.Version
@@ -401,11 +401,11 @@ func (m *Module) upgrade(c *gin.Context) {
 		next.Config = string(cfg)
 		next.UpdatedAt = time.Now().UTC()
 		if e := m.db.Save(&next).Error; e != nil {
-			return rollback("候选配置保存失败", e)
+			return rollback(localize.New("plugin.upgrade.candidate"), e)
 		}
 		if next.Enabled {
 			if e := m.start(next); e != nil {
-				return rollback("新版启动失败", e)
+				return rollback(localize.New("plugin.upgrade.startup"), e)
 			}
 		} else if missingRequired {
 			m.setStatus(p.ID, "disabled")
@@ -419,7 +419,7 @@ func (m *Module) upgrade(c *gin.Context) {
 			}
 			return tx.Model(&next).Update("operation", nil).Error
 		}); e != nil {
-			return rollback("升级提交失败", e)
+			return rollback(localize.New("plugin.upgrade.commit"), e)
 		}
 		m.restoreSchedules(next)
 		m.pruneHistory(p.ID)

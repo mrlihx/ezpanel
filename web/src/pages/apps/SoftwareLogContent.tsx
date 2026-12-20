@@ -65,7 +65,11 @@ export default function SoftwareLogContent({
           {translate('ui.log_recent_24h_truncated_hint')}
         </Typography.Text>
       )}
-      <LogText style={{ height: '100%', minHeight }}>
+      <LogText
+        downloadPath={text?.path}
+        downloadSize={text?.size}
+        style={{ height: '100%', minHeight }}
+      >
         {text?.content || translate('ui.no_log_currently_available')}
       </LogText>
     </div>

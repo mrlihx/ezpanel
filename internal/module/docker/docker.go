@@ -70,7 +70,7 @@ func (m *Module) PluginContainerLogs(ctx context.Context, id string, lines int, 
 		return "", err
 	}
 	defer res.Body.Close()
-	return readOutput(res.Body)
+	return readOutput(ctx, res.Body)
 }
 
 type PluginContainer struct{ ID, Name, Image, Status, Database, Version string }
@@ -583,7 +583,7 @@ func (m *Module) remove(c *gin.Context, kind string) {
 	}
 	response.OK(c, nil)
 }
-func readOutput(r io.Reader) (string, error) {
+func readOutput(ctx context.Context, r io.Reader) (string, error) {
 	b, err := io.ReadAll(io.LimitReader(r, (2<<20)+1))
 	if err != nil {
 		return "", err
@@ -608,7 +608,8 @@ func readOutput(r io.Reader) (string, error) {
 		text.Write(b)
 	}
 	if truncated {
-		text.WriteString("\n[输出已截断，最多显示2MiB]")
+		text.WriteByte('\n')
+		text.WriteString(localize.InContext(ctx).Render(localize.New("docker.logs.truncated")))
 	}
 	return text.String(), nil
 }
@@ -635,7 +636,7 @@ func (m *Module) logs(c *gin.Context) {
 		return
 	}
 	defer res.Body.Close()
-	text, err := readOutput(res.Body)
+	text, err := readOutput(ctx, res.Body)
 	if err != nil {
 		fail(c, err)
 		return
@@ -672,7 +673,7 @@ func (m *Module) exec(c *gin.Context) {
 		return
 	}
 	defer res.Body.Close()
-	text, err := readOutput(res.Body)
+	text, err := readOutput(ctx, res.Body)
 	if err != nil {
 		fail(c, err)
 		return

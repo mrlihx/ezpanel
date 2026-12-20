@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -99,6 +100,65 @@ func TestLogViewReturnsOnlyNewOutput(t *testing.T) {
 	}
 	if cleared := read(replaced.Cursor); cleared.Append || cleared.Log != "" {
 		t.Fatalf("清空时应返回空快照替换旧日志，实际 %+v", cleared)
+	}
+}
+
+func TestArchivedCronRunPreservesLogMetadata(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	tasks, err := task.New(t.Context(), db, config.Config{InstallDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tasks.Close()
+	job := store.CronJob{ID: "job-arch", Name: "定时任务", Type: "shell", Enabled: true}
+	if err := db.Create(&job).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Submit(task.Meta{
+		Module:    "cron",
+		Action:    "shell",
+		Target:    "echo ok",
+		CronJobID: job.ID,
+		Username:  "system",
+	}, func(_ context.Context, log *task.Log) (any, error) {
+		log.Line("cron-archive-line-ok")
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 等待异步归档完成
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var count int64
+		_ = db.Model(&store.Task{}).Where("cron_job_id = ?", job.ID).Count(&count).Error
+		if count == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	runs, err := tasks.ListCronRuns(job.ID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("expected 1 archived run, got %d (err=%v)", len(runs), err)
+	}
+	if runs[0].LogPath == "" {
+		t.Fatalf("archived cron run lost LogPath: %+v", runs[0])
+	}
+	m := Module{db: db, tasks: tasks, location: time.UTC}
+	view, err := m.readLogView(job, time.Now().UTC().Add(-time.Hour), time.Time{})
+	if err != nil {
+		t.Fatalf("readLogView failed: %v", err)
+	}
+	if view.Log == "" {
+		t.Fatalf("expected non-empty log from archived cron run")
 	}
 }
 

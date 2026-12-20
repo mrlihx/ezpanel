@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"ezpanel/internal/config"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
 	"net/http"
@@ -148,5 +149,40 @@ func TestCertificateAlertDeliveryAndQuota(t *testing.T) {
 	call("GET", "/logs?ruleId="+saved.ID, nil, 200, &logsResult)
 	if logsResult.Total != 1 {
 		t.Fatal("deleting the rule removed its delivery history")
+	}
+}
+
+func TestEnglishNotificationTemplates(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	t.Cleanup(func() { _ = conn.Close() })
+	m := &Module{db: db}
+	m.initTemplates()
+	ctx := localize.WithLocale(context.Background(), localize.English)
+
+	legacy := defaultNotificationTemplate("email", localize.Chinese)
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	title, body, isHTML := m.renderNotification(ctx, "email", "Report", "Daily statistics")
+	if title != "[EzPanel Alert] Report" || !isHTML || !strings.Contains(body, "Daily statistics") || !strings.Contains(body, "<html lang=\"en\">") || strings.Contains(body, "告警通知") {
+		t.Fatalf("expected the English built-in email template, got %q, HTML=%v, %q", title, isHTML, body)
+	}
+
+	legacy.Body = "<html><body>自定义模板：{{message}}</body></html>"
+	if err := db.Save(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = m.renderNotification(ctx, "email", "Report", "Daily statistics")
+	if !strings.Contains(body, "自定义模板：Daily statistics") {
+		t.Fatalf("custom template text was lost: %q", body)
+	}
+
+	_, body, _ = m.renderNotification(ctx, "telegram", "Report", "Daily statistics")
+	if !strings.Contains(body, "Details: Daily statistics") || strings.Contains(body, "详情") {
+		t.Fatalf("expected the English channel template: %q", body)
 	}
 }

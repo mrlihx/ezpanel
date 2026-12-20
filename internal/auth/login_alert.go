@@ -57,7 +57,7 @@ func (s *Service) saveLoginAlertConfig(c *gin.Context) {
 		channels = append(channels, id)
 	}
 	if in.Enabled && len(channels) == 0 {
-		response.Fail(c, response.Invalid, "开启面板登录告警前请先选择至少一个告警渠道")
+		response.FailEvent(c, response.Invalid, "alert.panel_login_channel_required")
 		return
 	}
 	cfg := LoginAlertConfig{

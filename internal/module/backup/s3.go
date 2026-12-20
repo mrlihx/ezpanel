@@ -8,7 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
+	"ezpanel/internal/localize"
+
 	"fmt"
 	"io"
 	"net"
@@ -58,14 +59,14 @@ func encodeS3Metadata(meta s3Metadata) string {
 func normalizeS3Bucket(raw string) (string, error) {
 	bucket := strings.TrimSpace(raw)
 	if bucket == "" || len(bucket) > 63 {
-		return "", errors.New("请填写有效的 Bucket 存储桶名称（1~63 个字符）")
+		return "", localize.Error("backup.s3.bucket_length")
 	}
 	if strings.Contains(bucket, "..") || strings.HasPrefix(bucket, ".") || strings.HasSuffix(bucket, ".") || strings.HasPrefix(bucket, "-") || strings.HasSuffix(bucket, "-") {
-		return "", errors.New("Bucket 存储桶名称格式无效")
+		return "", localize.Error("backup.s3.bucket_format")
 	}
 	for _, r := range bucket {
 		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.') {
-			return "", errors.New("Bucket 存储桶名称仅支持小写字母、数字、短横线和点")
+			return "", localize.Error("backup.s3.bucket_chars")
 		}
 	}
 	return bucket, nil
@@ -78,11 +79,11 @@ func normalizeS3Prefix(raw string) (string, error) {
 		return "", nil
 	}
 	if len(prefix) > 1024 || strings.Contains(prefix, "\\") || strings.IndexFunc(prefix, unicode.IsControl) >= 0 {
-		return "", errors.New("备份目录前缀格式无效")
+		return "", localize.Error("backup.s3.prefix_format")
 	}
 	cleaned := path.Clean(prefix)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
-		return "", errors.New("备份目录前缀不能包含上级目录引用")
+		return "", localize.Error("backup.s3.prefix_parent")
 	}
 	return strings.Trim(cleaned, "/"), nil
 }
@@ -95,7 +96,7 @@ func normalizeS3Region(raw string) (string, error) {
 	if len(region) > 64 || strings.IndexFunc(region, func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_')
 	}) >= 0 {
-		return "", errors.New("Region 区域格式无效")
+		return "", localize.Error("backup.s3.region_format")
 	}
 	return region, nil
 }
@@ -328,7 +329,7 @@ func (target channelTarget) s3DoStream(ctx context.Context, method, objectKey st
 
 	res, err := target.s3Client().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("连接 S3 存储失败: %w", err)
+		return nil, localize.Wrap("backup.s3.connect_failed", 0, err)
 	}
 	return res, nil
 }
@@ -346,34 +347,34 @@ func parseS3Error(res *http.Response) error {
 	}
 	switch apiErr.Code {
 	case "InvalidAccessKeyId":
-		return errors.New("S3 鉴权失败：Access Key ID 不存在或无效")
+		return localize.Error("backup.s3.auth_failed")
 	case "SignatureDoesNotMatch":
-		return errors.New("S3 签名校验失败：请检查 Secret Access Key、Region 或路径风格设置")
+		return localize.Error("backup.s3.signature_invalid")
 	case "NoSuchBucket":
-		return errors.New("S3 存储桶（Bucket）不存在，请检查名称与 Endpoint")
+		return localize.Error("backup.s3.bucket_missing")
 	case "AccessDenied":
-		return errors.New("S3 访问被拒绝：请检查密钥对该存储桶的读写权限")
+		return localize.Error("backup.s3.access_denied")
 	case "NoSuchKey":
-		return fmt.Errorf("%w: S3 对象不存在", os.ErrNotExist)
+		return localize.Wrap("backup.s3.object_missing", 0, os.ErrNotExist)
 	case "PermanentRedirect", "AuthorizationHeaderMalformed":
 		if apiErr.Message != "" {
-			return fmt.Errorf("S3 请求区域或地址不匹配：%s", apiErr.Message)
+			return localize.Error("backup.s3.region_detail", apiErr.Message)
 		}
-		return errors.New("S3 请求区域或 Endpoint 不匹配，请检查 Region 与路径风格")
+		return localize.Error("backup.s3.region_mismatch")
 	}
 	if res.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%w: S3 返回 HTTP 404", os.ErrNotExist)
+		return localize.Wrap("backup.s3.not_found_http", 0, os.ErrNotExist)
 	}
 	if apiErr.Code != "" {
 		if apiErr.Message != "" {
-			return fmt.Errorf("S3 返回错误 (%s): %s", apiErr.Code, apiErr.Message)
+			return localize.Error("backup.s3.error_detail", apiErr.Code, apiErr.Message)
 		}
-		return fmt.Errorf("S3 返回错误 (%s，HTTP %d)", apiErr.Code, res.StatusCode)
+		return localize.Error("backup.s3.error_http", apiErr.Code, res.StatusCode)
 	}
 	if res.StatusCode == http.StatusMovedPermanently || res.StatusCode == http.StatusTemporaryRedirect {
-		return fmt.Errorf("S3 返回重定向（HTTP %d），请检查 Endpoint、Region 或路径风格设置", res.StatusCode)
+		return localize.Error("backup.s3.redirect", res.StatusCode)
 	}
-	return fmt.Errorf("S3 请求失败，HTTP %d", res.StatusCode)
+	return localize.Error("backup.s3.http_error", res.StatusCode)
 }
 
 func (target channelTarget) s3Test(ctx context.Context) error {
@@ -502,9 +503,9 @@ func (target channelTarget) s3Upload(ctx context.Context, key string, source io.
 		if xml.Unmarshal(respBody, &xmlErr) == nil && xmlErr.Code != "" {
 			abort()
 			if xmlErr.Message != "" {
-				return fmt.Errorf("S3 合并分片失败 (%s): %s", xmlErr.Code, xmlErr.Message)
+				return localize.Error("backup.s3.multipart_complete_detail", xmlErr.Code, xmlErr.Message)
 			}
-			return fmt.Errorf("S3 合并分片失败 (%s)", xmlErr.Code)
+			return localize.Error("backup.s3.multipart_complete", xmlErr.Code)
 		}
 	}
 	return nil
@@ -577,7 +578,7 @@ func (target channelTarget) s3InitiateMultipart(ctx context.Context, objectKey s
 		UploadID string `xml:"UploadId"`
 	}
 	if err := xml.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&out); err != nil || out.UploadID == "" {
-		return "", errors.New("S3 初始化分片上传失败：未返回 UploadId")
+		return "", localize.Error("backup.s3.multipart_missing_upload_id")
 	}
 	return out.UploadID, nil
 }
@@ -598,7 +599,7 @@ func (target channelTarget) s3UploadPart(ctx context.Context, objectKey, uploadI
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
 	etag := strings.TrimSpace(res.Header.Get("ETag"))
 	if etag == "" {
-		return "", fmt.Errorf("S3 分片 %d 上传未返回 ETag", partNumber)
+		return "", localize.Error("backup.s3.multipart_missing_etag", partNumber)
 	}
 	return etag, nil
 }

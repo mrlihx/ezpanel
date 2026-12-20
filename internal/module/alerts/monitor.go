@@ -8,7 +8,7 @@ import (
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
-	"fmt"
+
 	"log/slog"
 	"slices"
 	"strings"
@@ -67,7 +67,7 @@ func (m *Module) targets(c *gin.Context) {
 			Where("ssl_enabled = ?", true).Order("name, id").Find(&sites).Error
 		for _, site := range sites {
 			if site.CertificateID != "" {
-				rows = append(rows, target{ID: site.ID, Name: site.Name + " · 站点主证书"})
+				rows = append(rows, target{ID: site.ID, Name: localize.Encode(localize.New("alert.target.primary_cert", site.Name))})
 			}
 			for _, binding := range site.SSLBindings {
 				rows = append(rows, target{
@@ -107,6 +107,10 @@ func (m *Module) targets(c *gin.Context) {
 		response.Fail(c, response.Internal, "")
 		return
 	}
+	locale := localize.FromRequest(c.Request)
+	for i := range rows {
+		rows[i].Name = locale.Record(rows[i].Name)
+	}
 	response.OK(c, gin.H{"list": rows})
 }
 
@@ -120,7 +124,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 			}
 			name = pkgmgr.Name(engine) + " · " + instance.Name
 			if !instance.Running {
-				problem = name + " 已停止运行"
+				problem = localize.Encode(localize.New("alert.problem.service_stopped", name))
 			}
 			return name, problem, nil
 		}
@@ -129,7 +133,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 			return "", "", localize.Error("error.could_not_read_the_current_status_of")
 		}
 		if !*app.Running {
-			problem = app.Name + " 已停止运行"
+			problem = localize.Encode(localize.New("alert.problem.service_stopped", app.Name))
 		}
 		return app.Name, problem, nil
 	case "project":
@@ -142,7 +146,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 			return "", "", localize.Error("error.could_not_read_run_state_of_selected")
 		}
 		if !service.Running {
-			problem = row.Name + " 已停止运行"
+			problem = localize.Encode(localize.New("alert.problem.service_stopped", row.Name))
 		}
 		return row.Name, problem, nil
 	case "certificate":
@@ -151,7 +155,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 			return "", "", err
 		}
 		if !notAfter.After(now.Add(time.Duration(in.Days) * 24 * time.Hour)) {
-			problem = fmt.Sprintf("%s 的 HTTPS 证书到期时间为 %s", name, notAfter.Format(time.RFC3339))
+			problem = localize.Encode(localize.New("alert.problem.cert_expiry", name, notAfter.Format(time.RFC3339)))
 		}
 		return name, problem, nil
 	case "plugin":

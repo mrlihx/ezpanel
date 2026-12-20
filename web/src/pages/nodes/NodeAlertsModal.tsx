@@ -29,6 +29,8 @@ import {
   type NodeAlertConfig,
 } from '../../api/node';
 
+import './NodeAlertsModal.css';
+
 const ALL_NODES_OPTION = '__ALL_NODES__';
 
 export default function NodeAlertsModal({
@@ -225,8 +227,7 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
             form={form}
             layout="horizontal"
             labelAlign="left"
-            labelCol={{ flex: '0 0 116px' }}
-            wrapperCol={{ flex: 1, style: { minWidth: 0 } }}
+            className="node-alert-form"
             colon={false}
             initialValues={{
               ...cfgQuery.data,
@@ -308,7 +309,7 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
                   <Switch />
                 </Form.Item>
                 {notifyOffline && (
-                  <Space size={6}>
+                  <Flex align="center" gap="small" wrap>
                     <Typography.Text type="secondary">
                       {translate('ui.node_alerts_offline_prefix')}
                     </Typography.Text>
@@ -329,7 +330,7 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
                     <Typography.Text type="secondary">
                       {translate('ui.node_alerts_offline_suffix')}
                     </Typography.Text>
-                  </Space>
+                  </Flex>
                 )}
               </Flex>
             </Form.Item>
@@ -340,7 +341,7 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
                   <Switch />
                 </Form.Item>
                 {notifyExpiry && (
-                  <Space size={6}>
+                  <Flex align="center" gap="small" wrap>
                     <Typography.Text type="secondary">
                       {translate('ui.node_alerts_expiry_prefix')}
                     </Typography.Text>
@@ -356,7 +357,7 @@ function NodeAlertsBody({ onClose }: { onClose: () => void }) {
                     <Typography.Text type="secondary">
                       {translate('ui.node_alerts_expiry_suffix')}
                     </Typography.Text>
-                  </Space>
+                  </Flex>
                 )}
               </Flex>
             </Form.Item>

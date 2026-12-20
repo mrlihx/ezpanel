@@ -29,10 +29,11 @@ var validTLSProtocols = []string{"TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
 var defaultTLSProtocols = []string{"TLSv1.2", "TLSv1.3"}
 
 var defaultPageFiles = map[string]string{
-	"index":     "default_index.html",
-	"404":       "404.html",
-	"not_found": "not_found.html",
-	"stopped":   "stopped.html",
+	"index":       "default_index.html",
+	"404":         "404.html",
+	"not_found":   "not_found.html",
+	"stopped":     "stopped.html",
+	"maintenance": "maintenance.html",
 }
 
 var defaultPageTemplates = map[string]string{
@@ -41,7 +42,7 @@ var defaultPageTemplates = map[string]string{
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>站点创建成功 - EzPanel</title>
+  <title>{{index.title}}</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #1f2937; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
     .card { background: #fff; padding: 40px 48px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); max-width: 520px; text-align: center; }
@@ -51,8 +52,8 @@ var defaultPageTemplates = map[string]string{
 </head>
 <body>
   <div class="card">
-    <h1>恭喜，站点创建成功！</h1>
-    <p>这是系统自动生成的默认首页（index.html），您可以将网站程序上传至站点根目录覆盖此文件。</p>
+    <h1>{{index.heading}}</h1>
+    <p>{{index.body}}</p>
     <p>Powered by EzPanel</p>
   </div>
 </body>
@@ -74,7 +75,7 @@ var defaultPageTemplates = map[string]string{
 <body>
   <div class="card">
     <h1>404</h1>
-    <p>您访问的页面不存在或已被移除。</p>
+    <p>{{404.body}}</p>
   </div>
 </body>
 </html>
@@ -84,7 +85,7 @@ var defaultPageTemplates = map[string]string{
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>没有找到站点</title>
+  <title>{{not_found.heading}}</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #1f2937; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
     .card { background: #fff; padding: 40px 48px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); max-width: 500px; text-align: center; }
@@ -94,8 +95,8 @@ var defaultPageTemplates = map[string]string{
 </head>
 <body>
   <div class="card">
-    <h1>没有找到站点</h1>
-    <p>您访问的域名或 IP 尚未绑定到任何网站，请联系站点管理员检查域名解析与站点配置。</p>
+    <h1>{{not_found.heading}}</h1>
+    <p>{{not_found.body}}</p>
   </div>
 </body>
 </html>
@@ -105,7 +106,7 @@ var defaultPageTemplates = map[string]string{
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>站点已停用</title>
+  <title>{{stopped.heading}}</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #1f2937; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
     .card { background: #fff; padding: 40px 48px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); max-width: 500px; text-align: center; }
@@ -115,8 +116,29 @@ var defaultPageTemplates = map[string]string{
 </head>
 <body>
   <div class="card">
-    <h1>站点已停用</h1>
-    <p>当前站点已被管理员暂停访问，请稍后再试或联系管理员。</p>
+    <h1>{{stopped.heading}}</h1>
+    <p>{{stopped.body}}</p>
+  </div>
+</body>
+</html>
+`,
+	"maintenance": `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{maintenance.heading}}</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #1f2937; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+    .card { background: #fff; padding: 40px 48px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); max-width: 500px; text-align: center; }
+    h1 { margin: 0 0 12px; font-size: 22px; color: #d97706; }
+    p { margin: 8px 0; line-height: 1.7; color: #4b5563; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>{{maintenance.heading}}</h1>
+    <p>{{maintenance.body}}</p>
   </div>
 </body>
 </html>
@@ -131,16 +153,29 @@ func (m *Module) defaultServerConfPath() string {
 	return filepath.Join(m.confDir(), "00-ezpanel-default.conf")
 }
 
+func defaultPageHTML(kind string, locale localize.Locale) string {
+	template := defaultPageTemplates[kind]
+	args := []string{"zh-CN", string(locale)}
+	for _, part := range []string{"title", "heading", "body"} {
+		key := "{{" + kind + "." + part + "}}"
+		if strings.Contains(template, key) {
+			args = append(args, key, locale.Render(localize.New("website.default_page."+kind+"."+part)))
+		}
+	}
+	return strings.NewReplacer(args...).Replace(template)
+}
+
 func (m *Module) ensureDefaultPages() error {
 	dir := m.pagesDir()
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 	_ = os.Chmod(dir, 0755)
+	locale := store.SystemLocale(m.db)
 	for kind, filename := range defaultPageFiles {
 		path := filepath.Join(dir, filename)
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			if err := atomicWrite(path, []byte(defaultPageTemplates[kind]), 0644); err != nil {
+			if err := atomicWrite(path, []byte(defaultPageHTML(kind, locale)), 0644); err != nil {
 				return err
 			}
 		}
@@ -148,16 +183,19 @@ func (m *Module) ensureDefaultPages() error {
 	return nil
 }
 
-func (m *Module) readDefaultPage(kind string) string {
+func (m *Module) readDefaultPage(kind string, locale localize.Locale) string {
 	filename, ok := defaultPageFiles[kind]
 	if !ok {
 		return ""
 	}
 	path := filepath.Join(m.pagesDir(), filename)
 	if data, err := os.ReadFile(path); err == nil {
-		return string(data)
+		content := string(data)
+		if content != defaultPageHTML(kind, localize.Chinese) && content != defaultPageHTML(kind, localize.English) {
+			return content
+		}
 	}
-	return defaultPageTemplates[kind]
+	return defaultPageHTML(kind, locale)
 }
 
 func (m *Module) defaultSiteID() string {
@@ -269,7 +307,7 @@ func (m *Module) renderDefaultServer(defaultSite *store.Website) string {
 
 func (m *Module) renderStopped(row store.Website) string {
 	var b strings.Builder
-	b.WriteString("# 由 ezpanel 管理（站点已停用），请通过面板修改。\n")
+	b.WriteString("# 由 ezpanel 管理（{{stopped.heading}}），请通过面板修改。\n")
 	tlsStr := m.tlsProtocolsString()
 	for _, server := range siteServers(row) {
 		fmt.Fprintf(&b, "server {\n    listen %d", server.Port)
@@ -395,7 +433,7 @@ func (m *Module) getAdvanced(c *gin.Context) {
 	_ = m.ensureDefaultPages()
 	pages := make(map[string]string, len(defaultPageFiles))
 	for kind := range defaultPageFiles {
-		pages[kind] = m.readDefaultPage(kind)
+		pages[kind] = m.readDefaultPage(kind, localize.FromRequest(c.Request))
 	}
 	var sites []store.Website
 	if err := m.db.Select("id", "name", "domains", "enabled", "ssl_enabled").Order("name ASC").Find(&sites).Error; err != nil {
@@ -435,7 +473,7 @@ func (m *Module) saveDefaultPage(c *gin.Context) {
 	}
 	content := in.Content
 	if in.Reset {
-		content = defaultPageTemplates[kind]
+		content = defaultPageHTML(kind, localize.FromRequest(c.Request))
 	}
 	if len(content) > 256<<10 || strings.ContainsRune(content, 0) {
 		response.FailEvent(c, response.Invalid, "api.page_content_cannot_exceed_256_kib_or")

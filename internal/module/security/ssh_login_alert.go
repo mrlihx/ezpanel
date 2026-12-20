@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/netip"
@@ -136,13 +137,13 @@ func normalizeSSHWhitelist(items []string) ([]string, error) {
 		if strings.Contains(val, "/") {
 			p, err := netip.ParsePrefix(val)
 			if err != nil {
-				return nil, fmt.Errorf("无效的白名单网段：%s", val)
+				return nil, localize.Error("alert.ssh_allowlist_network_invalid", val)
 			}
 			val = p.Masked().String()
 		} else {
 			addr, err := netip.ParseAddr(val)
 			if err != nil {
-				return nil, fmt.Errorf("无效的白名单 IP：%s", val)
+				return nil, localize.Error("alert.ssh_allowlist_ip_invalid", val)
 			}
 			val = addr.Unmap().String()
 		}
@@ -178,6 +179,13 @@ func (m *Module) getSSHLoginAlert(c *gin.Context) {
 	cfg := m.readSSHLoginAlertConfig()
 	logs := m.readSSHLoginAlertLogs()
 	m.sshAlertMu.Unlock()
+	locale := localize.FromRequest(c.Request)
+	for i := range logs {
+		logs[i].Detail = locale.Record(logs[i].Detail)
+		if logs[i].Location != "" {
+			logs[i].Location = geoip.LocationFor(logs[i].IP, locale)
+		}
+	}
 	response.OK(c, gin.H{"config": cfg, "logs": logs})
 }
 
@@ -205,7 +213,7 @@ func (m *Module) saveSSHLoginAlert(c *gin.Context) {
 		channels = append(channels, id)
 	}
 	if in.Enabled && len(channels) == 0 {
-		response.Fail(c, response.Invalid, "开启 SSH 登录告警前请先选择至少一个告警通道")
+		response.FailEvent(c, response.Invalid, "alert.ssh_login_channel_required")
 		return
 	}
 	cfg := SSHLoginAlertConfig{
@@ -370,7 +378,7 @@ func (m *Module) handleSSHLoginLine(ctx context.Context, cfg SSHLoginAlertConfig
 	if location != "" {
 		ipDisplay = fmt.Sprintf("%s (%s)", ip, location)
 	}
-	detail := fmt.Sprintf("用户 %s 通过 %s 从 %s:%s 登录 SSH", user, method, ipDisplay, port)
+	detail := localize.Encode(localize.New("alert.ssh_login.body", user, method, ipDisplay, port))
 
 	entry := SSHLoginAlertLog{
 		ID:          store.ID(),
@@ -384,7 +392,7 @@ func (m *Module) handleSSHLoginLine(ctx context.Context, cfg SSHLoginAlertConfig
 		Whitelisted: whitelisted,
 	}
 	if !whitelisted && m.alertSender != nil && len(cfg.ChannelIDs) > 0 {
-		title := fmt.Sprintf("SSH 登录告警：%s@%s", user, ip)
+		title := localize.Encode(localize.New("alert.ssh_login.title", user, ip))
 		channels := append([]string(nil), cfg.ChannelIDs...)
 		go func() {
 			sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)

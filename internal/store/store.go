@@ -229,3 +229,14 @@ func DisableTargetJobs(tx *gorm.DB, kind, id, targetName, reason string) error {
 	}
 	return nil
 }
+
+// SystemLocale 使用系统管理员的面板语言处理后台生成的内容。
+func SystemLocale(db *gorm.DB) localize.Locale {
+	var user User
+	if db != nil && db.Select("language").Where("is_system = ?", true).Take(&user).Error == nil {
+		if locale := localize.Locale(user.Language); locale.Valid() {
+			return locale
+		}
+	}
+	return localize.Chinese
+}

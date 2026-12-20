@@ -3,7 +3,8 @@ package domain
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
+
 	"slices"
 	"strings"
 )
@@ -70,7 +71,7 @@ func newPluginDNSClient(bridge PluginDNSBridge, pluginID string, creds map[strin
 
 func (c *pluginDNSClient) Test(ctx context.Context) error {
 	if c.bridge == nil {
-		return errors.New("插件服务不可用")
+		return localize.Error("domain.plugin_unavailable")
 	}
 	if len(c.caps) > 0 && !slices.Contains(c.caps, "test") && !slices.Contains(c.caps, "zones") && !slices.Contains(c.caps, "records") {
 		return nil
@@ -84,10 +85,10 @@ func (c *pluginDNSClient) Test(ctx context.Context) error {
 
 func (c *pluginDNSClient) ListZones(ctx context.Context) ([]remoteZone, error) {
 	if c.bridge == nil {
-		return nil, errors.New("插件服务不可用")
+		return nil, localize.Error("domain.plugin_unavailable")
 	}
 	if !slices.Contains(c.caps, "zones") {
-		return nil, errors.New("该插件未声明云端域名列表能力，请使用手动输入域名添加")
+		return nil, localize.Error("domain.plugin_zones_unsupported")
 	}
 	raw, err := c.bridge.CallDomainDNS(ctx, c.pluginID, PluginDNSRequest{
 		Action:      "zones",
@@ -140,10 +141,10 @@ func (c *pluginDNSClient) ListZones(ctx context.Context) ([]remoteZone, error) {
 
 func (c *pluginDNSClient) ListRecords(ctx context.Context, zone HostedDomain) ([]DNSRecord, error) {
 	if c.bridge == nil {
-		return nil, errors.New("插件服务不可用")
+		return nil, localize.Error("domain.plugin_unavailable")
 	}
 	if !slices.Contains(c.caps, "records") {
-		return nil, errors.New("该插件未实现域名解析记录管理接口（仅支持 ACME DNS-01 自动验证）")
+		return nil, localize.Error("domain.plugin_records_unsupported")
 	}
 	raw, err := c.bridge.CallDomainDNS(ctx, c.pluginID, PluginDNSRequest{
 		Action:      "records.list",
@@ -174,7 +175,7 @@ func (c *pluginDNSClient) ListRecords(ctx context.Context, zone HostedDomain) ([
 
 func (c *pluginDNSClient) CreateRecord(ctx context.Context, zone HostedDomain, rec DNSRecordInput) (DNSRecord, error) {
 	if c.bridge == nil {
-		return DNSRecord{}, errors.New("插件服务不可用")
+		return DNSRecord{}, localize.Error("domain.plugin_unavailable")
 	}
 	// 仅支持旧版 _panel/dns present/remove 的插件，遇到 TXT 验证记录时自动降级调用。
 	if !slices.Contains(c.caps, "records") {
@@ -187,7 +188,7 @@ func (c *pluginDNSClient) CreateRecord(ctx context.Context, zone HostedDomain, r
 			})
 			return DNSRecord{Host: rec.Host, Type: "TXT", Value: rec.Value, TTL: rec.TTL, Status: "enabled"}, err
 		}
-		return DNSRecord{}, errors.New("该插件未实现解析记录创建接口")
+		return DNSRecord{}, localize.Error("domain.plugin_create_unsupported")
 	}
 	raw, err := c.bridge.CallDomainDNS(ctx, c.pluginID, PluginDNSRequest{
 		Action:      "records.create",
@@ -208,10 +209,10 @@ func (c *pluginDNSClient) CreateRecord(ctx context.Context, zone HostedDomain, r
 
 func (c *pluginDNSClient) UpdateRecord(ctx context.Context, zone HostedDomain, recordID string, rec DNSRecordInput) (DNSRecord, error) {
 	if c.bridge == nil {
-		return DNSRecord{}, errors.New("插件服务不可用")
+		return DNSRecord{}, localize.Error("domain.plugin_unavailable")
 	}
 	if !slices.Contains(c.caps, "records") {
-		return DNSRecord{}, errors.New("该插件未实现解析记录编辑接口")
+		return DNSRecord{}, localize.Error("domain.plugin_update_unsupported")
 	}
 	raw, err := c.bridge.CallDomainDNS(ctx, c.pluginID, PluginDNSRequest{
 		Action:      "records.update",
@@ -233,10 +234,10 @@ func (c *pluginDNSClient) UpdateRecord(ctx context.Context, zone HostedDomain, r
 
 func (c *pluginDNSClient) DeleteRecord(ctx context.Context, zone HostedDomain, recordID string) error {
 	if c.bridge == nil {
-		return errors.New("插件服务不可用")
+		return localize.Error("domain.plugin_unavailable")
 	}
 	if !slices.Contains(c.caps, "records") {
-		return errors.New("该插件未实现解析记录删除接口")
+		return localize.Error("domain.plugin_delete_unsupported")
 	}
 	_, err := c.bridge.CallDomainDNS(ctx, c.pluginID, PluginDNSRequest{
 		Action:      "records.delete",
@@ -250,10 +251,10 @@ func (c *pluginDNSClient) DeleteRecord(ctx context.Context, zone HostedDomain, r
 
 func (c *pluginDNSClient) SetRecordStatus(ctx context.Context, zone HostedDomain, recordID string, enabled bool) error {
 	if c.bridge == nil {
-		return errors.New("插件服务不可用")
+		return localize.Error("domain.plugin_unavailable")
 	}
 	if !slices.Contains(c.caps, "status") {
-		return errors.New("该插件不支持切换解析记录状态")
+		return localize.Error("domain.plugin_status_unsupported")
 	}
 	_, err := c.bridge.CallDomainDNS(ctx, c.pluginID, PluginDNSRequest{
 		Action:      "records.status",

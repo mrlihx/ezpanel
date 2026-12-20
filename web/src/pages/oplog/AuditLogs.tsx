@@ -243,7 +243,7 @@ export default function AuditLogs({
                 {
                   title: translate('ui.user_source'),
                   dataIndex: 'username',
-                  width: 184,
+                  width: 260,
                   render: (value, row) => (
                     <div className="audit-log-lines">
                       <span>{value || translate('ui.uncertified')}</span>

@@ -14,7 +14,11 @@ import { listNodes } from '../api/node';
 import { markPanelActivity } from '../api/client';
 import { useMessageBox } from '../stores/messageBox';
 import { LOCAL_NODE_ID, useNodeStore } from '../stores/node';
-import { PANEL_NODE_CHANGED_EVENT, switchNode } from '../utils/nodeUrl';
+import {
+  PANEL_NODE_CHANGED_EVENT,
+  switchNode,
+  withNodeRoute,
+} from '../utils/nodeUrl';
 import { usePluginList } from '../api/plugin';
 import { pluginIcon } from '../plugins/iconMap';
 import {
@@ -735,6 +739,27 @@ export default function MainLayout() {
       ? [...new Set([...menuOpenState.keys, ...activeOpenKeys])]
       : menuOpenState.keys;
 
+  const renderNodeLink = (targetKey: string, title: string) => (
+    <Link
+      to={withNodeRoute(targetKey, activeNodeId)}
+      onClick={(e) => {
+        if (
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.shiftKey &&
+          !e.altKey &&
+          e.button === 0
+        ) {
+          e.preventDefault();
+          setDrawer(false);
+          navigate(targetKey);
+        }
+      }}
+    >
+      {title}
+    </Link>
+  );
+
   const renderMenuLabel = (
     targetKey: string,
     title: string,
@@ -742,7 +767,7 @@ export default function MainLayout() {
   ) =>
     openMode === 'new_tab' ? (
       <a
-        href={targetKey}
+        href={withNodeRoute(targetKey, activeNodeId)}
         target="_blank"
         rel="noopener noreferrer"
         style={{
@@ -755,7 +780,7 @@ export default function MainLayout() {
         <ExternalLink size={12} strokeWidth={1.85} />
       </a>
     ) : (
-      <Link to={targetKey}>{title}</Link>
+      renderNodeLink(targetKey, title)
     );
 
   const renderLeafMenuItem = (entry: SidebarMenuEntry) => {
@@ -781,7 +806,7 @@ export default function MainLayout() {
     return {
       key: entry.key,
       icon: entry.icon,
-      label: <Link to={entry.key}>{entry.label}</Link>,
+      label: renderNodeLink(entry.key, entry.label),
     };
   };
 
@@ -937,7 +962,11 @@ export default function MainLayout() {
               domEvent.target instanceof HTMLElement &&
               domEvent.target.closest('a')
             )) {
-              window.open(key, '_blank', 'noopener,noreferrer');
+              window.open(
+                withNodeRoute(key, activeNodeId),
+                '_blank',
+                'noopener,noreferrer',
+              );
             }
             return;
           }

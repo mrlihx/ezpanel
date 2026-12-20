@@ -29,7 +29,7 @@ func (m *Module) reportRenewal(row store.CertificateOrder, taskID string, issueE
 }
 
 func (m *Module) reconcileOrders() error {
-	return m.db.Model(&store.CertificateOrder{}).Where("status IN ? AND task_id IN (SELECT id FROM tasks WHERE status = ?)", []string{"creating", "issuing"}, "interrupted").Updates(map[string]any{"status": "failed", "error": "面板重启，证书任务已中断，请重试", "updated_at": time.Now().UTC()}).Error
+	return m.db.Model(&store.CertificateOrder{}).Where("status IN ? AND task_id IN (SELECT id FROM tasks WHERE status = ?)", []string{"creating", "issuing"}, "interrupted").Updates(map[string]any{"status": "failed", "error": localize.Encode(localize.New("certificate.renewal.interrupted")), "updated_at": time.Now().UTC()}).Error
 }
 
 func (m *Module) retryDeployment(c *gin.Context) {
@@ -88,12 +88,12 @@ func (m *Module) RenewDue(ctx context.Context, days int, log *task.Log) (any, er
 		item := task.ItemResult{Target: cert.ID, Msg: message}
 		if err != nil {
 			item.Code = response.System
-			item.Msg = response.Summary(err.Error())
+			item.Msg = localize.StoreError(err)
 			result.FailedCount++
 		} else {
 			result.SuccessCount++
 		}
-		log.Line(cert.ID + "：" + item.Msg)
+		log.Event(localize.New("certificate.log.renewal_result", cert.ID, localize.StoredArgument(item.Msg)))
 		result.Results = append(result.Results, item)
 	}
 	if result.FailedCount > 0 {
@@ -124,7 +124,7 @@ func (m *Module) renewCertificate(ctx context.Context, cert store.Certificate, d
 		return "", err
 	}
 	if err == nil && (latest.Status == "creating" || latest.Status == "pending" || latest.Status == "issuing") {
-		return "已有续签申请，等待任务或 DNS 验证完成", nil
+		return localize.Encode(localize.New("certificate.renewal.already_pending")), nil
 	}
 	var order store.CertificateOrder
 	provider := ""
@@ -132,7 +132,7 @@ func (m *Module) renewCertificate(ctx context.Context, cert store.Certificate, d
 		order = latest
 	} else {
 		if !force && !cert.NotAfter.Before(time.Now().Add(time.Duration(days)*24*time.Hour)) {
-			return "证书尚未进入续签窗口", nil
+			return localize.Encode(localize.New("certificate.renewal.outside_window")), nil
 		}
 		var prior store.CertificateOrder
 		if err = m.db.Where("certificate_id = ?", cert.ID).Order("created_at DESC,id DESC").First(&prior).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -169,7 +169,7 @@ func (m *Module) renewCertificate(ctx context.Context, cert store.Certificate, d
 	}
 	m.reportRenewal(order, log.TaskID(), err)
 	if err != nil {
-		_ = m.db.Model(&store.CertificateOrder{}).Where("id = ?", order.ID).Updates(map[string]any{"status": "failed", "error": response.Summary(err.Error()), "updated_at": time.Now().UTC()}).Error
+		_ = m.db.Model(&store.CertificateOrder{}).Where("id = ?", order.ID).Updates(map[string]any{"status": "failed", "error": localize.StoreError(err), "updated_at": time.Now().UTC()}).Error
 		return "", err
 	}
 	var latestOrder store.CertificateOrder
@@ -177,7 +177,7 @@ func (m *Module) renewCertificate(ctx context.Context, cert store.Certificate, d
 		return "", err
 	}
 	if latestOrder.Status == "pending" {
-		return "续签申请已生成，请到免费证书页完成 DNS 验证", nil
+		return localize.Encode(localize.New("certificate.renewal.pending_validation")), nil
 	}
-	return "续签并部署完成", nil
+	return localize.Encode(localize.New("certificate.renewal.completed")), nil
 }

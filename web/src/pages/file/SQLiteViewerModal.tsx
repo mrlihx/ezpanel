@@ -23,6 +23,7 @@ import {
   type FileEntry,
   type SQLiteColumnInfo,
 } from '../../api/file';
+import { bi } from '../../i18n';
 import { formatSize } from '../../utils/format';
 import { LAYOUT, MONO_FONT } from '../../styles/tokens';
 
@@ -152,7 +153,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
   const schemaColumns: ColumnsType<SQLiteColumnInfo> = [
     { title: '#', dataIndex: 'cid', width: 56 },
     {
-      title: '字段名',
+      title: bi('字段名', 'Column'),
       dataIndex: 'name',
       width: 180,
       render: (name: string) => (
@@ -160,7 +161,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
       ),
     },
     {
-      title: '类型',
+      title: bi('类型', 'Type'),
       dataIndex: 'type',
       width: 140,
       render: (t: string) => (
@@ -168,19 +169,19 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
       ),
     },
     {
-      title: '非空',
+      title: bi('非空', 'Not Null'),
       dataIndex: 'notNull',
       width: 80,
-      render: (v: boolean) => (v ? '是' : '否'),
+      render: (v: boolean) => (v ? bi('是', 'Yes') : bi('否', 'No')),
     },
     {
-      title: '主键',
+      title: bi('主键', 'Primary Key'),
       dataIndex: 'pk',
       width: 80,
       render: (v: number) => (v > 0 ? <Tag color="gold">PK</Tag> : '-'),
     },
     {
-      title: '默认值',
+      title: bi('默认值', 'Default'),
       dataIndex: 'defaultValue',
       render: (v: string | null) =>
         v === null ? (
@@ -238,7 +239,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
             color="blue"
             icon={<Eye size={12} style={{ verticalAlign: -2 }} />}
           >
-            只读浏览
+            {bi('只读浏览', 'Read-only')}
           </Tag>
         </Space>
       }
@@ -253,18 +254,28 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
           fontFamily: MONO_FONT,
         }}
       >
-        {entry.path}（仅支持查看表结构与数据，不支持修改）
+        {entry.path}
+        {bi(
+          '（仅支持查看表结构与数据，不支持修改）',
+          ' (Read-only: view schema and data only, editing is not supported)',
+        )}
       </Typography.Text>
 
       {tablesQuery.isError ? (
         <Alert
           type="error"
           showIcon
-          message="无法打开 SQLite 数据库"
+          message={bi(
+            '无法打开 SQLite 数据库',
+            'Unable to open SQLite database',
+          )}
           description={
             tablesQuery.error instanceof Error
               ? tablesQuery.error.message
-              : '请确认该文件为有效的 SQLite 3 数据库文件'
+              : bi(
+                  '请确认该文件为有效的 SQLite 3 数据库文件',
+                  'Please verify that this is a valid SQLite 3 database file',
+                )
           }
         />
       ) : tablesQuery.isLoading ? (
@@ -276,7 +287,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
             justifyContent: 'center',
           }}
         >
-          <Spin tip="正在读取数据表..." />
+          <Spin tip={bi('正在读取数据表...', 'Loading tables...')} />
         </div>
       ) : tables.length === 0 ? (
         <div
@@ -287,7 +298,12 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
             justifyContent: 'center',
           }}
         >
-          <Empty description="该数据库中没有用户数据表或视图" />
+          <Empty
+            description={bi(
+              '该数据库中没有用户数据表或视图',
+              'No user tables or views found in this database',
+            )}
+          />
         </div>
       ) : (
         <div
@@ -322,7 +338,10 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
                 size="small"
                 allowClear
                 prefix={<Search size={13} />}
-                placeholder={`筛选表名 (${tables.length})`}
+                placeholder={bi(
+                  `筛选表名 (${tables.length})`,
+                  `Filter tables (${tables.length})`,
+                )}
                 value={tableFilter}
                 onChange={(e) => setTableFilter(e.target.value)}
               />
@@ -331,7 +350,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
               {filteredTables.length === 0 ? (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="无匹配的表"
+                  description={bi('无匹配的表', 'No matching tables')}
                 />
               ) : (
                 filteredTables.map((item) => {
@@ -409,7 +428,10 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
                       size="small"
                       allowClear
                       style={{ width: 220 }}
-                      placeholder="搜索当前表字段内容"
+                      placeholder={bi(
+                        '搜索当前表字段内容',
+                        'Search current table values',
+                      )}
                       value={keywordInput}
                       onChange={(e) => {
                         setKeywordInput(e.target.value);
@@ -433,19 +455,22 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
                       void rowsQuery.refetch();
                     }}
                   >
-                    刷新
+                    {bi('刷新', 'Refresh')}
                   </Button>
                 </Space>
               }
               items={[
                 {
                   key: 'data',
-                  label: `数据浏览${rowsQuery.data ? ` (${rowsQuery.data.total})` : ''}`,
+                  label: `${bi('数据浏览', 'Data')}${rowsQuery.data ? ` (${rowsQuery.data.total})` : ''}`,
                   children: rowsQuery.isError ? (
                     <Alert
                       type="error"
                       showIcon
-                      message="读取表数据失败"
+                      message={bi(
+                        '读取表数据失败',
+                        'Failed to load table data',
+                      )}
                       description={
                         rowsQuery.error instanceof Error
                           ? rowsQuery.error.message
@@ -469,7 +494,8 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
                         total: rowsQuery.data?.total ?? 0,
                         showSizeChanger: true,
                         pageSizeOptions: ['20', '50', '100', '200'],
-                        showTotal: (total) => `共 ${total} 条记录`,
+                        showTotal: (total) =>
+                          bi(`共 ${total} 条记录`, `${total} records`),
                         onChange: (nextPage, nextSize) => {
                           setPage(nextPage);
                           setPageSize(nextSize);
@@ -480,12 +506,15 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
                 },
                 {
                   key: 'schema',
-                  label: '表结构 / DDL',
+                  label: bi('表结构 / DDL', 'Schema / DDL'),
                   children: rowsQuery.isError ? (
                     <Alert
                       type="error"
                       showIcon
-                      message="读取表结构失败"
+                      message={bi(
+                        '读取表结构失败',
+                        'Failed to load table schema',
+                      )}
                       description={
                         rowsQuery.error instanceof Error
                           ? rowsQuery.error.message
@@ -519,7 +548,7 @@ export default function SQLiteViewerModal({ entry, onClose }: Props) {
                               fontSize: 12,
                             }}
                           >
-                            建表语句 (DDL)
+                            {bi('建表语句 (DDL)', 'Create Statement (DDL)')}
                           </Typography.Text>
                           <pre
                             style={{

@@ -18,6 +18,7 @@ import { Copy, Play, TerminalSquare } from 'lucide-react';
 import { t as translate } from '../../i18n';
 import { batchExecNodes, type BatchExecResult } from '../../api/node';
 import type { ManagedNode } from '../../stores/node';
+import LogText from '../../components/LogText';
 import { MONO_FONT } from '../../styles/tokens';
 
 const DANGEROUS_PATTERNS = [
@@ -270,41 +271,34 @@ function BatchExecBody({
                         />
                       )}
                       {r.stdout && (
-                        <pre
+                        <LogText
+                          follow={false}
                           style={{
-                            margin: 0,
                             padding: 10,
+                            paddingTop: 40,
                             borderRadius: 6,
-                            background: 'rgba(128,128,128,0.08)',
-                            fontFamily: MONO_FONT,
                             fontSize: 12,
                             maxHeight: 240,
-                            overflow: 'auto',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-all',
                           }}
                         >
                           {r.stdout}
-                        </pre>
+                        </LogText>
                       )}
                       {r.stderr && (
-                        <pre
+                        <LogText
+                          follow={false}
+                          hostStyle={r.stdout ? { marginTop: 8 } : undefined}
                           style={{
-                            margin: r.stdout ? '8px 0 0' : 0,
                             padding: 10,
+                            paddingTop: 40,
                             borderRadius: 6,
-                            background: 'rgba(255,77,79,0.08)',
-                            color: '#ff4d4f',
-                            fontFamily: MONO_FONT,
+                            color: '#ff7875',
                             fontSize: 12,
                             maxHeight: 200,
-                            overflow: 'auto',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-all',
                           }}
                         >
                           {r.stderr}
-                        </pre>
+                        </LogText>
                       )}
                       {!r.error && !r.stdout && !r.stderr && (
                         <Typography.Text type="secondary">

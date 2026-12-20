@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"os"
@@ -104,12 +105,12 @@ func tailscaleReleases(body []byte) ([]Release, error) {
 	tarball := info.Tarballs[arch]
 	ver := strings.TrimSpace(info.Version)
 	if ver == "" || tarball == "" {
-		return nil, errors.New("未找到适用于当前架构的 Tailscale 发行包")
+		return nil, localize.Error("tailscale.release_missing")
 	}
 	return []Release{
 		{
 			Version: ver,
-			Source:  "Tailscale 官方源",
+			Source:  localize.Encode(localize.New("software.repository.tailscale")),
 			Method:  "binary",
 			URL:     "https://pkgs.tailscale.com/stable/" + strings.TrimPrefix(tarball, "/"),
 		},
@@ -138,13 +139,14 @@ WantedBy=multi-user.target
 func (m *Manager) tailscaleStatus(ctx context.Context) (State, error) {
 	a, _ := app("tailscale")
 	state := State{
-		ID:          a.id,
-		Name:        a.name,
-		Category:    a.category,
-		Description: a.description,
-		PkgManager:  "Tailscale 官方源",
-		InstallDir:  m.layout().AppDir("tailscale"),
-		Unit:        tailscaleUnitName,
+		ID:             a.id,
+		Name:           a.name,
+		Category:       a.category,
+		Description:    a.description,
+		PkgManager:     "Tailscale 官方源",
+		PkgManagerCode: "software.repository.tailscale",
+		InstallDir:     m.layout().AppDir("tailscale"),
+		Unit:           tailscaleUnitName,
 	}
 	bin := m.TailscaleBinary()
 	if _, err := os.Stat(bin); err == nil {
@@ -226,7 +228,7 @@ func extractTailscaleTarball(tgzPath, binDir string) error {
 		found[base] = true
 	}
 	if !found["tailscale"] || !found["tailscaled"] {
-		return errors.New("压缩包中缺少 tailscale 或 tailscaled 可执行文件")
+		return localize.Error("tailscale.archive_incomplete")
 	}
 	return nil
 }
@@ -266,7 +268,7 @@ func (m *Manager) installTailscale(ctx context.Context, version string, updating
 			}
 		}
 
-		log(fmt.Sprintf("正在下载 Tailscale %s ...", target.Version))
+		localize.Emit(ctx, log, localize.New("tailscale.log.download", target.Version))
 		root := m.layout().AppDir("tailscale")
 		binDir := filepath.Join(root, "bin")
 		stateDir := filepath.Dir(m.TailscaleStatePath())
@@ -280,12 +282,12 @@ func (m *Manager) installTailscale(ctx context.Context, version string, updating
 		tmpTar := filepath.Join(root, ".tailscale.tgz")
 		defer os.Remove(tmpTar)
 		if err := m.downloadFileHTTP(ctx, target.URL, tmpTar, 200<<20); err != nil {
-			return fmt.Errorf("下载 Tailscale 失败: %w", err)
+			return localize.Wrap("tailscale.download_failed", 0, err)
 		}
 		if updating {
 			_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "stop", tailscaleUnitName)
 		}
-		log("正在解压并部署 tailscale / tailscaled ...")
+		localize.Emit(ctx, log, localize.New("tailscale.log.extract"))
 		if err := extractTailscaleTarball(tmpTar, binDir); err != nil {
 			return err
 		}
@@ -303,7 +305,7 @@ func (m *Manager) installTailscale(ctx context.Context, version string, updating
 		if err := m.writeTailscaleRecord(tailscaleRecord{Version: target.Version, Source: choice}); err != nil {
 			return err
 		}
-		log(fmt.Sprintf("Tailscale %s 安装完成，守护进程已启动", target.Version))
+		localize.Emit(ctx, log, localize.New("tailscale.log.installed", target.Version))
 		return nil
 	})
 	if err != nil {
@@ -339,7 +341,7 @@ func (m *Manager) tailscaleService(ctx context.Context, action string) (State, e
 		if msg == "" {
 			msg = err.Error()
 		}
-		return State{}, fmt.Errorf("操作 Tailscale 服务失败: %s", msg)
+		return State{}, localize.Error("tailscale.service_action_failed", msg)
 	}
 	return m.tailscaleStatus(ctx)
 }
@@ -388,7 +390,7 @@ func (m *Manager) TailscaleNetStatus(ctx context.Context) (TailscaleNetStatus, e
 func (m *Manager) TailscaleUp(ctx context.Context, in TailscaleUpInput) (TailscaleNetStatus, error) {
 	for _, v := range []string{in.AuthKey, in.LoginServer, in.Hostname, in.AdvertiseRoutes} {
 		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
-			return TailscaleNetStatus{}, errors.New("参数包含非法控制字符")
+			return TailscaleNetStatus{}, localize.Error("tailscale.args_invalid")
 		}
 	}
 	args := []string{"--socket=" + tailscaleSocketPath, "up", "--reset", "--timeout=15s"}
@@ -397,7 +399,7 @@ func (m *Manager) TailscaleUp(ctx context.Context, in TailscaleUpInput) (Tailsca
 	}
 	if server := strings.TrimSpace(in.LoginServer); server != "" {
 		if !strings.HasPrefix(server, "https://") && !strings.HasPrefix(server, "http://") {
-			return TailscaleNetStatus{}, errors.New("控制服务器地址须以 http:// 或 https:// 开头")
+			return TailscaleNetStatus{}, localize.Error("tailscale.server_url_invalid")
 		}
 		args = append(args, "--login-server="+server)
 	}
@@ -426,21 +428,21 @@ func (m *Manager) TailscaleUp(ctx context.Context, in TailscaleUpInput) (Tailsca
 		if combined == "" {
 			combined = err.Error()
 		}
-		return status, fmt.Errorf("连接 Tailscale 失败: %s", combined)
+		return status, localize.Error("tailscale.connect_failed", combined)
 	}
 	return status, nil
 }
 
 func (m *Manager) TailscaleDown(ctx context.Context) (TailscaleNetStatus, error) {
 	if out, err := m.Run(ctx, 15*time.Second, nil, m.TailscaleBinary(), "--socket="+tailscaleSocketPath, "down"); err != nil {
-		return TailscaleNetStatus{}, fmt.Errorf("断开 Tailscale 失败: %s", strings.TrimSpace(out.Stderr))
+		return TailscaleNetStatus{}, localize.Error("tailscale.disconnect_failed", strings.TrimSpace(out.Stderr))
 	}
 	return m.TailscaleNetStatus(ctx)
 }
 
 func (m *Manager) TailscaleLogout(ctx context.Context) (TailscaleNetStatus, error) {
 	if out, err := m.Run(ctx, 15*time.Second, nil, m.TailscaleBinary(), "--socket="+tailscaleSocketPath, "logout"); err != nil {
-		return TailscaleNetStatus{}, fmt.Errorf("注销 Tailscale 失败: %s", strings.TrimSpace(out.Stderr))
+		return TailscaleNetStatus{}, localize.Error("tailscale.logout_failed", strings.TrimSpace(out.Stderr))
 	}
 	return m.TailscaleNetStatus(ctx)
 }

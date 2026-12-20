@@ -195,7 +195,7 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 }
 
 func containerLogSource(name string) LogSource {
-	return LogSource{ID: "container", Name: localize.Encode(localize.New("logs.service_output")), Path: "Docker 日志驱动", Container: name}
+	return LogSource{ID: "container", Name: localize.Encode(localize.New("logs.service_output")), Path: localize.Encode(localize.New("logs.docker_driver")), Container: name}
 }
 
 func (m *Manager) DatabaseLogSources(_ context.Context, app string, instance DatabaseInstance) ([]LogSource, error) {

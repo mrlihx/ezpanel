@@ -95,7 +95,7 @@ var accessBytes = regexp.MustCompile(`\[([^\]]+)\] "[^"]*" [0-9]{3} ([0-9]+|-)`)
 func (m *Module) dailyTraffic(id, name string) (*int64, string) {
 	location, err := time.LoadLocation(m.cfg.Current().Timezone)
 	if err != nil {
-		return nil, "统计时区不可用"
+		return nil, "website.traffic.notice.timezone"
 	}
 	now := time.Now().In(location)
 	day := now.Format("2006-01-02")
@@ -133,7 +133,7 @@ func (m *Module) dailyTraffic(id, name string) (*int64, string) {
 
 	paths, err := filepath.Glob(siteLogPath(name, "access") + "*")
 	if err != nil {
-		return nil, "访问日志路径不可用"
+		return nil, "website.traffic.notice.path"
 	}
 	// 自带logrotate使用copytruncate：轮转副本改变后须重建，不能把已重长的当前文件当成追加。
 	rotated := len(paths) != len(prevFiles)
@@ -158,7 +158,7 @@ func (m *Module) dailyTraffic(id, name string) (*int64, string) {
 	for _, path := range paths {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
-			return storeCache(nil, "部分访问日志不可读", prevFiles)
+			return storeCache(nil, "website.traffic.notice.partial", prevFiles)
 		}
 		previous := prevFiles[path]
 		compressed := strings.HasSuffix(path, ".gz")
@@ -170,7 +170,7 @@ func (m *Module) dailyTraffic(id, name string) (*int64, string) {
 		}
 		file, err := os.Open(path)
 		if err != nil {
-			return storeCache(nil, "访问日志读取失败", prevFiles)
+			return storeCache(nil, "website.traffic.notice.read", prevFiles)
 		}
 		result := &trafficFile{info: info}
 		var reader io.Reader = file
@@ -221,7 +221,7 @@ func (m *Module) dailyTraffic(id, name string) (*int64, string) {
 		}
 		file.Close()
 		if err != nil {
-			return storeCache(nil, "访问日志无法解析，请检查日志格式或文件权限", prevFiles)
+			return storeCache(nil, "website.traffic.notice.parse", prevFiles)
 		}
 		active[path] = result
 		total += result.bytes

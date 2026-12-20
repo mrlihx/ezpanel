@@ -24,7 +24,7 @@ func (m *Module) noSQLEnvironment(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	response.OK(c, gin.H{"application": state, "recycleSupported": false, "recycleNotice": "此数据库暂不支持数据库回收站，删除操作永久生效"})
+	response.OK(c, gin.H{"application": state, "recycleSupported": false, "recycleNotice": localize.FromRequest(c.Request).Render(localize.New("database.recycle_unsupported"))})
 }
 
 // 本机连接由实际软件和配置生成，首次接入时复用已有的本机认证，不要求手动添加。

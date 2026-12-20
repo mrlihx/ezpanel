@@ -59,20 +59,20 @@ type jobConfig struct {
 	SkipDisabledSite bool   `json:"skipDisabledSite,omitempty"`
 	AllDatabases     bool   `json:"allDatabases,omitempty"`
 	urlSettings
-	TimeoutSec      int    `json:"timeoutSec,omitempty"`
-	RenewBeforeDays int    `json:"renewBeforeDays,omitempty"`
-	DirectoryPath   string `json:"directoryPath,omitempty"`
-	BackupStorageID string `json:"backupStorageId,omitempty"`
-	BackupDirectory string `json:"backupDirectory,omitempty"`
-	KeepLocal       bool   `json:"keepLocal,omitempty"`
-	ExcludeRules    string `json:"excludeRules,omitempty"`
+	TimeoutSec      int      `json:"timeoutSec,omitempty"`
+	RenewBeforeDays int      `json:"renewBeforeDays,omitempty"`
+	DirectoryPath   string   `json:"directoryPath,omitempty"`
+	BackupStorageID string   `json:"backupStorageId,omitempty"`
+	BackupDirectory string   `json:"backupDirectory,omitempty"`
+	KeepLocal       bool     `json:"keepLocal,omitempty"`
+	ExcludeRules    string   `json:"excludeRules,omitempty"`
 	RetryCount      int      `json:"retryCount,omitempty"`
 	AlertOnFailure  bool     `json:"alertOnFailure,omitempty"`
 	AlertChannelIDs []string `json:"alertChannelIds,omitempty"`
 	RetentionMode   string   `json:"retentionMode,omitempty"`
-	KeepDaily       int    `json:"keepDaily,omitempty"`
-	KeepWeekly      int    `json:"keepWeekly,omitempty"`
-	KeepMonthly     int    `json:"keepMonthly,omitempty"`
+	KeepDaily       int      `json:"keepDaily,omitempty"`
+	KeepWeekly      int      `json:"keepWeekly,omitempty"`
+	KeepMonthly     int      `json:"keepMonthly,omitempty"`
 }
 type input struct {
 	Name             string `json:"name"`
@@ -85,21 +85,21 @@ type input struct {
 	SkipDisabledSite bool   `json:"skipDisabledSite"`
 	AllDatabases     bool   `json:"allDatabases"`
 	urlSettings
-	KeepCount       int    `json:"keepCount"`
-	TimeoutSec      int    `json:"timeoutSec"`
-	RenewBeforeDays int    `json:"renewBeforeDays"`
-	DirectoryPath   string `json:"directoryPath"`
-	BackupStorageID string `json:"backupStorageId"`
-	BackupDirectory string `json:"backupDirectory"`
-	KeepLocal       bool   `json:"keepLocal"`
-	ExcludeRules    string `json:"excludeRules"`
+	KeepCount       int      `json:"keepCount"`
+	TimeoutSec      int      `json:"timeoutSec"`
+	RenewBeforeDays int      `json:"renewBeforeDays"`
+	DirectoryPath   string   `json:"directoryPath"`
+	BackupStorageID string   `json:"backupStorageId"`
+	BackupDirectory string   `json:"backupDirectory"`
+	KeepLocal       bool     `json:"keepLocal"`
+	ExcludeRules    string   `json:"excludeRules"`
 	RetryCount      int      `json:"retryCount"`
 	AlertOnFailure  bool     `json:"alertOnFailure"`
 	AlertChannelIDs []string `json:"alertChannelIds"`
 	RetentionMode   string   `json:"retentionMode"`
-	KeepDaily       int    `json:"keepDaily"`
-	KeepWeekly      int    `json:"keepWeekly"`
-	KeepMonthly     int    `json:"keepMonthly"`
+	KeepDaily       int      `json:"keepDaily"`
+	KeepWeekly      int      `json:"keepWeekly"`
+	KeepMonthly     int      `json:"keepMonthly"`
 }
 
 const invalidScheduleReason = "cron.schedule.invalid"
@@ -416,7 +416,20 @@ func (m *Module) view(r store.CronJob, locale localize.Locale) gin.H {
 	if retentionMode == "" {
 		retentionMode = "count"
 	}
-	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule, locale), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "alertChannelIds": cfg.AlertChannelIDs, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": locale.Label(r.DisabledReason, r.DisabledReason), "scheduleInvalid": r.DisabledReason == invalidScheduleReason || r.DisabledReason == localize.Chinese.Label(invalidScheduleReason, ""), "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
+	reason := r.DisabledReason
+	switch reason {
+	case store.MigratedCronNeedsReview:
+		reason = "cron.migrated_needs_review"
+	case "静态网站已删除":
+		reason = "cron.target.site_deleted"
+	case "项目已删除":
+		reason = "cron.target.project_deleted"
+	case "数据库服务器已删除":
+		reason = "cron.target.server_deleted"
+	case "数据库已删除":
+		reason = "cron.target.database_deleted"
+	}
+	return gin.H{"backupPath": backupPath, "backupTarget": backupTarget, "backupStorageId": cfg.BackupStorageID, "id": r.ID, "name": r.Name, "type": r.Type, "schedule": r.Schedule, "scheduleDesc": description(r.Schedule, locale), "timezone": m.cfg.Timezone, "target": target, "keepCount": r.KeepCount, "retryCount": cfg.RetryCount, "alertOnFailure": cfg.AlertOnFailure, "alertChannelIds": cfg.AlertChannelIDs, "skipDisabledSite": cfg.SkipDisabledSite, "retentionMode": retentionMode, "keepDaily": cfg.KeepDaily, "keepWeekly": cfg.KeepWeekly, "keepMonthly": cfg.KeepMonthly, "enabled": r.Enabled, "disabledReason": locale.Label(reason, reason), "scheduleInvalid": r.DisabledReason == invalidScheduleReason || r.DisabledReason == localize.Chinese.Label(invalidScheduleReason, ""), "lastRunAt": r.LastRunAt, "lastStatus": r.LastStatus, "createdAt": r.CreatedAt}
 }
 func (m *Module) list(c *gin.Context) {
 	page, size, ok := response.Page(c, 100, 20)
@@ -821,7 +834,7 @@ func (m *Module) toggle(c *gin.Context) {
 	r.Enabled = strings.HasSuffix(c.FullPath(), "/enable")
 	if r.Enabled {
 		if r.DisabledReason == store.MigratedCronNeedsReview {
-			response.Fail(c, response.Invalid, r.DisabledReason)
+			response.FailEvent(c, response.Invalid, "cron.migrated_needs_review")
 			return
 		}
 		cfg := decode(r)
@@ -928,11 +941,11 @@ func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 		return "", nil
 	}
 	if r.DisabledReason == store.MigratedCronNeedsReview {
-		return "", errors.New(r.DisabledReason)
+		return "", localize.Error("cron.migrated_needs_review")
 	}
 	if m.running[id] {
 		if auto {
-			m.skipped(r, "同一计划的上次执行尚未结束")
+			m.skipped(r, "cron.skip.previous_running")
 		}
 		return "", task.ErrBusy
 	}
@@ -974,7 +987,7 @@ func (m *Module) submit(id, user, ip string, auto, admin bool) (string, error) {
 	if e != nil {
 		delete(m.running, id)
 		if auto && errors.Is(e, task.ErrBusy) {
-			m.skipped(r, "任务目标正在使用")
+			m.skipped(r, "cron.skip.target_busy")
 		}
 	}
 	return taskID, e

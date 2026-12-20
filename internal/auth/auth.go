@@ -102,7 +102,7 @@ func (s *Service) sendLoginAlert(eventKey string, title, message localize.Event)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = sender.SendSystemNotice(ctx, eventKey, channelIDs, localize.Chinese.Render(title), localize.Chinese.Render(message))
+		_ = sender.SendSystemNotice(ctx, eventKey, channelIDs, localize.Encode(title), localize.Encode(message))
 	}()
 }
 
@@ -133,11 +133,11 @@ func (s *Service) trackLoginIP(u store.User, ip string) {
 			if loc != "" {
 				ipDisplay = fmt.Sprintf("%s (%s)", ip, loc)
 			}
-			msg := fmt.Sprintf("面板账号 %s 已从 %s 登录面板（时间：%s）", u.Username, ipDisplay, s.now().Format("2006-01-02 15:04:05"))
+			msg := localize.New("alert.panel_login.body", u.Username, ipDisplay, s.now().Format("2006-01-02 15:04:05"))
 			if err == nil && prev.Value != "" && prev.Value != ip {
-				msg += fmt.Sprintf("，上次登录 IP：%s", prev.Value)
+				msg = localize.New("alert.panel_login.body_previous", msg, localize.New("alert.panel_login.previous_ip", prev.Value))
 			}
-			s.sendLoginAlertText(fmt.Sprintf("auth.login.%d", u.ID), cfg.ChannelIDs, fmt.Sprintf("面板登录告警：%s", u.Username), msg)
+			s.sendLoginAlertText(fmt.Sprintf("auth.login.%d", u.ID), cfg.ChannelIDs, localize.Encode(localize.New("alert.panel_login.title", u.Username)), localize.Encode(msg))
 		}
 	} else if err == nil && prev.Value != "" && prev.Value != ip {
 		s.sendLoginAlert(

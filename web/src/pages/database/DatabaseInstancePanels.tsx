@@ -45,6 +45,7 @@ import { formatSize, formatTime } from '../../utils/format';
 import WebsiteLogContent from '../website/WebsiteLogContent';
 import DatabaseLiveMetrics from './DatabaseLiveMetrics';
 import DatabaseTuningModal from './DatabaseTuningModal';
+import MySQLPerformancePanel from './MySQLPerformancePanel';
 import SlowQueryAnalysis from './SlowQueryAnalysis';
 
 type Target = { engine: string; id: string };
@@ -430,12 +431,28 @@ export function DatabaseOptions({
       void commit().catch(() => undefined);
     }
   };
+  if (engine === 'mysql') {
+    return (
+      <Space direction="vertical" size="middle" style={fill}>
+        {live.error && (
+          <Alert type="warning" showIcon message={live.error.message} />
+        )}
+        <MySQLPerformancePanel
+          key={`${config.data?.revision ?? 'mysql'}-${live.dataUpdatedAt}`}
+          original={original}
+          saving={save.isPending}
+          onSave={(byteValues) => save.mutateAsync(byteValues)}
+          onRestart={onRestart}
+        />
+      </Space>
+    );
+  }
   return (
     <Space direction="vertical" size="middle" style={fill}>
       {live.error && (
         <Alert type="warning" showIcon message={live.error.message} />
       )}
-      {(engine === 'mysql' || engine === 'redis') && (
+      {engine === 'redis' && (
         <DatabaseTuningModal
           engine={engine}
           id={id}
@@ -1148,6 +1165,8 @@ export function DatabaseLogs({ engine, id, kind }: Target & { kind: LogKind }) {
           )}
           <WebsiteLogContent
             content={log.content}
+            downloadPath={log.path}
+            downloadSize={log.size}
             loading={query.isFetching}
             dark
             height={

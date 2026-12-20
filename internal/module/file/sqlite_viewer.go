@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/url"
@@ -62,7 +63,7 @@ func openSQLiteReadOnly(ctx context.Context, path string) (*sql.DB, os.FileInfo,
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, nil, fmt.Errorf("仅支持查看普通 SQLite 数据库文件")
+		return nil, nil, localize.Error("file.sqlite.regular_file")
 	}
 	var header [16]byte
 	n, readErr := f.ReadAt(header[:], 0)
@@ -71,7 +72,7 @@ func openSQLiteReadOnly(ctx context.Context, path string) (*sql.DB, os.FileInfo,
 		return nil, nil, readErr
 	}
 	if n < len(sqliteFileHeader) || !bytes.Equal(header[:len(sqliteFileHeader)], sqliteFileHeader) {
-		return nil, nil, fmt.Errorf("该文件不是有效的 SQLite 3 数据库文件")
+		return nil, nil, localize.Error("file.sqlite.invalid_file")
 	}
 
 	dsn := (&url.URL{
@@ -104,7 +105,7 @@ func (m *Module) sqliteTables(c *gin.Context) {
 
 	db, info, err := openSQLiteReadOnly(ctx, path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -117,7 +118,7 @@ func (m *Module) sqliteTables(c *gin.Context) {
 		ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name ASC
 	`)
 	if err != nil {
-		response.Fail(c, response.System, "读取数据表列表失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.tables_read", err)
 		return
 	}
 	defer rows.Close()
@@ -126,13 +127,13 @@ func (m *Module) sqliteTables(c *gin.Context) {
 	for rows.Next() {
 		var item sqliteTableInfo
 		if err := rows.Scan(&item.Name, &item.Type, &item.SQL); err != nil {
-			response.Fail(c, response.System, "解析数据表列表失败: "+err.Error())
+			response.FailEvent(c, response.System, "file.sqlite.tables_parse", err)
 			return
 		}
 		tables = append(tables, item)
 	}
 	if err := rows.Err(); err != nil {
-		response.Fail(c, response.System, "读取数据表列表失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.tables_read", err)
 		return
 	}
 
@@ -162,7 +163,7 @@ func (m *Module) sqliteRows(c *gin.Context) {
 	}
 	tableName := strings.TrimSpace(c.Query("table"))
 	if tableName == "" {
-		response.Fail(c, response.Invalid, "请指定要查看的数据表")
+		response.FailEvent(c, response.Invalid, "file.sqlite.table_required")
 		return
 	}
 
@@ -184,7 +185,7 @@ func (m *Module) sqliteRows(c *gin.Context) {
 
 	db, _, err := openSQLiteReadOnly(ctx, path)
 	if err != nil {
-		response.Fail(c, response.Invalid, err.Error())
+		response.FailError(c, response.Invalid, err)
 		return
 	}
 	defer db.Close()
@@ -199,17 +200,17 @@ func (m *Module) sqliteRows(c *gin.Context) {
 		  AND name NOT LIKE 'sqlite_%'
 	`, tableName).Scan(&objType, &ddl)
 	if err == sql.ErrNoRows {
-		response.Fail(c, response.NotFound, "数据表或视图不存在")
+		response.FailEvent(c, response.NotFound, "file.sqlite.table_missing")
 		return
 	}
 	if err != nil {
-		response.Fail(c, response.System, "校验数据表失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.table_validate", err)
 		return
 	}
 
 	columns, err := readSQLiteColumns(ctx, db, tableName)
 	if err != nil {
-		response.Fail(c, response.System, "读取表结构失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.schema_read", err)
 		return
 	}
 
@@ -228,7 +229,7 @@ func (m *Module) sqliteRows(c *gin.Context) {
 
 	var total int64
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quotedTable+whereClause, args...).Scan(&total); err != nil {
-		response.Fail(c, response.System, "统计记录数失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.row_count", err)
 		return
 	}
 
@@ -236,14 +237,14 @@ func (m *Module) sqliteRows(c *gin.Context) {
 	queryArgs := append(append([]any{}, args...), pageSize, offset)
 	dataRows, err := db.QueryContext(ctx, "SELECT * FROM "+quotedTable+whereClause+" LIMIT ? OFFSET ?", queryArgs...)
 	if err != nil {
-		response.Fail(c, response.System, "查询表数据失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.table_query", err)
 		return
 	}
 	defer dataRows.Close()
 
 	colNames, err := dataRows.Columns()
 	if err != nil {
-		response.Fail(c, response.System, "读取列名失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.columns_read", err)
 		return
 	}
 
@@ -255,7 +256,7 @@ func (m *Module) sqliteRows(c *gin.Context) {
 			dest[i] = &rawVals[i]
 		}
 		if err := dataRows.Scan(dest...); err != nil {
-			response.Fail(c, response.System, "读取行数据失败: "+err.Error())
+			response.FailEvent(c, response.System, "file.sqlite.rows_read", err)
 			return
 		}
 		rowMap := make(map[string]any, len(colNames))
@@ -265,7 +266,7 @@ func (m *Module) sqliteRows(c *gin.Context) {
 		resultRows = append(resultRows, rowMap)
 	}
 	if err := dataRows.Err(); err != nil {
-		response.Fail(c, response.System, "读取行数据失败: "+err.Error())
+		response.FailEvent(c, response.System, "file.sqlite.rows_read", err)
 		return
 	}
 

@@ -407,7 +407,8 @@ func (m *Module) executeUptimeCheck(ctx context.Context, t UptimeTarget) (Uptime
 	}); err != nil {
 		return check, err
 	}
-	locale := localize.InContext(ctx)
+	locale := m.noticeLocale(ctx)
+	ctx = localize.WithLocale(ctx, locale)
 	ruleID := "uptime:" + t.ID
 	if t.LastStatus == uptimeStatusUp && outcome.Status == uptimeStatusDown {
 		title := locale.Render(localize.New("uptime.down_title", t.Name))

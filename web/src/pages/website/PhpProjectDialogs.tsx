@@ -50,6 +50,8 @@ export function PhpSettingsModal(props: ProjectSettingsProps) {
     'rewrite',
     'redirect',
     'extras',
+    'traffic-limit',
+    'hotlink',
     'logs',
     'config',
     'snapshots',

@@ -5,7 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"ezpanel/internal/localize"
+
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -261,9 +262,9 @@ func (m *Module) saveMonitorSettings(c *gin.Context) {
 	}
 	a.settings = next
 	if next.Enabled {
-		c.Set("panel.auditName", fmt.Sprintf("开启 · 保留 %d 天", next.RetentionDays))
+		c.Set("panel.auditName", localize.Encode(localize.New("monitor.audit.history_enabled", next.RetentionDays)))
 	} else {
-		c.Set("panel.auditName", fmt.Sprintf("关闭 · 保留 %d 天", next.RetentionDays))
+		c.Set("panel.auditName", localize.Encode(localize.New("monitor.audit.history_disabled", next.RetentionDays)))
 	}
 	response.OK(c, next)
 }

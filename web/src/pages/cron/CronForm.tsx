@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { t } from '../../i18n';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
@@ -44,8 +44,8 @@ const projectLabels: Record<Website['projectType'], string> = {
   go: translate('ui.go_projects'),
   nodejs: translate('ui.node_js_projects'),
   java: translate('ui.java_projects'),
-  dotnet: '.NET 项目',
-  bun: 'Bun 项目',
+  dotnet: bi('.NET 项目', '.NET Projects'),
+  bun: bi('Bun 项目', 'Bun Projects'),
   php: translate('ui.php_projects'),
   proxy: translate('ui.reverse_proxy'),
 };
@@ -591,7 +591,12 @@ export default function CronForm({
                 className="cron-cycle-select"
                 options={[
                   ...(type === 'shell'
-                    ? [{ value: 'seconds', label: '每 N 秒' }]
+                    ? [
+                        {
+                          value: 'seconds',
+                          label: bi('每 N 秒', 'Every N seconds'),
+                        },
+                      ]
                     : []),
                   {
                     value: 'every_minute',
@@ -616,14 +621,14 @@ export default function CronForm({
               />
               {cycle === 'seconds' && (
                 <InputNumber
-                  aria-label="间隔秒数"
+                  aria-label={bi('间隔秒数', 'Interval (seconds)')}
                   className="cron-cycle-number"
                   min={3}
                   max={59}
                   precision={0}
                   value={step}
                   onChange={(value) => setStep(value ?? 10)}
-                  suffix="秒"
+                  suffix={bi('秒', 's')}
                 />
               )}
               {cycle === 'days' && (
@@ -1199,7 +1204,10 @@ export default function CronForm({
                   style={{ flex: 1, minWidth: 180 }}
                   loading={alertChannelsQuery.isFetching}
                   optionFilterProp="label"
-                  placeholder="选择告警渠道（留空通知全部）"
+                  placeholder={bi(
+                    '选择告警渠道（留空通知全部）',
+                    'Select alert channels (empty = all)',
+                  )}
                   options={(alertChannelsQuery.data?.list ?? []).map((ch) => ({
                     value: ch.id,
                     label: alertChannelOptionLabel(ch),

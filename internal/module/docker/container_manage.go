@@ -74,13 +74,13 @@ func containerConfigOwner(labels map[string]string) string {
 	switch {
 	case labels["ezpanel.managed"] == "true":
 		if labels["ezpanel.project"] == "true" {
-			return "网站项目设置"
+			return "docker.container.owner.website"
 		}
-		return "应用商店设置"
+		return "docker.container.owner.store"
 	case labels[composeProjectLabel] != "":
-		return "编排项目"
+		return "docker.container.owner.compose"
 	case labels["com.docker.swarm.service.name"] != "":
-		return "Swarm 服务"
+		return "docker.container.owner.swarm"
 	default:
 		return ""
 	}
@@ -271,7 +271,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 		var labels map[string]string
 		_ = json.Unmarshal(old.Config["Labels"], &labels)
 		if owner := containerConfigOwner(labels); owner != "" {
-			return nil, localize.Error("error.from_modify_or_upgrade_this_packaging", fmt.Sprintf("%s", owner))
+			return nil, localize.Error("error.from_modify_or_upgrade_this_packaging", localize.New(owner))
 		}
 		if old.State.Paused || string(old.HostConfig["AutoRemove"]) == "true" {
 			return nil, localize.Error("error.please_restore_the_suspended_container_the_automatically")

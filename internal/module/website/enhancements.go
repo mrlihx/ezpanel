@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,34 +31,14 @@ import (
 
 const websiteExtrasSettingPrefix = "website_extras_"
 
-const defaultMaintenanceHTML = `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{title}</title>
-  <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #1f2937; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
-    .card { background: #fff; padding: 40px 48px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); max-width: 500px; text-align: center; }
-    h1 { margin: 0 0 12px; font-size: 24px; color: #d97706; }
-    p { margin: 8px 0; line-height: 1.7; color: #4b5563; font-size: 14px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>{title}</h1>
-    <p>{message}</p>
-  </div>
-</body>
-</html>
-`
-
 var (
 	snapIDPattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	basicAuthUserPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	hotlinkSuffixPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`)
+	hotlinkDomainPattern = regexp.MustCompile(`^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 )
 
-// WebsiteExtras holds per-site maintenance mode, basic auth, gzip and static cache settings.
+// WebsiteExtras holds per-site maintenance mode, basic auth, gzip, static cache, traffic limit and hotlink settings.
 type WebsiteExtras struct {
 	MaintenanceEnabled  bool     `json:"maintenanceEnabled"`
 	MaintenanceHTML     string   `json:"maintenanceHtml"`
@@ -67,6 +48,17 @@ type WebsiteExtras struct {
 	BasicAuthPassHash   string   `json:"basicAuthPassHash,omitempty"`
 	GzipEnabled         bool     `json:"gzipEnabled"`
 	StaticCacheDays     int      `json:"staticCacheDays"`
+	TrafficLimitEnabled bool     `json:"trafficLimitEnabled"`
+	TrafficPerServer    int      `json:"trafficPerServer"`
+	TrafficPerIP        int      `json:"trafficPerIP"`
+	TrafficRateKB       int      `json:"trafficRateKB"`
+	HotlinkEnabled      bool     `json:"hotlinkEnabled"`
+	HotlinkSuffixes     string   `json:"hotlinkSuffixes"`
+	HotlinkDomains      []string `json:"hotlinkDomains"`
+	HotlinkReturn       string   `json:"hotlinkReturn"`
+	HotlinkAllowEmpty   bool     `json:"hotlinkAllowEmpty"`
+	RunDirectory        string   `json:"runDirectory"`
+	OpenBasedirDisabled bool     `json:"openBasedirDisabled,omitempty"`
 }
 
 type websiteExtrasRequest struct {
@@ -80,6 +72,30 @@ type websiteExtrasRequest struct {
 	StaticCacheDays     int      `json:"staticCacheDays"`
 }
 
+type websiteTrafficLimitRequest struct {
+	Enabled   bool `json:"enabled"`
+	PerServer int  `json:"perServer"`
+	PerIP     int  `json:"perIP"`
+	RateKB    int  `json:"rateKB"`
+}
+
+type websiteHotlinkRequest struct {
+	Enabled    bool     `json:"enabled"`
+	Suffixes   string   `json:"suffixes"`
+	Domains    []string `json:"domains"`
+	Return     string   `json:"return"`
+	AllowEmpty bool     `json:"allowEmpty"`
+}
+
+type websiteRunDirectoryRequest struct {
+	RunDirectory       string `json:"runDirectory"`
+	OpenBasedirEnabled *bool  `json:"openBasedirEnabled"`
+}
+
+type websiteMaintenanceToggleRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
 type websiteExtrasResponse struct {
 	MaintenanceEnabled   bool     `json:"maintenanceEnabled"`
 	MaintenanceHTML      string   `json:"maintenanceHtml"`
@@ -89,6 +105,17 @@ type websiteExtrasResponse struct {
 	HasBasicAuthPassword bool     `json:"hasBasicAuthPassword"`
 	GzipEnabled          bool     `json:"gzipEnabled"`
 	StaticCacheDays      int      `json:"staticCacheDays"`
+	TrafficLimitEnabled  bool     `json:"trafficLimitEnabled"`
+	TrafficPerServer     int      `json:"trafficPerServer"`
+	TrafficPerIP         int      `json:"trafficPerIP"`
+	TrafficRateKB        int      `json:"trafficRateKB"`
+	HotlinkEnabled       bool     `json:"hotlinkEnabled"`
+	HotlinkSuffixes      string   `json:"hotlinkSuffixes"`
+	HotlinkDomains       []string `json:"hotlinkDomains"`
+	HotlinkReturn        string   `json:"hotlinkReturn"`
+	HotlinkAllowEmpty    bool     `json:"hotlinkAllowEmpty"`
+	RunDirectory         string   `json:"runDirectory"`
+	OpenBasedirEnabled   bool     `json:"openBasedirEnabled"`
 }
 
 type cloneSiteRequest struct {
@@ -151,9 +178,170 @@ func hashBasicAuth(password string) (string, error) {
 	return string(hash), err
 }
 
-func (m *Module) writeWebsiteExtrasDirectives(b *strings.Builder, row store.Website, extras WebsiteExtras, cacheKey string) {
+func writeTrafficLimitZones(b *strings.Builder, row store.Website, extras WebsiteExtras) {
+	if !extras.TrafficLimitEnabled {
+		return
+	}
+	if extras.TrafficPerServer > 0 {
+		fmt.Fprintf(b, "limit_conn_zone $server_name zone=%s:10m;\n", proxyZone("lserv", row.ID, ""))
+	}
+	if extras.TrafficPerIP > 0 {
+		fmt.Fprintf(b, "limit_conn_zone $binary_remote_addr zone=%s:10m;\n", proxyZone("lip", row.ID, ""))
+	}
+}
+
+func normalizeHotlinkSuffixes(raw string) ([]string, error) {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '|'
+	})
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p), "."))
+		if ext == "" {
+			continue
+		}
+		if !hotlinkSuffixPattern.MatchString(ext) {
+			return nil, localize.Error("website.hotlink_suffix_invalid", p)
+		}
+		if ext == "php" || ext == "phtml" || ext == "phar" || strings.HasPrefix(ext, "php") && len(ext) == 4 && ext[3] >= '0' && ext[3] <= '9' {
+			return nil, localize.Error("website.hotlink_php_suffix", p)
+		}
+		if _, ok := seen[ext]; ok {
+			continue
+		}
+		seen[ext] = struct{}{}
+		out = append(out, ext)
+	}
+	return out, nil
+}
+
+func normalizeHotlinkDomains(raw []string) ([]string, error) {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		host := strings.ToLower(strings.TrimSpace(item))
+		host = strings.TrimPrefix(host, "http://")
+		host = strings.TrimPrefix(host, "https://")
+		host = strings.TrimRight(host, "/")
+		if host == "" {
+			continue
+		}
+		if !hotlinkDomainPattern.MatchString(host) {
+			return nil, localize.Error("website.hotlink_domain_invalid", item)
+		}
+		// Nginx valid_referers matches hostnames only (without :port).
+		if idx := strings.LastIndex(host, ":"); idx > 0 {
+			host = host[:idx]
+		}
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		out = append(out, host)
+	}
+	return out, nil
+}
+
+func normalizeHotlinkReturn(raw string) (string, error) {
+	val := strings.TrimSpace(raw)
+	if val == "" {
+		return "404", nil
+	}
+	if strings.ContainsAny(val, "\r\n\t ;\"{}$\\") {
+		return "", localize.Error("website.hotlink_response_chars")
+	}
+	if code, err := strconv.Atoi(val); err == nil {
+		if code < 400 || code > 599 {
+			return "", localize.Error("website.hotlink_status_invalid")
+		}
+		return strconv.Itoa(code), nil
+	}
+	if strings.HasPrefix(val, "/") || strings.HasPrefix(val, "http://") || strings.HasPrefix(val, "https://") {
+		return val, nil
+	}
+	return "", localize.Error("website.hotlink_resource_invalid")
+}
+
+func normalizeRunDirectory(raw string) (string, error) {
+	val := strings.TrimSpace(raw)
+	if val == "" || val == "/" {
+		return "", nil
+	}
+	if strings.ContainsAny(val, "\r\n\t ;\"{}$\\") {
+		return "", localize.Error("website.run_dir_chars")
+	}
+	for _, r := range val {
+		if r < 0x20 || r == 0x7f {
+			return "", localize.Error("website.run_dir_controls")
+		}
+	}
+	cleaned := filepath.ToSlash(filepath.Clean("/" + val))
+	if cleaned == "/" || cleaned == "." {
+		return "", nil
+	}
+	if strings.HasPrefix(cleaned, "/..") || strings.Contains(cleaned, "/../") {
+		return "", localize.Error("website.run_dir_parent")
+	}
+	return cleaned, nil
+}
+
+func resolveSiteRunRoot(siteRoot, runDir string) string {
+	cleaned, err := normalizeRunDirectory(runDir)
+	if err != nil || cleaned == "" || strings.TrimSpace(siteRoot) == "" {
+		return siteRoot
+	}
+	return filepath.Join(siteRoot, strings.TrimPrefix(cleaned, "/"))
+}
+
+func (m *Module) writeWebsiteExtrasDirectives(b *strings.Builder, row store.Website, extras WebsiteExtras, cacheKey string, isProxy bool) {
 	if extras.GzipEnabled {
 		b.WriteString("    gzip on;\n    gzip_min_length 1k;\n    gzip_comp_level 5;\n    gzip_types text/plain text/css application/json application/javascript text/xml application/xml text/javascript image/svg+xml;\n")
+	}
+	if extras.TrafficLimitEnabled {
+		if extras.TrafficPerServer > 0 {
+			fmt.Fprintf(b, "    limit_conn %s %d;\n", proxyZone("lserv", row.ID, ""), extras.TrafficPerServer)
+		}
+		if extras.TrafficPerIP > 0 {
+			fmt.Fprintf(b, "    limit_conn %s %d;\n", proxyZone("lip", row.ID, ""), extras.TrafficPerIP)
+		}
+		if extras.TrafficRateKB > 0 {
+			fmt.Fprintf(b, "    limit_rate %dk;\n", extras.TrafficRateKB)
+		}
+	}
+	if extras.HotlinkEnabled {
+		if suffixes, err := normalizeHotlinkSuffixes(extras.HotlinkSuffixes); err == nil && len(suffixes) > 0 {
+			referers := make([]string, 0, len(extras.HotlinkDomains)+3)
+			if extras.HotlinkAllowEmpty {
+				referers = append(referers, "none", "blocked")
+			}
+			domains, derr := normalizeHotlinkDomains(extras.HotlinkDomains)
+			if derr == nil && len(domains) > 0 {
+				referers = append(referers, domains...)
+			} else {
+				referers = append(referers, "server_names")
+			}
+			ret, rerr := normalizeHotlinkReturn(extras.HotlinkReturn)
+			if rerr != nil || ret == "" {
+				ret = "404"
+			}
+			var actionLine string
+			if code, cerr := strconv.Atoi(ret); cerr == nil {
+				actionLine = fmt.Sprintf("return %d;", code)
+			} else if strings.HasPrefix(ret, "http://") || strings.HasPrefix(ret, "https://") {
+				actionLine = fmt.Sprintf("return 302 %q;", ret)
+			} else {
+				actionLine = fmt.Sprintf("rewrite ^ %q break;", ret)
+			}
+			if isProxy {
+				// 反代/动态运行环境项目不能用独立静态 location 抢占后缀匹配，否则合法静态请求无法转发到后端。
+				fmt.Fprintf(b, "    valid_referers %s;\n    set $ezpanel_hotlink \"\";\n    if ($uri ~* \\.(?:%s)$) {\n        set $ezpanel_hotlink \"1\";\n    }\n    if ($invalid_referer) {\n        set $ezpanel_hotlink \"${ezpanel_hotlink}1\";\n    }\n    if ($ezpanel_hotlink = \"11\") {\n        %s\n    }\n",
+					strings.Join(referers, " "), strings.Join(suffixes, "|"), actionLine)
+			} else {
+				fmt.Fprintf(b, "    location ~* \\.(?:%s)$ {\n        valid_referers %s;\n        if ($invalid_referer) {\n            %s\n        }\n    }\n",
+					strings.Join(suffixes, "|"), strings.Join(referers, " "), actionLine)
+			}
+		}
 	}
 	if extras.BasicAuthEnabled && extras.BasicAuthUser != "" && extras.BasicAuthPassHash != "" {
 		htpasswd := m.siteHtpasswdPath(row.ID)
@@ -168,7 +356,11 @@ func (m *Module) writeWebsiteExtrasDirectives(b *strings.Builder, row store.Webs
 				fmt.Fprintf(b, "    if ($remote_addr = \"%s\") { set $ezpanel_maint 0; }\n", parsed.Unmap())
 			}
 		}
-		fmt.Fprintf(b, "    error_page 503 =503 /_ezpanel_maintenance.html;\n    location = /_ezpanel_maintenance.html {\n        internal;\n        auth_basic off;\n        alias %q;\n    }\n    if ($ezpanel_maint = 1) { return 503; }\n", m.siteMaintenancePath(row.ID))
+		maintPath := filepath.Join(m.pagesDir(), defaultPageFiles["maintenance"])
+		if strings.TrimSpace(extras.MaintenanceHTML) != "" {
+			maintPath = m.siteMaintenancePath(row.ID)
+		}
+		fmt.Fprintf(b, "    error_page 503 =503 /_ezpanel_maintenance.html;\n    location = /_ezpanel_maintenance.html {\n        internal;\n        auth_basic off;\n        alias %q;\n    }\n    if ($ezpanel_maint = 1) { return 503; }\n", maintPath)
 	}
 	if cacheKey != "" {
 		fmt.Fprintf(b, "    expires $%s;\n", cacheKey)
@@ -193,7 +385,8 @@ func (m *Module) websiteAssetChanges(ctx context.Context, row store.Website, ext
 				assets[m.proxyCAPath(row.ID, route.Path)] = fileChange{content: []byte(route.TLSCAPEM + "\n"), mode: 0600, exists: true}
 			}
 		}
-		if extras.BasicAuthEnabled || extras.MaintenanceEnabled {
+		hasCustomMaint := extras.MaintenanceEnabled && strings.TrimSpace(extras.MaintenanceHTML) != ""
+		if extras.BasicAuthEnabled || hasCustomMaint {
 			uid, err := m.packages.OpenRestyWorkerID(ctx, worker)
 			if err != nil {
 				return err
@@ -204,12 +397,8 @@ func (m *Module) websiteAssetChanges(ctx context.Context, row store.Website, ext
 				}
 				assets[m.siteHtpasswdPath(row.ID)] = fileChange{content: []byte(extras.BasicAuthUser + ":" + extras.BasicAuthPassHash + "\n"), mode: 0400, exists: true, uid: &uid}
 			}
-			if extras.MaintenanceEnabled {
-				html := strings.TrimSpace(extras.MaintenanceHTML)
-				if html == "" {
-					html = strings.NewReplacer("{title}", localize.Chinese.Render(localize.New("website.maintenance.title")), "{message}", localize.Chinese.Render(localize.New("website.maintenance.message"))).Replace(defaultMaintenanceHTML)
-				}
-				assets[m.siteMaintenancePath(row.ID)] = fileChange{content: []byte(html), mode: 0400, exists: true, uid: &uid}
+			if hasCustomMaint {
+				assets[m.siteMaintenancePath(row.ID)] = fileChange{content: []byte(strings.TrimSpace(extras.MaintenanceHTML)), mode: 0400, exists: true, uid: &uid}
 			}
 		}
 	}
@@ -334,7 +523,7 @@ func (m *Module) cloneSite(c *gin.Context) {
 		row.Enabled = false
 	}
 
-	cleanup, err := prepareRoot(&row, m.cfg.Current().SiteRoot, "", m.readDefaultPage("index"))
+	cleanup, err := prepareRoot(&row, m.cfg.Current().SiteRoot, "", m.readDefaultPage("index", localize.FromRequest(c.Request)))
 	if err != nil {
 		failure(c, err)
 		return
@@ -722,6 +911,38 @@ func (m *Module) diagnoseSite(c *gin.Context) {
 	})
 }
 
+func buildWebsiteExtrasResponse(extras WebsiteExtras) websiteExtrasResponse {
+	allowIPs := extras.MaintenanceAllowIPs
+	if allowIPs == nil {
+		allowIPs = []string{}
+	}
+	hotlinkDomains := extras.HotlinkDomains
+	if hotlinkDomains == nil {
+		hotlinkDomains = []string{}
+	}
+	return websiteExtrasResponse{
+		MaintenanceEnabled:   extras.MaintenanceEnabled,
+		MaintenanceHTML:      extras.MaintenanceHTML,
+		MaintenanceAllowIPs:  allowIPs,
+		BasicAuthEnabled:     extras.BasicAuthEnabled,
+		BasicAuthUser:        extras.BasicAuthUser,
+		HasBasicAuthPassword: extras.BasicAuthPassHash != "",
+		GzipEnabled:          extras.GzipEnabled,
+		StaticCacheDays:      extras.StaticCacheDays,
+		TrafficLimitEnabled:  extras.TrafficLimitEnabled,
+		TrafficPerServer:     extras.TrafficPerServer,
+		TrafficPerIP:         extras.TrafficPerIP,
+		TrafficRateKB:        extras.TrafficRateKB,
+		HotlinkEnabled:       extras.HotlinkEnabled,
+		HotlinkSuffixes:      extras.HotlinkSuffixes,
+		HotlinkDomains:       hotlinkDomains,
+		HotlinkReturn:        extras.HotlinkReturn,
+		HotlinkAllowEmpty:    extras.HotlinkAllowEmpty,
+		RunDirectory:         extras.RunDirectory,
+		OpenBasedirEnabled:   !extras.OpenBasedirDisabled,
+	}
+}
+
 // GET /api/websites/:id/extras
 func (m *Module) getExtras(c *gin.Context) {
 	row, ok := m.row(c)
@@ -733,20 +954,7 @@ func (m *Module) getExtras(c *gin.Context) {
 		failure(c, err)
 		return
 	}
-	allowIPs := extras.MaintenanceAllowIPs
-	if allowIPs == nil {
-		allowIPs = []string{}
-	}
-	response.OK(c, websiteExtrasResponse{
-		MaintenanceEnabled:   extras.MaintenanceEnabled,
-		MaintenanceHTML:      extras.MaintenanceHTML,
-		MaintenanceAllowIPs:  allowIPs,
-		BasicAuthEnabled:     extras.BasicAuthEnabled,
-		BasicAuthUser:        extras.BasicAuthUser,
-		HasBasicAuthPassword: extras.BasicAuthPassHash != "",
-		GzipEnabled:          extras.GzipEnabled,
-		StaticCacheDays:      extras.StaticCacheDays,
-	})
+	response.OK(c, buildWebsiteExtrasResponse(extras))
 }
 
 // PUT /api/websites/:id/extras
@@ -813,16 +1021,15 @@ func (m *Module) saveExtras(c *gin.Context) {
 		}
 	}
 
-	next := WebsiteExtras{
-		MaintenanceEnabled:  req.MaintenanceEnabled,
-		MaintenanceHTML:     req.MaintenanceHTML,
-		MaintenanceAllowIPs: cleanAllowIPs,
-		BasicAuthEnabled:    req.BasicAuthEnabled,
-		BasicAuthUser:       req.BasicAuthUser,
-		BasicAuthPassHash:   passHash,
-		GzipEnabled:         req.GzipEnabled,
-		StaticCacheDays:     req.StaticCacheDays,
-	}
+	next := existing
+	next.MaintenanceEnabled = req.MaintenanceEnabled
+	next.MaintenanceHTML = req.MaintenanceHTML
+	next.MaintenanceAllowIPs = cleanAllowIPs
+	next.BasicAuthEnabled = req.BasicAuthEnabled
+	next.BasicAuthUser = req.BasicAuthUser
+	next.BasicAuthPassHash = passHash
+	next.GzipEnabled = req.GzipEnabled
+	next.StaticCacheDays = req.StaticCacheDays
 
 	rawJSON, err := json.Marshal(next)
 	if err != nil {
@@ -843,14 +1050,261 @@ func (m *Module) saveExtras(c *gin.Context) {
 		localize.New("audit.website.gzip", auditSwitch(next.GzipEnabled)),
 		localize.New("audit.website.static_cache_days", next.StaticCacheDays),
 	)
-	response.OK(c, websiteExtrasResponse{
-		MaintenanceEnabled:   next.MaintenanceEnabled,
-		MaintenanceHTML:      next.MaintenanceHTML,
-		MaintenanceAllowIPs:  next.MaintenanceAllowIPs,
-		BasicAuthEnabled:     next.BasicAuthEnabled,
-		BasicAuthUser:        next.BasicAuthUser,
-		HasBasicAuthPassword: next.BasicAuthPassHash != "",
-		GzipEnabled:          next.GzipEnabled,
-		StaticCacheDays:      next.StaticCacheDays,
-	})
+	response.OK(c, buildWebsiteExtrasResponse(next))
+}
+
+// PUT /api/websites/:id/traffic-limit
+func (m *Module) saveTrafficLimit(c *gin.Context) {
+	var req websiteTrafficLimitRequest
+	if !response.Bind(c, &req) {
+		return
+	}
+	if req.PerServer < 0 || req.PerServer > 100000 || req.PerIP < 0 || req.PerIP > 100000 || req.RateKB < 0 || req.RateKB > 1048576 {
+		response.FailEvent(c, response.Invalid, "website.traffic_limit_range")
+		return
+	}
+	if req.Enabled && req.PerServer == 0 && req.PerIP == 0 && req.RateKB == 0 {
+		response.FailEvent(c, response.Invalid, "website.traffic_limit_required")
+		return
+	}
+	release, err := m.tasks.Acquire("website:" + c.Param("id"))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	row, ok := m.row(c)
+	if !ok {
+		return
+	}
+	next, err := m.loadWebsiteExtras(row.ID)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	next.TrafficLimitEnabled = req.Enabled
+	next.TrafficPerServer = req.PerServer
+	next.TrafficPerIP = req.PerIP
+	next.TrafficRateKB = req.RateKB
+
+	rawJSON, err := json.Marshal(next)
+	if err != nil {
+		failure(c, errStorage)
+		return
+	}
+	commit := func() error {
+		return m.db.Save(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID, Value: string(rawJSON)}).Error
+	}
+	if err := m.changeWithCertificate(c.Request.Context(), row, false, "", nil, nil, commit, &next); err != nil {
+		failure(c, err)
+		return
+	}
+	response.OK(c, buildWebsiteExtrasResponse(next))
+}
+
+// PUT /api/websites/:id/hotlink
+func (m *Module) saveHotlink(c *gin.Context) {
+	var req websiteHotlinkRequest
+	if !response.Bind(c, &req) {
+		return
+	}
+	suffixes, err := normalizeHotlinkSuffixes(req.Suffixes)
+	if err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	if req.Enabled && len(suffixes) == 0 {
+		response.FailEvent(c, response.Invalid, "website.hotlink_suffix_required")
+		return
+	}
+	domains, err := normalizeHotlinkDomains(req.Domains)
+	if err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	ret, err := normalizeHotlinkReturn(req.Return)
+	if err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	release, err := m.tasks.Acquire("website:" + c.Param("id"))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	row, ok := m.row(c)
+	if !ok {
+		return
+	}
+	next, err := m.loadWebsiteExtras(row.ID)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	next.HotlinkEnabled = req.Enabled
+	next.HotlinkSuffixes = strings.Join(suffixes, ",")
+	next.HotlinkDomains = domains
+	next.HotlinkReturn = ret
+	next.HotlinkAllowEmpty = req.AllowEmpty
+
+	rawJSON, err := json.Marshal(next)
+	if err != nil {
+		failure(c, errStorage)
+		return
+	}
+	commit := func() error {
+		return m.db.Save(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID, Value: string(rawJSON)}).Error
+	}
+	if err := m.changeWithCertificate(c.Request.Context(), row, false, "", nil, nil, commit, &next); err != nil {
+		failure(c, err)
+		return
+	}
+	response.OK(c, buildWebsiteExtrasResponse(next))
+}
+
+// GET /api/websites/:id/subdirs
+func (m *Module) listSiteSubdirs(c *gin.Context) {
+	row, ok := m.row(c)
+	if !ok {
+		return
+	}
+	dirs := []string{"/"}
+	root := strings.TrimSpace(row.Root)
+	if root != "" {
+		if entries, err := os.ReadDir(root); err == nil {
+			skip := map[string]bool{"node_modules": true, "vendor": true, "runtime": true, "storage": true}
+			for _, entry := range entries {
+				name := entry.Name()
+				if !entry.IsDir() || strings.HasPrefix(name, ".") || skip[name] {
+					continue
+				}
+				if normalized, nerr := normalizeRunDirectory(name); nerr == nil && normalized != "" {
+					dirs = append(dirs, normalized)
+				}
+			}
+		}
+	}
+	sort.Strings(dirs[1:])
+	response.OK(c, dirs)
+}
+
+// PUT /api/websites/:id/run-directory
+func (m *Module) saveRunDirectory(c *gin.Context) {
+	var req websiteRunDirectoryRequest
+	if !response.Bind(c, &req) {
+		return
+	}
+	runDir, err := normalizeRunDirectory(req.RunDirectory)
+	if err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	release, err := m.tasks.Acquire("website:" + c.Param("id"))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	row, ok := m.row(c)
+	if !ok {
+		return
+	}
+	if row.Type != "static" || strings.TrimSpace(row.Root) == "" {
+		response.FailEvent(c, response.Invalid, "website.run_dir_unsupported")
+		return
+	}
+	if runDir != "" {
+		target := resolveSiteRunRoot(row.Root, runDir)
+		info, statErr := os.Stat(target)
+		if statErr != nil || !info.IsDir() {
+			response.FailEvent(c, response.Invalid, "website.run_dir_missing")
+			return
+		}
+		realRoot, rErr := filepath.EvalSymlinks(row.Root)
+		realTarget, tErr := filepath.EvalSymlinks(target)
+		if rErr == nil && tErr == nil {
+			rel, relErr := filepath.Rel(realRoot, realTarget)
+			if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				response.FailEvent(c, response.Invalid, "website.run_dir_outside_site")
+				return
+			}
+		}
+	}
+
+	next, err := m.loadWebsiteExtras(row.ID)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	next.RunDirectory = runDir
+	if req.OpenBasedirEnabled != nil {
+		next.OpenBasedirDisabled = !*req.OpenBasedirEnabled
+	}
+	rawJSON, err := json.Marshal(next)
+	if err != nil {
+		failure(c, errStorage)
+		return
+	}
+	commit := func() error {
+		return m.db.Save(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID, Value: string(rawJSON)}).Error
+	}
+	if err := m.changeWithCertificate(c.Request.Context(), row, false, "", nil, nil, commit, &next); err != nil {
+		failure(c, err)
+		return
+	}
+	response.OK(c, buildWebsiteExtrasResponse(next))
+}
+
+// PUT /api/websites/:id/maintenance
+func (m *Module) toggleMaintenance(c *gin.Context) {
+	var req websiteMaintenanceToggleRequest
+	if !response.Bind(c, &req) {
+		return
+	}
+	release, err := m.tasks.Acquire("website:" + c.Param("id"))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	row, ok := m.row(c)
+	if !ok {
+		return
+	}
+	next, err := m.loadWebsiteExtras(row.ID)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	next.MaintenanceEnabled = req.Enabled
+	rawJSON, err := json.Marshal(next)
+	if err != nil {
+		failure(c, errStorage)
+		return
+	}
+	commit := func() error {
+		return m.db.Save(&store.Setting{Key: websiteExtrasSettingPrefix + row.ID, Value: string(rawJSON)}).Error
+	}
+	if err := m.changeWithCertificate(c.Request.Context(), row, false, "", nil, nil, commit, &next); err != nil {
+		failure(c, err)
+		return
+	}
+	response.OK(c, buildWebsiteExtrasResponse(next))
 }

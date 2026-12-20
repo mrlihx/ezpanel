@@ -4,7 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
+
 	"io"
 	"net"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 func (m *Module) LookupDomainExpiry(ctx context.Context, domainName string) (*time.Time, error) {
 	domainName = normalizeDomainName(domainName)
 	if domainName == "" {
-		return nil, errors.New("域名为空")
+		return nil, localize.Error("domain.whois_no_domain")
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -40,7 +41,7 @@ func (m *Module) lookupRDAPExpiry(ctx context.Context, domainName string) (*time
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("RDAP 查询未命中")
+		return nil, localize.Error("domain.rdap_no_match")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
@@ -62,7 +63,7 @@ func (m *Module) lookupRDAPExpiry(ctx context.Context, domainName string) (*time
 			}
 		}
 	}
-	return nil, errors.New("RDAP 响应中未包含到期时间")
+	return nil, localize.Error("domain.rdap_no_expiry")
 }
 
 func queryWHOISServer(ctx context.Context, server, query string) (string, error) {
@@ -107,7 +108,7 @@ func lookupWHOISExpiry(ctx context.Context, domainName string) (*time.Time, erro
 		}
 	}
 	if refer == "" {
-		return nil, errors.New("未找到该后缀的 WHOIS 服务器")
+		return nil, localize.Error("domain.whois_no_server")
 	}
 	resp, err := queryWHOISServer(ctx, refer, domainName)
 	if err != nil {
@@ -141,7 +142,7 @@ func parseWHOISExpiryText(text string) (*time.Time, error) {
 			}
 		}
 	}
-	return nil, errors.New("未能从 WHOIS 信息中解析到期时间")
+	return nil, localize.Error("domain.whois_parse_expiry")
 }
 
 func parseExpiryDateString(raw string) (time.Time, bool) {

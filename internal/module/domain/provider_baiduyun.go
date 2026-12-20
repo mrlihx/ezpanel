@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
@@ -100,13 +101,13 @@ func (c *baiduYunClient) do(ctx context.Context, method, path string, query url.
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("请求百度云 DNS API 失败: %w", err)
+		return localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.baiduyun"), err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("读取百度云 DNS 响应失败: %w", err)
+		return localize.Wrap("domain.provider.read", 1, localize.New("domain.provider.baiduyun"), err)
 	}
 	if resp.StatusCode >= 400 {
 		var apiErr struct {
@@ -114,13 +115,13 @@ func (c *baiduYunClient) do(ctx context.Context, method, path string, query url.
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(raw, &apiErr) == nil && apiErr.Message != "" {
-			return fmt.Errorf("百度云 DNS API 错误（%s）: %s", apiErr.Code, apiErr.Message)
+			return localize.Error("domain.provider.error", localize.New("domain.provider.baiduyun"), apiErr.Code, apiErr.Message)
 		}
-		return fmt.Errorf("百度云 DNS API 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return localize.Error("domain.provider.http_detail", localize.New("domain.provider.baiduyun"), resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("解析百度云 DNS 响应失败: %w", err)
+			return localize.Wrap("domain.provider.decode", 1, localize.New("domain.provider.baiduyun"), err)
 		}
 	}
 	return nil

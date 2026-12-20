@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"ezpanel/internal/localize"
+
 	"fmt"
 	"io"
 	"net/http"
@@ -60,7 +61,7 @@ func cfDo[T any](ctx context.Context, c *cloudflareClient, method, path string, 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return env, fmt.Errorf("Cloudflare 请求失败: %w", err)
+		return env, localize.Wrap("domain.provider.request", 1, localize.New("domain.provider.cloudflare"), err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -68,13 +69,13 @@ func cfDo[T any](ctx context.Context, c *cloudflareClient, method, path string, 
 		return env, err
 	}
 	if err := json.Unmarshal(data, &env); err != nil {
-		return env, fmt.Errorf("Cloudflare 响应解析失败 (HTTP %d)", resp.StatusCode)
+		return env, localize.Error("domain.provider.http", localize.New("domain.provider.cloudflare"), resp.StatusCode)
 	}
 	if !env.Success || resp.StatusCode >= 400 {
 		if len(env.Errors) > 0 {
-			return env, fmt.Errorf("Cloudflare 错误 (%d): %s", env.Errors[0].Code, env.Errors[0].Message)
+			return env, localize.Error("domain.provider.error", localize.New("domain.provider.cloudflare"), env.Errors[0].Code, env.Errors[0].Message)
 		}
-		return env, fmt.Errorf("Cloudflare 请求失败 (HTTP %d)", resp.StatusCode)
+		return env, localize.Error("domain.provider.http", localize.New("domain.provider.cloudflare"), resp.StatusCode)
 	}
 	return env, nil
 }
@@ -135,7 +136,7 @@ func (c *cloudflareClient) resolveZoneID(ctx context.Context, zone HostedDomain)
 			return z.ID, nil
 		}
 	}
-	return "", fmt.Errorf("Cloudflare 账号下未找到域名 %s", zone.Domain)
+	return "", localize.Error("domain.provider.domain_not_found", localize.New("domain.provider.cloudflare"), zone.Domain)
 }
 
 type cfRecord struct {
@@ -283,5 +284,5 @@ func (c *cloudflareClient) DeleteRecord(ctx context.Context, zone HostedDomain, 
 }
 
 func (c *cloudflareClient) SetRecordStatus(_ context.Context, _ HostedDomain, _ string, _ bool) error {
-	return errors.New("Cloudflare 不支持单独暂停解析记录，请调整代理状态或删除记录")
+	return localize.Error("domain.cloudflare_pause_unsupported")
 }

@@ -95,10 +95,10 @@ type channelDTO struct {
 
 	WebhookAddress string `json:"webhookAddress,omitempty"`
 
-	BotToken        string `json:"botToken,omitempty"`
-	HasBotToken     bool   `json:"hasBotToken,omitempty"`
-	ChatID          string `json:"chatId,omitempty"`
-	APIBase         string `json:"apiBase,omitempty"`
+	BotToken        string   `json:"botToken,omitempty"`
+	HasBotToken     bool     `json:"hasBotToken,omitempty"`
+	ChatID          string   `json:"chatId,omitempty"`
+	APIBase         string   `json:"apiBase,omitempty"`
 	SignSecret      string   `json:"signSecret,omitempty"`
 	HasSignSecret   bool     `json:"hasSignSecret,omitempty"`
 	ClearSignSecret bool     `json:"clearSignSecret,omitempty"`
@@ -368,7 +368,7 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		switch mode {
 		case "none", "all", "users":
 		default:
-			return s, errors.New("无效的提醒方式")
+			return s, localize.Error("alert.mention_mode_invalid")
 		}
 		s.MentionMode = mode
 		s.MentionAll = mode == "all"
@@ -389,7 +389,7 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 				}
 			}
 			if len(s.MentionTargets) == 0 {
-				return s, errors.New("选择指定用户提醒时，请至少填写一个用户")
+				return s, localize.Error("alert.mention_users_required")
 			}
 		}
 		if kind == "wecom" {
@@ -398,13 +398,13 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 				msgType = "markdown"
 			}
 			if msgType != "markdown" && msgType != "text" {
-				return s, errors.New("发送类型仅支持 markdown 或 text")
+				return s, localize.Error("alert.message_type_invalid")
 			}
 			s.MsgType = msgType
 			s.SignSecret = ""
 		} else {
 			if in.ClearSignSecret && strings.TrimSpace(in.SignSecret) != "" {
-				return s, errors.New("清除已有签名密钥时不能同时填写新密钥")
+				return s, localize.Error("alert.signing_secret_conflict")
 			}
 			if in.ClearSignSecret {
 				s.SignSecret = ""
@@ -564,7 +564,7 @@ func (m *Module) clawbotQRCode(c *gin.Context) {
 	}
 	res, err := m.fetchClawbotQRCode(c.Request.Context(), apiBase, verifyTLS)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, res)
@@ -573,7 +573,7 @@ func (m *Module) clawbotQRCode(c *gin.Context) {
 func (m *Module) clawbotQRCodeStatus(c *gin.Context) {
 	qrcode := strings.TrimSpace(c.Query("qrcode"))
 	if qrcode == "" {
-		response.Fail(c, response.Invalid, "缺少二维码标识")
+		response.FailEvent(c, response.Invalid, "alert.qr_id_required")
 		return
 	}
 	apiBase := clawbotBaseURL(c.Query("apiBase"))
@@ -584,7 +584,7 @@ func (m *Module) clawbotQRCodeStatus(c *gin.Context) {
 	verifyTLS := c.Query("verifyTLS") != "false"
 	res, err := m.pollClawbotQRCodeStatus(c.Request.Context(), apiBase, qrcode, verifyTLS)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, res)
@@ -615,7 +615,7 @@ func (m *Module) clawbotSyncSession(c *gin.Context) {
 		botToken = settings.BotToken
 	}
 	if botToken == "" {
-		response.Fail(c, response.Invalid, "请先扫码绑定或填写 Bot Token")
+		response.FailEvent(c, response.Invalid, "alert.bot_token_required")
 		return
 	}
 	chatID := strings.TrimSpace(in.ChatID)
@@ -638,7 +638,7 @@ func (m *Module) clawbotSyncSession(c *gin.Context) {
 	}
 	res, err := m.fetchClawbotSession(c.Request.Context(), apiBase, botToken, settings.SyncCursor, chatID, verifyTLS, 5*time.Second)
 	if err != nil {
-		response.Fail(c, response.System, err.Error())
+		response.FailError(c, response.System, err)
 		return
 	}
 	if item.ID != "" && (res.ContextToken != "" || res.SyncCursor != settings.SyncCursor) {
@@ -838,7 +838,7 @@ func (m *Module) testChannel(c *gin.Context) {
 	c.Set("panel.auditName", item.Name)
 	title := localize.New("alert.channel_test.title")
 	locale := localize.FromRequest(c.Request)
-	err := m.send(c.Request.Context(), item, locale.Render(title), locale.Render(localize.New("alert.channel_test.body")))
+	err := m.send(localize.WithLocale(c.Request.Context(), locale), item, localize.Encode(title), localize.Encode(localize.New("alert.channel_test.body")))
 	if logErr := m.writeDelivery("", localize.Encode(title), item, err); logErr != nil {
 		response.FailEvent(c, response.System, "api.failed_to_record_alarm_test_results")
 		return

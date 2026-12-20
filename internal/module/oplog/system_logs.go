@@ -64,6 +64,7 @@ func (m *Module) appSources(c *gin.Context) {
 	locale := localize.FromRequest(c.Request)
 	for i := range sources {
 		sources[i].Name = locale.Record(sources[i].Name)
+		sources[i].Path = locale.Record(sources[i].Path)
 	}
 	response.OK(c, sources)
 }
@@ -96,7 +97,7 @@ func (m *Module) appLog(c *gin.Context) {
 		response.OK(c, nil)
 		return
 	}
-	text := logview.Text{Path: source.Path, Clearable: source.Clearable}
+	text := logview.Text{Path: localize.FromRequest(c.Request).Record(source.Path), Clearable: source.Clearable}
 	if source.Container != "" {
 		result, e := m.packages.ReadServiceOutput(c.Request.Context(), *source)
 		if e != nil {

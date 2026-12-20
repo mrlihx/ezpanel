@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { bi } from '../../i18n';
 import {
   Alert,
   App,
@@ -67,37 +68,58 @@ const PROVIDER_META: Record<
   cloudflare: {
     label: 'Cloudflare',
     color: 'orange',
-    desc: '使用 Cloudflare API Token 对接（需具备 Zone:Read 与 DNS:Edit 权限）',
+    desc: bi(
+      '使用 Cloudflare API Token 对接（需具备 Zone:Read 与 DNS:Edit 权限）',
+      'Connect with a Cloudflare API Token (requires Zone:Read and DNS:Edit permissions)',
+    ),
   },
   aliyun: {
-    label: '阿里云',
+    label: bi('阿里云', 'Alibaba Cloud'),
     color: 'blue',
-    desc: '使用阿里云 RAM AccessKey ID 与 AccessKey Secret 对接（需 AliyunDNSFullAccess）',
+    desc: bi(
+      '使用阿里云 RAM AccessKey ID 与 AccessKey Secret 对接（需 AliyunDNSFullAccess）',
+      'Connect with Alibaba Cloud RAM AccessKey ID and AccessKey Secret (requires AliyunDNSFullAccess)',
+    ),
   },
   dnspod: {
-    label: '腾讯云',
+    label: bi('腾讯云', 'Tencent Cloud'),
     color: 'geekblue',
-    desc: '支持腾讯云 API 密钥（SecretId + SecretKey）与 DNSPod Token 两种接入方式',
+    desc: bi(
+      '支持腾讯云 API 密钥（SecretId + SecretKey）与 DNSPod Token 两种接入方式',
+      'Supports both Tencent Cloud API Keys (SecretId + SecretKey) and DNSPod Token',
+    ),
   },
   tencentcloud: {
-    label: '腾讯云',
+    label: bi('腾讯云', 'Tencent Cloud'),
     color: 'geekblue',
-    desc: '使用腾讯云访问管理 API 密钥（SecretId + SecretKey）对接，需具备 QcloudDNSPodFullAccess 权限',
+    desc: bi(
+      '使用腾讯云访问管理 API 密钥（SecretId + SecretKey）对接，需具备 QcloudDNSPodFullAccess 权限',
+      'Connect with Tencent Cloud CAM API Keys (SecretId + SecretKey), requires QcloudDNSPodFullAccess',
+    ),
   },
   huaweicloud: {
-    label: '华为云',
+    label: bi('华为云', 'Huawei Cloud'),
     color: 'red',
-    desc: '使用华为云访问密钥（AK / SK）对接公网域名解析（需 DNS FullAccess 权限）',
+    desc: bi(
+      '使用华为云访问密钥（AK / SK）对接公网域名解析（需 DNS FullAccess 权限）',
+      'Connect with Huawei Cloud Access Keys (AK / SK) for public DNS (requires DNS FullAccess)',
+    ),
   },
   volcengine: {
-    label: '火山引擎',
+    label: bi('火山引擎', 'Volcengine'),
     color: 'cyan',
-    desc: '使用火山引擎访问密钥（AccessKey ID / Secret Access Key）对接云解析 DNS',
+    desc: bi(
+      '使用火山引擎访问密钥（AccessKey ID / Secret Access Key）对接云解析 DNS',
+      'Connect with Volcengine Access Keys (AccessKey ID / Secret Access Key) for DNS',
+    ),
   },
   baiduyun: {
-    label: '百度云',
+    label: bi('百度云', 'Baidu Cloud'),
     color: 'blue',
-    desc: '使用百度智能云访问密钥（Access Key / Secret Key）对接云解析 DNS',
+    desc: bi(
+      '使用百度智能云访问密钥（Access Key / Secret Key）对接云解析 DNS',
+      'Connect with Baidu AI Cloud Access Keys (Access Key / Secret Key) for DNS',
+    ),
   },
 };
 
@@ -114,22 +136,25 @@ function resolveProviderMeta(
     color: 'purple',
     desc:
       found?.description ||
-      '由已安装的 DNS 插件提供服务，保存后可用于域名解析或 SSL 自动验证',
+      bi(
+        '由已安装的 DNS 插件提供服务，保存后可用于域名解析或 SSL 自动验证',
+        'Provided by an installed DNS plugin; save to use for DNS management or automatic SSL verification',
+      ),
   };
 }
 
 function domainStatusTag(status: string) {
   switch (status) {
     case 'active':
-      return <Tag color="success">正常</Tag>;
+      return <Tag color="success">{bi('正常', 'Active')}</Tag>;
     case 'paused':
-      return <Tag color="warning">已暂停</Tag>;
+      return <Tag color="warning">{bi('已暂停', 'Paused')}</Tag>;
     case 'pending':
-      return <Tag color="processing">待验证</Tag>;
+      return <Tag color="processing">{bi('待验证', 'Pending')}</Tag>;
     case 'disabled':
-      return <Tag color="default">已停用</Tag>;
+      return <Tag color="default">{bi('已停用', 'Disabled')}</Tag>;
     default:
-      return <Tag>{status || '正常'}</Tag>;
+      return <Tag>{status || bi('正常', 'Active')}</Tag>;
   }
 }
 
@@ -142,12 +167,16 @@ function renderExpiry(expiresAt?: string | null) {
     .startOf('day')
     .diff(dayjs().startOf('day'), 'day');
   if (days < 0) {
-    return <Tag color="error">{dateStr}（已过期）</Tag>;
+    return (
+      <Tag color="error">
+        {bi(`${dateStr}（已过期）`, `${dateStr} (Expired)`)}
+      </Tag>
+    );
   }
   if (days <= 30) {
     return (
       <Tag color="error">
-        {dateStr}（{days}天）
+        {bi(`${dateStr}（${days}天）`, `${dateStr} (${days}d)`)}
       </Tag>
     );
   }
@@ -178,10 +207,10 @@ export default function DomainsPage() {
       ?.split(',')
       .some((permission) => permission === '*' || permission === 'certificate');
   const tabs = [
-    { key: 'hosting', label: '域名托管' },
-    { key: 'providers', label: '服务商' },
+    { key: 'hosting', label: bi('域名托管', 'Domains') },
+    { key: 'providers', label: bi('服务商', 'DNS Providers') },
     ...(canAccessCertificates
-      ? [{ key: 'certificates', label: 'SSL 证书' }]
+      ? [{ key: 'certificates', label: bi('SSL 证书', 'SSL Certificates') }]
       : []),
   ];
   const route = useRoutedTab(
@@ -271,7 +300,9 @@ export default function DomainsPage() {
   const saveExpiryAlertMutation = useMutation({
     mutationFn: saveDomainExpiryAlert,
     onSuccess: async () => {
-      message.success('域名到期告警设置已保存');
+      message.success(
+        bi('域名到期告警设置已保存', 'Domain expiry alert settings saved'),
+      );
       setAlertModalOpen(false);
       await queryClient.invalidateQueries({
         queryKey: ['domain-expiry-alert'],
@@ -282,7 +313,9 @@ export default function DomainsPage() {
   const whoisMutation = useMutation({
     mutationFn: syncDomainWhois,
     onSuccess: async () => {
-      message.success('已通过 WHOIS 同步域名到期时间');
+      message.success(
+        bi('已通过 WHOIS 同步域名到期时间', 'Domain expiry synced via WHOIS'),
+      );
       await queryClient.invalidateQueries({ queryKey: ['hosted-domains'] });
     },
   });
@@ -290,7 +323,7 @@ export default function DomainsPage() {
   const deleteDomainMutation = useMutation({
     mutationFn: deleteHostedDomain,
     onSuccess: async () => {
-      message.success('域名已移除');
+      message.success(bi('域名已移除', 'Domain removed'));
       await queryClient.invalidateQueries({ queryKey: ['hosted-domains'] });
       await queryClient.invalidateQueries({ queryKey: ['dns-providers'] });
     },
@@ -354,7 +387,11 @@ export default function DomainsPage() {
       }
     },
     onSuccess: async () => {
-      message.success(editingProvider ? '服务商已更新' : '服务商已添加');
+      message.success(
+        editingProvider
+          ? bi('服务商已更新', 'Provider updated')
+          : bi('服务商已添加', 'Provider added'),
+      );
       setProviderModalOpen(false);
       setEditingProvider(null);
       providerForm.resetFields();
@@ -366,7 +403,7 @@ export default function DomainsPage() {
   const deleteProviderMutation = useMutation({
     mutationFn: deleteDNSProvider,
     onSuccess: async () => {
-      message.success('服务商已删除');
+      message.success(bi('服务商已删除', 'Provider deleted'));
       await queryClient.invalidateQueries({ queryKey: ['dns-providers'] });
     },
   });
@@ -374,7 +411,7 @@ export default function DomainsPage() {
   const testSavedProviderMutation = useMutation({
     mutationFn: testDNSProvider,
     onSuccess: () => {
-      message.success('连接测试成功');
+      message.success(bi('连接测试成功', 'Connection test succeeded'));
     },
   });
 
@@ -387,7 +424,7 @@ export default function DomainsPage() {
       });
     },
     onSuccess: () => {
-      message.success('凭据验证通过');
+      message.success(bi('凭据验证通过', 'Credentials verified'));
     },
   });
 
@@ -458,7 +495,7 @@ export default function DomainsPage() {
 
   const domainColumns: ColumnsType<HostedDomain> = [
     {
-      title: '服务商',
+      title: bi('服务商', 'Provider'),
       dataIndex: 'providerName',
       width: 170,
       render: (_, row) => {
@@ -474,7 +511,7 @@ export default function DomainsPage() {
       },
     },
     {
-      title: '域名',
+      title: bi('域名', 'Domain'),
       dataIndex: 'domain',
       width: 210,
       render: (val: string, row) => (
@@ -484,26 +521,26 @@ export default function DomainsPage() {
       ),
     },
     {
-      title: '状态',
+      title: bi('状态', 'Status'),
       dataIndex: 'status',
       width: 90,
       render: (val: string) => domainStatusTag(val),
     },
     {
-      title: '记录数',
+      title: bi('记录数', 'Records'),
       dataIndex: 'recordCount',
       width: 84,
       align: 'center',
       render: (val: number) => <Tag>{val ?? 0}</Tag>,
     },
     {
-      title: '备注',
+      title: bi('备注', 'Remark'),
       dataIndex: 'remark',
       render: (val: string, row) => (
         <InlineRemark
           key={`${row.id}-${val}`}
           value={val}
-          label={`编辑 ${row.domain} 备注`}
+          label={bi(`编辑 ${row.domain} 备注`, `Edit remark for ${row.domain}`)}
           onSave={async (next) => {
             await updateHostedDomain(row.id, { remark: next });
             await queryClient.invalidateQueries({
@@ -514,14 +551,19 @@ export default function DomainsPage() {
       ),
     },
     {
-      title: '域名到期时间',
+      title: bi('域名到期时间', 'Expiration'),
       dataIndex: 'expiresAt',
       width: 196,
       render: (val: string | null | undefined, row) => {
         const syncing =
           whoisMutation.isPending && whoisMutation.variables === row.id;
         return (
-          <Tooltip title="点击通过 WHOIS 同步到期时间">
+          <Tooltip
+            title={bi(
+              '点击通过 WHOIS 同步到期时间',
+              'Click to sync expiration via WHOIS',
+            )}
+          >
             <span
               role="button"
               tabIndex={0}
@@ -544,7 +586,9 @@ export default function DomainsPage() {
               {val ? (
                 renderExpiry(val)
               ) : (
-                <Typography.Text type="secondary">点击获取</Typography.Text>
+                <Typography.Text type="secondary">
+                  {bi('点击获取', 'Click to fetch')}
+                </Typography.Text>
               )}
               {syncing && <Spin size="small" />}
             </span>
@@ -553,7 +597,7 @@ export default function DomainsPage() {
       },
     },
     {
-      title: '添加时间',
+      title: bi('添加时间', 'Added At'),
       dataIndex: 'createdAt',
       width: 164,
       render: (val: string) => (
@@ -563,23 +607,29 @@ export default function DomainsPage() {
       ),
     },
     {
-      title: '操作',
+      title: bi('操作', 'Actions'),
       key: 'actions',
       width: 168,
       fixed: 'right',
       render: (_, row) => (
         <Space size={4}>
           <Button type="link" size="small" onClick={() => setActiveDomain(row)}>
-            解析
+            {bi('解析', 'DNS')}
           </Button>
           <Button type="link" size="small" onClick={() => setSslDomain(row)}>
             SSL
           </Button>
           <Popconfirm
-            title={`确定移除托管域名 ${row.domain}？`}
-            description="仅从面板列表中移除，不会删除服务商处的域名与解析记录。"
-            okText="删除"
-            cancelText="取消"
+            title={bi(
+              `确定移除托管域名 ${row.domain}？`,
+              `Remove hosted domain ${row.domain}?`,
+            )}
+            description={bi(
+              '仅从面板列表中移除，不会删除服务商处的域名与解析记录。',
+              'Only removes it from the panel list; DNS records at your provider will not be affected.',
+            )}
+            okText={bi('删除', 'Delete')}
+            cancelText={bi('取消', 'Cancel')}
             okButtonProps={{ danger: true }}
             onConfirm={() => deleteDomainMutation.mutateAsync(row.id)}
           >
@@ -592,7 +642,7 @@ export default function DomainsPage() {
                 deleteDomainMutation.variables === row.id
               }
             >
-              删除
+              {bi('删除', 'Delete')}
             </Button>
           </Popconfirm>
         </Space>
@@ -602,13 +652,13 @@ export default function DomainsPage() {
 
   const providerColumns: ColumnsType<DNSProvider> = [
     {
-      title: '名称',
+      title: bi('名称', 'Name'),
       dataIndex: 'name',
       width: 180,
       render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
     },
     {
-      title: '服务商',
+      title: bi('服务商', 'Provider'),
       dataIndex: 'provider',
       width: 140,
       render: (val: DNSProviderType) => {
@@ -617,7 +667,7 @@ export default function DomainsPage() {
       },
     },
     {
-      title: '凭据标识',
+      title: bi('凭据标识', 'Credential ID'),
       dataIndex: 'credentialHint',
       width: 180,
       render: (val: string) => (
@@ -627,14 +677,14 @@ export default function DomainsPage() {
       ),
     },
     {
-      title: '托管域名数',
+      title: bi('托管域名数', 'Domains'),
       dataIndex: 'domainCount',
       width: 110,
       align: 'center',
       render: (val: number) => <Tag>{val ?? 0}</Tag>,
     },
     {
-      title: '备注',
+      title: bi('备注', 'Remark'),
       dataIndex: 'remark',
       ellipsis: true,
       render: (val: string) =>
@@ -645,7 +695,7 @@ export default function DomainsPage() {
         ),
     },
     {
-      title: '添加时间',
+      title: bi('添加时间', 'Added At'),
       dataIndex: 'createdAt',
       width: 168,
       render: (val: string) => (
@@ -655,7 +705,7 @@ export default function DomainsPage() {
       ),
     },
     {
-      title: '操作',
+      title: bi('操作', 'Actions'),
       key: 'actions',
       width: 180,
       fixed: 'right',
@@ -670,19 +720,22 @@ export default function DomainsPage() {
             }
             onClick={() => testSavedProviderMutation.mutate(row.id)}
           >
-            测试
+            {bi('测试', 'Test')}
           </Button>
           <Button
             type="link"
             size="small"
             onClick={() => void openEditProvider(row)}
           >
-            编辑
+            {bi('编辑', 'Edit')}
           </Button>
           <Popconfirm
-            title={`确定删除服务商 ${row.name}？`}
-            okText="删除"
-            cancelText="取消"
+            title={bi(
+              `确定删除服务商 ${row.name}？`,
+              `Delete provider ${row.name}?`,
+            )}
+            okText={bi('删除', 'Delete')}
+            cancelText={bi('取消', 'Cancel')}
             okButtonProps={{ danger: true }}
             onConfirm={() => deleteProviderMutation.mutateAsync(row.id)}
           >
@@ -695,7 +748,7 @@ export default function DomainsPage() {
                 deleteProviderMutation.variables === row.id
               }
             >
-              删除
+              {bi('删除', 'Delete')}
             </Button>
           </Popconfirm>
         </Space>
@@ -723,15 +776,18 @@ export default function DomainsPage() {
               type="info"
               showIcon
               style={{ marginBottom: SPACING.lg }}
-              message="尚未配置 DNS 服务商"
-              description="请先切换到「服务商」标签页添加 Cloudflare、阿里云或腾讯云 DNSPod Token，之后即可选择导入域名并进行解析管理。"
+              message={bi('尚未配置 DNS 服务商', 'No DNS providers configured')}
+              description={bi(
+                '请先切换到「服务商」标签页添加 Cloudflare、阿里云或腾讯云 DNSPod Token，之后即可选择导入域名并进行解析管理。',
+                'Switch to the "DNS Providers" tab to add Cloudflare, Alibaba Cloud, or Tencent Cloud DNSPod credentials, then import domains to manage DNS records.',
+              )}
               action={
                 <Button
                   size="small"
                   type="primary"
                   onClick={() => void route.selectTab('providers')}
                 >
-                  去配置服务商
+                  {bi('去配置服务商', 'Configure Provider')}
                 </Button>
               }
             />
@@ -749,13 +805,13 @@ export default function DomainsPage() {
                 disabled={providers.length === 0}
                 onClick={() => setAddDomainOpen(true)}
               >
-                添加域名
+                {bi('添加域名', 'Add Domain')}
               </Button>
               <Button
                 icon={<Bell size={15} strokeWidth={1.9} />}
                 onClick={() => void openAlertModal()}
               >
-                到期告警
+                {bi('到期告警', 'Expiry Alert')}
               </Button>
             </Space>
             <Space wrap>
@@ -764,7 +820,7 @@ export default function DomainsPage() {
                 value={providerFilter}
                 onChange={setProviderFilter}
                 options={[
-                  { value: 'all', label: '全部服务商' },
+                  { value: 'all', label: bi('全部服务商', 'All Providers') },
                   ...providers.map((p) => ({
                     value: p.id,
                     label: `${p.name} (${resolveProviderMeta(p.provider, providerTypes).label})`,
@@ -773,14 +829,14 @@ export default function DomainsPage() {
               />
               <Input.Search
                 allowClear
-                placeholder="搜索域名或备注"
+                placeholder={bi('搜索域名或备注', 'Search domains or remarks')}
                 onSearch={(value) => setKeyword(value)}
                 onChange={(e) => setKeyword(e.target.value)}
                 value={keyword}
                 style={{ width: LAYOUT.appSearchWidth, maxWidth: '100%' }}
               />
               <Button
-                aria-label="刷新"
+                aria-label={bi('刷新', 'Refresh')}
                 icon={<RotateCw size={16} strokeWidth={1.9} />}
                 loading={domainsQuery.isFetching}
                 onClick={() => void domainsQuery.refetch()}
@@ -798,7 +854,8 @@ export default function DomainsPage() {
             pagination={{
               defaultPageSize: 15,
               showSizeChanger: true,
-              showTotal: (total) => `共 ${total} 个域名`,
+              showTotal: (total) =>
+                bi(`共 ${total} 个域名`, `${total} domains`),
             }}
           />
         </Card>
@@ -816,12 +873,12 @@ export default function DomainsPage() {
                 icon={<Plus size={16} strokeWidth={2} />}
                 onClick={openAddProvider}
               >
-                添加服务商
+                {bi('添加服务商', 'Add Provider')}
               </Button>
             </Space>
             <Space wrap>
               <Button
-                aria-label="刷新"
+                aria-label={bi('刷新', 'Refresh')}
                 icon={<RotateCw size={16} strokeWidth={1.9} />}
                 loading={providersQuery.isFetching}
                 onClick={() => void providersQuery.refetch()}
@@ -858,13 +915,13 @@ export default function DomainsPage() {
 
       <Modal
         open={alertModalOpen}
-        title="域名到期告警设置"
+        title={bi('域名到期告警设置', 'Domain Expiry Alert Settings')}
         width={LAYOUT.databaseModalWidth}
         onCancel={() => setAlertModalOpen(false)}
         onOk={() => alertForm.submit()}
         confirmLoading={saveExpiryAlertMutation.isPending}
-        okText="保存"
-        cancelText="取消"
+        okText={bi('保存', 'Save')}
+        cancelText={bi('取消', 'Cancel')}
         destroyOnHidden
       >
         <Spin spinning={expiryAlertQuery.isLoading}>
@@ -880,26 +937,45 @@ export default function DomainsPage() {
           >
             <Form.Item
               name="enabled"
-              label="启用到期告警"
+              label={bi('启用到期告警', 'Enable Expiry Alert')}
               valuePropName="checked"
             >
               <Switch />
             </Form.Item>
             <Form.Item
               name="days"
-              label="提前告警天数"
-              rules={[{ required: true, message: '请输入提前告警天数' }]}
+              label={bi('提前告警天数', 'Alert Threshold')}
+              rules={[
+                {
+                  required: true,
+                  message: bi(
+                    '请输入提前告警天数',
+                    'Please enter alert threshold in days',
+                  ),
+                },
+              ]}
             >
-              <InputNumber min={1} max={365} precision={0} addonAfter="天" />
+              <InputNumber
+                min={1}
+                max={365}
+                precision={0}
+                addonAfter={bi('天', 'days')}
+              />
             </Form.Item>
             <Form.Item
               name="channelIds"
-              label="通知渠道"
-              extra="复用「面板设置 → 告警通知」中已启用的通知渠道"
+              label={bi('通知渠道', 'Notification Channels')}
+              extra={bi(
+                '复用「面板设置 → 告警通知」中已启用的通知渠道',
+                'Reuses enabled notification channels from Panel Settings → Alert Notifications',
+              )}
             >
               <Select
                 mode="multiple"
-                placeholder="请选择通知渠道"
+                placeholder={bi(
+                  '请选择通知渠道',
+                  'Select notification channels',
+                )}
                 loading={channelsQuery.isFetching}
                 options={(channelsQuery.data?.list ?? [])
                   .filter((item) => item.enabled)
@@ -915,7 +991,11 @@ export default function DomainsPage() {
 
       <Modal
         open={providerModalOpen}
-        title={editingProvider ? '编辑 DNS 服务商' : '添加 DNS 服务商'}
+        title={
+          editingProvider
+            ? bi('编辑 DNS 服务商', 'Edit DNS Provider')
+            : bi('添加 DNS 服务商', 'Add DNS Provider')
+        }
         width={LAYOUT.databaseModalWidth}
         onCancel={() => {
           setProviderModalOpen(false);
@@ -928,7 +1008,7 @@ export default function DomainsPage() {
               loading={testDraftProviderMutation.isPending}
               onClick={() => void testDraftProviderMutation.mutateAsync()}
             >
-              测试连接
+              {bi('测试连接', 'Test Connection')}
             </Button>
             <Space>
               <Button
@@ -937,14 +1017,14 @@ export default function DomainsPage() {
                   setEditingProvider(null);
                 }}
               >
-                取消
+                {bi('取消', 'Cancel')}
               </Button>
               <Button
                 type="primary"
                 loading={saveProviderMutation.isPending}
                 onClick={() => providerForm.submit()}
               >
-                保存
+                {bi('保存', 'Save')}
               </Button>
             </Space>
           </Flex>
@@ -962,14 +1042,24 @@ export default function DomainsPage() {
           >
             <Form.Item
               name="name"
-              label="名称"
-              rules={[{ required: true, message: '请输入服务商别名' }]}
+              label={bi('名称', 'Name')}
+              rules={[
+                {
+                  required: true,
+                  message: bi('请输入服务商别名', 'Please enter provider name'),
+                },
+              ]}
             >
-              <Input placeholder="例如：主 Cloudflare 账号" />
+              <Input
+                placeholder={bi(
+                  '例如：主 Cloudflare 账号',
+                  'e.g. Main Cloudflare Account',
+                )}
+              />
             </Form.Item>
             <Form.Item
               name="provider"
-              label="服务商"
+              label={bi('服务商', 'Provider')}
               rules={[{ required: true }]}
             >
               <Select
@@ -979,16 +1069,31 @@ export default function DomainsPage() {
                     ? providerTypes.map((t) => ({
                         value: t.type,
                         label: t.type.startsWith('plugin:')
-                          ? `${t.name}（插件）`
+                          ? bi(`${t.name}（插件）`, `${t.name} (Plugin)`)
                           : t.name,
                       }))
                     : [
                         { value: 'cloudflare', label: 'Cloudflare' },
-                        { value: 'aliyun', label: '阿里云' },
-                        { value: 'dnspod', label: '腾讯云' },
-                        { value: 'huaweicloud', label: '华为云' },
-                        { value: 'volcengine', label: '火山引擎' },
-                        { value: 'baiduyun', label: '百度云' },
+                        {
+                          value: 'aliyun',
+                          label: bi('阿里云', 'Alibaba Cloud'),
+                        },
+                        {
+                          value: 'dnspod',
+                          label: bi('腾讯云', 'Tencent Cloud'),
+                        },
+                        {
+                          value: 'huaweicloud',
+                          label: bi('华为云', 'Huawei Cloud'),
+                        },
+                        {
+                          value: 'volcengine',
+                          label: bi('火山引擎', 'Volcengine'),
+                        },
+                        {
+                          value: 'baiduyun',
+                          label: bi('百度云', 'Baidu Cloud'),
+                        },
                       ]
                 }
               />
@@ -996,18 +1101,24 @@ export default function DomainsPage() {
             {selectedProviderType === 'dnspod' && (
               <Form.Item
                 name="authMode"
-                label="接入方式"
+                label={bi('接入方式', 'Auth Method')}
                 initialValue="api_key"
               >
                 <Select
                   options={[
                     {
                       value: 'api_key',
-                      label: '腾讯云 API 密钥（SecretId / SecretKey）',
+                      label: bi(
+                        '腾讯云 API 密钥（SecretId / SecretKey）',
+                        'Tencent Cloud API Keys (SecretId / SecretKey)',
+                      ),
                     },
                     {
                       value: 'token',
-                      label: 'DNSPod Token（ID / Token）',
+                      label: bi(
+                        'DNSPod Token（ID / Token）',
+                        'DNSPod Token (ID / Token)',
+                      ),
                     },
                   ]}
                 />
@@ -1020,8 +1131,14 @@ export default function DomainsPage() {
               message={
                 selectedProviderType === 'dnspod'
                   ? selectedAuthMode === 'api_key'
-                    ? '使用腾讯云访问管理 API 密钥（SecretId + SecretKey）对接，需具备 QcloudDNSPodFullAccess 权限'
-                    : '使用腾讯云 DNSPod Token（ID + Token）对接'
+                    ? bi(
+                        '使用腾讯云访问管理 API 密钥（SecretId + SecretKey）对接，需具备 QcloudDNSPodFullAccess 权限',
+                        'Connect with Tencent Cloud CAM API Keys (SecretId + SecretKey), requires QcloudDNSPodFullAccess',
+                      )
+                    : bi(
+                        '使用腾讯云 DNSPod Token（ID + Token）对接',
+                        'Connect with Tencent Cloud DNSPod Token (ID + Token)',
+                      )
                   : resolveProviderMeta(selectedProviderType, providerTypes)
                       .desc
               }
@@ -1034,15 +1151,33 @@ export default function DomainsPage() {
                   label={field.label}
                   rules={
                     field.required
-                      ? [{ required: true, message: `请填写 ${field.label}` }]
+                      ? [
+                          {
+                            required: true,
+                            message: bi(
+                              `请填写 ${field.label}`,
+                              `Please enter ${field.label}`,
+                            ),
+                          },
+                        ]
                       : []
                   }
                   extra={field.hint}
                 >
                   {field.type === 'password' ? (
-                    <Input.Password placeholder={`输入 ${field.label}`} />
+                    <Input.Password
+                      placeholder={bi(
+                        `输入 ${field.label}`,
+                        `Enter ${field.label}`,
+                      )}
+                    />
                   ) : (
-                    <Input placeholder={`输入 ${field.label}`} />
+                    <Input
+                      placeholder={bi(
+                        `输入 ${field.label}`,
+                        `Enter ${field.label}`,
+                      )}
+                    />
                   )}
                 </Form.Item>
               ))}
@@ -1051,10 +1186,21 @@ export default function DomainsPage() {
                 name="apiToken"
                 label="API Token"
                 rules={[
-                  { required: true, message: '请填写 Cloudflare API Token' },
+                  {
+                    required: true,
+                    message: bi(
+                      '请填写 Cloudflare API Token',
+                      'Please enter Cloudflare API Token',
+                    ),
+                  },
                 ]}
               >
-                <Input.Password placeholder="输入 Cloudflare API Token" />
+                <Input.Password
+                  placeholder={bi(
+                    '输入 Cloudflare API Token',
+                    'Enter Cloudflare API Token',
+                  )}
+                />
               </Form.Item>
             )}
             {selectedProviderType === 'aliyun' && (
@@ -1062,18 +1208,42 @@ export default function DomainsPage() {
                 <Form.Item
                   name="accessKeyId"
                   label="AccessKey ID"
-                  rules={[{ required: true, message: '请填写 AccessKey ID' }]}
+                  rules={[
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写 AccessKey ID',
+                        'Please enter AccessKey ID',
+                      ),
+                    },
+                  ]}
                 >
-                  <Input placeholder="输入阿里云 AccessKey ID" />
+                  <Input
+                    placeholder={bi(
+                      '输入阿里云 AccessKey ID',
+                      'Enter Alibaba Cloud AccessKey ID',
+                    )}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="accessKeySecret"
                   label="AccessKey Secret"
                   rules={[
-                    { required: true, message: '请填写 AccessKey Secret' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写 AccessKey Secret',
+                        'Please enter AccessKey Secret',
+                      ),
+                    },
                   ]}
                 >
-                  <Input.Password placeholder="输入阿里云 AccessKey Secret" />
+                  <Input.Password
+                    placeholder={bi(
+                      '输入阿里云 AccessKey Secret',
+                      'Enter Alibaba Cloud AccessKey Secret',
+                    )}
+                  />
                 </Form.Item>
               </>
             )}
@@ -1083,11 +1253,25 @@ export default function DomainsPage() {
                   name="accessKeyId"
                   label="Access Key ID (AK)"
                   rules={[
-                    { required: true, message: '请填写华为云 Access Key ID' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写华为云 Access Key ID',
+                        'Please enter Huawei Cloud Access Key ID',
+                      ),
+                    },
                   ]}
-                  extra="在华为云控制台「我的凭证 → 访问密钥」中创建获取的 AK"
+                  extra={bi(
+                    '在华为云控制台「我的凭证 → 访问密钥」中创建获取的 AK',
+                    'Create and obtain AK from Huawei Cloud Console → My Credentials → Access Keys',
+                  )}
                 >
-                  <Input placeholder="输入华为云 Access Key ID" />
+                  <Input
+                    placeholder={bi(
+                      '输入华为云 Access Key ID',
+                      'Enter Huawei Cloud Access Key ID',
+                    )}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="accessKeySecret"
@@ -1095,12 +1279,23 @@ export default function DomainsPage() {
                   rules={[
                     {
                       required: true,
-                      message: '请填写华为云 Secret Access Key',
+                      message: bi(
+                        '请填写华为云 Secret Access Key',
+                        'Please enter Huawei Cloud Secret Access Key',
+                      ),
                     },
                   ]}
-                  extra="在华为云控制台「我的凭证 → 访问密钥」中创建获取的 SK"
+                  extra={bi(
+                    '在华为云控制台「我的凭证 → 访问密钥」中创建获取的 SK',
+                    'Create and obtain SK from Huawei Cloud Console → My Credentials → Access Keys',
+                  )}
                 >
-                  <Input.Password placeholder="输入华为云 Secret Access Key" />
+                  <Input.Password
+                    placeholder={bi(
+                      '输入华为云 Secret Access Key',
+                      'Enter Huawei Cloud Secret Access Key',
+                    )}
+                  />
                 </Form.Item>
               </>
             )}
@@ -1110,11 +1305,25 @@ export default function DomainsPage() {
                   name="accessKeyId"
                   label="AccessKey ID"
                   rules={[
-                    { required: true, message: '请填写火山引擎 AccessKey ID' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写火山引擎 AccessKey ID',
+                        'Please enter Volcengine AccessKey ID',
+                      ),
+                    },
                   ]}
-                  extra="在火山引擎控制台「访问控制 → API 访问密钥」中获取的 AccessKey ID"
+                  extra={bi(
+                    '在火山引擎控制台「访问控制 → API 访问密钥」中获取的 AccessKey ID',
+                    'Obtain AccessKey ID from Volcengine Console → IAM → API Access Keys',
+                  )}
                 >
-                  <Input placeholder="输入火山引擎 AccessKey ID" />
+                  <Input
+                    placeholder={bi(
+                      '输入火山引擎 AccessKey ID',
+                      'Enter Volcengine AccessKey ID',
+                    )}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="accessKeySecret"
@@ -1122,12 +1331,23 @@ export default function DomainsPage() {
                   rules={[
                     {
                       required: true,
-                      message: '请填写火山引擎 Secret Access Key',
+                      message: bi(
+                        '请填写火山引擎 Secret Access Key',
+                        'Please enter Volcengine Secret Access Key',
+                      ),
                     },
                   ]}
-                  extra="在火山引擎控制台「访问控制 → API 访问密钥」中获取的 Secret Access Key"
+                  extra={bi(
+                    '在火山引擎控制台「访问控制 → API 访问密钥」中获取的 Secret Access Key',
+                    'Obtain Secret Access Key from Volcengine Console → IAM → API Access Keys',
+                  )}
                 >
-                  <Input.Password placeholder="输入火山引擎 Secret Access Key" />
+                  <Input.Password
+                    placeholder={bi(
+                      '输入火山引擎 Secret Access Key',
+                      'Enter Volcengine Secret Access Key',
+                    )}
+                  />
                 </Form.Item>
               </>
             )}
@@ -1137,21 +1357,49 @@ export default function DomainsPage() {
                   name="accessKeyId"
                   label="Access Key (AK)"
                   rules={[
-                    { required: true, message: '请填写百度云 Access Key' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写百度云 Access Key',
+                        'Please enter Baidu Cloud Access Key',
+                      ),
+                    },
                   ]}
-                  extra="在百度智能云控制台「安全认证 → Access Key」中获取的 AK"
+                  extra={bi(
+                    '在百度智能云控制台「安全认证 → Access Key」中获取的 AK',
+                    'Obtain AK from Baidu AI Cloud Console → Security Certification → Access Key',
+                  )}
                 >
-                  <Input placeholder="输入百度云 Access Key" />
+                  <Input
+                    placeholder={bi(
+                      '输入百度云 Access Key',
+                      'Enter Baidu Cloud Access Key',
+                    )}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="accessKeySecret"
                   label="Secret Key (SK)"
                   rules={[
-                    { required: true, message: '请填写百度云 Secret Key' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写百度云 Secret Key',
+                        'Please enter Baidu Cloud Secret Key',
+                      ),
+                    },
                   ]}
-                  extra="在百度智能云控制台「安全认证 → Access Key」中获取的 SK"
+                  extra={bi(
+                    '在百度智能云控制台「安全认证 → Access Key」中获取的 SK',
+                    'Obtain SK from Baidu AI Cloud Console → Security Certification → Access Key',
+                  )}
                 >
-                  <Input.Password placeholder="输入百度云 Secret Key" />
+                  <Input.Password
+                    placeholder={bi(
+                      '输入百度云 Secret Key',
+                      'Enter Baidu Cloud Secret Key',
+                    )}
+                  />
                 </Form.Item>
               </>
             )}
@@ -1162,19 +1410,44 @@ export default function DomainsPage() {
                     name="tokenId"
                     label="DNSPod Token ID"
                     rules={[
-                      { required: true, message: '请填写 DNSPod Token ID' },
+                      {
+                        required: true,
+                        message: bi(
+                          '请填写 DNSPod Token ID',
+                          'Please enter DNSPod Token ID',
+                        ),
+                      },
                     ]}
-                    extra="在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 ID"
+                    extra={bi(
+                      '在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 ID',
+                      'Create and obtain ID from DNSPod Console → API Keys → DNSPod Token',
+                    )}
                   >
-                    <Input placeholder="例如：123456" />
+                    <Input placeholder={bi('例如：123456', 'e.g. 123456')} />
                   </Form.Item>
                   <Form.Item
                     name="token"
                     label="DNSPod Token"
-                    rules={[{ required: true, message: '请填写 DNSPod Token' }]}
-                    extra="在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 Token"
+                    rules={[
+                      {
+                        required: true,
+                        message: bi(
+                          '请填写 DNSPod Token',
+                          'Please enter DNSPod Token',
+                        ),
+                      },
+                    ]}
+                    extra={bi(
+                      '在 DNSPod 控制台「API 密钥 → DNSPod Token」中创建获取的 Token',
+                      'Create and obtain Token from DNSPod Console → API Keys → DNSPod Token',
+                    )}
                   >
-                    <Input.Password placeholder="输入 DNSPod Token" />
+                    <Input.Password
+                      placeholder={bi(
+                        '输入 DNSPod Token',
+                        'Enter DNSPod Token',
+                      )}
+                    />
                   </Form.Item>
                 </>
               )}
@@ -1186,26 +1459,57 @@ export default function DomainsPage() {
                   name="secretId"
                   label="SecretId"
                   rules={[
-                    { required: true, message: '请填写腾讯云 API SecretId' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写腾讯云 API SecretId',
+                        'Please enter Tencent Cloud API SecretId',
+                      ),
+                    },
                   ]}
-                  extra="在腾讯云控制台「访问管理 → API 密钥管理」中获取的 SecretId"
+                  extra={bi(
+                    '在腾讯云控制台「访问管理 → API 密钥管理」中获取的 SecretId',
+                    'Obtain SecretId from Tencent Cloud Console → CAM → API Key Management',
+                  )}
                 >
-                  <Input placeholder="例如：AKIDxxxxxxxxxxxxxxxx" />
+                  <Input
+                    placeholder={bi(
+                      '例如：AKIDxxxxxxxxxxxxxxxx',
+                      'e.g. AKIDxxxxxxxxxxxxxxxx',
+                    )}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="secretKey"
                   label="SecretKey"
                   rules={[
-                    { required: true, message: '请填写腾讯云 API SecretKey' },
+                    {
+                      required: true,
+                      message: bi(
+                        '请填写腾讯云 API SecretKey',
+                        'Please enter Tencent Cloud API SecretKey',
+                      ),
+                    },
                   ]}
-                  extra="在腾讯云控制台「访问管理 → API 密钥管理」中获取的 SecretKey"
+                  extra={bi(
+                    '在腾讯云控制台「访问管理 → API 密钥管理」中获取的 SecretKey',
+                    'Obtain SecretKey from Tencent Cloud Console → CAM → API Key Management',
+                  )}
                 >
-                  <Input.Password placeholder="输入腾讯云 SecretKey" />
+                  <Input.Password
+                    placeholder={bi(
+                      '输入腾讯云 SecretKey',
+                      'Enter Tencent Cloud SecretKey',
+                    )}
+                  />
                 </Form.Item>
               </>
             )}
-            <Form.Item name="remark" label="备注">
-              <Input.TextArea rows={2} placeholder="可选备注信息" />
+            <Form.Item name="remark" label={bi('备注', 'Remark')}>
+              <Input.TextArea
+                rows={2}
+                placeholder={bi('可选备注信息', 'Optional remark')}
+              />
             </Form.Item>
           </Form>
         </Spin>

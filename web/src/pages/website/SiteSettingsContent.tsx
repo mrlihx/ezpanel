@@ -42,6 +42,8 @@ const SiteRedirectPanel = lazy(() => import('./SiteRedirectPanel'));
 const SiteConfigPanel = lazy(() => import('./SiteConfigPanel'));
 const SiteSnapshotsPanel = lazy(() => import('./SiteSnapshotsPanel'));
 const SiteExtrasPanel = lazy(() => import('./SiteExtrasPanel'));
+const SiteTrafficLimitPanel = lazy(() => import('./SiteTrafficLimitPanel'));
+const SiteHotlinkPanel = lazy(() => import('./SiteHotlinkPanel'));
 const SiteClonePanel = lazy(() => import('./SiteClonePanel'));
 const PluginRuntime = lazy(() =>
   import('../../plugins/PluginPage').then(({ PluginRuntime }) => ({
@@ -521,6 +523,39 @@ export default function SiteSettingsContent(
               <Suspense fallback={<Spin />}>
                 <SiteExtrasPanel
                   id={id}
+                  manageable={manageable}
+                  onSaved={() => {
+                    void finish();
+                  }}
+                />
+              </Suspense>
+            ) : null,
+        },
+        {
+          key: 'traffic-limit',
+          label: translate('ui.traffic_limit'),
+          children:
+            tab === 'traffic-limit' ? (
+              <Suspense fallback={<Spin />}>
+                <SiteTrafficLimitPanel
+                  id={id}
+                  manageable={manageable}
+                  onSaved={() => {
+                    void finish();
+                  }}
+                />
+              </Suspense>
+            ) : null,
+        },
+        {
+          key: 'hotlink',
+          label: translate('ui.hotlink_protection'),
+          children:
+            tab === 'hotlink' ? (
+              <Suspense fallback={<Spin />}>
+                <SiteHotlinkPanel
+                  id={id}
+                  domains={loadedSite.domains}
                   manageable={manageable}
                   onSaved={() => {
                     void finish();
