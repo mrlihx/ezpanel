@@ -1,0 +1,40 @@
+services:
+  roundcube:
+    image: roundcube/roundcubemail:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    environment:
+      ROUNDCUBEMAIL_DB_TYPE: mysql
+      ROUNDCUBEMAIL_DB_HOST: ${MYSQL_HOSTNAME}
+      ROUNDCUBEMAIL_DB_PORT: ${MYSQL_PORT}
+      RC_DB_NAME: ${MYSQL_DATABASE}
+      RC_DB_USER: ${MYSQL_USER}
+      RC_DB_PASSWORD: ${MYSQL_PASSWORD}
+      RC_IMAP_HOST: ${RC_IMAP_HOST}
+      RC_IMAP_PORT: ${RC_IMAP_PORT}
+      RC_SMTP_HOST: ${RC_SMTP_HOST}
+      RC_SMTP_PORT: ${RC_SMTP_PORT}
+    configs:
+      - source: roundcube_config
+        target: /var/roundcube/config/ezpanel.php
+    volumes:
+      - roundcube_data:/var/www/html
+      - roundcube_enigma:/var/roundcube/enigma
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  roundcube_data:
+  roundcube_enigma:
+configs:
+  roundcube_config:
+    content: |
+      <?php
+      $$config['db_dsnw'] = sprintf('mysql://%s:%s@%s:%d/%s',
+          rawurlencode(getenv('RC_DB_USER')), rawurlencode(getenv('RC_DB_PASSWORD')),
+          getenv('ROUNDCUBEMAIL_DB_HOST'), (int) getenv('ROUNDCUBEMAIL_DB_PORT'),
+          rawurlencode(getenv('RC_DB_NAME')));
+      $$config['imap_host'] = getenv('RC_IMAP_HOST') . ':' . (int) getenv('RC_IMAP_PORT');
+      $$config['smtp_host'] = getenv('RC_SMTP_HOST') . ':' . (int) getenv('RC_SMTP_PORT');

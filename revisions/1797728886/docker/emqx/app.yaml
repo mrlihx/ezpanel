@@ -1,0 +1,22 @@
+id: emqx
+name: EMQX
+category: 中间件
+description: MQTT 消息代理，附带管理控制台，支持 MQTT TCP 和 WebSocket。
+image: emqx/emqx:latest
+defaultPort: 18083
+envFields:
+- label: MQTT 端口
+  key: EMQX_MQTT_PORT
+  defaultValue: '1883'
+- label: MQTT WebSocket 端口
+  key: EMQX_WS_PORT
+  defaultValue: '8083'
+- label: 控制台管理员账号
+  key: EMQX_ADMIN_USERNAME
+  defaultValue: admin
+  required: true
+- label: 控制台管理员密码
+  key: EMQX_ADMIN_PASSWORD
+  secret: true
+  required: true
+requirements: 使用上游单节点许可。设备连接认证可在控制台设置。

@@ -1,0 +1,11 @@
+id: homepage
+name: Homepage
+category: 效率/工具
+description: 现代高定制化自托管服务导航页，支持百余款服务状态卡片与书签聚合。
+image: ghcr.io/gethomepage/homepage:latest
+defaultPort: 3000
+envFields:
+  - label: 允许访问的主机名
+    key: HOMEPAGE_ALLOWED_HOSTS
+    defaultValue: "*"
+    required: true

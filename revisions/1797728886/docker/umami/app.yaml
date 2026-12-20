@@ -1,0 +1,17 @@
+id: umami
+name: Umami
+category: 监控/安全
+description: 轻量、无 Cookie、注重隐私的开源网站访问统计分析工具，可替代 Google Analytics。
+image: ghcr.io/umami-software/umami:postgresql-latest
+defaultPort: 3000
+envFields:
+  - label: 应用密钥
+    key: APP_SECRET
+    secret: true
+    autoGenerate: true
+    required: true
+  - label: 数据库密码
+    key: POSTGRES_PASSWORD
+    secret: true
+    autoGenerate: true
+    required: true

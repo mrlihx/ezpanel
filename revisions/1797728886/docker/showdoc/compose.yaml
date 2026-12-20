@@ -1,0 +1,10 @@
+services:
+  showdoc:
+    image: star7th/showdoc:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    volumes:
+      - showdoc_data:/var/www/html
+volumes:
+  showdoc_data:

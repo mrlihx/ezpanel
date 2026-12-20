@@ -1,0 +1,6 @@
+id: drawio
+name: Draw.io
+category: 效率/工具
+description: 免费开源的在线流程图、架构图与 UML 绘图工具，支持本地私有化部署。
+image: jgraph/drawio:latest
+defaultPort: 8084

@@ -1,0 +1,21 @@
+id: wg-easy
+name: WireGuard Easy
+category: 开发/运维
+description: 轻量级 WireGuard VPN 与可视化 Web 管理面板，支持一键生成客户端配置与二维码扫码连接。
+image: ghcr.io/wg-easy/wg-easy:latest
+defaultPort: 51821
+envFields:
+  - label: 公网地址或域名
+    key: WG_HOST
+    defaultValue: your.server.ip
+    required: true
+  - label: WireGuard UDP 端口
+    key: WG_PORT
+    defaultValue: "51820"
+    required: true
+  - label: 管理面板密码
+    key: INIT_PASSWORD
+    secret: true
+    autoGenerate: true
+    required: true
+requirements: 需要宿主机内核支持 WireGuard 且具备 NET_ADMIN 权限，并放行所配置的 UDP 端口。

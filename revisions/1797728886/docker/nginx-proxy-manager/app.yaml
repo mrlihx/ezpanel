@@ -1,0 +1,20 @@
+id: nginx-proxy-manager
+name: Nginx Proxy Manager
+category: 开发/运维
+description: 开箱即用的可视化 Nginx 反向代理管理面板，支持一键申请与自动续签 SSL 证书。
+image: jc21/nginx-proxy-manager:latest
+defaultPort: 81
+envFields:
+- label: 初始管理员邮箱
+  key: INITIAL_ADMIN_EMAIL
+  required: true
+- label: 初始管理员密码
+  key: INITIAL_ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: HTTP 端口
+  key: HTTP_PORT
+  defaultValue: '80'
+- label: HTTPS 端口
+  key: HTTPS_PORT
+  defaultValue: '443'

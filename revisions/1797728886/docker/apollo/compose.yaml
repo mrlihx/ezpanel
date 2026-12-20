@@ -1,0 +1,113 @@
+services:
+  db-init:
+    image: mysql:8.4.9
+    entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      MYSQL_HOSTNAME: ${MYSQL_HOSTNAME}
+      MYSQL_PORT: ${MYSQL_PORT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_PORTAL_DATABASE: ${MYSQL_PORTAL_DATABASE}
+      MYSQL_PORTAL_USER: ${MYSQL_PORTAL_USER}
+      MYSQL_PORTAL_PASSWORD: ${MYSQL_PORTAL_PASSWORD}
+      APOLLO_ADMIN_PASSWORD_HEX: ${APOLLO_ADMIN_PASSWORD_HEX}
+    command:
+      - |
+        sql() {
+          MYSQL_PWD="$$db_password" mysql --get-server-public-key -h "$$MYSQL_HOSTNAME" -P "$$MYSQL_PORT" -u "$$db_user" -D "$$db_name" --batch --skip-column-names "$$@"
+        }
+        initialize() {
+          db_name=$$1 db_user=$$2 db_password=$$3
+          tables=$$(sql -e 'SHOW TABLES')
+          if [ -n "$$tables" ]; then
+            sql -e 'SELECT Id FROM AuditLogDataInfluence LIMIT 0' >/dev/null
+            return
+          fi
+          curl -fsSL --retry 3 --max-time 60 -o /tmp/apollo.sql "https://raw.githubusercontent.com/apolloconfig/apollo/v2.5.2/scripts/sql/profiles/mysql-database-not-specified/$$4"
+          printf '%s  %s\n' "$$5" /tmp/apollo.sql | sha256sum -c -
+          {
+            cat /tmp/apollo.sql
+            if [ "$$4" = apolloportaldb.sql ]; then
+              printf "\nUPDATE Users SET Password=UNHEX('%s') WHERE Username='apollo';\n" "$$APOLLO_ADMIN_PASSWORD_HEX"
+            fi
+          } | sql
+        }
+        initialize "$$MYSQL_DATABASE" "$$MYSQL_USER" "$$MYSQL_PASSWORD" apolloconfigdb.sql 8fbef6b70de18d992c97adeef48689e72bcc8e8b857ec7d36ba2bf552d0973a5
+        initialize "$$MYSQL_PORTAL_DATABASE" "$$MYSQL_PORTAL_USER" "$$MYSQL_PORTAL_PASSWORD" apolloportaldb.sql 781ca78eea818ee35605bfcfc16e4cb80a049ebe9d435d26713fc095d7481fe4
+    networks: [database]
+  apollo-configservice:
+    image: apolloconfig/apollo-configservice:2.5.2
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    ports:
+      - "${APOLLO_CONFIG_PORT}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: github,database-discovery
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOSTNAME}:${MYSQL_PORT}/${MYSQL_DATABASE}?characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      APOLLO_SERVICE_REGISTRY_URI: http://${APOLLO_CONFIG_HOST}:${APOLLO_CONFIG_PORT}/
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 45
+    volumes:
+      - apollo_config_logs:/opt/logs
+    networks: [default, database]
+  apollo-adminservice:
+    image: apolloconfig/apollo-adminservice:2.5.2
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_PROFILES_ACTIVE: github,database-discovery
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOSTNAME}:${MYSQL_PORT}/${MYSQL_DATABASE}?characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      APOLLO_SERVICE_REGISTRY_URI: http://apollo-adminservice:8090/
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8090/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 45
+    volumes:
+      - apollo_admin_logs:/opt/logs
+    networks: [default, database]
+  apollo-portal:
+    image: apolloconfig/apollo-portal:latest
+    restart: unless-stopped
+    depends_on:
+      apollo-configservice:
+        condition: service_healthy
+      apollo-adminservice:
+        condition: service_healthy
+    ports:
+      - "{{PORT}}:8070"
+    environment:
+      SPRING_PROFILES_ACTIVE: github,auth
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOSTNAME}:${MYSQL_PORT}/${MYSQL_PORTAL_DATABASE}?characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_PORTAL_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PORTAL_PASSWORD}
+      APOLLO_PORTAL_ENVS: dev
+      DEV_META: http://apollo-configservice:8080
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8070/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 45
+    volumes:
+      - apollo_portal_logs:/opt/logs
+    networks: [default, database]
+networks:
+  database:
+    external: true
+    name: ezpanel-network
+volumes:
+  apollo_config_logs:
+  apollo_admin_logs:
+  apollo_portal_logs:

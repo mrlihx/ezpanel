@@ -1,0 +1,27 @@
+services:
+  flarum:
+    image: ghcr.io/nfrastack/container-flarum:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:80"
+    environment:
+      APP_URL: ${FLARUM_URL}
+      TIMEZONE: ${EZPANEL_STORE_TZ}
+      SITE_TITLE: ${SITE_TITLE}
+      ADMIN_USER: ${ADMIN_USER}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASS: ${ADMIN_PASS}
+      DB_TYPE: mysql
+      DB_HOST: ${MYSQL_HOSTNAME}
+      DB_PORT: ${MYSQL_PORT}
+      DB_NAME: ${MYSQL_DATABASE}
+      DB_USER: ${MYSQL_USER}
+      DB_PASS: ${MYSQL_PASSWORD}
+    volumes:
+      - flarum_data:/data
+networks:
+  default:
+    external: true
+    name: ezpanel-network
+volumes:
+  flarum_data:

@@ -1,0 +1,15 @@
+id: lxserver
+name: LX Music Server
+category: 网盘/文件
+description: LX Music 数据同步服务与网页播放器，访问 /admin 管理同步账号。
+image: xcq0607/lxserver:latest
+defaultPort: 9527
+envFields:
+- label: 管理员密码
+  key: ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: 网页播放器密码
+  key: WEBPLAYER_PASSWORD
+  secret: true
+  required: true

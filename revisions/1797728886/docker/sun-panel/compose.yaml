@@ -1,0 +1,10 @@
+services:
+  sun-panel:
+    image: hslr/sun-panel:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:3002"
+    volumes:
+      - sun_panel_conf:/app/conf
+volumes:
+  sun_panel_conf:

@@ -1,0 +1,21 @@
+id: wordpress
+name: WordPress
+category: 建站/博客
+description: 开源内容管理系统与博客建站平台，连接面板管理的 MySQL 实例。
+image: wordpress:latest
+defaultPort: 8080
+envFields:
+- label: 数据库名称
+  key: MYSQL_DATABASE
+  defaultValue: wordpress
+  required: true
+- label: 数据库用户
+  key: MYSQL_USER
+  defaultValue: wordpress
+  required: true
+- label: 数据库密码
+  key: MYSQL_PASSWORD
+  secret: true
+  required: true
+databases:
+- mysql

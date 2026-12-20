@@ -1,0 +1,16 @@
+id: registry
+name: Registry
+category: DevOps
+description: CNCF Distribution 提供的 Docker 和 OCI 镜像仓库，支持账号认证。
+image: registry:latest
+defaultPort: 5000
+envFields:
+- label: 仓库账号
+  key: REGISTRY_USER
+  defaultValue: registry
+  required: true
+- label: 仓库密码
+  key: REGISTRY_PASSWORD
+  secret: true
+  required: true
+requirements: 通过 HTTPS 反向代理访问本机映射端口。客户端使用 docker login 登录，随后推送或拉取镜像。
