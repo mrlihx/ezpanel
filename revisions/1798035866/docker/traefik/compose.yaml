@@ -1,0 +1,34 @@
+services:
+  traefik:
+    image: traefik:v3.2
+    restart: unless-stopped
+    command:
+      - --api.dashboard=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.admin.address=:8080
+      - --providers.file.filename=/run/ezpanel-dashboard.yml
+    ports:
+      - "127.0.0.1:{{PORT}}:8080"
+      - "${TRAEFIK_HTTP_PORT}:80"
+    volumes:
+      - traefik_data:/etc/traefik
+    configs:
+      - source: traefik_dashboard
+        target: /run/ezpanel-dashboard.yml
+volumes:
+  traefik_data:
+configs:
+  traefik_dashboard:
+    content: |
+      http:
+        routers:
+          ezpanel-dashboard:
+            rule: 'PathPrefix(`/dashboard`) || PathPrefix(`/api`)'
+            entryPoints: [admin]
+            service: api@internal
+            middlewares: [ezpanel-dashboard-auth]
+        middlewares:
+          ezpanel-dashboard-auth:
+            basicAuth:
+              users:
+                - 'admin:${TRAEFIK_ADMIN_PASSWORD_HASH:?Traefik password hash is required}'

@@ -1,0 +1,26 @@
+services:
+  aria2-pro:
+    image: p3terx/aria2-pro:latest
+    restart: unless-stopped
+    ports:
+      - "${ARIA2_RPC_PORT}:6800"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      UMASK_SET: "022"
+      RPC_SECRET: ${RPC_SECRET}
+      RPC_PORT: "6800"
+      TZ: Asia/Shanghai
+    volumes:
+      - aria2_config:/config
+      - aria2_downloads:/downloads
+  ariang:
+    image: p3terx/ariang:latest
+    restart: unless-stopped
+    ports:
+      - "{{PORT}}:6880"
+    depends_on:
+      - aria2-pro
+volumes:
+  aria2_config:
+  aria2_downloads:

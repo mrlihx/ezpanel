@@ -1,0 +1,34 @@
+id: apollo
+name: Apollo
+category: 中间件
+description: 携程开源的配置中心，包含配置服务、管理服务和 Portal，预设 dev 环境。
+image: apolloconfig/apollo-portal:latest
+defaultPort: 8070
+envFields:
+- label: Portal 初始管理员密码
+  key: APOLLO_ADMIN_PASSWORD
+  secret: true
+  required: true
+- label: 配置服务客户端域名或 IPv4 地址
+  key: APOLLO_CONFIG_HOST
+  address: host
+  required: true
+- label: 配置服务客户端端口
+  key: APOLLO_CONFIG_PORT
+  defaultValue: '8086'
+- label: Portal MySQL 库名
+  key: MYSQL_PORTAL_DATABASE
+  defaultValue: apollo_portal
+  required: true
+- label: Portal MySQL 用户
+  key: MYSQL_PORTAL_USER
+  defaultValue: apollo_portal
+  required: true
+- label: Portal MySQL 密码
+  key: MYSQL_PORTAL_PASSWORD
+  secret: true
+  required: true
+databases:
+- mysql
+requirements: 需要两个独立的 MySQL 8.0+ 数据库和账号。首次部署需要访问 raw.githubusercontent.com 下载校验后的初始化 SQL。新 Portal 数据库的管理员账号为 apollo。
+startupTimeout: 300

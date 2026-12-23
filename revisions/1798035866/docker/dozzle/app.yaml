@@ -1,0 +1,12 @@
+id: dozzle
+name: Dozzle
+category: 开发/运维
+description: 极轻量级 Docker 容器实时日志 Web 查看器，支持多容器并行查看、关键词搜索与低内存运行。
+image: amir20/dozzle:latest
+defaultPort: 8080
+requirements: 管理页面仅监听本机，使用 admin 和安装时设置的密码登录。可通过 SSH 转发或已有反向代理访问。
+envFields:
+  - label: 管理员密码
+    key: DOZZLE_ADMIN_PASSWORD
+    secret: true
+    required: true

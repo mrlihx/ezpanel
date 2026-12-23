@@ -1,0 +1,17 @@
+id: bitwarden
+name: Bitwarden
+category: 效率/工具
+description: 官方 Bitwarden Lite 密码库，使用内置 SQLite。
+image: ghcr.io/bitwarden/lite:latest
+defaultPort: 8186
+envFields:
+- label: 安装 ID
+  key: BW_INSTALLATION_ID
+  required: true
+- label: 安装密钥
+  key: BW_INSTALLATION_KEY
+  secret: true
+  externalSecret: true
+  required: true
+requirements: 从 bitwarden.com/host 申请安装 ID 和密钥。请先配置 HTTPS 反向代理，再使用网页密码库。
+publicUrlKey: BW_DOMAIN

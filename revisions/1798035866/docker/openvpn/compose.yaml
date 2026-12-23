@@ -1,0 +1,38 @@
+services:
+  openvpn:
+    image: openvpn/openvpn-as:3.2.4-f3c295a7-Ubuntu26
+    restart: unless-stopped
+    post_start:
+      - user: "0"
+        environment:
+          OVPN_ADMIN_PASSWORD: ${OVPN_ADMIN_PASSWORD}
+        command:
+          - /bin/bash
+          - -ec
+          - |
+            marker=/openvpn/.ezpanel-admin-initialized
+            if [ -f "$$marker" ]; then exit 0; fi
+            sacli=/usr/local/openvpn_as/scripts/sacli
+            for ((attempt=0; attempt<60; attempt++)); do
+              if "$$sacli" status 2>/dev/null | grep -q '"api": "on"'; then
+                "$$sacli" --user openvpn --new_pass "$$OVPN_ADMIN_PASSWORD" SetLocalPassword >/dev/null
+                touch "$$marker"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo 'OpenVPN Access Server 初始化超时' >&2
+            exit 1
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - MKNOD
+    ports:
+      - "{{PORT}}:943"
+      - "${OVPN_TCP_PORT}:443/tcp"
+      - "${OVPN_UDP_PORT}:1194/udp"
+    volumes:
+      - openvpn_data:/openvpn
+volumes:
+  openvpn_data:

@@ -1,0 +1,40 @@
+services:
+  dozzle:
+    image: amir20/dozzle:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:{{PORT}}:8080"
+    environment:
+      DOZZLE_AUTH_PROVIDER: simple
+      DOZZLE_REMOTE_HOST: tcp://socket-proxy:2375
+      DOZZLE_NO_ANALYTICS: "true"
+    configs:
+      - source: dozzle_users
+        target: /data/users.yml
+    depends_on:
+      - socket-proxy
+    networks:
+      - default
+      - docker_api
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.4.2
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      EVENTS: "1"
+      INFO: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_api
+networks:
+  docker_api:
+    internal: true
+configs:
+  dozzle_users:
+    content: |
+      users:
+        admin:
+          name: Admin
+          password: '${DOZZLE_ADMIN_PASSWORD_HASH:?Dozzle password hash is required}'

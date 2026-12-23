@@ -1,0 +1,21 @@
+id: typecho
+name: Typecho
+category: 建站/博客
+description: 轻量的 PHP 博客系统，使用面板 MySQL，自动完成安装和管理员初始化。
+image: joyqi/typecho:nightly-php8.2-apache@sha256:89c32d6a09bf2649b2d5b5bd47f42b4c801cc5b668966b023729a6fcb3a91111
+defaultPort: 8066
+envFields:
+- label: 管理员账号
+  key: TYPECHO_USER_NAME
+  defaultValue: admin
+  required: true
+- label: 管理员邮箱
+  key: TYPECHO_USER_MAIL
+  required: true
+- label: 管理员密码
+  key: TYPECHO_USER_PASSWORD
+  secret: true
+  required: true
+databases:
+- mysql
+publicUrlKey: TYPECHO_SITE_URL

@@ -1,0 +1,17 @@
+services:
+  consul:
+    image: hashicorp/consul:latest
+    restart: unless-stopped
+    command: ["agent", "-server", "-bootstrap-expect=1", "-ui", "-client=0.0.0.0"]
+    ports:
+      - "{{PORT}}:8500"
+      - "${CONSUL_DNS_PORT}:8600/tcp"
+      - "${CONSUL_DNS_PORT}:8600/udp"
+    environment:
+      CONSUL_LOCAL_CONFIG: '{"acl":{"enabled":true,"default_policy":"deny","enable_token_persistence":true,"tokens":{"initial_management":"${CONSUL_MANAGEMENT_TOKEN}"}}}'
+    volumes:
+      - consul_data:/consul/data
+      - consul_config:/consul/config
+volumes:
+  consul_data:
+  consul_config:

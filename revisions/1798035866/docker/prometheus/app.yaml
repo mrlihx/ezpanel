@@ -1,0 +1,6 @@
+id: prometheus
+name: Prometheus
+category: 监控/安全
+description: 云原生开源时序指标采集与监控系统，支持 PromQL 查询，可与 Grafana 无缝对接。
+image: prom/prometheus:latest
+defaultPort: 9090

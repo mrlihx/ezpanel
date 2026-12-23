@@ -1,0 +1,6 @@
+id: it-tools
+name: IT-Tools
+category: 效率/工具
+description: 面向开发者的在线实用工具箱，内置编解码、加解密、正则、JWT、Cron、格式化等百余项工具。
+image: corentinth/it-tools:latest
+defaultPort: 8080
