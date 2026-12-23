@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"ezpanel/internal/localize"
 
 	"fmt"
@@ -257,6 +258,9 @@ func (target channelTarget) s3DoStream(ctx context.Context, method, objectKey st
 	if payloadHash == "" {
 		payloadHash = s3EmptyPayloadHash
 	}
+	if body != nil {
+		body = io.NopCloser(body)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
 		return nil, err
@@ -398,7 +402,7 @@ func (target channelTarget) s3Test(ctx context.Context) error {
 	return nil
 }
 
-func (target channelTarget) s3Upload(ctx context.Context, key string, source io.Reader) error {
+func (target channelTarget) s3Upload(ctx context.Context, key string, source io.Reader) (err error) {
 	meta := target.s3Config()
 	objectKey := s3ObjectKey(meta.Prefix, key)
 
@@ -432,16 +436,26 @@ func (target channelTarget) s3Upload(ctx context.Context, key string, source io.
 		ETag       string `xml:"ETag"`
 	}
 	var parts []completedPart
-	abort := func() {
+	defer func() {
+		if err == nil || errors.Is(err, errS3CompleteUnknown) {
+			return
+		}
 		abortCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = target.s3AbortMultipart(abortCtx, objectKey, uploadID)
+		if abortErr := target.s3AbortMultipart(abortCtx, objectKey, uploadID); abortErr != nil {
+			err = errors.Join(err, fmt.Errorf("%w: %w", errS3AbortPending, abortErr))
+		}
+	}()
+
+	if journal, ok := ctx.Value(multipartJournalKey{}).(func(string) error); ok {
+		if err := journal(uploadID); err != nil {
+			return err
+		}
 	}
 
 	partNum := 1
 	etag, err := target.s3UploadPart(ctx, objectKey, uploadID, partNum, buf[:partSize])
 	if err != nil {
-		abort()
 		return err
 	}
 	parts = append(parts, completedPart{PartNumber: partNum, ETag: etag})
@@ -452,7 +466,6 @@ func (target channelTarget) s3Upload(ctx context.Context, key string, source io.
 		buf[0] = carry
 		readN, readErr := readFullChunk(source, buf[1:])
 		if readErr != nil {
-			abort()
 			return readErr
 		}
 		total := 1 + readN
@@ -460,7 +473,6 @@ func (target channelTarget) s3Upload(ctx context.Context, key string, source io.
 		if total <= partSize {
 			etag, err = target.s3UploadPart(ctx, objectKey, uploadID, partNum, buf[:total])
 			if err != nil {
-				abort()
 				return err
 			}
 			parts = append(parts, completedPart{PartNumber: partNum, ETag: etag})
@@ -468,7 +480,6 @@ func (target channelTarget) s3Upload(ctx context.Context, key string, source io.
 		}
 		etag, err = target.s3UploadPart(ctx, objectKey, uploadID, partNum, buf[:partSize])
 		if err != nil {
-			abort()
 			return err
 		}
 		parts = append(parts, completedPart{PartNumber: partNum, ETag: etag})
@@ -482,33 +493,62 @@ func (target channelTarget) s3Upload(ctx context.Context, key string, source io.
 	completePayload.Parts = parts
 	xmlBody, err := xml.Marshal(completePayload)
 	if err != nil {
-		abort()
 		return err
 	}
 	res, err := target.s3Do(ctx, http.MethodPost, objectKey, url.Values{"uploadId": {uploadID}}, xmlBody, "application/xml")
 	if err != nil {
-		abort()
-		return err
+		return fmt.Errorf("%w: %w", errS3CompleteUnknown, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		err = parseS3Error(res)
-		abort()
+		if res.StatusCode >= 500 {
+			return fmt.Errorf("%w: %w", errS3CompleteUnknown, err)
+		}
 		return err
 	}
-	// S3 规范允许 CompleteMultipartUpload 在 200 响应体内返回异步合并 <Error>。
-	respBody, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-	if len(respBody) > 0 {
-		var xmlErr s3ErrorXML
-		if xml.Unmarshal(respBody, &xmlErr) == nil && xmlErr.Code != "" {
-			abort()
-			if xmlErr.Message != "" {
-				return localize.Error("backup.s3.multipart_complete_detail", xmlErr.Code, xmlErr.Message)
+	return readS3Completion(res.Body, objectKey)
+}
+
+var (
+	errS3CompleteUnknown = errors.New("S3 分片合并结果未确认，本地备份将保留")
+	errS3AbortPending    = errors.New("S3 分片取消尚未确认，将重试清理")
+)
+
+func readS3Completion(body io.Reader, key string) error {
+	const limit = 64 << 10
+	payload, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return fmt.Errorf("%w: %w", errS3CompleteUnknown, err)
+	}
+	if len(payload) > limit {
+		return errS3CompleteUnknown
+	}
+	var result struct {
+		XMLName xml.Name
+		Key     string `xml:"Key"`
+		ETag    string `xml:"ETag"`
+		s3ErrorXML
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(payload))
+	if err := decoder.Decode(&result); err != nil || len(bytes.TrimSpace(payload[decoder.InputOffset():])) != 0 {
+		return errS3CompleteUnknown
+	}
+	// S3 的 HTTP 200 也可能携带合并错误。
+	switch result.XMLName.Local {
+	case "Error":
+		if result.Code != "" {
+			if result.Message != "" {
+				return localize.Error("backup.s3.multipart_complete_detail", result.Code, result.Message)
 			}
-			return localize.Error("backup.s3.multipart_complete", xmlErr.Code)
+			return localize.Error("backup.s3.multipart_complete", result.Code)
+		}
+	case "CompleteMultipartUploadResult":
+		if result.Key == key && strings.TrimSpace(result.ETag) != "" {
+			return nil
 		}
 	}
-	return nil
+	return errS3CompleteUnknown
 }
 
 func (target channelTarget) s3PutFile(ctx context.Context, objectKey string, file *os.File, size int64) error {
@@ -610,6 +650,9 @@ func (target channelTarget) s3AbortMultipart(ctx context.Context, objectKey, upl
 		return err
 	}
 	defer res.Body.Close()
+	if (res.StatusCode < 200 || res.StatusCode >= 300) && res.StatusCode != http.StatusNotFound {
+		return parseS3Error(res)
+	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
 	return nil
 }

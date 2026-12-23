@@ -51,7 +51,7 @@ func (m *Module) ensureNoSQLLocal(ctx context.Context, engine string) (bool, err
 		return true, err
 	} else {
 		var rows []store.Setting
-		if err = m.db.Where("key LIKE ?", "database."+engine+".%").Find(&rows).Error; err != nil {
+		if err = noSQLConnectionSettings(m.db.WithContext(ctx), engine).Find(&rows).Error; err != nil {
 			return true, err
 		}
 		for _, row := range rows {
@@ -69,6 +69,10 @@ func (m *Module) ensureNoSQLLocal(ctx context.Context, engine string) (bool, err
 		instance, err := m.packages.DatabaseInstance(ctx, engine, "default")
 		if err != nil {
 			return true, err
+		}
+		// 旧版 Redis 密码更新曾把默认实例 ID 写入本机连接。
+		if v.InstanceID == "default" {
+			v.InstanceID = ""
 		}
 		if instance.Port > 0 {
 			v.Port = instance.Port

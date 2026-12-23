@@ -62,7 +62,6 @@ export default function IPSettings({
     onSettled: onChanged,
   });
   const devices = data.list ?? [];
-  const editable = data.editable ?? data.supported;
   const device = devices.find((item) => item.id === selected) ?? devices[0];
   if (!device) {
     return (
@@ -73,6 +72,7 @@ export default function IPSettings({
       />
     );
   }
+  const editable = (data.editable ?? data.supported) && !device.readOnly;
   const values = family === 4 ? device.ipv4 : device.ipv6;
   const busy = start.isPending || finish.isPending;
   const formDisabled = !editable || busy || !!data.trial;

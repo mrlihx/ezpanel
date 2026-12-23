@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -18,23 +18,35 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { files, type FileEntry } from '../../api/file';
+import { useNodeStore } from '../../stores/node';
 import { formatSize, formatTime } from '../../utils/format';
 import { LAYOUT } from '../../styles/tokens';
 import './DirectoryPicker.css';
 
-export default function FilePicker({
-  title = translate('ui.select_file'),
-  initialPath = '/',
-  allowDirectories = false,
-  onSelect,
-  onClose,
-}: {
+type FilePickerProps = {
   title?: string;
   initialPath?: string;
   allowDirectories?: boolean;
-  onSelect: (path: string) => void;
+  nodeId?: string;
   onClose: () => void;
-}) {
+} & (
+  | { multiple?: false; onSelect: (path: string) => void }
+  | {
+      multiple: true;
+      initialSelection?: string[];
+      onSelect: (paths: string[]) => void;
+    }
+);
+
+export default function FilePicker(props: FilePickerProps) {
+  const {
+    title = translate('ui.select_file'),
+    initialPath = '/',
+    allowDirectories = false,
+    onClose,
+  } = props;
+  const currentNodeId = useNodeStore((state) => state.activeNodeId);
+  const nodeId = props.nodeId ?? currentNodeId;
   const startDir =
     initialPath && initialPath !== '/'
       ? initialPath.replace(/\/+$/, '') || '/'
@@ -42,10 +54,13 @@ export default function FilePicker({
   const [path, setPath] = useState(startDir);
   const [address, setAddress] = useState(startDir);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string>();
+  const [selection, setSelection] = useState<string[]>(
+    () => (props.multiple ? props.initialSelection : undefined) ?? [],
+  );
+  const selected = selection[0];
 
   const query = useQuery({
-    queryKey: ['file-picker-list', path, page],
+    queryKey: ['file-picker-list', nodeId, path, page],
     queryFn: ({ signal }) =>
       files<{ path: string; list: FileEntry[]; total: number }>('/list', {
         params: {
@@ -55,6 +70,7 @@ export default function FilePicker({
           sort: 'name',
           order: 'asc',
         },
+        headers: { 'X-Panel-Node': nodeId },
         signal,
       }),
   });
@@ -65,7 +81,7 @@ export default function FilePicker({
     const cleaned = next.trim() || '/';
     setPath(cleaned);
     setAddress(cleaned);
-    setSelected(undefined);
+    if (!props.multiple) setSelection([]);
     setPage(1);
   }
 
@@ -79,12 +95,20 @@ export default function FilePicker({
       width={LAYOUT.trashModalWidth}
       onCancel={onClose}
       onOk={() => {
+        if (props.multiple) {
+          props.onSelect(selection);
+          return;
+        }
         const target = selected ?? (allowDirectories ? current : undefined);
-        if (target) onSelect(target);
+        if (target) props.onSelect(target);
       }}
       okButtonProps={{
         disabled:
-          (!selected && !allowDirectories) || query.isFetching || !!query.error,
+          (props.multiple
+            ? selection.length === 0
+            : !selected && !allowDirectories) ||
+          query.isFetching ||
+          !!query.error,
       }}
       okText={translate('ui.confirm_2')}
     >
@@ -141,24 +165,31 @@ export default function FilePicker({
         dataSource={query.data?.list}
         scroll={{ y: 340 }}
         rowSelection={{
-          type: 'radio',
-          selectedRowKeys: selected ? [selected] : [],
-          onChange: (keys) => setSelected(String(keys[0])),
+          type: props.multiple ? 'checkbox' : 'radio',
+          preserveSelectedRowKeys: props.multiple,
+          selectedRowKeys: selection,
+          onChange: (keys) => setSelection(keys.map(String)),
           getCheckboxProps: (row) => ({
             disabled: row.protected || (row.isDir && !allowDirectories),
           }),
         }}
         onRow={(row) => ({
           onClick: () => {
-            if (row.protected) return;
-            if (!row.isDir || allowDirectories) setSelected(row.path);
+            if (row.protected || (row.isDir && !allowDirectories)) return;
+            setSelection((prev) =>
+              !props.multiple
+                ? [row.path]
+                : prev.includes(row.path)
+                  ? prev.filter((value) => value !== row.path)
+                  : [...prev, row.path],
+            );
           },
           onDoubleClick: () => {
             if (row.protected) return;
             if (row.isDir) {
               go(row.path);
-            } else {
-              onSelect(row.path);
+            } else if (!props.multiple) {
+              props.onSelect(row.path);
             }
           },
         })}
@@ -169,7 +200,7 @@ export default function FilePicker({
           showSizeChanger: false,
           onChange: (value) => {
             setPage(value);
-            setSelected(undefined);
+            if (!props.multiple) setSelection([]);
           },
         }}
         columns={[
@@ -216,23 +247,42 @@ export default function FilePicker({
           },
         ]}
       />
-      <div style={{ marginTop: 12 }}>
-        <Typography.Text>
-          {allowDirectories
-            ? translate('ui.current_selection')
-            : translate('ui.current_selected_file_2')}
-        </Typography.Text>
-        <Input
-          value={selected ?? (allowDirectories ? current : '')}
-          placeholder={
-            allowDirectories
-              ? translate('ui.select_a_file_or_directory_double_click_the')
-              : translate('ui.please_click_on_the_list_above_to_select')
-          }
-          readOnly
-          aria-label={translate('ui.current_selected_file')}
-        />
-      </div>
+      {props.multiple ? (
+        <Space wrap style={{ marginTop: 12 }}>
+          <Typography.Text type="secondary">
+            {bi(`已选 ${selection.length} 项`, `${selection.length} selected`)}
+          </Typography.Text>
+          {allowDirectories && (
+            <Button
+              size="small"
+              disabled={
+                query.isFetching || !!query.error || selection.includes(current)
+              }
+              onClick={() => setSelection((prev) => [...prev, current])}
+            >
+              {bi('选择当前目录', 'Select Current Directory')}
+            </Button>
+          )}
+        </Space>
+      ) : (
+        <div style={{ marginTop: 12 }}>
+          <Typography.Text>
+            {allowDirectories
+              ? translate('ui.current_selection')
+              : translate('ui.current_selected_file_2')}
+          </Typography.Text>
+          <Input
+            value={selected ?? (allowDirectories ? current : '')}
+            placeholder={
+              allowDirectories
+                ? translate('ui.select_a_file_or_directory_double_click_the')
+                : translate('ui.please_click_on_the_list_above_to_select')
+            }
+            readOnly
+            aria-label={translate('ui.current_selected_file')}
+          />
+        </div>
+      )}
     </Modal>
   );
 }

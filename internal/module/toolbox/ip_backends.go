@@ -6,12 +6,15 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -159,34 +162,23 @@ func isIfupdownActive() bool {
 
 type fileBackup struct {
 	path    string
-	existed bool
 	content []byte
 	mode    os.FileMode
 }
 
 func captureFileBackup(path string) (fileBackup, error) {
-	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
-		return fileBackup{path: path, existed: false, mode: 0o644}, nil
-	}
+	info, err := os.Lstat(path)
 	if err != nil {
 		return fileBackup{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return fileBackup{}, errors.New("仅支持修改普通网络配置文件")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fileBackup{}, err
 	}
-	return fileBackup{path: path, existed: true, content: data, mode: info.Mode().Perm()}, nil
-}
-
-func (b fileBackup) restore() error {
-	if !b.existed {
-		if err := os.Remove(b.path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	return os.WriteFile(b.path, b.content, b.mode)
+	return fileBackup{path: path, content: data, mode: info.Mode().Perm()}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +416,7 @@ func (netplanBackend) Try(ctx context.Context, in ipUpdateRequest, addresses []s
 	trialStarted = true
 	return &ipTrial{
 		Deadline: deadline,
+		expire:   true,
 		confirm: func(c context.Context) error {
 			_, err := netplanCall[bool](c, path, "Apply")
 			return err
@@ -443,12 +436,6 @@ type nmcliBackend struct{}
 
 func (nmcliBackend) Name() string   { return "networkmanager" }
 func (nmcliBackend) Editable() bool { return true }
-
-type nmSnapshot struct {
-	conName string
-	v4      ipFamilySettings
-	v6      ipFamilySettings
-}
 
 func nmDeviceConnection(ctx context.Context, dev string) string {
 	out, err := command(ctx, "nmcli", "-t", "-f", "GENERAL.CONNECTION", "device", "show", dev)
@@ -587,40 +574,74 @@ func nmApplyFamily(ctx context.Context, conName string, family int, cfg ipFamily
 }
 
 func (nmcliBackend) Try(ctx context.Context, in ipUpdateRequest, addresses []string) (*ipTrial, error) {
-	if _, err := net.InterfaceByName(in.Interface); err != nil {
+	iface, err := net.InterfaceByName(in.Interface)
+	if err != nil || !isManagedPhysicalIface(iface.Name, iface.Flags) {
 		return nil, localize.Error("api.network_interface_not_found")
 	}
+
+	const service = "org.freedesktop.NetworkManager"
+	call := func(ctx context.Context, method string, args ...string) (string, error) {
+		return command(ctx, "busctl", append([]string{"--system", "--timeout=15s", "call",
+			service, "/org/freedesktop/NetworkManager", service, method}, args...)...)
+	}
+	out, err := call(ctx, "GetDeviceByIpIface", "s", in.Interface)
+	if err != nil {
+		return nil, err
+	}
+	device, err := nmObjectPath(out)
+	if err != nil {
+		return nil, err
+	}
+	out, err = call(ctx, "CheckpointCreate", "aouu", "1", device, fmt.Sprint(ipTrySeconds), "2")
+	if err != nil {
+		return nil, err
+	}
+	checkpoint, err := nmObjectPath(out)
+	if err != nil {
+		return nil, err
+	}
+	cancel := func(ctx context.Context) error {
+		out, err := call(ctx, "CheckpointRollback", "o", checkpoint)
+		if err != nil {
+			return err
+		}
+		fields := strings.Fields(out)
+		if len(fields) != 4 || fields[0] != "a{su}" || fields[1] != "1" || fields[2] != fmt.Sprintf("%q", device) || fields[3] != "0" {
+			return fmt.Errorf("NetworkManager 回滚未成功：%s", strings.TrimSpace(out))
+		}
+		return nil
+	}
+	trial := &ipTrial{
+		Deadline: time.Now().Add(ipTrySeconds * time.Second),
+		expire:   true,
+		confirm: func(ctx context.Context) error {
+			_, err := call(ctx, "CheckpointDestroy", "o", checkpoint)
+			return err
+		},
+		cancel: cancel,
+	}
 	conName := nmDeviceConnection(ctx, in.Interface)
-	created := false
 	if conName == "" {
 		conName = in.Interface
 		if _, err := command(ctx, "nmcli", "connection", "add", "type", "ethernet", "ifname", in.Interface, "con-name", conName); err != nil {
-			return nil, err
+			return nil, errors.Join(err, cancel(context.WithoutCancel(ctx)))
 		}
-		created = true
 	}
-	oldV4, oldV6 := nmReadConnection(ctx, conName)
-	snap := nmSnapshot{conName: conName, v4: oldV4, v6: oldV6}
-
 	target := in.ipFamilySettings
 	target.Addresses = addresses
 	if err := nmApplyFamily(ctx, conName, in.Family, target); err != nil {
-		return nil, err
+		return nil, errors.Join(err, cancel(context.WithoutCancel(ctx)))
 	}
-	return &ipTrial{
-		Deadline: time.Now().Add(ipTrySeconds * time.Second),
-		confirm:  func(context.Context) error { return nil },
-		cancel: func(c context.Context) error {
-			if created {
-				_, err := command(c, "nmcli", "connection", "delete", snap.conName)
-				return err
-			}
-			if in.Family == 4 {
-				return nmApplyFamily(c, snap.conName, 4, snap.v4)
-			}
-			return nmApplyFamily(c, snap.conName, 6, snap.v6)
-		},
-	}, nil
+	return trial, nil
+}
+
+func nmObjectPath(out string) (string, error) {
+	value, ok := strings.CutPrefix(strings.TrimSpace(out), "o ")
+	path, err := strconv.Unquote(value)
+	if !ok || err != nil || !strings.HasPrefix(path, "/org/freedesktop/NetworkManager/") {
+		return "", fmt.Errorf("NetworkManager 返回无效的对象路径：%s", strings.TrimSpace(out))
+	}
+	return path, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -664,12 +685,14 @@ func parseNetworkdINI(content string) (matchName string, cfg networkdConfig) {
 			switch key {
 			case "DHCP":
 				switch strings.ToLower(val) {
-				case "yes", "true", "both":
+				case "yes", "true", "both", "1":
 					cfg.v4.DHCP, cfg.v6.DHCP = true, true
 				case "ipv4":
-					cfg.v4.DHCP = true
+					cfg.v4.DHCP, cfg.v6.DHCP = true, false
 				case "ipv6":
-					cfg.v6.DHCP = true
+					cfg.v4.DHCP, cfg.v6.DHCP = false, true
+				default:
+					cfg.v4.DHCP, cfg.v6.DHCP = false, false
 				}
 			case "Address":
 				if p, err := netip.ParsePrefix(val); err == nil {
@@ -720,148 +743,201 @@ func parseNetworkdINI(content string) (matchName string, cfg networkdConfig) {
 	return matchName, cfg
 }
 
-func renderNetworkdINI(iface string, v4, v6 ipFamilySettings) string {
-	var b strings.Builder
-	b.WriteString("# Managed by EzPanel\n[Match]\n")
-	fmt.Fprintf(&b, "Name=%s\n\n[Network]\n", iface)
-
-	v6Disabled := v6.Enabled != nil && !*v6.Enabled
-	switch {
-	case v4.DHCP && !v6Disabled && v6.DHCP:
-		b.WriteString("DHCP=yes\n")
-	case v4.DHCP:
-		b.WriteString("DHCP=ipv4\n")
-	case !v6Disabled && v6.DHCP:
-		b.WriteString("DHCP=ipv6\n")
-	default:
-		b.WriteString("DHCP=no\n")
+func networkdFile(ctx context.Context, iface string) (fileBackup, bool) {
+	out, err := command(ctx, "env", "LC_ALL=C", "SYSTEMD_COLORS=0", "networkctl", "--no-pager", "status", iface)
+	if err != nil {
+		return fileBackup{}, false
 	}
-
-	if v6Disabled {
-		b.WriteString("LinkLocalAddressing=ipv4\nIPv6AcceptRA=no\n")
-	} else if v6.AcceptRA != nil {
-		if *v6.AcceptRA {
-			b.WriteString("IPv6AcceptRA=yes\n")
-		} else {
-			b.WriteString("IPv6AcceptRA=no\n")
+	for line := range strings.SplitSeq(out, "\n") {
+		label, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || label != "Network File" {
+			continue
 		}
-	}
-
-	for _, addr := range v4.Addresses {
-		fmt.Fprintf(&b, "Address=%s\n", addr)
-	}
-	if !v6Disabled {
-		for _, addr := range v6.Addresses {
-			fmt.Fprintf(&b, "Address=%s\n", addr)
-		}
-	}
-	if v4.Gateway != "" {
-		fmt.Fprintf(&b, "Gateway=%s\n", v4.Gateway)
-	}
-	if !v6Disabled && v6.Gateway != "" {
-		fmt.Fprintf(&b, "Gateway=%s\n", v6.Gateway)
-	}
-	return b.String()
-}
-
-func loadAllNetworkdConfigs() map[string]networkdConfig {
-	configs := map[string]networkdConfig{}
-	files, _ := filepath.Glob("/etc/systemd/network/*.network")
-	slices.Sort(files)
-	// systemd-networkd matches lexicographically first; earlier files take precedence.
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
+		path := strings.TrimSpace(value)
+		backup, err := captureFileBackup(path)
 		if err != nil {
-			continue
+			return fileBackup{}, false
 		}
-		name, cfg := parseNetworkdINI(string(raw))
-		if name == "" || strings.ContainsAny(name, "*?") {
-			continue
-		}
-		if _, exists := configs[name]; !exists {
-			configs[name] = cfg
-		}
-	}
-	return configs
-}
-
-func (networkdBackend) List(_ context.Context) ([]ipDevice, error) {
-	configs := loadAllNetworkdConfigs()
-	ifaces := listSystemIfaces()
-	list := make([]ipDevice, 0, len(ifaces))
-	for _, iface := range ifaces {
-		cfg, ok := configs[iface.Name]
-		if !ok {
-			cfg = networkdConfig{
-				v4: ipFamilySettings{Addresses: []string{}},
-				v6: ipFamilySettings{Enabled: defaultIPv6Enabled(), Addresses: []string{}},
+		editable := filepath.Dir(path) == "/etc/systemd/network"
+		for _, dir := range []string{"/etc/systemd/network", "/run/systemd/network", "/usr/local/lib/systemd/network", "/usr/lib/systemd/network", "/lib/systemd/network"} {
+			files, _ := filepath.Glob(filepath.Join(dir, filepath.Base(path)+".d", "*.conf"))
+			if len(files) != 0 {
+				editable = false
 			}
 		}
-		list = append(list, ipDevice{
-			ID:      iface.Name,
-			Name:    iface.Name,
-			Current: ifaceCurrentAddrs(iface.Name),
-			IPv4:    cfg.v4,
-			IPv6:    cfg.v6,
-		})
+		return backup, editable
+	}
+	return fileBackup{}, false
+}
+
+var errNetworkdReadonly = errors.New("此网卡的 systemd-networkd 配置涉及共享配置、路由段或覆盖文件，请在系统中编辑")
+
+func updateNetworkdINI(content, iface string, family int, target ipFamilySettings) (string, error) {
+	_, current := parseNetworkdINI(content)
+	var out []string
+	var section string
+	networkEnd := -1
+	matches, networks := 0, 0
+	ipv4LinkLocal := false
+	for _, raw := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			if section == "[Network]" {
+				networkEnd = len(out)
+			}
+			section = line
+			switch section {
+			case "[Network]":
+				networks++
+			case "[Address]", "[Route]":
+				return "", errNetworkdReadonly
+			}
+		}
+		key, value, ok := strings.Cut(line, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if ok && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, ";") {
+			if strings.HasSuffix(line, "\\") {
+				return "", errNetworkdReadonly
+			}
+			if section == "[Match]" && key == "Name" {
+				matches++
+				if value != iface {
+					return "", errNetworkdReadonly
+				}
+			}
+			if section == "[Network]" {
+				switch key {
+				case "DHCP":
+					switch strings.ToLower(value) {
+					case "1", "0", "yes", "no", "true", "false", "both", "ipv4", "ipv6", "":
+					default:
+						return "", errNetworkdReadonly
+					}
+					continue
+				case "Address", "Gateway":
+					ip := netip.Addr{}
+					if key == "Address" {
+						prefix, _ := netip.ParsePrefix(value)
+						ip = prefix.Addr()
+					} else {
+						ip, _ = netip.ParseAddr(value)
+					}
+					if !ip.IsValid() {
+						return "", errNetworkdReadonly
+					}
+					if ip.Is4() == (family == 4) {
+						continue
+					}
+				case "IPv6AcceptRA":
+					if family == 6 {
+						continue
+					}
+				case "LinkLocalAddressing":
+					if family == 6 {
+						switch strings.ToLower(value) {
+						case "yes", "true", "1", "ipv4":
+							ipv4LinkLocal = true
+						case "no", "false", "0", "ipv6", "":
+							ipv4LinkLocal = false
+						default:
+							return "", errNetworkdReadonly
+						}
+						continue
+					}
+				}
+			}
+		}
+		out = append(out, raw)
+	}
+	if matches != 1 || networks != 1 {
+		return "", errNetworkdReadonly
+	}
+	if networkEnd < 0 {
+		networkEnd = len(out)
+	}
+	if family == 4 {
+		current.v4.DHCP = target.DHCP
+	} else {
+		current.v6.DHCP = target.DHCP
+	}
+	added := []string{"DHCP=no"}
+	switch {
+	case current.v4.DHCP && current.v6.DHCP:
+		added[0] = "DHCP=yes"
+	case current.v4.DHCP:
+		added[0] = "DHCP=ipv4"
+	case current.v6.DHCP:
+		added[0] = "DHCP=ipv6"
+	}
+	if family == 6 {
+		ipv6LinkLocal := target.Enabled == nil || *target.Enabled
+		value := "no"
+		switch {
+		case ipv4LinkLocal && ipv6LinkLocal:
+			value = "yes"
+		case ipv4LinkLocal:
+			value = "ipv4"
+		case ipv6LinkLocal:
+			value = "ipv6"
+		}
+		added = append(added, "LinkLocalAddressing="+value)
+		if target.AcceptRA != nil {
+			value := "no"
+			if *target.AcceptRA {
+				value = "yes"
+			}
+			added = append(added, "IPv6AcceptRA="+value)
+		}
+	}
+	for _, addr := range target.Addresses {
+		added = append(added, "Address="+addr)
+	}
+	if target.Gateway != "" {
+		added = append(added, "Gateway="+target.Gateway)
+	}
+	return strings.Join(slices.Insert(out, networkEnd, added...), "\n") + "\n", nil
+}
+
+func (networkdBackend) List(ctx context.Context) ([]ipDevice, error) {
+	list, err := (readonlyBackend{}).List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		iface := &list[i]
+		backup, editable := networkdFile(ctx, iface.Name)
+		if len(backup.content) > 0 {
+			_, cfg := parseNetworkdINI(string(backup.content))
+			if _, err := updateNetworkdINI(string(backup.content), iface.Name, 4, cfg.v4); err != nil {
+				editable = false
+			}
+			if _, err := updateNetworkdINI(string(backup.content), iface.Name, 6, cfg.v6); err != nil {
+				editable = false
+			}
+			if editable {
+				iface.IPv4, iface.IPv6 = cfg.v4, cfg.v6
+			}
+		}
+		iface.ReadOnly = !editable
 	}
 	return list, nil
 }
 
 func (networkdBackend) Try(ctx context.Context, in ipUpdateRequest, addresses []string) (*ipTrial, error) {
-	if _, err := net.InterfaceByName(in.Interface); err != nil {
+	iface, err := net.InterfaceByName(in.Interface)
+	if err != nil || !isManagedPhysicalIface(iface.Name, iface.Flags) {
 		return nil, localize.Error("api.network_interface_not_found")
 	}
-	configs := loadAllNetworkdConfigs()
-	cfg := configs[in.Interface]
-	if cfg.v4.Addresses == nil {
-		cfg.v4.Addresses = []string{}
+	backup, editable := networkdFile(ctx, iface.Name)
+	if !editable {
+		return nil, errNetworkdReadonly
 	}
-	if cfg.v6.Addresses == nil {
-		cfg.v6.Addresses = []string{}
-		cfg.v6.Enabled = defaultIPv6Enabled()
-	}
-	updated := in.ipFamilySettings
-	updated.Addresses = addresses
-	if in.Family == 4 {
-		cfg.v4 = updated
-	} else {
-		cfg.v6 = updated
-	}
-
-	targetPath := filepath.Join("/etc/systemd/network", "10-ezpanel-"+in.Interface+".network")
-	backup, err := captureFileBackup(targetPath)
+	in.Addresses = addresses
+	next, err := updateNetworkdINI(string(backup.content), iface.Name, in.Family, in.ipFamilySettings)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll("/etc/systemd/network", 0o755); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(targetPath, []byte(renderNetworkdINI(in.Interface, cfg.v4, cfg.v6)), 0o644); err != nil {
-		return nil, err
-	}
-	apply := func(c context.Context) error {
-		if _, err := command(c, "networkctl", "reload"); err != nil {
-			return err
-		}
-		_, err := command(c, "networkctl", "reconfigure", in.Interface)
-		return err
-	}
-	if err := apply(ctx); err != nil {
-		_ = backup.restore()
-		_ = apply(ctx)
-		return nil, err
-	}
-	return &ipTrial{
-		Deadline: time.Now().Add(ipTrySeconds * time.Second),
-		confirm:  func(context.Context) error { return nil },
-		cancel: func(c context.Context) error {
-			if err := backup.restore(); err != nil {
-				return err
-			}
-			return apply(c)
-		},
-	}, nil
+	return startIPFileTrial(ctx, backup, []byte(next), "networkd", in, "", "")
 }
 
 // ---------------------------------------------------------------------------
@@ -874,10 +950,8 @@ func (ifupdownBackend) Name() string   { return "ifupdown" }
 func (ifupdownBackend) Editable() bool { return true }
 
 type ifupdownIfaceConfig struct {
-	v4     ipFamilySettings
-	v6     ipFamilySettings
-	fileV4 string
-	fileV6 string
+	v4 ipFamilySettings
+	v6 ipFamilySettings
 }
 
 func netmaskToPrefixLen(mask string) (int, bool) {
@@ -894,58 +968,90 @@ func netmaskToPrefixLen(mask string) (int, bool) {
 	return ones, true
 }
 
-func collectIfupdownFiles(root string) []string {
-	files := []string{root}
-	raw, err := os.ReadFile(root)
-	if err != nil {
-		return files
-	}
-	seen := map[string]bool{root: true}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+var ifupdownSourceName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+func collectIfupdownFiles(root string) ([]string, error) {
+	var files []string
+	active := map[string]bool{}
+	var visit func(string) error
+	visit = func(file string) error {
+		real, err := filepath.EvalSymlinks(file)
+		if err != nil {
+			return err
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
+		if active[real] {
+			return fmt.Errorf("ifupdown 配置循环引用 %s", file)
 		}
-		switch fields[0] {
-		case "source":
+		active[real] = true
+		defer delete(active, real)
+		info, err := os.Stat(real)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("无法读取 ifupdown 配置 %s", file)
+		}
+		raw, err := os.ReadFile(real)
+		if err != nil {
+			return err
+		}
+		files = append(files, file)
+		for line := range strings.SplitSeq(strings.ReplaceAll(string(raw), "\\\n", ""), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || (fields[0] != "source" && fields[0] != "source-directory") {
+				continue
+			}
+			if len(fields) != 2 || strings.ContainsAny(fields[1], `"'~{}$\`) {
+				return fmt.Errorf("无法确认 %s 的 ifupdown 引用配置", file)
+			}
 			pattern := fields[1]
 			if !filepath.IsAbs(pattern) {
-				pattern = filepath.Join(filepath.Dir(root), pattern)
+				pattern = filepath.Join(filepath.Dir(file), pattern)
 			}
-			matches, _ := filepath.Glob(pattern)
-			slices.Sort(matches)
-			for _, m := range matches {
-				if !seen[m] {
-					seen[m] = true
-					files = append(files, m)
+			pattern = filepath.Clean(pattern)
+			matches, err := filepath.Glob(pattern)
+			if err != nil {
+				return err
+			}
+			for _, match := range matches {
+				// shell 通配符不匹配隐藏文件，除非模式显式包含点。
+				parts, paths := strings.Split(pattern, "/"), strings.Split(match, "/")
+				hidden := false
+				for i, part := range paths {
+					if strings.HasPrefix(part, ".") && !strings.HasPrefix(parts[i], ".") {
+						hidden = true
+						break
+					}
 				}
-			}
-		case "source-directory":
-			dir := fields[1]
-			if !filepath.IsAbs(dir) {
-				dir = filepath.Join(filepath.Dir(root), dir)
-			}
-			entries, _ := os.ReadDir(dir)
-			for _, e := range entries {
-				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				if hidden {
 					continue
 				}
-				p := filepath.Join(dir, e.Name())
-				if !seen[p] {
-					seen[p] = true
-					files = append(files, p)
+				if fields[0] == "source" {
+					if err := visit(match); err != nil {
+						return err
+					}
+					continue
+				}
+				entries, err := os.ReadDir(match)
+				if err != nil {
+					return err
+				}
+				for _, entry := range entries {
+					if !entry.IsDir() && ifupdownSourceName.MatchString(entry.Name()) {
+						if err := visit(filepath.Join(match, entry.Name())); err != nil {
+							return err
+						}
+					}
 				}
 			}
 		}
+		return nil
 	}
-	return files
+	err := visit(root)
+	return files, err
 }
 
-func parseIfupdownFile(path, content string, out map[string]*ifupdownIfaceConfig) {
+func parseIfupdownFile(content string, out map[string]*ifupdownIfaceConfig) {
 	var curIface string
 	var curFamily string // "inet" or "inet6"
 	var pendingAddr string
@@ -1012,10 +1118,8 @@ func parseIfupdownFile(path, content string, out map[string]*ifupdownIfaceConfig
 					out[curIface] = cfg
 				}
 				if curFamily == "inet" {
-					cfg.fileV4 = path
 					cfg.v4.DHCP = method == "dhcp"
 				} else {
-					cfg.fileV6 = path
 					cfg.v6.DHCP = method == "dhcp"
 					if method == "manual" {
 						cfg.v6.Enabled = boolPtr(false)
@@ -1116,34 +1220,31 @@ func updateIfupdownContent(raw, iface string, family int, cfg ipFamilySettings) 
 	var out []string
 	replaced := false
 	hasAuto := false
-	skipping := false
-
+	inTarget := false
+	disableHook := fmt.Sprintf("pre-up sysctl -w net.ipv6.conf.%s.disable_ipv6=1 >/dev/null 2>&1 || true", iface)
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		isIndented := len(line) > 0 && (line[0] == ' ' || line[0] == '\t')
-
-		if skipping {
-			if isIndented || trimmed == "" {
-				continue
-			}
-			skipping = false
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 {
+			out = append(out, line)
+			continue
 		}
-
-		if !isIndented && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-			fields := strings.Fields(trimmed)
-			if len(fields) >= 2 && (fields[0] == "auto" || fields[0] == "allow-hotplug") {
-				if slices.Contains(fields[1:], iface) {
-					hasAuto = true
-				}
+		key := fields[0]
+		if key == "iface" || key == "mapping" || key == "source" || key == "source-directory" ||
+			key == "auto" || strings.HasPrefix(key, "allow-") {
+			inTarget = key == "iface" && len(fields) >= 4 && fields[1] == iface && fields[2] == targetFamily
+			if (key == "auto" || key == "allow-hotplug") && slices.Contains(fields[1:], iface) {
+				hasAuto = true
 			}
-			if len(fields) >= 4 && fields[0] == "iface" && fields[1] == iface && fields[2] == targetFamily {
-				if !replaced {
-					out = append(out, newStanza)
-					replaced = true
-				}
-				skipping = true
+			if inTarget {
+				out = append(out, newStanza)
+				replaced = true
 				continue
 			}
+		}
+		if inTarget && (key == "address" || key == "netmask" || key == "gateway" ||
+			(family == 6 && (key == "accept_ra" || trimmed == disableHook))) {
+			continue
 		}
 		out = append(out, line)
 	}
@@ -1160,14 +1261,22 @@ func updateIfupdownContent(raw, iface string, family int, cfg ipFamilySettings) 
 	return strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n"
 }
 
-func (ifupdownBackend) List(_ context.Context) ([]ipDevice, error) {
+func (ifupdownBackend) List(ctx context.Context) ([]ipDevice, error) {
+	files, err := collectIfupdownFiles("/etc/network/interfaces")
+	if err != nil {
+		list, listErr := (readonlyBackend{}).List(ctx)
+		for i := range list {
+			list[i].ReadOnly = true
+		}
+		return list, listErr
+	}
 	parsed := map[string]*ifupdownIfaceConfig{}
-	for _, f := range collectIfupdownFiles("/etc/network/interfaces") {
+	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			continue
 		}
-		parseIfupdownFile(f, string(raw), parsed)
+		parseIfupdownFile(string(raw), parsed)
 	}
 	ifaces := listSystemIfaces()
 	gateways := readProcDefaultIPv4Gateways()
@@ -1191,45 +1300,38 @@ func (ifupdownBackend) List(_ context.Context) ([]ipDevice, error) {
 	return list, nil
 }
 
-func applyIfupdownInterface(ctx context.Context, iface string, family int, disableIPv6 bool) error {
-	if family == 6 {
-		val := "0"
-		if disableIPv6 {
-			val = "1"
-		}
-		_, _ = command(ctx, "sysctl", "-w", fmt.Sprintf("net.ipv6.conf.%s.disable_ipv6=%s", iface, val))
-	}
-	if _, err := executor.LookPath("ifreload"); err == nil {
-		_, err = command(ctx, "ifreload", "-a")
-		return err
-	}
-	if _, err := executor.LookPath("ifup"); err == nil {
-		_, _ = command(ctx, "ifdown", "--force", iface)
-		if _, err := command(ctx, "ifup", iface); err == nil {
-			return nil
-		}
-	}
-	_, err := command(ctx, "systemctl", "restart", "networking")
-	return err
-}
-
 func (ifupdownBackend) Try(ctx context.Context, in ipUpdateRequest, addresses []string) (*ipTrial, error) {
 	if _, err := net.InterfaceByName(in.Interface); err != nil {
 		return nil, localize.Error("api.network_interface_not_found")
 	}
-	parsed := map[string]*ifupdownIfaceConfig{}
-	for _, f := range collectIfupdownFiles("/etc/network/interfaces") {
-		if raw, err := os.ReadFile(f); err == nil {
-			parseIfupdownFile(f, string(raw), parsed)
+	targetFile := "/etc/network/interfaces"
+	targetFamily := "inet"
+	if in.Family == 6 {
+		targetFamily = "inet6"
+	}
+	matches := 0
+	files, err := collectIfupdownFiles("/etc/network/interfaces")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && fields[0] == "iface" && strings.HasSuffix(strings.TrimSpace(line), "\\") {
+				return nil, fmt.Errorf("请先将 %s 中跨行的 iface 声明合并为一行", f)
+			}
+			if len(fields) >= 4 && fields[0] == "iface" && fields[1] == in.Interface && fields[2] == targetFamily {
+				matches++
+				targetFile = f
+			}
 		}
 	}
-	targetFile := "/etc/network/interfaces"
-	if cfg, ok := parsed[in.Interface]; ok {
-		if in.Family == 4 && cfg.fileV4 != "" {
-			targetFile = cfg.fileV4
-		} else if in.Family == 6 && cfg.fileV6 != "" {
-			targetFile = cfg.fileV6
-		}
+	if matches > 1 {
+		return nil, errors.New("网卡在 ifupdown 中有重复的地址族配置，请通过系统配置修改")
 	}
 	backup, err := captureFileBackup(targetFile)
 	if err != nil {
@@ -1238,25 +1340,34 @@ func (ifupdownBackend) Try(ctx context.Context, in ipUpdateRequest, addresses []
 	updated := in.ipFamilySettings
 	updated.Addresses = addresses
 	newContent := updateIfupdownContent(string(backup.content), in.Interface, in.Family, updated)
-	if err := os.WriteFile(targetFile, []byte(newContent), backup.mode); err != nil {
-		return nil, err
+	var previousIPv6, nextIPv6 string
+	if in.Family == 6 {
+		raw, err := os.ReadFile(filepath.Join("/proc/sys/net/ipv6/conf", in.Interface, "disable_ipv6"))
+		if err != nil {
+			return nil, err
+		}
+		previousIPv6, nextIPv6 = strings.TrimSpace(string(raw)), "0"
+		if in.Enabled != nil && !*in.Enabled {
+			nextIPv6 = "1"
+		}
 	}
-	disableIPv6 := in.Family == 6 && in.Enabled != nil && !*in.Enabled
-	if err := applyIfupdownInterface(ctx, in.Interface, in.Family, disableIPv6); err != nil {
-		_ = backup.restore()
-		_ = applyIfupdownInterface(ctx, in.Interface, in.Family, false)
-		return nil, err
+	trial, err := startIPFileTrial(ctx, backup, []byte(newContent), "ifupdown", in, previousIPv6, nextIPv6)
+	if err != nil || in.DHCP || len(addresses) == 0 {
+		return trial, err
 	}
-	return &ipTrial{
-		Deadline: time.Now().Add(ipTrySeconds * time.Second),
-		confirm:  func(context.Context) error { return nil },
-		cancel: func(c context.Context) error {
-			if err := backup.restore(); err != nil {
-				return err
-			}
-			return applyIfupdownInterface(c, in.Interface, in.Family, false)
-		},
-	}, nil
+	active := ifaceCurrentAddrs(in.Interface)
+	for _, address := range addresses {
+		if !slices.Contains(active, address) {
+			return nil, errors.Join(fmt.Errorf("网卡未应用地址 %s", address), trial.cancel(ctx))
+		}
+	}
+	if in.Gateway != "" {
+		routes, err := command(ctx, "ip", "-"+strconv.Itoa(in.Family), "route", "show", "default", "dev", in.Interface)
+		if err != nil || !slices.Contains(strings.Fields(routes), in.Gateway) {
+			return nil, errors.Join(fmt.Errorf("网卡未应用默认网关 %s", in.Gateway), err, trial.cancel(ctx))
+		}
+	}
+	return trial, nil
 }
 
 // ---------------------------------------------------------------------------

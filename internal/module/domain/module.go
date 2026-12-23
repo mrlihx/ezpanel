@@ -6,6 +6,7 @@ import (
 	"ezpanel/internal/localize"
 
 	"net/http"
+	"sync"
 	"time"
 
 	"ezpanel/internal/auth"
@@ -16,6 +17,7 @@ import (
 )
 
 type Module struct {
+	recordMu    sync.Mutex
 	db          *gorm.DB
 	cfg         config.Config
 	auth        *auth.Service

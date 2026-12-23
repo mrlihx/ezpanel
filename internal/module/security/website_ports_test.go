@@ -2,12 +2,49 @@ package security
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"testing"
 
 	"ezpanel/internal/config"
 )
+
+func TestRedisReplicationPeerRemovalPreservesExistingRules(t *testing.T) {
+	module := New(config.Config{InstallDir: t.TempDir()}, nil)
+	ctx := t.Context()
+	const origin = "database:redis:default-tls"
+	state := firewallState{Rules: []Rule{
+		{Origin: origin, Peer: "192.0.2.10/32\n192.0.2.11/32", ReplicationPeers: "192.0.2.11/32"},
+		{Origin: "manual", Peer: "192.0.2.11/32"},
+		{Origin: "database:redis:other-tls", Peer: "192.0.2.11/32", ReplicationPeers: "192.0.2.11/32"},
+	}}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write(module.firewallPath(), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := module.RemoveRedisReplicationPeers(ctx, "default-tls", "192.0.2.10 192.0.2.11"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := module.readFirewall()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rules) != 3 || got.Rules[0].Peer != "192.0.2.10/32" ||
+		got.Rules[0].ReplicationPeers != "" || got.Rules[1] != state.Rules[1] || got.Rules[2] != state.Rules[2] {
+		t.Fatalf("unexpected firewall rules after cleanup: %+v", got.Rules)
+	}
+	if err := module.RemoveRedisReplicationPeers(ctx, "other-tls", "192.0.2.11"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = module.readFirewall()
+	if err != nil || len(got.Rules) != 2 {
+		t.Fatalf("the empty managed rule should be removed: %+v, %v", got.Rules, err)
+	}
+}
 
 func TestWebsitePortsSaveAndReuse(t *testing.T) {
 	module := New(config.Config{InstallDir: t.TempDir()}, nil)

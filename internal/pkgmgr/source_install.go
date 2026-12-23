@@ -249,7 +249,7 @@ func (m *Manager) InstallRelease(ctx context.Context, id, version string, onLine
 		return m.installSyncthing(ctx, version, false, onLine, selected...)
 	}
 	if id == "cloudflared" {
-		return m.installCloudflared(ctx, version, false, onLine, selected...)
+		return m.installCloudflared(ctx, version, onLine, selected...)
 	}
 	if id == "tailscale" {
 		return m.installTailscale(ctx, version, false, onLine, selected...)
@@ -270,7 +270,7 @@ func (m *Manager) UpdateRelease(ctx context.Context, id, version string, onLine 
 		return m.installSyncthing(ctx, version, true, onLine, selected...)
 	}
 	if id == "cloudflared" {
-		return m.installCloudflared(ctx, version, true, onLine, selected...)
+		return m.installCloudflared(ctx, version, onLine, selected...)
 	}
 	if id == "tailscale" {
 		return m.installTailscale(ctx, version, true, onLine, selected...)

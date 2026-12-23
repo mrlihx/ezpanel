@@ -23,6 +23,10 @@ import (
 )
 
 func archiveWrite(ctx context.Context, w io.Writer, paths []string, format, password string) error {
+	return writeArchive(ctx, w, paths, format, password, "", "")
+}
+
+func writeArchive(ctx context.Context, w io.Writer, paths []string, format, password, stagingRoot, rootName string) error {
 	var zw *zip.Writer
 	var szw *securezip.Writer
 	var tw *tar.Writer
@@ -38,6 +42,17 @@ func archiveWrite(ctx context.Context, w io.Writer, paths []string, format, pass
 		tw = tar.NewWriter(gz)
 	}
 	for _, source := range paths {
+		name := filepath.Base(source)
+		if stagingRoot != "" {
+			if rootName != "" {
+				name = rootName
+			}
+			resolved, err := filepath.EvalSymlinks(source)
+			if err != nil {
+				return err
+			}
+			source = resolved
+		}
 		e := filepath.Walk(source, func(p string, info os.FileInfo, e error) error {
 			if e != nil {
 				return e
@@ -45,16 +60,22 @@ func archiveWrite(ctx context.Context, w io.Writer, paths []string, format, pass
 			if e = ctx.Err(); e != nil {
 				return e
 			}
+			if stagingRoot != "" && info.IsDir() && p == stagingRoot {
+				return filepath.SkipDir
+			}
 			if !info.Mode().IsRegular() && !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 				return localize.Error("error.unsupported_special_files")
 			}
-			name, e := filepath.Rel(filepath.Dir(source), p)
+			relative, e := filepath.Rel(source, p)
 			if e != nil {
 				return e
 			}
-			name = filepath.ToSlash(name)
+			name := filepath.ToSlash(filepath.Join(name, relative))
 			link := ""
 			if info.Mode()&os.ModeSymlink != 0 {
+				if stagingRoot != "" {
+					return nil
+				}
 				link, e = os.Readlink(p)
 				if e != nil {
 					return e
@@ -147,6 +168,7 @@ func (m *Module) compress(c *gin.Context) {
 		Dest     string   `json:"dest"`
 		Format   string   `json:"format"`
 		Password string   `json:"password"`
+		Transfer bool     `json:"transfer"`
 	}
 	if !response.Bind(c, &r) {
 		return
@@ -186,13 +208,21 @@ func (m *Module) compress(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	stagingRoot := ""
+	if r.Transfer {
+		stagingRoot, e = m.policy.Check(m.transferRoot(), false)
+		if e != nil || !pathsafe.Contains(stagingRoot, dst) {
+			fail(c, pathsafe.ErrProtected)
+			return
+		}
+	}
 	names := map[string]bool{}
 	for _, p := range paths {
 		if e = m.policy.CheckTree(p); e != nil {
 			fail(c, e)
 			return
 		}
-		if pathsafe.Contains(p, dst) || names[filepath.Base(p)] {
+		if (stagingRoot == "" && pathsafe.Contains(p, dst)) || names[filepath.Base(p)] {
 			response.FailEvent(c, response.Invalid, "api.the_output_cannot_be_located_in_the")
 			return
 		}
@@ -250,7 +280,7 @@ func (m *Module) compress(c *gin.Context) {
 			return e
 		}
 		if r.Format != "7z" {
-			e = archiveWrite(ctx, f, paths, r.Format, r.Password)
+			e = writeArchive(ctx, f, paths, r.Format, r.Password, stagingRoot, "")
 		}
 		if e == nil {
 			e = f.Chmod(0755)

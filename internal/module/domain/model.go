@@ -188,17 +188,18 @@ func marshalCredentials(creds ProviderCredentials) (string, error) {
 
 // DNSRecord 为前端展示的统一解析记录结构。
 type DNSRecord struct {
-	ID        string `json:"id"`
-	Host      string `json:"host"`
-	Type      string `json:"type"`
-	Line      string `json:"line,omitempty"`
-	Proxied   bool   `json:"proxied"`
-	Value     string `json:"value"`
-	MX        int    `json:"mx"`
-	TTL       int    `json:"ttl"`
-	Remark    string `json:"remark"`
-	Status    string `json:"status"`
-	UpdatedAt string `json:"updatedAt"`
+	ID        string   `json:"id"`
+	Host      string   `json:"host"`
+	Type      string   `json:"type"`
+	Line      string   `json:"line,omitempty"`
+	Proxied   bool     `json:"proxied"`
+	Value     string   `json:"value"`
+	Values    []string `json:"values,omitempty"`
+	MX        int      `json:"mx"`
+	TTL       int      `json:"ttl"`
+	Remark    string   `json:"remark"`
+	Status    string   `json:"status"`
+	UpdatedAt string   `json:"updatedAt"`
 }
 
 // HostedDNSRecord 保存在面板数据库中的域名解析记录，避免每次打开列表都实时请求服务商。
@@ -211,6 +212,7 @@ type HostedDNSRecord struct {
 	Line      string    `gorm:"size:64" json:"line"`
 	Proxied   bool      `json:"proxied"`
 	Value     string    `gorm:"type:text;not null" json:"value"`
+	Values    []string  `gorm:"serializer:json;type:text" json:"values,omitempty"`
 	MX        int       `json:"mx"`
 	TTL       int       `json:"ttl"`
 	Remark    string    `gorm:"size:512" json:"remark"`
@@ -223,15 +225,17 @@ func (HostedDNSRecord) TableName() string { return "hosted_dns_records" }
 
 // DNSRecordInput 为新增/更新解析记录的入参。
 type DNSRecordInput struct {
-	Host    string `json:"host"`
-	Type    string `json:"type"`
-	Line    string `json:"line"`
-	Proxied bool   `json:"proxied"`
-	Value   string `json:"value"`
-	MX      int    `json:"mx"`
-	TTL     int    `json:"ttl"`
-	Remark  string `json:"remark"`
-	Status  string `json:"status"`
+	Host           string   `json:"host"`
+	Type           string   `json:"type"`
+	Line           string   `json:"line"`
+	Proxied        bool     `json:"proxied"`
+	Value          string   `json:"value"`
+	Values         []string `json:"values,omitempty"`
+	PreviousValues []string `json:"previousValues,omitempty"`
+	MX             int      `json:"mx"`
+	TTL            int      `json:"ttl"`
+	Remark         string   `json:"remark"`
+	Status         string   `json:"status"`
 }
 
 type remoteZone struct {

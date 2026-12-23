@@ -110,11 +110,15 @@ func (m *Manager) serviceContainerArgs(id, port string) ([]string, error) {
 		}
 		secret := filepath.Join(state, "root-password")
 		if _, err := os.Stat(secret); errors.Is(err, os.ErrNotExist) {
-			var random [18]byte
-			if _, err = rand.Read(random[:]); err != nil {
-				return nil, err
+			password := redisInitialPassword
+			if id != "redis" {
+				var random [18]byte
+				if _, err = rand.Read(random[:]); err != nil {
+					return nil, err
+				}
+				password = hex.EncodeToString(random[:])
 			}
-			if err = os.WriteFile(secret, []byte(hex.EncodeToString(random[:])), 0600); err != nil {
+			if err = os.WriteFile(secret, []byte(password), 0600); err != nil {
 				return nil, err
 			}
 		}

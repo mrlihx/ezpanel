@@ -92,22 +92,22 @@ func (m *Manager) UpdateMySQLReplicationConfig(ctx context.Context, instance, re
 
 func editMySQLReplicationConfig(content string, cfg MySQLReplicationConfig) string {
 	return editMySQLSectionKeys(content, map[string]bool{
-		"server_id":                  true,
-		"log_bin":                    true,
-		"skip_log_bin":               true,
-		"disable_log_bin":            true,
-		"binlog_format":              true,
-		"log_slave_updates":          true,
-		"master_info_repository":     true,
-		"relay_log_info_repository":  true,
-		"gtid_mode":                  true,
-		"enforce_gtid_consistency":   true,
-		"read_only":                  true,
-		"super_read_only":            true,
-		"skip_slave_start":           true,
-		"skip_replica_start":         true,
-		"replicate_do_db":            true,
-		"replicate_wild_do_table":    true,
+		"server_id":                 true,
+		"log_bin":                   true,
+		"skip_log_bin":              true,
+		"disable_log_bin":           true,
+		"binlog_format":             true,
+		"log_slave_updates":         true,
+		"master_info_repository":    true,
+		"relay_log_info_repository": true,
+		"gtid_mode":                 true,
+		"enforce_gtid_consistency":  true,
+		"read_only":                 true,
+		"super_read_only":           true,
+		"skip_slave_start":          true,
+		"skip_replica_start":        true,
+		"replicate_do_db":           true,
+		"replicate_wild_do_table":   true,
 	}, func(binlogPath string) []string {
 		out := []string{"server-id = " + strconv.FormatUint(uint64(cfg.ServerID), 10)}
 		if cfg.EnableBinlog {
@@ -150,6 +150,52 @@ func editMySQLReplicationConfig(content string, cfg MySQLReplicationConfig) stri
 		}
 		return out
 	})
+}
+
+// UpdateMySQLReplicaStartup 保留已有的全局和其他通道过滤规则。
+func (m *Manager) UpdateMySQLReplicaStartup(ctx context.Context, instance string, paused *bool, modern bool, removedChannel *string) error {
+	current, err := m.DatabaseInstanceSettings(ctx, "mysql", instance)
+	if err != nil {
+		return err
+	}
+	updated := editMySQLReplicaStartup(current.Content, paused, modern, removedChannel)
+	if updated == current.Content {
+		return nil
+	}
+	return m.SaveDatabaseInstanceSettings(ctx, "mysql", instance, updated, current.Revision)
+}
+
+func editMySQLReplicaStartup(content string, paused *bool, modern bool, removedChannel *string) string {
+	updated := content
+	if paused != nil {
+		updated = editMySQLSectionKeys(content, map[string]bool{"skip_slave_start": true, "skip_replica_start": true}, func(string) []string {
+			if !*paused {
+				return nil
+			}
+			if modern {
+				return []string{"skip-replica-start"}
+			}
+			return []string{"skip-slave-start"}
+		})
+	}
+	if removedChannel != nil {
+		var lines []string
+		inServer := false
+		for line := range strings.SplitSeq(updated, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "[") {
+				inServer = trimmed == "[mysqld]" || trimmed == "[server]"
+			}
+			key, value := databaseDirective("mysql", trimmed)
+			channel, _, scoped := strings.Cut(value, ":")
+			if inServer && scoped && channel == *removedChannel && (key == "replicate_do_db" || key == "replicate_wild_do_table") {
+				continue
+			}
+			lines = append(lines, line)
+		}
+		updated = strings.Join(lines, "\n")
+	}
+	return updated
 }
 
 func formatMySQLWildDoTableDirective(spec string) string {

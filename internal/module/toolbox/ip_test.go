@@ -1,12 +1,12 @@
 package toolbox
 
 import (
-	"context"
 	"net"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestIsManagedPhysicalIface(t *testing.T) {
@@ -50,7 +50,7 @@ iface ens18 inet6 static
     accept_ra 0
 `
 	parsed := map[string]*ifupdownIfaceConfig{}
-	parseIfupdownFile("/etc/network/interfaces", raw, parsed)
+	parseIfupdownFile(raw, parsed)
 
 	cfg, ok := parsed["ens18"]
 	if !ok {
@@ -73,7 +73,8 @@ iface ens18 inet6 static
 	}
 
 	// Update IPv4 in-place to a new static IP, verify lo and inet6 are untouched
-	updated := updateIfupdownContent(raw, "ens18", 4, ipFamilySettings{
+	old := strings.Replace(raw, "    gateway 192.168.10.1", "    gateway 192.168.10.1\n    dns-nameservers 9.9.9.9\n    mtu 1400\n    post-up /usr/local/bin/site-hook", 1)
+	updated := updateIfupdownContent(old, "ens18", 4, ipFamilySettings{
 		DHCP:      false,
 		Addresses: []string{"192.168.10.98/24"},
 		Gateway:   "192.168.10.1",
@@ -91,6 +92,11 @@ iface ens18 inet6 static
 		t.Errorf("ipv6 stanza lost:\n%s", updated)
 	}
 
+	for _, option := range []string{"dns-nameservers 9.9.9.9", "mtu 1400", "post-up /usr/local/bin/site-hook"} {
+		if !strings.Contains(updated, option) {
+			t.Fatalf("ifupdown removed unrelated option %q", option)
+		}
+	}
 	// Append a brand new interface
 	appended := updateIfupdownContent(raw, "eth1", 4, ipFamilySettings{DHCP: true})
 	if !strings.Contains(appended, "auto eth1\niface eth1 inet dhcp\n") {
@@ -111,7 +117,23 @@ func TestNetworkdParseAndRender(t *testing.T) {
 		Gateway:   "fd00::1",
 		AcceptRA:  boolPtr(false),
 	}
-	rendered := renderNetworkdINI("eth0", v4, v6)
+	raw := "[Match]\nName=eth0\n\n[Network]\nDNS=1.1.1.1\nDomains=example.com\n\n[DHCPv4]\nRouteMetric=100\n"
+	rendered, err := updateNetworkdINI(raw, "eth0", 4, v4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err = updateNetworkdINI(rendered, "eth0", 6, v6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"DNS=1.1.1.1", "Domains=example.com", "[DHCPv4]\nRouteMetric=100"} {
+		if !strings.Contains(rendered, line) {
+			t.Fatalf("lost %q: %s", line, rendered)
+		}
+	}
+	if _, err := updateNetworkdINI(raw+"[Route]\nGateway=10.0.0.1\n", "eth0", 4, v4); err == nil {
+		t.Fatal("editing a file with explicit routes should fail")
+	}
 	name, parsed := parseNetworkdINI(rendered)
 	if name != "eth0" {
 		t.Fatalf("got name %q, want eth0", name)
@@ -144,34 +166,41 @@ ipv6.gateway:--
 	}
 }
 
-func TestTrialAutoRollbackTimer(t *testing.T) {
-	var rolledBack atomic.Bool
-	m := &Module{}
-	trial := &ipTrial{
-		Deadline: time.Now().Add(40 * time.Millisecond),
-		cancel: func(context.Context) error {
-			rolledBack.Store(true)
-			return nil
-		},
+func TestNetworkManagerCheckpointObject(t *testing.T) {
+	const path = "/org/freedesktop/NetworkManager/Checkpoint/1"
+	if got, err := nmObjectPath(`o "` + path + `"`); err != nil || got != path {
+		t.Fatalf("checkpoint path = %q, %v", got, err)
 	}
-	m.ipMu.Lock()
-	m.ipTry = trial
-	m.armTrialRollbackLocked(trial)
-	m.ipMu.Unlock()
+	if _, err := nmObjectPath(`o "/"`); err == nil {
+		t.Fatal("a wildcard checkpoint path must not be accepted")
+	}
+}
 
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if rolledBack.Load() {
-			break
+func TestIfupdownIncludesFollowActiveFiles(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "interfaces")
+	dir := filepath.Join(base, "interfaces.d")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		root:                              "source-directory interfaces.d\n",
+		filepath.Join(dir, "uplink"):      "source ../nested-*\n",
+		filepath.Join(dir, "uplink.bak"):  "iface eth0 inet dhcp\n",
+		filepath.Join(base, "nested-net"): "iface eth0 inet static\n",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(15 * time.Millisecond)
 	}
-	if !rolledBack.Load() {
-		t.Fatalf("expected trial auto-rollback to fire after deadline")
+	files, err := collectIfupdownFiles(root)
+	if want := []string{root, filepath.Join(dir, "uplink"), filepath.Join(base, "nested-net")}; err != nil || !slices.Equal(files, want) {
+		t.Fatalf("effective ifupdown files = %v, %v; want %v", files, err, want)
 	}
-	m.ipMu.Lock()
-	defer m.ipMu.Unlock()
-	if m.ipTry != nil {
-		t.Errorf("expected m.ipTry to be cleared after rollback")
+}
+
+func TestIPFileTrialRollbackIgnoresUnloadedTimer(t *testing.T) {
+	if !strings.Contains(ipFileTrialScript, "systemctl stop ezpanel-ip-rollback.timer || true") {
+		t.Fatalf("rollback script must tolerate an already-unloaded transient timer")
 	}
 }

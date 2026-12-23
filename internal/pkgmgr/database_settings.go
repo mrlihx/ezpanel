@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,7 +69,47 @@ func (m *Manager) databaseBindIP(id, instance string) string {
 	return "127.0.0.1"
 }
 
+var redisVPNPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func IsRedisReplicationAddress(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsPrivate() || redisVPNPrefix.Contains(addr)
+}
+
+func (m *Manager) validateRedisRemotePassword(instance string) error {
+	password, err := m.DatabaseInstancePassword("redis", instance)
+	if err != nil {
+		return err
+	}
+	return ValidateRedisRemotePassword(password)
+}
+
+func ValidateRedisRemotePassword(password string) error {
+	switch strings.TrimSpace(password) {
+	case "":
+		return errors.New("开启 Redis 远程访问前请先设置访问密码")
+	case redisInitialPassword:
+		return errors.New("开启 Redis 普通端口远程访问前请先更改初始密码")
+	}
+	return nil
+}
 func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, instance string, enabled bool) (DatabaseInstance, error) {
+	return m.saveDatabaseInstanceRemoteAccess(ctx, id, instance, enabled, "")
+}
+
+// 受限访问先应用防火墙规则，再发布容器端口。
+func (m *Manager) RestrictRedisRemoteAccess(ctx context.Context, instance string, enabled bool, peers string) (DatabaseInstance, error) {
+	return m.saveDatabaseInstanceRemoteAccess(ctx, "redis", instance, enabled, peers)
+}
+
+func (m *Manager) RemoveRedisReplicationPeers(ctx context.Context, instance, peers string) error {
+	if m.removeDBReplicationPeers == nil {
+		return errors.New("无法更新 Redis 复制防火墙白名单")
+	}
+	return m.removeDBReplicationPeers(ctx, instance, peers)
+}
+
+func (m *Manager) saveDatabaseInstanceRemoteAccess(ctx context.Context, id, instance string, enabled bool, peers string) (DatabaseInstance, error) {
 	if id == "memcached" && enabled {
 		return DatabaseInstance{}, localize.Error("error.memcached_only_supports_access_to_this_machine")
 	}
@@ -80,6 +121,27 @@ func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, inst
 		}
 		if row.ContainerID == "" {
 			return localize.Error("error.database_instance_does_not_exist")
+		}
+		if id == "redis" && enabled {
+			if err := m.validateRedisRemotePassword(instance); err != nil {
+				return err
+			}
+		}
+		if peers != "" {
+			if !row.Running || (!row.RemoteAccess && !enabled) || m.syncDBPort == nil {
+				return errors.New("应用 Redis 复制白名单需要运行中的主库和已启用的远程访问")
+			}
+			port := row.Port
+			if !row.RemoteAccess {
+				port, _ = strconv.Atoi(m.databaseHostPort(id, instance, strconv.Itoa(port)))
+			}
+			if err := m.syncDBPort(ctx, id, instance, port, true, peers, row.RemoteAccess); err != nil {
+				return err
+			}
+			if row.RemoteAccess {
+				updated = row
+				return nil
+			}
 		}
 		remoteFile := m.databaseRemoteFile(id, instance)
 		previous, err := os.ReadFile(remoteFile)
@@ -113,6 +175,9 @@ func (m *Manager) SaveDatabaseInstanceRemoteAccess(ctx context.Context, id, inst
 			_, err = m.applyLegacyDatabaseConfig(ctx, id, instance, row.ContainerHost, info)
 		}
 		if err != nil {
+			if peers != "" && !row.RemoteAccess {
+				err = errors.Join(err, m.syncDBPort(context.WithoutCancel(ctx), id, instance, 0, false, "", false))
+			}
 			return errors.Join(err, writeHostConfig(remoteFile, previous))
 		}
 		updated, err = m.DatabaseInstance(ctx, id, instance)
@@ -215,8 +280,25 @@ func (m *Manager) databaseConfigMount(id, instance string) []string {
 	if err != nil {
 		return nil
 	}
-	return []string{"--mount", "type=bind,src=" + path + ",dst=" + mount + ",readonly",
+	args := []string{"--mount", "type=bind,src=" + path + ",dst=" + mount + ",readonly",
 		"--label", "ezpanel.config-revision=" + configRevision(data)}
+	if id == "redis" {
+		if port := m.redisReplicationTLSPort(instance); port != 0 && redisHasManagedServerTLS(string(data)) {
+			args = append(args, "-p", "0.0.0.0:"+strconv.Itoa(port)+":"+redisTLSContainerPort)
+		}
+	}
+	return args
+}
+
+func prepareDatabaseConfigDir(id, dir string) error {
+	if id != "redis" {
+		return ensurePublicTree(dir)
+	}
+	// 配置文件 可由容器内 Redis 读取，宿主机只允许 root 穿过目录。
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0700)
 }
 
 func (m *Manager) prepareDatabaseConfig(id, instance string) error {
@@ -226,7 +308,7 @@ func (m *Manager) prepareDatabaseConfig(id, instance string) error {
 		}
 	}
 	path := m.databaseConfigPath(id, instance)
-	if err := ensurePublicTree(filepath.Dir(path)); err != nil {
+	if err := prepareDatabaseConfigDir(id, filepath.Dir(path)); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(path); err == nil {
@@ -295,12 +377,30 @@ func (m *Manager) mysqlMainConfig(ctx context.Context, container string) ([]byte
 }
 
 func (m *Manager) SaveDatabaseInstanceSettings(ctx context.Context, id, instance, content, revision string) error {
-	return m.changeDatabaseInstanceSettings(ctx, id, instance, revision, func(string) (string, error) {
+	return m.applyDatabaseInstanceSettings(ctx, id, instance, revision, func(string) (string, error) {
 		return content, nil
-	})
+	}, nil, nil)
 }
 
 func (m *Manager) changeDatabaseInstanceSettings(ctx context.Context, id, instance, revision string, edit func(string) (string, error)) error {
+	return m.applyDatabaseInstanceSettings(ctx, id, instance, revision, edit, nil, nil)
+}
+
+func (m *Manager) ApplyRedisInstanceSettings(ctx context.Context, instance, content, revision string, apply func() error) error {
+	return m.applyDatabaseInstanceSettings(ctx, "redis", instance, revision, func(string) (string, error) {
+		return content, nil
+	}, apply, nil)
+}
+
+type redisRoleChange func(publish func() error) (rejected bool, err error)
+
+func (m *Manager) ApplyRedisRoleSettings(ctx context.Context, instance, content, revision string, change redisRoleChange) error {
+	return m.applyDatabaseInstanceSettings(ctx, "redis", instance, revision, func(string) (string, error) {
+		return content, nil
+	}, nil, change)
+}
+
+func (m *Manager) applyDatabaseInstanceSettings(ctx context.Context, id, instance, revision string, edit func(string) (string, error), apply func() error, changeRole redisRoleChange) error {
 	return m.ApplicationChange(id, func() error {
 		current, err := m.DatabaseInstanceSettings(ctx, id, instance)
 		if err != nil {
@@ -325,8 +425,11 @@ func (m *Manager) changeDatabaseInstanceSettings(ctx context.Context, id, instan
 		if id == "memcached" && content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
+		if id == "redis" && m.redisReplicationTLSPort(instance) != 0 && !redisHasManagedServerTLS(content) {
+			return errors.New("公网 Redis TLS 监听和双向认证由面板管理，请保留对应 TLS 配置")
+		}
 		dir := filepath.Dir(current.Path)
-		if err := ensurePublicTree(dir); err != nil {
+		if err := prepareDatabaseConfigDir(id, dir); err != nil {
 			return err
 		}
 		file, err := os.CreateTemp(dir, ".database-config-")
@@ -338,10 +441,97 @@ func (m *Manager) changeDatabaseInstanceSettings(ctx context.Context, id, instan
 		if err == nil {
 			err = file.Chmod(0644)
 		}
+		if err == nil {
+			err = file.Sync()
+		}
 		if err = errors.Join(err, file.Close()); err != nil {
 			return err
 		}
-		return os.Rename(file.Name(), current.Path)
+		if changeRole != nil {
+			if RedisConfigHasIncludes(current.Content) {
+				return errors.New("Redis 配置使用 include，请通过完整启动配置管理复制角色")
+			}
+			parent, err := os.Open(dir)
+			if err != nil {
+				return err
+			}
+			defer parent.Close()
+			previous := file.Name() + ".previous"
+			if !current.Missing {
+				if err := os.Link(current.Path, previous); err != nil {
+					return err
+				}
+				defer os.Remove(previous)
+			}
+			published := false
+			restore := func() error {
+				var err error
+				if current.Missing {
+					err = os.Remove(current.Path)
+				} else {
+					err = os.Rename(previous, current.Path)
+				}
+				return errors.Join(err, parent.Sync())
+			}
+			rejected, err := changeRole(func() error {
+				if current.Content == content && !current.Missing {
+					return nil
+				}
+				if err := os.Rename(file.Name(), current.Path); err != nil {
+					return err
+				}
+				if err := parent.Sync(); err != nil {
+					return errors.Join(err, restore())
+				}
+				published = true
+				return nil
+			})
+			if err != nil && published {
+				if rejected {
+					return errors.Join(err, restore())
+				}
+				return fmt.Errorf("Redis 启动配置已保存，运行状态待确认，请刷新或重试同一操作：%w", err)
+			}
+			return err
+		}
+		oldAOF, nextAOF := false, false
+		if id == "redis" {
+			oldIncludes, oldPersistence, _ := redisPersistenceDirectives(current.Content)
+			newIncludes, newPersistence, _ := redisPersistenceDirectives(content)
+			if (oldIncludes || newIncludes) && oldPersistence != newPersistence {
+				return errors.New("Redis 配置使用 include，请在维护窗口按完整配置切换持久化")
+			}
+			oldAOF, nextAOF = redisAOFEnabled(current.Content), redisAOFEnabled(content)
+			if oldAOF && !nextAOF {
+				return m.switchRedisToRDB(ctx, instance, content, func() error {
+					return os.Rename(file.Name(), current.Path)
+				})
+			}
+			if !oldAOF && nextAOF {
+				if err := m.applyRedisAOF(ctx, instance, true); err != nil {
+					return err
+				}
+			}
+		}
+		// Redis 先确认运行时变更，再发布启动配置。中断时旧配置始终可用于启动。
+		if apply != nil {
+			if err := apply(); err != nil {
+				if oldAOF != nextAOF {
+					err = errors.Join(err, m.applyRedisAOF(context.WithoutCancel(ctx), instance, oldAOF))
+				}
+				return err
+			}
+		}
+		if err := os.Rename(file.Name(), current.Path); err != nil {
+			if oldAOF != nextAOF {
+				err = errors.Join(err, m.applyRedisAOF(context.WithoutCancel(ctx), instance, oldAOF))
+			}
+			if apply != nil {
+				return fmt.Errorf("Redis 已接受运行配置，保存启动配置失败：%w", err)
+			}
+			return err
+		}
+		return nil
 	})
 }
 
@@ -358,8 +548,19 @@ func (m *Manager) applyLegacyDatabaseConfig(ctx context.Context, id, instance, n
 	appliedRevision := info.Config.Labels["ezpanel.config-revision"]
 	configUnchanged := len(config) == 0 || config[3] == "ezpanel.config-revision="+appliedRevision
 	remote := m.databaseRemoteAccess(id, instance)
+	if id == "redis" {
+		if remote && (!info.databaseRemoteAccess(id) || nextPort != port) {
+			if err := m.validateRedisRemotePassword(instance); err != nil {
+				return false, err
+			}
+		}
+		if err := prepareDatabaseConfigDir(id, filepath.Dir(m.databaseConfigPath(id, instance))); err != nil {
+			return false, err
+		}
+	}
 	remoteChanged := info.databaseRemoteAccess(id) != remote
-	if port == nextPort && configUnchanged && !remoteChanged {
+	tlsUnchanged := id != "redis" || info.redisReplicationTLSPort() == m.redisReplicationTLSPort(instance)
+	if port == nextPort && configUnchanged && !remoteChanged && tlsUnchanged {
 		return false, nil
 	}
 	var args []string
@@ -412,7 +613,7 @@ func (m *Manager) applyLegacyDatabaseConfig(ctx context.Context, id, instance, n
 	}
 	if err == nil && (remote || remoteChanged) && m.syncDBPort != nil {
 		actualPort, _ := strconv.Atoi(nextPort)
-		if syncErr := m.syncDBPort(ctx, id, instance, actualPort, remote); syncErr != nil {
+		if syncErr := m.syncDBPort(ctx, id, instance, actualPort, remote, "", false); syncErr != nil {
 			err = localize.Wrap("error.synchronising_database_firewall_rules_failed", 0, syncErr)
 		}
 	}

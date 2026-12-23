@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ezpanel/internal/localize"
+	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -35,6 +36,12 @@ type noSQLConnection struct {
 	PasswordEnc string `json:"passwordEnc,omitempty"`
 	TLS         bool   `json:"tls"`
 	AuthSource  string `json:"authSource"`
+}
+
+func noSQLConnectionSettings(db *gorm.DB, engine string) *gorm.DB {
+	prefix := "database." + engine + "."
+	// 旧版 Redis 配对记录也使用该前缀，但连接 ID 不含点。
+	return db.Where("key LIKE ? AND key NOT LIKE ?", prefix+"%", prefix+"%.%")
 }
 
 func (m *Module) noSQLRoutes(r *gin.RouterGroup) {
@@ -87,7 +94,7 @@ func (m *Module) noSQLConnections(c *gin.Context) {
 		return
 	}
 	var rows []store.Setting
-	if err := m.db.Where("key LIKE ?", "database."+engine+".%").Order("key").Find(&rows).Error; err != nil {
+	if err := noSQLConnectionSettings(m.db.WithContext(ctx), engine).Order("key").Find(&rows).Error; err != nil {
 		failure(c, err)
 		return
 	}
@@ -234,6 +241,15 @@ func (m *Module) syncLocalRedisPassword(ctx context.Context, current noSQLConnec
 	}
 	if instance.ContainerID == "" {
 		return localize.Error("error.the_redis_instance_does_not_exist")
+	}
+	remote := instance.RemoteAccess
+	if instance.PendingRemoteAccess != nil {
+		remote = *instance.PendingRemoteAccess
+	}
+	if remote || instance.Running && instance.RemoteAccess {
+		if err := pkgmgr.ValidateRedisRemotePassword(newPassword); err != nil {
+			return err
+		}
 	}
 	switch instance.Status {
 	case "running", "created", "exited":

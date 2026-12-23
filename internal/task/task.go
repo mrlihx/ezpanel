@@ -46,14 +46,16 @@ type Meta struct {
 	TargetEvent                                                          localize.Event
 }
 type ItemResult struct {
-	Target string `json:"target"`
-	Code   int    `json:"code"`
-	Msg    string `json:"msg"`
+	Target  string `json:"target"`
+	Code    int    `json:"code"`
+	Msg     string `json:"msg"`
+	Skipped bool   `json:"skipped,omitempty"`
 }
 type BatchResult struct {
 	Results      []ItemResult `json:"results"`
 	SuccessCount int          `json:"successCount"`
 	FailedCount  int          `json:"failedCount"`
+	SkippedCount int          `json:"skippedCount,omitempty"`
 }
 type Manager struct {
 	ctx          context.Context

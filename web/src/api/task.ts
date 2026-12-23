@@ -19,7 +19,8 @@ export type Task = {
   batch?: {
     successCount: number;
     failedCount: number;
-    results: { target: string; code: number; msg: string }[];
+    skippedCount?: number;
+    results: { target: string; code: number; msg: string; skipped?: boolean }[];
   };
   metadata?: string[];
   logs: string[];
@@ -56,8 +57,11 @@ export const listTasks = (
     signal,
     silentError: true,
   });
-export const cancelTask = (id: string) =>
-  request(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+export const cancelTask = (id: string, forceLocal = false) =>
+  request(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    headers: forceLocal ? { 'X-Panel-Node': 'local' } : undefined,
+  });
 
 function describeTask(task: Task): Task {
   const result = task.result;
@@ -80,12 +84,23 @@ function describeTask(task: Task): Task {
         typeof item.code === 'number' &&
         'msg' in item &&
         typeof item.msg === 'string'
-          ? [{ target: item.target, code: item.code, msg: item.msg }]
+          ? [
+              {
+                target: item.target,
+                code: item.code,
+                msg: item.msg,
+                skipped: 'skipped' in item && item.skipped === true,
+              },
+            ]
           : [],
       );
       task.batch = {
         successCount: result.successCount,
         failedCount: result.failedCount,
+        skippedCount:
+          'skippedCount' in result && typeof result.skippedCount === 'number'
+            ? result.skippedCount
+            : undefined,
         results: items,
       };
     } else {
@@ -105,6 +120,7 @@ export function subscribeTask(
   onUpdate: (task: Task, finished: boolean) => void,
   onError: (message: string, reconnecting: boolean) => void,
   logs = true,
+  forceLocal = false,
 ) {
   const close = openEventStream(
     `/api/tasks/${encodeURIComponent(id)}/stream?logs=${logs}`,
@@ -116,6 +132,7 @@ export function subscribeTask(
       },
     },
     onError,
+    forceLocal,
   );
   return close;
 }

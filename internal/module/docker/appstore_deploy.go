@@ -106,6 +106,17 @@ func (m *Module) loadStoreApp(c *gin.Context, snapshot *catalog.Bundle, id strin
 		return DockerAppSpec{}, false
 	}
 	full, err := m.appCatalog.LoadApp(c.Request.Context(), snapshot, catalog.App(app))
+	if snapshot.Official && (id == "dozzle" || id == "traefik") {
+		// 新目录可直接使用，旧目录缓存保底采用当前面板随附的安全配置。
+		adminKey := strings.ToUpper(id) + "_ADMIN_PASSWORD"
+		if err != nil || !slices.ContainsFunc(full.EnvFields, func(field catalog.Field) bool {
+			return field.Key == adminKey && field.Required && field.Secret
+		}) {
+			if builtin, ok := findDockerApp(id); ok {
+				return builtin, true
+			}
+		}
+	}
 	if err != nil {
 		response.FailEvent(c, response.System, "api.reading_application_configuration_failed", response.Summary(err.Error()))
 		return DockerAppSpec{}, false

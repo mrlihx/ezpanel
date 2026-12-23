@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -843,6 +844,7 @@ func (m *Module) replaceDomainRecords(ctx context.Context, domainID string, reco
 					Line:      r.Line,
 					Proxied:   r.Proxied,
 					Value:     r.Value,
+					Values:    r.Values,
 					MX:        r.MX,
 					TTL:       r.TTL,
 					Remark:    r.Remark,
@@ -874,6 +876,7 @@ func (m *Module) loadDomainRecordsFromDB(ctx context.Context, domainID string) (
 			Line:      r.Line,
 			Proxied:   r.Proxied,
 			Value:     r.Value,
+			Values:    r.Values,
 			MX:        r.MX,
 			TTL:       r.TTL,
 			Remark:    r.Remark,
@@ -901,7 +904,8 @@ func (m *Module) listRecords(c *gin.Context) {
 		return
 	}
 	// 兼容升级前已导入的域名：若数据库尚未缓存解析记录且远端记录数 > 0，首次自动回填一次。
-	if len(records) == 0 && dom.RecordCount > 0 {
+	if (len(records) == 0 && dom.RecordCount > 0) ||
+		(p.Provider == ProviderHuaweiCloud && slices.ContainsFunc(records, func(r DNSRecord) bool { return r.Values == nil })) {
 		if creds, derr := m.decryptCredentials(p.CredentialsEnc); derr == nil {
 			if client, cerr := m.newDNSClient(c.Request.Context(), p.Provider, creds); cerr == nil {
 				if remoteRecs, rerr := client.ListRecords(c.Request.Context(), dom); rerr == nil {
@@ -960,6 +964,18 @@ func validateRecordInput(in *DNSRecordInput) error {
 		return localize.Error("domain.record_type_required")
 	}
 	in.Value = strings.TrimSpace(in.Value)
+	if in.Values != nil {
+		if len(in.Values) == 0 {
+			return localize.Error("domain.record_value_required")
+		}
+		for i, value := range in.Values {
+			in.Values[i] = strings.TrimSpace(value)
+			if in.Values[i] == "" {
+				return localize.Error("domain.record_value_required")
+			}
+		}
+		in.Value = in.Values[0]
+	}
 	if in.Value == "" {
 		return localize.Error("domain.record_value_required")
 	}
@@ -970,7 +986,7 @@ func validateRecordInput(in *DNSRecordInput) error {
 }
 
 func (m *Module) createRecord(c *gin.Context) {
-	dom, _, client, ok := m.loadDomainClient(c)
+	dom, p, client, ok := m.loadDomainClient(c)
 	if !ok {
 		return
 	}
@@ -982,6 +998,12 @@ func (m *Module) createRecord(c *gin.Context) {
 		response.FailError(c, response.Invalid, err)
 		return
 	}
+	if in.Values != nil && p.Provider != ProviderHuaweiCloud {
+		response.Fail(c, response.Invalid, "仅华为云支持编辑记录集")
+		return
+	}
+	m.recordMu.Lock()
+	defer m.recordMu.Unlock()
 	rec, err := client.CreateRecord(c.Request.Context(), dom, in)
 	if err != nil {
 		response.FailError(c, response.System, err)
@@ -1013,6 +1035,7 @@ func (m *Module) createRecord(c *gin.Context) {
 		Line:      rec.Line,
 		Proxied:   rec.Proxied,
 		Value:     rec.Value,
+		Values:    rec.Values,
 		MX:        rec.MX,
 		TTL:       rec.TTL,
 		Remark:    rec.Remark,
@@ -1028,7 +1051,7 @@ func (m *Module) createRecord(c *gin.Context) {
 }
 
 func (m *Module) updateRecord(c *gin.Context) {
-	dom, _, client, ok := m.loadDomainClient(c)
+	dom, p, client, ok := m.loadDomainClient(c)
 	if !ok {
 		return
 	}
@@ -1045,6 +1068,12 @@ func (m *Module) updateRecord(c *gin.Context) {
 		response.FailError(c, response.Invalid, err)
 		return
 	}
+	if in.Values != nil && p.Provider != ProviderHuaweiCloud {
+		response.Fail(c, response.Invalid, "仅华为云支持编辑记录集")
+		return
+	}
+	m.recordMu.Lock()
+	defer m.recordMu.Unlock()
 	rec, err := client.UpdateRecord(c.Request.Context(), dom, recordID, in)
 	if err != nil {
 		response.FailError(c, response.System, err)
@@ -1053,18 +1082,11 @@ func (m *Module) updateRecord(c *gin.Context) {
 	c.Set("panel.auditEvent", localize.New("audit.domain.edit_record", dom.Domain, rec.Type, rec.Host, rec.Value))
 	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDNSRecord{}).
 		Where("domain_id = ? AND remote_id = ?", dom.ID, recordID).
-		Updates(map[string]any{
-			"remote_id":  rec.ID,
-			"host":       rec.Host,
-			"type":       rec.Type,
-			"line":       rec.Line,
-			"proxied":    rec.Proxied,
-			"value":      rec.Value,
-			"mx":         rec.MX,
-			"ttl":        rec.TTL,
-			"remark":     rec.Remark,
-			"status":     rec.Status,
-			"updated_at": rec.UpdatedAt,
+		Select("remote_id", "host", "type", "line", "proxied", "value", "values", "mx", "ttl", "remark", "status", "updated_at").
+		Updates(HostedDNSRecord{
+			RemoteID: rec.ID, Host: rec.Host, Type: rec.Type, Line: rec.Line, Proxied: rec.Proxied,
+			Value: rec.Value, Values: rec.Values, MX: rec.MX, TTL: rec.TTL, Remark: rec.Remark,
+			Status: rec.Status, UpdatedAt: rec.UpdatedAt,
 		}).Error
 	response.OK(c, rec)
 }
@@ -1081,6 +1103,8 @@ func (m *Module) deleteRecord(c *gin.Context) {
 	}
 	var existing HostedDNSRecord
 	_ = m.db.WithContext(c.Request.Context()).First(&existing, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
+	m.recordMu.Lock()
+	defer m.recordMu.Unlock()
 	if err := client.DeleteRecord(c.Request.Context(), dom, recordID); err != nil {
 		response.FailError(c, response.System, err)
 		return
@@ -1259,6 +1283,8 @@ func (m *Module) setRecordStatus(c *gin.Context) {
 	}
 	var existing HostedDNSRecord
 	_ = m.db.WithContext(c.Request.Context()).First(&existing, "domain_id = ? AND remote_id = ?", dom.ID, recordID).Error
+	m.recordMu.Lock()
+	defer m.recordMu.Unlock()
 	if err := client.SetRecordStatus(c.Request.Context(), dom, recordID, in.Enabled); err != nil {
 		response.FailError(c, response.System, err)
 		return

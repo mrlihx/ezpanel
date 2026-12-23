@@ -123,7 +123,7 @@ func (m *Module) syncNoSQLInstances(ctx context.Context, engine string, instance
 	db := m.db.WithContext(ctx)
 	var rows []store.Setting
 	prefix := "database." + engine + "."
-	if err := db.Where("key LIKE ?", prefix+"%").Find(&rows).Error; err != nil {
+	if err := noSQLConnectionSettings(db, engine).Find(&rows).Error; err != nil {
 		return err
 	}
 	known := map[string]bool{}

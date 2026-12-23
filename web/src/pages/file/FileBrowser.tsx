@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import {
   useEffect,
   useMemo,
@@ -56,6 +56,7 @@ import {
   canPreviewFile,
   isSQLiteFile,
   files,
+  fileProperties,
   fileTask,
   previewTransfer,
   resumeUploadThreshold,
@@ -67,6 +68,8 @@ import {
 } from '../../api/file';
 import { FONT_SIZE, LAYOUT, MONO_FONT, SPACING } from '../../styles/tokens';
 import TaskDrawer from '../../components/TaskDrawer';
+import { NodeFileTransferModal } from '../nodes/NodeFileTransferPanel';
+import { useNodeStore } from '../../stores/node';
 import TrashModal from './TrashModal';
 import PermissionsModal from './PermissionsModal';
 import DirectoryPicker from './DirectoryPicker';
@@ -147,6 +150,7 @@ export default function FileBrowser({
   const path = history[cursor];
   const [editingPath, setEditingPath] = useState(false);
   const [pathInput, setPathInput] = useState(path);
+  const pathLookup = useRef<AbortController | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [sort, setSort] = useState('name');
@@ -197,6 +201,17 @@ export default function FileBrowser({
     path?: string;
     name?: string;
   }>({ open: false, mode: 'list' });
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  useEffect(
+    () => () => pathLookup.current?.abort(),
+    [active, activeNodeId, editingPath, path],
+  );
+  const [nodeTransferPaths, setNodeTransferPaths] = useState<string[] | null>(
+    null,
+  );
+  const [nodeTransferTaskId, setNodeTransferTaskId] = useState<string | null>(
+    null,
+  );
   const [opLogsOpen, setOpLogsOpen] = useState(false);
   const [webDAVOpen, setWebDAVOpen] = useState(false);
   const [favoriteDirsOpen, setFavoriteDirsOpen] = useState(false);
@@ -546,7 +561,7 @@ export default function FileBrowser({
       refresh();
     }
   }
-  function submitPath() {
+  async function submitPath() {
     const next = pathInput.trim();
     if (!next.startsWith('/')) {
       void message.info(
@@ -554,7 +569,22 @@ export default function FileBrowser({
       );
       return;
     }
-    go(next.replace(/\/+/g, '/').replace(/\/$/, '') || '/');
+    pathLookup.current?.abort();
+    const lookup = new AbortController();
+    pathLookup.current = lookup;
+    const { signal } = lookup;
+    try {
+      const { entry } = await fileProperties(next, false, signal);
+      if (signal.aborted) return;
+      go(
+        entry.isDir || entry.linkIsDir
+          ? entry.path
+          : entry.path.slice(0, entry.path.lastIndexOf('/')) || '/',
+      );
+    } catch {
+      // 请求层负责提示错误。路径未确认前不更新当前目录和历史。
+      if (!signal.aborted) setEditingPath(false);
+    }
   }
   function stageClipboard(type: 'copy' | 'move', paths: string[]) {
     if (paths.length > 100) {
@@ -597,6 +627,7 @@ export default function FileBrowser({
         path: entry.path,
         name: entry.name,
       });
+    else if (action === 'sendToNode') setNodeTransferPaths(targets);
     else if (action === 'diff')
       setDiffTarget({ pathA: rows[0]?.path, pathB: rows[1]?.path });
     else if (action === 'favorite') {
@@ -821,9 +852,12 @@ export default function FileBrowser({
                 autoFocus
                 aria-label={translate('ui.absolute_directory_path')}
                 value={pathInput}
-                onChange={(event) => setPathInput(event.target.value)}
+                onChange={(event) => {
+                  pathLookup.current?.abort();
+                  setPathInput(event.target.value);
+                }}
                 onFocus={(event) => event.target.select()}
-                onPressEnter={submitPath}
+                onPressEnter={() => void submitPath()}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') setEditingPath(false);
                 }}
@@ -1612,6 +1646,20 @@ export default function FileBrowser({
         config={trash.data}
         refresh={refresh}
         onTask={taskStarted}
+      />
+      <NodeFileTransferModal
+        open={Boolean(nodeTransferPaths)}
+        sourceNodeId={activeNodeId}
+        sourcePaths={nodeTransferPaths ?? []}
+        onClose={() => setNodeTransferPaths(null)}
+        onSubmitted={(id) => setNodeTransferTaskId(id)}
+      />
+      <TaskDrawer
+        taskId={nodeTransferTaskId}
+        title={bi('跨节点文件互传', 'Cross-Node File Transfer')}
+        open={Boolean(nodeTransferTaskId)}
+        forceLocal
+        onClose={() => setNodeTransferTaskId(null)}
       />
       <TaskDrawer
         taskId={task}

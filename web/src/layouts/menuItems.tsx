@@ -33,7 +33,6 @@ export type SidebarPageItem = {
 };
 
 export const lockedMenuKeys = new Set(['/', '/apps', '/settings', 'logout']);
-export const pinnedMenuKeys = new Set(['/', 'logout']);
 export const EXTENSIONS_GROUP_ID = 'extensions';
 const defaultExtensionsTitle = '扩展应用';
 

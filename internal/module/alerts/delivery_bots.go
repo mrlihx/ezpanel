@@ -180,16 +180,21 @@ func (m *Module) sendWeCom(ctx context.Context, s channelSettings, title, messag
 		return wrapDeliveryNetErr("alert.channel.wecom", err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return localize.Error("alert.webhook_http", localize.New("alert.channel.wecom"), res.StatusCode)
 	}
 	var resp struct {
-		ErrCode int    `json:"errcode"`
+		ErrCode *int   `json:"errcode"`
 		ErrMsg  string `json:"errmsg"`
 	}
-	if err := json.Unmarshal(raw, &resp); err == nil && resp.ErrCode != 0 {
-		return localize.Error("alert.provider_error", localize.New("alert.channel.wecom"), resp.ErrCode, resp.ErrMsg)
+	if err := readBotResponse(res.Body, &resp, "alert.channel.wecom"); err != nil {
+		return err
+	}
+	if resp.ErrCode == nil {
+		return localize.Error("alert.provider_response_invalid", localize.New("alert.channel.wecom"))
+	}
+	if *resp.ErrCode != 0 {
+		return localize.Error("alert.provider_error", localize.New("alert.channel.wecom"), *resp.ErrCode, resp.ErrMsg)
 	}
 	return nil
 }
@@ -284,16 +289,21 @@ func (m *Module) sendDingTalk(ctx context.Context, s channelSettings, title, mes
 		return wrapDeliveryNetErr("alert.channel.dingtalk", err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return localize.Error("alert.webhook_http", localize.New("alert.channel.dingtalk"), res.StatusCode)
 	}
 	var resp struct {
-		ErrCode int    `json:"errcode"`
+		ErrCode *int   `json:"errcode"`
 		ErrMsg  string `json:"errmsg"`
 	}
-	if err := json.Unmarshal(raw, &resp); err == nil && resp.ErrCode != 0 {
-		return localize.Error("alert.provider_error", localize.New("alert.channel.dingtalk"), resp.ErrCode, resp.ErrMsg)
+	if err := readBotResponse(res.Body, &resp, "alert.channel.dingtalk"); err != nil {
+		return err
+	}
+	if resp.ErrCode == nil {
+		return localize.Error("alert.provider_response_invalid", localize.New("alert.channel.dingtalk"))
+	}
+	if *resp.ErrCode != 0 {
+		return localize.Error("alert.provider_error", localize.New("alert.channel.dingtalk"), *resp.ErrCode, resp.ErrMsg)
 	}
 	return nil
 }
@@ -378,23 +388,26 @@ func (m *Module) sendFeishu(ctx context.Context, s channelSettings, title, messa
 		return wrapDeliveryNetErr("alert.channel.feishu", err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return localize.Error("alert.webhook_http", localize.New("alert.channel.feishu"), res.StatusCode)
 	}
 	var resp struct {
-		Code          int    `json:"code"`
+		Code          *int   `json:"code"`
 		Msg           string `json:"msg"`
-		StatusCode    int    `json:"StatusCode"`
+		StatusCode    *int   `json:"StatusCode"`
 		StatusMessage string `json:"StatusMessage"`
 	}
-	if err := json.Unmarshal(raw, &resp); err == nil {
-		if resp.Code != 0 {
-			return localize.Error("alert.provider_error", localize.New("alert.channel.feishu"), resp.Code, resp.Msg)
-		}
-		if resp.StatusCode != 0 {
-			return localize.Error("alert.provider_error", localize.New("alert.channel.feishu"), resp.StatusCode, resp.StatusMessage)
-		}
+	if err := readBotResponse(res.Body, &resp, "alert.channel.feishu"); err != nil {
+		return err
+	}
+	if resp.Code == nil && resp.StatusCode == nil {
+		return localize.Error("alert.provider_response_invalid", localize.New("alert.channel.feishu"))
+	}
+	if resp.Code != nil && *resp.Code != 0 {
+		return localize.Error("alert.provider_error", localize.New("alert.channel.feishu"), *resp.Code, resp.Msg)
+	}
+	if resp.StatusCode != nil && *resp.StatusCode != 0 {
+		return localize.Error("alert.provider_error", localize.New("alert.channel.feishu"), *resp.StatusCode, resp.StatusMessage)
 	}
 	return nil
 }
@@ -670,23 +683,27 @@ func (m *Module) postClawbotMessage(ctx context.Context, apiBase string, s chann
 		return 0, "", wrapDeliveryNetErr("alert.channel.weixin", err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return 0, "", localize.Error("alert.weixin_send_http", res.StatusCode)
 	}
 	var resp struct {
-		Ret     int    `json:"ret"`
+		Ret     *int   `json:"ret"`
 		ErrCode *int   `json:"errcode"`
 		ErrMsg  string `json:"errmsg"`
 	}
-	if err := json.Unmarshal(raw, &resp); err == nil {
-		code := resp.Ret
-		if resp.ErrCode != nil && *resp.ErrCode != 0 {
-			code = *resp.ErrCode
-		}
-		return code, resp.ErrMsg, nil
+	if err := readBotResponse(res.Body, &resp, "alert.channel.weixin"); err != nil {
+		return 0, "", err
 	}
-	return 0, "", nil
+	if resp.ErrCode != nil && *resp.ErrCode != 0 {
+		return *resp.ErrCode, resp.ErrMsg, nil
+	}
+	if resp.Ret != nil {
+		return *resp.Ret, resp.ErrMsg, nil
+	}
+	if resp.ErrCode != nil {
+		return *resp.ErrCode, resp.ErrMsg, nil
+	}
+	return 0, "", localize.Error("alert.provider_response_invalid", localize.New("alert.channel.weixin"))
 }
 
 func (m *Module) sendWeixinClawbot(ctx context.Context, item channel, s channelSettings, title, message string) error {
@@ -732,6 +749,18 @@ func (m *Module) sendWeixinClawbot(ctx context.Context, item channel, s channelS
 	}
 	if code != 0 {
 		return localize.Error("alert.provider_error", localize.New("alert.channel.weixin"), code, errmsg)
+	}
+	return nil
+}
+
+func readBotResponse(body io.Reader, out any, channel string) error {
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return localize.Wrap("alert.provider_response_invalid", 1, localize.New(channel), err)
+	}
+	if len(raw) > limit || json.Unmarshal(raw, out) != nil {
+		return localize.Error("alert.provider_response_invalid", localize.New(channel))
 	}
 	return nil
 }

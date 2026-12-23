@@ -2,7 +2,9 @@ package certificate
 
 import (
 	"context"
-
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net"
 	"slices"
 	"strings"
@@ -15,8 +17,12 @@ import (
 )
 
 type DNSRecord struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name         string             `json:"name"`
+	Value        string             `json:"value"`
+	OwnershipTag string             `json:"-"`
+	Untouched    *bool              `json:"-"`
+	ManagedID    *string            `json:"-"`
+	TrackManaged func(string) error `json:"-"`
 }
 
 type DNSProviders interface {
@@ -70,35 +76,30 @@ func (m *Module) DNSProviderInUse(id string) error {
 	return nil
 }
 
-type acmeChallengeValuesKey struct{}
+const acmeDNSCleanupPrefix = "certificate.dns-cleanup."
 
-func withACMEOrderChallenges(ctx context.Context, challenges []challenge) context.Context {
-	values := make(map[string]bool, len(challenges))
-	for _, item := range challenges {
-		if v := strings.Trim(item.Value, `"`); v != "" {
-			values[v] = true
-		}
-	}
-	return context.WithValue(ctx, acmeChallengeValuesKey{}, values)
+type acmeDNSCleanup struct {
+	OrderID, Provider, RecordID, Tag string
+	Managed                          bool
+	CreatedAt                        time.Time
+	Record                           DNSRecord
 }
 
-// ChallengeValuesFromContext 返回当前 ACME 订单中所有待校验的 TXT 记录值集合。
-func ChallengeValuesFromContext(ctx context.Context) map[string]bool {
-	if ctx == nil {
-		return nil
-	}
-	values, _ := ctx.Value(acmeChallengeValuesKey{}).(map[string]bool)
-	return values
-}
-
-func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []challenge, log *task.Log) (func(), error) {
-	ctx = withACMEOrderChallenges(ctx, challenges)
+func (m *Module) publishDNS(ctx context.Context, orderID, pluginID string, challenges []challenge, log *task.Log) (func(), error) {
 	records := make([]DNSRecord, 0, len(challenges))
+	keys := make([]string, 0, len(challenges))
 	cleanup := func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		for _, record := range records {
-			if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "remove", record); err != nil {
+		for i, record := range records {
+			if *record.Untouched || (*record.ManagedID == "" && record.TrackManaged != nil) {
+				continue
+			}
+			err := m.dnsProviders.ChangeDNSRecord(cleanupCtx, pluginID, "remove", record)
+			if err == nil {
+				err = m.db.WithContext(cleanupCtx).Delete(&store.Setting{}, "key = ?", keys[i]).Error
+			}
+			if err != nil {
 				log.Event(localize.New("task.could_not_clear_dns_validation_record", record.Name))
 			} else {
 				log.Event(localize.New("certificate.log.dns_record_removed", record.Name, record.Value))
@@ -106,10 +107,38 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 		}
 	}
 	for _, item := range challenges {
-		record := DNSRecord{Name: item.RecordName, Value: item.Value}
-		records = append(records, record)
+		id := store.ID()
+		tag, key := "EzPanel DNS-01 "+id, acmeDNSCleanupPrefix+id
+		record := DNSRecord{Name: item.RecordName, Value: item.Value, OwnershipTag: tag, ManagedID: new(string), Untouched: new(bool)}
+		entry := acmeDNSCleanup{OrderID: orderID, Provider: pluginID, Tag: tag, Record: record, CreatedAt: time.Now()}
+		persist := func() error {
+			data, err := json.Marshal(entry)
+			if err != nil {
+				return err
+			}
+			return m.db.WithContext(context.WithoutCancel(ctx)).Save(&store.Setting{Key: key, Value: string(data)}).Error
+		}
+		if err := persist(); err != nil {
+			return cleanup, err
+		}
+		record.TrackManaged = func(recordID string) error {
+			entry.RecordID, entry.Managed = recordID, true
+			return persist()
+		}
 		log.Event(localize.New("certificate.log.dns_record_submitted", pluginID, record.Name, record.Value))
-		if err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "present", record); err != nil {
+		err := m.dnsProviders.ChangeDNSRecord(ctx, pluginID, "present", record)
+		if err == nil && !entry.Managed {
+			record.TrackManaged = nil
+			record.OwnershipTag = ""
+		}
+		if err == nil || entry.Managed || *record.ManagedID != "" {
+			records = append(records, record)
+			keys = append(keys, key)
+		}
+		if *record.Untouched {
+			err = errors.Join(err, m.db.WithContext(context.WithoutCancel(ctx)).Delete(&store.Setting{}, "key = ?", key).Error)
+		}
+		if err != nil {
 			return cleanup, err
 		}
 	}
@@ -136,6 +165,59 @@ func (m *Module) publishDNS(ctx context.Context, pluginID string, challenges []c
 		}
 	}
 	return cleanup, nil
+}
+
+func (m *Module) RunDNSCleanup(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		if err := m.retryDNSCleanup(ctx); err != nil {
+			slog.Warn("ACME DNS cleanup", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Module) retryDNSCleanup(ctx context.Context) error {
+	var rows []store.Setting
+	if err := m.db.WithContext(ctx).Where("key LIKE ?", acmeDNSCleanupPrefix+"%").Find(&rows).Error; err != nil {
+		return err
+	}
+	var errs []error
+	for _, row := range rows {
+		var entry acmeDNSCleanup
+		if err := json.Unmarshal([]byte(row.Value), &entry); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var order store.CertificateOrder
+		err := m.db.WithContext(ctx).Select("status").First(&order, "id = ?", entry.OrderID).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			errs = append(errs, err)
+			continue
+		}
+		if order.Status == "creating" || order.Status == "pending" || order.Status == "issuing" {
+			continue
+		}
+		if entry.RecordID == "" && (!entry.Managed || time.Since(entry.CreatedAt) < 5*time.Minute) {
+			// 未知创建结果可能尚未列出。旧插件没有核对接口，保留供人工确认。
+			continue
+		}
+		entry.Record.ManagedID, entry.Record.OwnershipTag = &entry.RecordID, entry.Tag
+		subCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err = m.dnsProviders.ChangeDNSRecord(subCtx, entry.Provider, "remove", entry.Record)
+		cancel()
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, m.db.WithContext(ctx).Delete(&store.Setting{}, "key = ?", row.Key).Error)
+	}
+	return errors.Join(errs...)
 }
 
 func findAuthoritativeNS(ctx context.Context, fqdn string) []string {

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"ezpanel/internal/store"
 )
@@ -154,7 +155,7 @@ func TestS3LifecycleAndMultipart(t *testing.T) {
 			objects[r.URL.Path] = combined.Bytes()
 			delete(uploads, uid)
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`<CompleteMultipartUploadResult/>`))
+			_, _ = w.Write([]byte(`<CompleteMultipartUploadResult><Key>` + strings.TrimPrefix(r.URL.Path, "/test-bucket/") + `</Key><ETag>test</ETag></CompleteMultipartUploadResult>`))
 			return
 		}
 
@@ -335,5 +336,68 @@ func TestS3DraftAndSecretPreservation(t *testing.T) {
 	}
 	if !updated.backupChannel.view().PathStyle {
 		t.Fatalf("expected pathStyle to be updated to true")
+	}
+}
+
+func TestS3CompleteNeedsConfirmedResult(t *testing.T) {
+	const result = "<CompleteMultipartUploadResult><Key>backup/file</Key><ETag>etag</ETag></CompleteMultipartUploadResult>"
+	for _, body := range []string{"", " ", "<html>proxy error</html>", result[:len(result)-1],
+		result + "<second/>", strings.Replace(result, "backup/file", "wrong", 1), strings.Repeat(" ", 64<<10) + result} {
+		if err := readS3Completion(strings.NewReader(body), "backup/file"); !errors.Is(err, errS3CompleteUnknown) {
+			t.Fatalf("expected uncertain completion (%d bytes), got %v", len(body), err)
+		}
+	}
+	upstreamErr := errors.New("upstream interrupted")
+	body := io.MultiReader(strings.NewReader(result), iotest.ErrReader(upstreamErr))
+	if err := readS3Completion(body, "backup/file"); !errors.Is(err, errS3CompleteUnknown) || !errors.Is(err, upstreamErr) {
+		t.Fatalf("incomplete body read should retain the backup: %v", err)
+	}
+	if err := readS3Completion(strings.NewReader(" \n"+result+"\n"), "backup/file"); err != nil {
+		t.Fatal(err)
+	}
+	serverErr := "<Error><Code>InvalidPart</Code><Message>missing part</Message></Error>"
+	if err := readS3Completion(strings.NewReader(serverErr), "backup/file"); err == nil || errors.Is(err, errS3CompleteUnknown) {
+		t.Fatalf("expected explicit S3 rejection, got %v", err)
+	}
+}
+
+func TestS3PutFileDoesNotCloseCallerFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.CreateTemp(t.TempDir(), "backup-*.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("small-s3-backup-payload")
+	if _, err := f.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+
+	target := channelTarget{
+		backupChannel: backupChannel{
+			Protocol:    "s3",
+			Username:    "ak",
+			Fingerprint: `{"bucket":"backups","region":"us-east-1","pathStyle":true}`,
+		},
+		url:      u,
+		password: "sk",
+		storage:  &channelStorage{webDAVClient: srv.Client()},
+	}
+	if err := target.s3PutFile(t.Context(), "site/small.tar.gz", f, int64(len(content))); err != nil {
+		t.Fatalf("s3PutFile failed: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("caller file.Close() failed after s3PutFile (expected file to remain open): %v", err)
 	}
 }

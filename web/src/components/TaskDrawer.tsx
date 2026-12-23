@@ -1,4 +1,4 @@
-import { t as translate } from '../i18n';
+import { bi, t as translate } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -26,6 +26,7 @@ type Props = {
   title: string;
   open: boolean;
   watchWhenClosed?: boolean;
+  forceLocal?: boolean;
   onClose: () => void;
   onSuccess?: () => void;
   onSettled?: (task: Task) => void;
@@ -62,11 +63,15 @@ export default function TaskDrawer(props: Props) {
 export function TaskCancelButton({
   taskId,
   link = false,
+  forceLocal = false,
 }: {
   taskId: string;
   link?: boolean;
+  forceLocal?: boolean;
 }) {
-  const cancel = useMutation({ mutationFn: () => cancelTask(taskId) });
+  const cancel = useMutation({
+    mutationFn: () => cancelTask(taskId, forceLocal),
+  });
   return (
     <Popconfirm
       title={translate('ui.cancel_this_task')}
@@ -100,7 +105,8 @@ export function TaskContent({
   notified,
   logsOnly = false,
   fit = false,
-}: Pick<Props, 'onSuccess' | 'onSettled' | 'onRetry'> & {
+  forceLocal = false,
+}: Pick<Props, 'onSuccess' | 'onSettled' | 'onRetry' | 'forceLocal'> & {
   taskId: string;
   notified?: Set<string>;
   logsOnly?: boolean;
@@ -130,8 +136,10 @@ export function TaskContent({
           }
         },
         setError,
+        true,
+        forceLocal,
       ),
-    [taskId, attempt, notified],
+    [taskId, attempt, forceLocal, notified],
   );
   const loadError = error && (
     <Alert
@@ -209,7 +217,9 @@ export function TaskContent({
         <Typography.Text type="secondary">
           {translate('ui.continue_task_after_closing_window')}
         </Typography.Text>
-        {task?.cancellable && <TaskCancelButton taskId={taskId} />}
+        {task?.cancellable && (
+          <TaskCancelButton taskId={taskId} forceLocal={forceLocal} />
+        )}
       </Flex>
       {status && <Tag color={status.color}>{status.label}</Tag>}
       {task && (
@@ -248,13 +258,20 @@ export function TaskContent({
             {task.batch.successCount}
             {translate('ui.item_failed')} {task.batch.failedCount}
             {translate('ui.item')}
+            {!!task.batch.skippedCount &&
+              bi(
+                `，跳过 ${task.batch.skippedCount} 项`,
+                `, skipped ${task.batch.skippedCount}`,
+              )}
           </Typography.Text>
           <List
-            dataSource={task.batch.results.filter((item) => item.code !== 0)}
+            dataSource={task.batch.results.filter(
+              (item) => item.code !== 0 || item.skipped,
+            )}
             renderItem={(item) => (
               <List.Item>
                 <Alert
-                  type="error"
+                  type={item.skipped ? 'info' : 'error'}
                   message={item.target}
                   description={item.msg}
                 />

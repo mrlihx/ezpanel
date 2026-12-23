@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -513,9 +514,13 @@ func (m *Module) saveOpenrestyPerformance(c *gin.Context) {
 		response.FailError(c, response.System, err)
 		return
 	}
-	// Reload OpenResty automatically if it is running so tuning takes effect immediately.
-	if state, err := m.packages.Status(ctx, "openresty"); err == nil && state.Running != nil && *state.Running {
-		_, _ = m.packages.Service(ctx, "openresty", "reload")
+	state, err := m.packages.Status(ctx, "openresty")
+	if err == nil && state.Running != nil && *state.Running {
+		_, err = m.packages.Service(ctx, "openresty", "reload")
 	}
-	response.OK(c, gin.H{"saved": true})
+	if err != nil {
+		response.FailError(c, response.System, localize.Wrap("api.openresty_performance_saved_reload_failed", 0, err))
+		return
+	}
+	response.OK(c, gin.H{"saved": true, "applied": state.Running != nil && *state.Running})
 }

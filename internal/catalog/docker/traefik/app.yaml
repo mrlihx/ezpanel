@@ -4,8 +4,13 @@ category: 开发/运维
 description: 云原生反向代理与负载均衡网关，内置可视化仪表盘，支持动态路由与自动 TLS 证书。
 image: traefik:v3.2
 defaultPort: 8080
+requirements: 管理页面 /dashboard/ 仅监听本机，使用 admin 和安装时设置的密码登录。
 envFields:
   - label: HTTP 入口端口
     key: TRAEFIK_HTTP_PORT
     defaultValue: "8081"
+    required: true
+  - label: 仪表盘密码
+    key: TRAEFIK_ADMIN_PASSWORD
+    secret: true
     required: true

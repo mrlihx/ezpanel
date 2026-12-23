@@ -426,6 +426,13 @@ func (m *Module) composeProjectAction(c *gin.Context) {
 		case "up":
 			return m.deployCompose(ctx, cli, project, log, false, false, false)
 		case "pull-up":
+			migration, err := m.adminComposeMigration(ctx, cli, project, "")
+			if err != nil {
+				return err
+			}
+			if migration.app != "" {
+				return fmt.Errorf("请从升级预览迁移 %s 管理入口后再更新容器", migration.app)
+			}
 			if err := cli.run(ctx, project, log, "pull"); err != nil {
 				return err
 			}

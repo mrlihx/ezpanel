@@ -8,11 +8,13 @@ export function openEventStream(
   url: string,
   listeners: Record<string, (data: unknown) => void>,
   onError: (message: string, reconnecting: boolean) => void,
+  forceLocal = false,
 ) {
   const streamURL = new URL(url, window.location.origin);
   streamURL.searchParams.set('uiLanguage', language);
   const activeNodeId = useNodeStore.getState().activeNodeId;
   if (
+    !forceLocal &&
     activeNodeId &&
     activeNodeId !== LOCAL_NODE_ID &&
     !isLocalOnlyAPIPath(streamURL.pathname)

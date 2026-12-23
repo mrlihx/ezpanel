@@ -37,7 +37,15 @@ func TestHuaweiCloudClientOperations(t *testing.T) {
 				t.Errorf("expected quoted TXT record, got %v", recs)
 			}
 			_, _ = w.Write([]byte(`{"id":"r2"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2.1/zones/z1/recordsets/r2":
+			_, _ = w.Write([]byte(`{"type":"A","records":["1.2.3.4","1.2.3.5"]}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/v2.1/zones/z1/recordsets/r2":
+			var body struct {
+				Records []string `json:"records"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Records) != 2 {
+				t.Errorf("multi-value set was lost: %v, %v", body.Records, err)
+			}
 			_, _ = w.Write([]byte(`{"id":"r2"}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/v2.1/recordsets/r2/statuses/set":
 			_, _ = w.Write([]byte(`{"status":"DISABLE"}`))
@@ -80,8 +88,8 @@ func TestHuaweiCloudClientOperations(t *testing.T) {
 	if err := c.DeleteRecord(ctx, zone, "r2"); err != nil {
 		t.Fatalf("DeleteRecord: %v", err)
 	}
-	if len(seen) != 7 {
-		t.Fatalf("expected 7 calls, got %d: %v", len(seen), seen)
+	if len(seen) != 8 {
+		t.Fatalf("expected 8 calls, got %d: %v", len(seen), seen)
 	}
 }
 

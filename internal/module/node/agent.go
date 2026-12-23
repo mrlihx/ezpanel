@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -235,9 +236,9 @@ func (m *Module) rotateAgentToken(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Endpoint   string `json:"endpoint"`
-		Name       string `json:"name"`
-		Enable     *bool  `json:"enable"`
+		Endpoint   string  `json:"endpoint"`
+		Name       string  `json:"name"`
+		Enable     *bool   `json:"enable"`
 		AllowedIPs *string `json:"allowedIPs"`
 	}
 	if c.Request.ContentLength > 0 && !response.Bind(c, &in) {
@@ -313,6 +314,8 @@ func (m *Module) agentSummary(c *gin.Context) {
 		return
 	}
 	snap := m.collectLocalSummary(c.Request.Context())
+	capabilities := slices.Clone(snap.Capabilities)
+	snap.Capabilities = append(capabilities, nodeCapabilityFileTransfer, nodeCapabilityRedisReplication, nodeCapabilityRedisJoinPreflight, nodeCapabilityRedisPublicTLS, nodeCapabilityMySQLScopedControl)
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": snap})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,14 +149,10 @@ func (m *Module) savePluginChannel(c *gin.Context, in channelInput, old backupCh
 		fields, _ := m.channels.readPluginFields(row)
 		previous, _ := m.channels.readPluginFields(old)
 		err = db.Transaction(func(tx *gorm.DB) error {
-			// 非秘密字段可能指向新的存储空间，保留已登记备份的原始位置。
-			for key, value := range fields.Values {
-				if !slices.Contains(fields.Hidden, key) && value != previous.Values[key] {
-					if err := checkChannelLocation(tx, row.ID); err != nil {
-						return err
-					}
-					break
-				}
+			if maps.Equal(fields.Values, previous.Values) {
+				row.Secret = old.Secret
+			} else if err := checkChannelLocation(tx, row.ID); err != nil {
+				return err
 			}
 			result := tx.Model(&row).Select("name", "secret", "enabled").Updates(row)
 			if result.Error == nil && result.RowsAffected == 0 {

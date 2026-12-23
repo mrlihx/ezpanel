@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/catalog"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/response"
@@ -54,6 +56,9 @@ func lookupStoreApp(apps []catalog.App, id string) (DockerAppSpec, bool) {
 
 func formatDotEnvLine(key, value string) string {
 	cleaned := strings.ReplaceAll(strings.ReplaceAll(value, "\r", ""), "\n", "")
+	if key == "DOZZLE_ADMIN_PASSWORD_HASH" || key == "TRAEFIK_ADMIN_PASSWORD_HASH" {
+		return key + "='" + cleaned + "'"
+	}
 	if strings.ContainsAny(cleaned, " \t#\\\"'$") {
 		escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$").Replace(cleaned)
 		return key + `="` + escaped + `"`
@@ -70,6 +75,14 @@ func (m *Module) upgradeComposeProject(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.invalid_compose_project_name")
 		return
 	}
+	var in struct {
+		AdminPassword string `json:"adminPassword"`
+		AdminRevision string `json:"adminRevision"`
+	}
+	if c.Request.ContentLength != 0 && !response.Bind(c, &in) {
+		return
+	}
+	username := auth.Current(c).User.Username
 	m.submitComposeTask(c, name, "upgrade", func(ctx context.Context, log *task.Log) error {
 		project, err := m.getComposeProject(ctx, name)
 		if err != nil {
@@ -82,6 +95,47 @@ func (m *Module) upgradeComposeProject(c *gin.Context) {
 		cli, err := detectComposeCLI(ctx)
 		if err != nil {
 			return err
+		}
+		migration, err := m.adminComposeMigration(ctx, cli, project, in.AdminPassword)
+		if err != nil {
+			return err
+		}
+		if migration.app != "" {
+			log.Secrets(in.AdminPassword)
+			if strings.TrimSpace(in.AdminPassword) == "" || in.AdminRevision != migration.revision {
+				return fmt.Errorf("请先预览 %s 管理入口迁移，并设置管理员密码", migration.app)
+			}
+			running, err := m.adminComposeRunning(ctx, name)
+			if err != nil {
+				return err
+			}
+			change := composeFileChange{YAML: &migration.yaml, Env: &migration.env}
+			beforeYAML, beforeEnv, err := m.composeFileState(project)
+			if err != nil {
+				return err
+			}
+			change.prepare = func(staged composeProjectView) error {
+				if err := cli.checkAdminCompose(ctx, staged, migration.app); err != nil {
+					return err
+				}
+				return cli.run(ctx, staged, log, "pull")
+			}
+			if err := m.persistComposeFiles(ctx, cli, project, change, username); err != nil {
+				return err
+			}
+			if err := cli.checkAdminCompose(ctx, project, migration.app); err != nil {
+				return errors.Join(err, beforeYAML.restore(), beforeEnv.restore())
+			}
+			if err := m.deployCompose(ctx, cli, project, log, false, true, false); err != nil {
+				recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				restoreErr := m.restoreAdminCompose(recovery, cli, project, log, beforeYAML, beforeEnv, running)
+				if restoreErr != nil {
+					restoreErr = fmt.Errorf("编排升级部分生效，恢复原运行状态失败：%w", restoreErr)
+				}
+				return errors.Join(err, restoreErr)
+			}
+			return nil
 		}
 		if err := cli.run(ctx, project, log, "pull"); err != nil {
 			return err

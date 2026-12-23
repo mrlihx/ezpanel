@@ -34,6 +34,7 @@ import {
   deleteMySQLReplicationUser,
   initMySQLReplicationTLS,
   inspectMySQLPairingToken,
+  revealMySQLPairingToken,
   mysqlReplicationState,
   saveMySQLReplicationConfig,
   testMySQLReplicationSource,
@@ -44,6 +45,9 @@ import {
   type MySQLReplicationSourceTestResult,
   type MySQLReplicationState,
 } from '../../api/database';
+import { runNodeReplicationAction } from '../../api/node';
+import { useIsAdmin } from '../../stores/auth';
+import { useNodeStore } from '../../stores/node';
 import { formatSize, formatTime } from '../../utils/format';
 
 type ViewMode = 'primary' | 'replica' | 'advanced';
@@ -172,6 +176,8 @@ export default function DatabaseReplicationPanel({
 }) {
   const { message, modal } = App.useApp();
   const client = useQueryClient();
+  const nodeId = useNodeStore((s) => s.activeNodeId);
+  const isAdmin = useIsAdmin();
   const [viewOverride, setViewOverride] = useState<ViewMode>();
   const [caModalOpen, setCaModalOpen] = useState(false);
 
@@ -200,8 +206,9 @@ export default function DatabaseReplicationPanel({
   const [advertisePortDraft, setAdvertisePort] = useState<number>();
   const [allowedHost, setAllowedHost] = useState('%');
   const [enableRemoteOnPair, setEnableRemoteOnPair] = useState(true);
-  const [activeTokenEntry, setActiveTokenEntry] =
-    useState<MySQLPrimaryEntry | null>(null);
+  const [activeTokenEntry, setActiveTokenEntry] = useState<
+    (MySQLPrimaryEntry & { token: string }) | null
+  >(null);
 
   const defaultPublicHost = data?.publicIp || browserHostFallback();
   const advertiseHost = advertiseHostDraft ?? defaultPublicHost;
@@ -357,10 +364,16 @@ export default function DatabaseReplicationPanel({
     onSuccess: (res) => {
       updateState(res.state);
       setCreateModalOpen(false);
-      setActiveTokenEntry(res.entry);
+      setActiveTokenEntry({ ...res.entry, token: res.token });
       invalidateInstance();
       void message.success(translate('ui.repl_pair_generated'));
     },
+  });
+
+  const revealPairingMutation = useMutation({
+    mutationFn: (entry: MySQLPrimaryEntry) =>
+      revealMySQLPairingToken(id, entry.id),
+    onSuccess: ({ token }, entry) => setActiveTokenEntry({ ...entry, token }),
   });
 
   const deleteEntryMutation = useMutation({
@@ -564,12 +577,28 @@ export default function DatabaseReplicationPanel({
   });
 
   const actionMutation = useMutation({
-    mutationFn: (payload: {
+    mutationFn: async (payload: {
       action: 'start' | 'stop' | 'reset' | 'readonly' | 'readwrite';
       channel?: string;
-    }) => controlMySQLReplication(id, payload),
-    onSuccess: (next, vars) => {
-      updateState(next);
+    }) => {
+      if (
+        payload.action === 'reset' ||
+        (isAdmin && (payload.action === 'start' || payload.action === 'stop'))
+      ) {
+        const result = await runNodeReplicationAction({
+          engine: 'mysql',
+          nodeId,
+          instance: id,
+          channel: payload.channel,
+          action: payload.action === 'reset' ? 'delete' : payload.action,
+        });
+        return { refresh: true, cleanupSkipped: result?.cleanupSkipped };
+      }
+      return { next: await controlMySQLReplication(id, payload) };
+    },
+    onSuccess: ({ next, refresh, cleanupSkipped }, vars) => {
+      if (next) updateState(next);
+      if (refresh) void stateQuery.refetch();
       if (vars.action === 'reset') {
         setDetailChannelKey(null);
         setSourceHost(undefined);
@@ -584,7 +613,11 @@ export default function DatabaseReplicationPanel({
         setTestResult(null);
         invalidateInstance();
       }
-      void message.success(translate('ui.repl_action_done'));
+      if (cleanupSkipped) {
+        void message.warning(translate('ui.repl_cleanup_skipped'));
+      } else {
+        void message.success(translate('ui.repl_action_done'));
+      }
     },
   });
 
@@ -733,7 +766,7 @@ export default function DatabaseReplicationPanel({
               </div>
               <Button
                 type="primary"
-                disabled={!data.running}
+                disabled={!isAdmin || !data.running}
                 onClick={openCreatePrimaryModal}
               >
                 {translate('ui.repl_create_primary_btn')}
@@ -815,8 +848,12 @@ export default function DatabaseReplicationPanel({
                         type="link"
                         size="small"
                         style={{ padding: 0 }}
-                        disabled={!row.token}
-                        onClick={() => setActiveTokenEntry(row)}
+                        disabled={!isAdmin || !row.hasToken}
+                        loading={
+                          revealPairingMutation.isPending &&
+                          revealPairingMutation.variables?.id === row.id
+                        }
+                        onClick={() => revealPairingMutation.mutate(row)}
                       >
                         {translate('ui.repl_view_code')}
                       </Button>
@@ -1081,7 +1118,7 @@ export default function DatabaseReplicationPanel({
                         danger
                         size="small"
                         style={{ padding: 0 }}
-                        disabled={!data.running}
+                        disabled={!isAdmin || !data.running}
                         loading={
                           actionMutation.isPending &&
                           actionMutation.variables?.channel === row.channel &&
@@ -2018,6 +2055,15 @@ export default function DatabaseReplicationPanel({
                 {activeTokenEntry.databases?.length
                   ? activeTokenEntry.databases.join(', ')
                   : translate('ui.repl_sync_all_dbs')}
+              </Descriptions.Item>
+              <Descriptions.Item label={translate('ui.repl_whitelist_ip')}>
+                <Space size={4} wrap>
+                  {(activeTokenEntry.allowedHost || '%')
+                    .split(',')
+                    .map((host) => (
+                      <Tag key={host}>{host.trim()}</Tag>
+                    ))}
+                </Space>
               </Descriptions.Item>
             </Descriptions>
           )}

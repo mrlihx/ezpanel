@@ -34,6 +34,7 @@ import {
 import { appSettingsModalStyles } from '../apps/ApplicationSettings';
 import DatabaseConnectionDetails from './DatabaseConnectionDetails';
 import DatabaseReplicationPanel from './DatabaseReplicationPanel';
+import RedisReplicationPanel from './RedisReplicationPanel';
 import { DatabaseSessionsPanel } from './DatabaseSessionsModal';
 
 const CodeEditor = lazy(() => import('../../components/CodeEditor'));
@@ -70,7 +71,7 @@ const sections: Record<string, Section[]> = {
     'slow',
     'binlog',
   ],
-  redis: ['service', 'performance', 'config', 'status', 'log'],
+  redis: ['service', 'performance', 'replication', 'config', 'status', 'log'],
   mongodb: ['service', 'options', 'config', 'log'],
   postgresql: [
     'service',
@@ -378,14 +379,25 @@ export default function DatabaseInstanceControl({
                   )}
                 </div>
               ) : section === 'replication' ? (
-                <DatabaseReplicationPanel
-                  id={instanceId}
-                  running={active}
-                  onChanged={() => {
-                    void client.invalidateQueries({ queryKey });
-                    onChanged();
-                  }}
-                />
+                engine === 'redis' ? (
+                  <RedisReplicationPanel
+                    id={instanceId}
+                    running={active}
+                    onChanged={() => {
+                      void client.invalidateQueries({ queryKey });
+                      onChanged();
+                    }}
+                  />
+                ) : (
+                  <DatabaseReplicationPanel
+                    id={instanceId}
+                    running={active}
+                    onChanged={() => {
+                      void client.invalidateQueries({ queryKey });
+                      onChanged();
+                    }}
+                  />
+                )
               ) : section === 'config' ? (
                 <Space
                   direction="vertical"

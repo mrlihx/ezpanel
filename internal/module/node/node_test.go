@@ -3,9 +3,12 @@ package node
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,9 +16,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,13 +36,13 @@ import (
 )
 
 type testEnv struct {
-	cfg      config.Config
-	db       *gorm.DB
-	authSvc  *auth.Service
-	mod      *Module
-	srv      *server.Server
-	cookie   *http.Cookie
-	origin   string
+	cfg     config.Config
+	db      *gorm.DB
+	authSvc *auth.Service
+	mod     *Module
+	srv     *server.Server
+	cookie  *http.Cookie
+	origin  string
 }
 
 func setupPanelEnv(t *testing.T, customRouter func(*gin.Engine, *gin.RouterGroup)) *testEnv {
@@ -203,9 +208,9 @@ func TestNodeAgentAuthAndAntiRecursion(t *testing.T) {
 
 	// With X-Panel-Node-Proxy: 1 -> bypasses EntryGuard, UA, SourceGuard.
 	w = doJSON(t, agent.srv, http.MethodGet, agent.origin+"/api/node-agent/summary", nil, nil, map[string]string{
-		"Authorization":     "Bearer " + rotateResp.Data.Token,
+		"Authorization":      "Bearer " + rotateResp.Data.Token,
 		"X-Panel-Node-Proxy": "1",
-		"User-Agent":        "MasterProxy/1.0",
+		"User-Agent":         "MasterProxy/1.0",
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("summary with node token failed: %d %s", w.Code, w.Body.String())
@@ -223,7 +228,7 @@ func TestNodeAgentAuthAndAntiRecursion(t *testing.T) {
 		{http.MethodGet, "/api/test-echo", map[string]string{"X-Panel-Node": "some-node"}},
 	} {
 		hdr := map[string]string{
-			"Authorization":     "Bearer " + rotateResp.Data.Token,
+			"Authorization":      "Bearer " + rotateResp.Data.Token,
 			"X-Panel-Node-Proxy": "1",
 		}
 		for k, v := range tc.hdr {
@@ -243,7 +248,7 @@ func TestNodeAgentAuthAndAntiRecursion(t *testing.T) {
 		t.Fatalf("update allowedIPs failed: %d %s", w.Code, w.Body.String())
 	}
 	w = doJSON(t, agent.srv, http.MethodGet, agent.origin+"/api/node-agent/summary", nil, nil, map[string]string{
-		"Authorization":     "Bearer " + rotateResp.Data.Token,
+		"Authorization":      "Bearer " + rotateResp.Data.Token,
 		"X-Panel-Node-Proxy": "1",
 	})
 	if w.Code == http.StatusOK {
@@ -259,7 +264,7 @@ func TestNodeAgentAuthAndAntiRecursion(t *testing.T) {
 		t.Fatalf("disable failed: %d", w.Code)
 	}
 	w = doJSON(t, agent.srv, http.MethodGet, agent.origin+"/api/node-agent/summary", nil, nil, map[string]string{
-		"Authorization":     "Bearer " + rotateResp.Data.Token,
+		"Authorization":      "Bearer " + rotateResp.Data.Token,
 		"X-Panel-Node-Proxy": "1",
 	})
 	if w.Code == http.StatusOK {
@@ -1149,5 +1154,453 @@ func TestRemoteProxyPhpMyAdminRoutingAndCookies(t *testing.T) {
 	}
 	if payload.Data.Cookies != "phpMyAdmin=pma_sess_1" {
 		t.Fatalf("expected only phpMyAdmin cookie forwarded, got %q", payload.Data.Cookies)
+	}
+}
+
+func TestMixedNodeVersionsGateOnlyRequiredRoles(t *testing.T) {
+	master := setupPanelEnv(t, nil)
+	versions := map[string][]string{
+		"legacy":   {"node-proxy-v1"},
+		"previous": {"node-proxy-v1", nodeCapabilityFileTransfer, nodeCapabilityRedisReplication},
+		"current":  {"node-proxy-v1", nodeCapabilityFileTransfer, nodeCapabilityRedisReplication, nodeCapabilityRedisJoinPreflight},
+	}
+	ids := make(map[string]string, len(versions))
+	token, err := store.Encrypt(master.cfg.Current().AESKey, "test-node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for version, capabilities := range versions {
+		agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/node-agent/summary" || r.Method != http.MethodGet {
+				t.Errorf("capability check made an unexpected request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "data": SummarySnapshot{PanelVersion: version, Capabilities: capabilities},
+			})
+		}))
+		t.Cleanup(agent.Close)
+		node := Node{ID: store.ID(), Name: version, Endpoint: agent.URL, TokenEnc: token, TLSMode: TLSModeSystem}
+		if err := master.db.Create(&node).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids[version] = node.ID
+	}
+	for _, tc := range []struct {
+		version, capability string
+		wantError           bool
+	}{
+		{"legacy", nodeCapabilityFileTransfer, true},
+		{"previous", nodeCapabilityFileTransfer, false},
+		{"previous", nodeCapabilityRedisReplication, false},
+		{"previous", nodeCapabilityRedisJoinPreflight, true},
+		{"current", nodeCapabilityRedisJoinPreflight, false},
+	} {
+		t.Run(tc.version+"/"+tc.capability, func(t *testing.T) {
+			err := master.mod.requireNodeCapabilities(t.Context(), []string{localNodeID, ids[tc.version]}, tc.capability, "测试操作", localAuthSnapshot{})
+			if (err != nil) != tc.wantError || err != nil && !strings.Contains(err.Error(), tc.version) {
+				t.Fatalf("unexpected mixed node result: %v", err)
+			}
+		})
+	}
+}
+
+func TestCallNodeJSONHandlesHTTPErrorWithZeroCodeEnvelope(t *testing.T) {
+	master := setupPanelEnv(t, nil)
+	token, err := store.Encrypt(master.cfg.Current().AESKey, "test-node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/proxy-403":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Forbidden"}`))
+		case "/api-conflict":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"code":409,"msg":"already exists"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":0,"data":{"ok":true}}`))
+		}
+	}))
+	defer agent.Close()
+	n := Node{ID: store.ID(), Name: "rpc-err-node", Endpoint: agent.URL, TokenEnc: token, TLSMode: TLSModeSystem}
+	if err := master.db.Create(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := master.mod.callNodeJSON(t.Context(), n.ID, http.MethodGet, "/proxy-403", nil, localAuthSnapshot{}, 5*time.Second, nil); err == nil {
+		t.Fatalf("expected error for HTTP 403 JSON response with code 0, got nil")
+	}
+
+	err = master.mod.callNodeJSON(t.Context(), n.ID, http.MethodGet, "/api-conflict", nil, localAuthSnapshot{}, 5*time.Second, nil)
+	var apiErr *nodeAPIError
+	if !errors.As(err, &apiErr) || apiErr.code != 409 {
+		t.Fatalf("expected nodeAPIError(409), got %v", err)
+	}
+}
+
+func TestAuthorizeRemoteRequestBlocksAdminTransferAndRedisPairing(t *testing.T) {
+	nonAdmin := auth.Session{
+		Token: "session-token",
+		User: store.User{
+			ID:          2,
+			Username:    "operator",
+			Role:        "user",
+			Permissions: "file,database,node",
+		},
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+		allow  bool
+	}{
+		{http.MethodPost, "/api/files/transfer/staging", false},
+		{http.MethodPatch, "/api/files/transfer/staging/abc", false},
+		{http.MethodDelete, "/api/files/transfer/staging/abc", false},
+		{http.MethodPost, "/api/files/transfer/destination", false},
+		{http.MethodPost, "/api/files/transfer/empty-file", false},
+		{http.MethodPost, "/api/files/transfer/preview", true},
+		{http.MethodPost, "/api/db/instances/redis/default/replication/pair", false},
+		{http.MethodPost, "/api/db/instances/redis/default/replication/pair/reveal", false},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(tc.method, tc.path, nil)
+		got := authorizeRemoteRequest(c, nonAdmin, tc.path)
+		if got != tc.allow {
+			t.Errorf("authorizeRemoteRequest(%s %s) = %v, want %v", tc.method, tc.path, got, tc.allow)
+		}
+	}
+}
+
+func TestReplicationSuggestedIP(t *testing.T) {
+	for _, tc := range []struct {
+		name, engine, endpoint string
+		ips                    []string
+		want                   string
+	}{
+		{"configured VPN", "redis", "100.64.10.1", []string{"192.168.10.10"}, "100.64.10.1"},
+		{"Redis skips public IP", "redis", "panel.example", []string{"203.0.113.10", "10.2.3.4"}, "10.2.3.4"},
+		{"Redis multiple private IPs", "redis", "panel.example", []string{"10.2.3.4", "10.2.3.5"}, ""},
+		{"Redis public only", "redis", "203.0.113.10", []string{"203.0.113.10"}, ""},
+		{"MySQL public before VPC", "mysql", "panel.example", []string{"10.2.3.4", "203.0.113.10"}, "203.0.113.10"},
+		{"MySQL private only", "mysql", "panel.example", []string{"10.2.3.4"}, "10.2.3.4"},
+		{"MySQL keeps configured IP", "mysql", "10.2.3.4", []string{"203.0.113.10"}, "10.2.3.4"},
+		{"No IP from older node", "mysql", "panel.example", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := replicationSuggestedIP(tc.engine, tc.endpoint, func() []string { return tc.ips })
+			if got != tc.want {
+				t.Fatalf("suggested IP = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReplicationOverviewUsesReportedNodeIPs(t *testing.T) {
+	master := setupPanelEnv(t, nil)
+	var overviewCalls atomic.Int32
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var data any
+		switch r.URL.Path {
+		case "/api/sysinfo/overview":
+			overviewCalls.Add(1)
+			data = map[string][]string{"ips": {"203.0.113.10", "10.2.3.4"}}
+		case "/api/software/mysql/instances", "/api/software/redis/instances":
+			data = map[string]any{"list": []map[string]any{{"id": "default", "running": true}}}
+		case "/api/db/instances/mysql/default/replication", "/api/db/instances/redis/default/replication":
+			data = map[string]any{}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data})
+	}))
+	t.Cleanup(agent.Close)
+	token, err := store.Encrypt(master.cfg.Current().AESKey, "test-node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := Node{
+		ID: store.ID(), Name: "agent",
+		Endpoint: strings.Replace(agent.URL, "127.0.0.1", "localhost", 1),
+		TokenEnc: token, TLSMode: TLSModeSystem,
+	}
+	if err := master.db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	res := doJSON(t, master.srv, http.MethodGet, master.origin+"/api/nodes/replication/overview", nil, master.cookie, nil)
+	var result struct {
+		Data struct {
+			Instances []replicationNodeInstance
+		}
+	}
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &result) != nil {
+		t.Fatalf("overview request failed: %d %s", res.Code, res.Body.String())
+	}
+	got := map[string]string{}
+	for _, inst := range result.Data.Instances {
+		if inst.NodeID == node.ID {
+			got[inst.Engine] = inst.SuggestedHost
+		}
+	}
+	if got["mysql"] != "203.0.113.10" || got["redis"] != "10.2.3.4" || overviewCalls.Load() != 1 {
+		t.Fatalf("suggestions %v, overview fetches %d", got, overviewCalls.Load())
+	}
+}
+
+func TestReplicationOverviewScopesReplicaLinksToManagedNodes(t *testing.T) {
+	replicaStatus := map[string]gin.H{
+		"mysql": {"replicas": []gin.H{
+			{"channel": "external", "sourceHost": "10.0.2.10", "sourcePort": 3306},
+			{"channel": "local", "sourceHost": "10.0.3.20", "sourcePort": 3307},
+		}},
+		"redis": {"role": "slave", "stateKnown": true, "running": true, "masterHost": "10.0.2.10", "masterPort": 6379},
+	}
+	replicaIPs := []string{"10.0.2.20", "10.0.3.20"}
+	statusHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var data any
+		switch r.URL.Path {
+		case "/api/sysinfo/overview":
+			data = gin.H{"ips": replicaIPs}
+		case "/api/software/mysql/instances", "/api/software/redis/instances":
+			data = gin.H{"list": []gin.H{{"id": "default", "running": true}}}
+		case "/api/db/instances/mysql/default/replication":
+			data = replicaStatus["mysql"]
+		case "/api/db/instances/redis/default/replication":
+			data = replicaStatus["redis"]
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gin.H{"code": 0, "data": data})
+	})
+	worker := setupPanelEnv(t, func(_ *gin.Engine, g *gin.RouterGroup) {
+		g.GET("/api/db/instances/:engine/default/replication", gin.WrapH(statusHandler))
+	})
+	worker.mod.SetLocalHandler(statusHandler)
+	readLinks := func(panel *testEnv) []replicationLinkItem {
+		t.Helper()
+		res := doJSON(t, panel.srv, http.MethodGet, panel.origin+"/api/nodes/replication/overview", nil, panel.cookie, nil)
+		var payload struct {
+			Code int
+			Data struct {
+				Links []replicationLinkItem
+			}
+		}
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &payload) != nil || payload.Code != 0 {
+			t.Fatalf("overview request failed: %d %s", res.Code, res.Body.String())
+		}
+		return payload.Data.Links
+	}
+	if links := readLinks(worker); len(links) != 1 || links[0].Channel != "local" || links[0].PrimaryNodeID != localNodeID {
+		t.Fatalf("worker overview should only list the same-node link: %+v", links)
+	}
+	for _, engine := range []string{"mysql", "redis"} {
+		res := doJSON(t, worker.srv, http.MethodGet, worker.origin+"/api/db/instances/"+engine+"/default/replication", nil, worker.cookie, nil)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "10.0.2.10") {
+			t.Fatalf("instance settings should still show the external primary: %d %s", res.Code, res.Body.String())
+		}
+	}
+
+	agent := httptest.NewTLSServer(statusHandler)
+	t.Cleanup(agent.Close)
+	controller := setupPanelEnv(t, nil)
+	token, err := store.Encrypt(controller.cfg.Current().AESKey, "test-node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := Node{ID: store.ID(), Name: "worker", Endpoint: agent.URL, TokenEnc: token, TLSMode: TLSModePin, CertFingerprint: FormatCertFingerprint(agent.Certificate())}
+	if err := controller.db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	links := readLinks(controller)
+	if len(links) != 3 || links[0].Channel != "external" || links[2].Engine != "redis" {
+		t.Fatalf("controller overview should retain managed worker links: %+v", links)
+	}
+}
+
+func TestMixedMySQLReplicationControlsAndLegacyPairing(t *testing.T) {
+	panel := setupPanelEnv(t, nil)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = io.WriteString(gz, `{"v":1,"h":"10.1.2.3","p":3306,"u":"ezrepl_fixture","pw":"replication-secret","ca":"fixture-ca","dbs":["shop"],"accounts":[{"password":"app-secret"}]}`)
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacyToken := "EZREPL1:" + base64.RawURLEncoding.EncodeToString(buf.Bytes())
+	var calls atomic.Int32
+	makeAgent := func(current, tls bool) *httptest.Server {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var data any
+			switch r.URL.Path {
+			case "/api/node-agent/summary":
+				summary := SummarySnapshot{PanelVersion: "legacy"}
+				if current {
+					summary.Capabilities = []string{nodeCapabilityMySQLScopedControl}
+				}
+				data = summary
+			case "/api/db/instances/mysql/default/replication/action":
+				calls.Add(1)
+			case "/api/db/instances/mysql/default/replication":
+				data = gin.H{"primary": gin.H{"entries": []gin.H{{"id": "pair", "token": legacyToken}}}}
+			default:
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(gin.H{"code": 0, "data": data})
+		})
+		if tls {
+			return httptest.NewTLSServer(handler)
+		}
+		return httptest.NewServer(handler)
+	}
+	bearer, err := store.Encrypt(panel.cfg.Current().AESKey, "test-node-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyID string
+	for i, tc := range []struct {
+		current, https, insecure bool
+		channel                  string
+		allowed                  bool
+	}{
+		{channel: "named"},
+		{https: true, insecure: true, channel: "named"},
+		{https: true},
+		{https: true, channel: "named", allowed: true},
+		{current: true, https: true, allowed: true},
+	} {
+		agent := makeAgent(tc.current, tc.https)
+		t.Cleanup(agent.Close)
+		node := Node{ID: store.ID(), Name: fmt.Sprintf("fixture-%d", i), Endpoint: agent.URL, TokenEnc: bearer, TLSMode: TLSModeSystem}
+		if tc.https {
+			node.TLSMode = TLSModePin
+			node.CertFingerprint = FormatCertFingerprint(agent.Certificate())
+		}
+		if tc.insecure {
+			node.TLSMode = TLSModeInsecure
+			node.CertFingerprint = ""
+		}
+		if err := panel.db.Create(&node).Error; err != nil {
+			t.Fatal(err)
+		}
+		if tc.https && !tc.current && !tc.insecure {
+			legacyID = node.ID
+		}
+		before := calls.Load()
+		w := doJSON(t, panel.srv, http.MethodPost, panel.origin+"/api/nodes/replication/action",
+			gin.H{"engine": "mysql", "nodeId": node.ID, "instance": "default", "action": "stop", "channel": tc.channel}, panel.cookie, nil)
+		if (w.Code == http.StatusOK) != tc.allowed || (calls.Load() > before) != tc.allowed {
+			t.Fatalf("unexpected control result for %+v: %d %s", tc, w.Code, w.Body.String())
+		}
+	}
+	path := panel.origin + "/api/db/instances/mysql/default/replication"
+	headers := map[string]string{"X-Panel-Node": legacyID}
+	status := doJSON(t, panel.srv, http.MethodGet, path, nil, panel.cookie, headers)
+	if status.Code != http.StatusOK || strings.Contains(status.Body.String(), legacyToken) || !strings.Contains(status.Body.String(), `"hasToken":true`) {
+		t.Fatalf("legacy metadata leaks credentials or lost reveal availability: %d %s", status.Code, status.Body.String())
+	}
+	reveal := doJSON(t, panel.srv, http.MethodPost, path+"/pair/pair/reveal", nil, panel.cookie, headers)
+	var reply struct{ Data struct{ Token string } }
+	if err := json.Unmarshal(reveal.Body.Bytes(), &reply); reveal.Code != http.StatusOK || err != nil || reply.Data.Token == "" {
+		t.Fatalf("cannot reveal sanitized legacy pairing: %d %s", reveal.Code, reveal.Body.String())
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(reply.Data.Token, "EZREPL1:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	clear, err := io.ReadAll(reader)
+	if err != nil || bytes.Contains(clear, []byte("app-secret")) || !bytes.Contains(clear, []byte("replication-secret")) {
+		t.Fatal("legacy token must retain only replication credentials")
+	}
+}
+
+func TestRedisReplicationDeletionPreservesPairingSemantics(t *testing.T) {
+	panel := setupPanelEnv(t, nil)
+	var calls []string
+	panel.mod.SetLocalHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		var data any
+		switch r.URL.Path {
+		case "/api/db/instances/redis/replica/replication":
+			data = gin.H{"configuredReplicaHost": "10.0.0.10", "configuredReplicaPort": 6379}
+		}
+		_ = json.NewEncoder(w).Encode(gin.H{"code": 0, "data": data})
+	}))
+	binding := replicationBinding{PrimaryNode: localNodeID, PrimaryInstance: "primary", PrimaryHost: "10.0.0.10", PrimaryPort: 6379, PairRef: "saved"}
+	if err := panel.mod.saveReplicationBinding(t.Context(), "redis", localNodeID, "replica", "", binding); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"stop", "start", "promote"} {
+		res := doJSON(t, panel.srv, http.MethodPost, panel.origin+"/api/nodes/replication/action",
+			gin.H{"engine": "redis", "nodeId": localNodeID, "instance": "replica", "action": action}, panel.cookie, nil)
+		if action != "promote" {
+			if res.Code != http.StatusBadRequest || len(calls) != 0 {
+				t.Fatalf("Redis %s unexpectedly reached the service: %d %v", action, res.Code, calls)
+			}
+			continue
+		}
+		var reply apiEnvelope
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &reply) != nil || reply.Code != 0 {
+			t.Fatalf("%s failed: %d %s", action, res.Code, res.Body.String())
+		}
+	}
+	want := []string{
+		"GET /api/db/instances/redis/replica/replication",
+		"DELETE /api/db/instances/redis/primary/replication/pair/replicas/saved",
+		"POST /api/db/instances/redis/replica/replication/promote",
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("operations = %v, want %v", calls, want)
+	}
+	current, err := panel.mod.loadReplicationBinding(t.Context(), replicationBindingKey("redis", localNodeID, "replica", ""))
+	if err != nil || current.PairRef != "" {
+		t.Fatalf("replication binding was not removed: %+v, %v", current, err)
+	}
+}
+
+func TestDeleteLegacyMySQLReplicationMatchesPrimaryAndAccount(t *testing.T) {
+	panel := setupPanelEnv(t, nil)
+	var deletes []string
+	panel.mod.SetLocalHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var data any
+		switch r.URL.Path {
+		case "/api/db/instances/mysql/replica/replication":
+			data = gin.H{"running": true, "replicas": []gin.H{{
+				"channel": "replica", "sourceHost": "db.example.test", "sourcePort": 3306, "sourceUser": "pair-user",
+			}}}
+		case "/api/software/mysql/instances":
+			data = gin.H{"list": []gin.H{{"id": "primary", "running": true, "port": 3306}}}
+		case "/api/db/instances/mysql/primary/replication":
+			data = gin.H{"primary": gin.H{"entries": []gin.H{
+				{"id": "unrelated", "name": "node-local", "host": "db.example.test", "port": 3306, "username": "other-user"},
+				{"id": "expected", "name": "node-local", "host": "db.example.test", "port": 3306, "username": "pair-user"},
+			}}}
+		default:
+			deletes = append(deletes, r.Method+" "+r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(gin.H{"code": 0, "data": data})
+	}))
+	res := doJSON(t, panel.srv, http.MethodPost, panel.origin+"/api/nodes/replication/action",
+		gin.H{"engine": "mysql", "nodeId": localNodeID, "instance": "replica", "action": "delete", "channel": "replica", "primaryNodeId": localNodeID}, panel.cookie, nil)
+	var reply apiEnvelope
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &reply) != nil || reply.Code != 0 {
+		t.Fatalf("delete failed: %d %s", res.Code, res.Body.String())
+	}
+	want := []string{"DELETE /api/db/instances/mysql/primary/replication/pair/expected", "POST /api/db/instances/mysql/replica/replication/action"}
+	if !slices.Equal(deletes, want) {
+		t.Fatalf("cleanup = %v, want %v", deletes, want)
 	}
 }

@@ -76,14 +76,6 @@ export type DBUser = {
   grants: string[];
   editable: boolean;
 };
-export type Backup = {
-  id: string;
-  serverId: string | null;
-  serverName: string;
-  database: string;
-  size: number;
-  createdAt: string;
-};
 export type DBEnv = {
   application: Application;
   localType: 'mysql' | 'mariadb' | null;
@@ -248,7 +240,7 @@ export type MySQLPrimaryEntry = {
   allowedHost?: string;
   username: string;
   databases?: string[];
-  token: string;
+  hasToken?: boolean;
   active: boolean;
   createdAt: string;
 };
@@ -517,6 +509,131 @@ export const deleteMySQLPairingEntry = (instanceId: string, pairId: string) =>
   request<MySQLReplicationState>(
     `${mysqlReplicationPath(instanceId)}/pair/${encodeURIComponent(pairId)}`,
     { method: 'DELETE' },
+  );
+
+export const revealMySQLPairingToken = (instanceId: string, pairId: string) =>
+  request<{ token: string }>(
+    `${mysqlReplicationPath(instanceId)}/pair/${encodeURIComponent(pairId)}/reveal`,
+    { method: 'POST' },
+  );
+
+export type RedisReplicaPeer = {
+  id: string;
+  ip: string;
+  port: number;
+  state: string;
+  offset: number;
+  lag: number;
+};
+
+export type RedisReplicationStatus = {
+  instance: string;
+  running: boolean;
+  port: number;
+  remoteAccess: boolean;
+  passwordConfigured: boolean;
+  role: string;
+  stateKnown: boolean;
+  statusError?: string;
+  connectedSlaves: number;
+  slaves: RedisReplicaPeer[];
+  masterHost?: string;
+  masterPort?: number;
+  masterLinkStatus?: string;
+  masterLastIOSeconds: number;
+  masterSyncInProgress: boolean;
+  masterReplOffset: number;
+  slaveReplOffset: number;
+  slaveReadOnly: boolean;
+  configuredReplicaHost?: string;
+  configuredReplicaPort?: number;
+  hasSavedPairing: boolean;
+  savedPairingHost?: string;
+  savedPairingPort?: number;
+};
+
+const redisReplicationPath = (instanceId: string) =>
+  `/api/db/instances/redis/${encodeURIComponent(instanceId)}/replication`;
+
+export const redisReplicationStatus = (
+  instanceId: string,
+  signal?: AbortSignal,
+) =>
+  request<RedisReplicationStatus>(redisReplicationPath(instanceId), {
+    signal,
+    silentError: true,
+  });
+
+export const createRedisPairingToken = (
+  instanceId: string,
+  data: {
+    host: string;
+    port?: number;
+    enableRemoteAccess?: boolean;
+    replicaIps?: string[];
+  },
+) =>
+  request<{ token: string; host: string; port: number; hasPassword: boolean }>(
+    `${redisReplicationPath(instanceId)}/pair`,
+    { method: 'POST', data },
+  );
+
+export const revealRedisPairingToken = (instanceId: string) =>
+  request<{ token: string }>(
+    `${redisReplicationPath(instanceId)}/pair/reveal`,
+    {
+      method: 'POST',
+    },
+  );
+
+export const inspectRedisPairingToken = (instanceId: string, token: string) =>
+  request<{ host: string; port: number; hasPassword: boolean }>(
+    `${redisReplicationPath(instanceId)}/inspect`,
+    { method: 'POST', data: { token } },
+  );
+
+export const joinRedisReplica = (
+  instanceId: string,
+  data: {
+    token?: string;
+    host?: string;
+    port?: number;
+    username?: string;
+    password?: string;
+    readOnly?: boolean;
+    replaceData?: boolean;
+  },
+) =>
+  request<RedisReplicationStatus>(`${redisReplicationPath(instanceId)}/join`, {
+    method: 'POST',
+    data,
+  });
+
+export const setRedisReplicaReadOnly = (
+  instanceId: string,
+  readOnly: boolean,
+) =>
+  request<RedisReplicationStatus>(
+    `${redisReplicationPath(instanceId)}/readonly`,
+    { method: 'PUT', data: { readOnly } },
+  );
+
+export const getRedisInstancePassword = (
+  instanceId: string,
+  signal?: AbortSignal,
+) =>
+  request<{ password: string }>(
+    `/api/db/instances/redis/${encodeURIComponent(instanceId)}/password`,
+    { signal },
+  );
+
+export const updateRedisInstancePassword = (
+  instanceId: string,
+  password: string,
+) =>
+  request<{ password: string }>(
+    `/api/db/instances/redis/${encodeURIComponent(instanceId)}/password`,
+    { method: 'PUT', data: { password } },
   );
 
 export const inspectMySQLPairingToken = (instanceId: string, token: string) =>

@@ -121,27 +121,28 @@ func contains(values []string, value string) bool {
 }
 
 type Manager struct {
-	cfg           config.Config
-	appCatalog    *catalog.Store
-	sourcesMu     sync.Mutex
-	sourceCache   map[string]versionCache
-	refreshMu     sync.Mutex
-	refreshLocks  map[string]*sync.Mutex
-	ReadFile      func(string) ([]byte, error)
-	LookPath      func(string) (string, error)
-	Run           func(context.Context, time.Duration, []string, string, ...string) (executor.Result, error)
-	Stream        func(context.Context, time.Duration, []string, func(string), string, ...string) (executor.Result, error)
-	mu            sync.Mutex
-	installing    map[string]bool
-	packageLock   chan struct{}
-	lastAptUpdate time.Time
-	detectMu      sync.Mutex
-	detectCached  bool
-	detectSys     System
-	services      map[string]bool
-	syncDBPort     func(context.Context, string, string, int, bool) error
-	onMySQLStarted func(context.Context, string)
-	systemdDir     string
+	cfg                      config.Config
+	appCatalog               *catalog.Store
+	sourcesMu                sync.Mutex
+	sourceCache              map[string]versionCache
+	refreshMu                sync.Mutex
+	refreshLocks             map[string]*sync.Mutex
+	ReadFile                 func(string) ([]byte, error)
+	LookPath                 func(string) (string, error)
+	Run                      func(context.Context, time.Duration, []string, string, ...string) (executor.Result, error)
+	Stream                   func(context.Context, time.Duration, []string, func(string), string, ...string) (executor.Result, error)
+	mu                       sync.Mutex
+	installing               map[string]bool
+	packageLock              chan struct{}
+	lastAptUpdate            time.Time
+	detectMu                 sync.Mutex
+	detectCached             bool
+	detectSys                System
+	services                 map[string]bool
+	syncDBPort               func(context.Context, string, string, int, bool, string, bool) error
+	removeDBReplicationPeers func(context.Context, string, string) error
+	onMySQLStarted           func(context.Context, string)
+	systemdDir               string
 }
 
 func (m *Manager) systemdUnitDir() string {
@@ -170,8 +171,11 @@ func (m *Manager) acquirePackageLock(ctx context.Context) (func(), error) {
 
 func (m *Manager) Configure(c config.Config)        { m.cfg = c }
 func (m *Manager) SetCatalog(source *catalog.Store) { m.appCatalog = source }
-func (m *Manager) SetDatabasePortSync(sync func(context.Context, string, string, int, bool) error) {
+func (m *Manager) SetDatabasePortSync(sync func(context.Context, string, string, int, bool, string, bool) error) {
 	m.syncDBPort = sync
+}
+func (m *Manager) SetDatabaseReplicationPeerRemoval(remove func(context.Context, string, string) error) {
+	m.removeDBReplicationPeers = remove
 }
 func (m *Manager) SetMySQLPostStartHook(fn func(context.Context, string)) {
 	m.onMySQLStarted = fn
@@ -614,7 +618,7 @@ func (m *Manager) Install(ctx context.Context, id string, onLine func(string)) (
 		return m.installSyncthing(ctx, "", false, onLine)
 	}
 	if id == "cloudflared" {
-		return m.installCloudflared(ctx, "", false, onLine)
+		return m.installCloudflared(ctx, "", onLine)
 	}
 	if id == "tailscale" {
 		return m.installTailscale(ctx, "", false, onLine)

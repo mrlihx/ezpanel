@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"ezpanel/internal/localize"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -389,6 +391,7 @@ func (c *huaweiCloudClient) ListRecords(ctx context.Context, zone HostedDomain) 
 				Type:      recType,
 				Line:      hwDisplayLine(r.Line),
 				Value:     val,
+				Values:    r.Records,
 				MX:        mx,
 				TTL:       r.TTL,
 				Remark:    r.Description,
@@ -403,6 +406,20 @@ func (c *huaweiCloudClient) ListRecords(ctx context.Context, zone HostedDomain) 
 	return out, nil
 }
 
+func hwRecordValues(recType string, rec DNSRecordInput) []string {
+	if len(rec.Values) == 0 {
+		return []string{hwFormatRecordValue(recType, rec.Value, rec.MX)}
+	}
+	values := make([]string, 0, len(rec.Values))
+	for _, value := range rec.Values {
+		formatted := hwFormatRecordValue(recType, value, rec.MX)
+		if !slices.Contains(values, formatted) {
+			values = append(values, formatted)
+		}
+	}
+	return values
+}
+
 func (c *huaweiCloudClient) CreateRecord(ctx context.Context, zone HostedDomain, rec DNSRecordInput) (DNSRecord, error) {
 	zoneID, err := c.resolveZoneID(ctx, zone)
 	if err != nil {
@@ -414,10 +431,11 @@ func (c *huaweiCloudClient) CreateRecord(ctx context.Context, zone HostedDomain,
 		ttl = 300
 	}
 	line := hwNormalizeLine(rec.Line)
+	values := hwRecordValues(recType, rec)
 	body := map[string]any{
 		"name":        hwFQDN(rec.Host, zone.Domain),
 		"type":        recType,
-		"records":     []string{hwFormatRecordValue(recType, rec.Value, rec.MX)},
+		"records":     values,
 		"ttl":         ttl,
 		"line":        line,
 		"description": strings.TrimSpace(rec.Remark),
@@ -435,13 +453,15 @@ func (c *huaweiCloudClient) CreateRecord(ctx context.Context, zone HostedDomain,
 			status = "disabled"
 		}
 	}
+	value, mx := hwParseRecordValue(recType, values[0])
 	return DNSRecord{
 		ID:     resp.ID,
 		Host:   normalizeTCHost(rec.Host, zone.Domain),
 		Type:   recType,
 		Line:   hwDisplayLine(line),
-		Value:  strings.TrimSpace(rec.Value),
-		MX:     rec.MX,
+		Value:  value,
+		Values: values,
+		MX:     mx,
 		TTL:    ttl,
 		Remark: strings.TrimSpace(rec.Remark),
 		Status: status,
@@ -458,14 +478,32 @@ func (c *huaweiCloudClient) UpdateRecord(ctx context.Context, zone HostedDomain,
 	if ttl <= 0 {
 		ttl = 300
 	}
+	path := "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(recordID)
+	var current struct {
+		Type    string   `json:"type"`
+		Records []string `json:"records"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, nil, &current); err != nil {
+		return DNSRecord{}, err
+	}
+	values := hwRecordValues(recType, rec)
+	if rec.PreviousValues != nil {
+		if !slices.Equal(rec.PreviousValues, current.Records) {
+			return DNSRecord{}, errors.New("华为云记录值已变化，请同步解析记录后重试")
+		}
+	} else if len(current.Records) > 1 {
+		if len(rec.Values) > 0 || recType != current.Type || values[0] != current.Records[0] {
+			return DNSRecord{}, errors.New("请同步解析记录后编辑完整的华为云记录集")
+		}
+		values = current.Records
+	}
 	body := map[string]any{
 		"name":        hwFQDN(rec.Host, zone.Domain),
 		"type":        recType,
-		"records":     []string{hwFormatRecordValue(recType, rec.Value, rec.MX)},
+		"records":     values,
 		"ttl":         ttl,
 		"description": strings.TrimSpace(rec.Remark),
 	}
-	path := "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(recordID)
 	if err := c.do(ctx, http.MethodPut, path, nil, body, nil); err != nil {
 		return DNSRecord{}, err
 	}
@@ -473,13 +511,15 @@ func (c *huaweiCloudClient) UpdateRecord(ctx context.Context, zone HostedDomain,
 	if strings.EqualFold(rec.Status, "disabled") {
 		status = "disabled"
 	}
+	value, mx := hwParseRecordValue(recType, values[0])
 	return DNSRecord{
 		ID:     recordID,
 		Host:   normalizeTCHost(rec.Host, zone.Domain),
 		Type:   recType,
 		Line:   hwDisplayLine(hwNormalizeLine(rec.Line)),
-		Value:  strings.TrimSpace(rec.Value),
-		MX:     rec.MX,
+		Value:  value,
+		Values: values,
+		MX:     mx,
 		TTL:    ttl,
 		Remark: strings.TrimSpace(rec.Remark),
 		Status: status,

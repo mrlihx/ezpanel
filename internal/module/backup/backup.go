@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -129,7 +130,7 @@ func (m *Module) CheckStorage(id string) error {
 }
 
 // MoveToStorage 将中转归档上传并更新备份记录。
-func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupRoot string, keepLocal bool, log *task.Log) (err error) {
+func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupRoot string, keepLocal bool, log *task.Log) error {
 	if storageID == "local" || storageID == "" {
 		return nil
 	}
@@ -140,18 +141,6 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 	var row record
 	if err := m.db.Table(table).First(&row, "id = ?", id).Error; err != nil {
 		return err
-	}
-	if !keepLocal {
-		// 仅远程备份在上传失败时也清除未发布的本地记录。
-		defer func() {
-			cleanup := os.Remove(row.FilePath)
-			if cleanup != nil && !os.IsNotExist(cleanup) {
-				err = errors.Join(err, localize.Wrap("error.failed_to_clean_up_the_local_staging", 0, cleanup))
-			} else {
-				log.Event(localize.New("task.removed_local_staging_files"))
-			}
-			err = errors.Join(err, m.db.Table(table).Where("id = ? AND storage_type = ?", id, "local").Delete(&record{}).Error)
-		}()
 	}
 	if m.remote == nil {
 		return localize.Error("error.remote_backup_storage_not_available")
@@ -171,22 +160,59 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 	defer file.Close()
 	name := m.StorageName(storageID)
 	var channel backupChannel
-	if m.db.Select("protocol", "endpoint", "fingerprint").First(&channel, "id = ?", storageID).Error == nil {
-		protocol := strings.ToUpper(channel.Protocol)
-		switch {
-		case channel.Protocol == "webdav":
-			protocol = "WebDAV"
-		case channel.Protocol == "s3":
-			protocol = "S3"
-		case strings.HasPrefix(channel.Protocol, PluginProtocolPrefix):
-			protocol = "插件"
-		}
-		name = protocol + " 存储「" + name + "」"
+	if err := m.db.WithContext(ctx).First(&channel, "id = ?", storageID).Error; err != nil {
+		return err
 	}
+	protocol := strings.ToUpper(channel.Protocol)
+	switch {
+	case channel.Protocol == "webdav":
+		protocol = "WebDAV"
+	case channel.Protocol == "s3":
+		protocol = "S3"
+	case strings.HasPrefix(channel.Protocol, PluginProtocolPrefix):
+		protocol = "插件"
+	}
+	name = protocol + " 存储「" + name + "」"
 	log.Event(localize.New("task.zilong_uploading_present", fmt.Sprintf("%s", relative), fmt.Sprintf("%s", name)))
 	started := time.Now()
+	pending := backupTransfer{Kind: kind, ID: id, StorageID: storageID, Key: relative,
+		FilePath: row.FilePath, Size: row.Size, KeepLocal: keepLocal, CreatedAt: started}
+	if err := m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current backupChannel
+		if err := tx.First(&current, "id = ?", storageID).Error; err != nil {
+			return err
+		}
+		pending.Location = current.backupLocation()
+		raw, err := json.Marshal(pending)
+		if err != nil {
+			return err
+		}
+		return tx.Save(&store.Setting{Key: pending.settingKey(), Value: string(raw)}).Error
+	}); err != nil {
+		return err
+	}
+	ctx = context.WithValue(ctx, multipartJournalKey{}, func(uploadID string) error {
+		pending.UploadID = uploadID
+		return m.saveBackupTransfer(ctx, pending)
+	})
 	key, err := m.remote.Upload(ctx, storageID, relative, file)
 	if err != nil {
+		log.Event(localize.New("task.local_backup_retained", row.FilePath))
+		if !errors.Is(err, errS3CompleteUnknown) && !errors.Is(err, errS3AbortPending) {
+			err = errors.Join(err, m.db.Delete(&store.Setting{}, "key = ?", pending.settingKey()).Error)
+		}
+		return err
+	}
+	pending.Key, pending.Confirmed = key, true
+	if err := m.saveBackupTransfer(context.WithoutCancel(ctx), pending); err != nil {
+		log.Event(localize.New("task.local_backup_retained", row.FilePath))
+		return err
+	}
+	// 关闭本地文件后再发布和清理，便于失败时保留可下载的本地记录。
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := m.commitBackupTransfer(context.WithoutCancel(ctx), pending); err != nil {
 		return err
 	}
 	elapsed := time.Since(started)
@@ -199,14 +225,7 @@ func (m *Module) MoveToStorage(ctx context.Context, kind, id, storageID, backupR
 		destination = path.Join("/", endpoint.Path, key)
 	}
 	log.Event(localize.New("task.uploaded_to_in_seconds_mib_s_average", fmt.Sprintf("%s", name), fmt.Sprintf("%s", destination), fmt.Sprintf("%.2f", elapsed.Seconds()), fmt.Sprintf("%.2f", speed)))
-	fields := map[string]any{"storage_type": "remote", "storage_id": storageID, "remote_key": key}
-	if !keepLocal {
-		fields["file_path"] = ""
-	}
-	if err = m.db.Table(table).Where("id = ?", id).Updates(fields).Error; err != nil {
-		_ = m.remote.Delete(ctx, storageID, key)
-		return err
-	}
+
 	if keepLocal {
 		log.Event(localize.New("task.local_backup_retained", row.FilePath))
 	}

@@ -679,8 +679,11 @@ func (m *Manager) dockerService(ctx context.Context, id, action string) (State, 
 			args = []string{"rm", "-f", args[1]}
 		}
 		_, err = m.docker(ctx, 60*time.Second, args...)
+		if err == nil && action == "remove" && id == "redis" {
+			err = m.removeRedisReplicationTLSPort(ctx, "default")
+		}
 		if err == nil && action == "remove" && IsDatabaseContainer(id) && m.syncDBPort != nil {
-			err = m.syncDBPort(ctx, id, "default", 0, false)
+			err = m.syncDBPort(ctx, id, "default", 0, false, "", false)
 		}
 		if err == nil && action == "remove" && IsPHP(id) {
 			m.RemovePHPCLIWrapper(ctx, id)

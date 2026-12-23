@@ -77,7 +77,11 @@ func (m *Module) CallBackupProvider(ctx context.Context, id, operation string, i
 	}
 	finish := func() { <-run.backupSlots; stop(); cancel() }
 	data, _ := json.Marshal(input)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/%s%s", run.port, storageCallback, operation), source)
+	var reqBody io.Reader = source
+	if reqBody != nil {
+		reqBody = io.NopCloser(reqBody)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/%s%s", run.port, storageCallback, operation), reqBody)
 	if err != nil {
 		finish()
 		return nil, err

@@ -2,9 +2,34 @@ package database
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestReplicaControlsScopeDefaultChannelInEveryDialect(t *testing.T) {
+	for _, test := range []struct {
+		action, modifier, legacy string
+	}{
+		{"START", "", "START SLAVE ''"},
+		{"STOP", "", "STOP SLAVE ''"},
+		{"RESET", " ALL", "RESET SLAVE '' ALL"},
+		{"STOP", " SQL_THREAD", "STOP SLAVE '' SQL_THREAD"},
+	} {
+		want := []string{
+			test.action + " REPLICA" + test.modifier + " FOR CHANNEL ''",
+			test.action + " SLAVE" + test.modifier + " FOR CHANNEL ''",
+			test.legacy,
+		}
+		if got := replicaControlSQL(test.action, "", test.modifier, true); !slices.Equal(got, want) {
+			t.Fatalf("MySQL default channel: got %v, want %v", got, want)
+		}
+		want[0], want[1] = want[1], want[0]
+		if got := replicaControlSQL(test.action, "", test.modifier, false); !slices.Equal(got, want) {
+			t.Fatalf("legacy default channel: got %v, want %v", got, want)
+		}
+	}
+}
 
 func TestBuildReplicationSourceSQL(t *testing.T) {
 	query84, args84, err := buildReplicationSourceSQL(mysqlReplicationSourceReq{
@@ -147,10 +172,6 @@ func TestMySQLPairingTokenRoundTripAndValidation(t *testing.T) {
 		CACert:    "-----BEGIN CERTIFICATE-----\nMII...\n-----END CERTIFICATE-----\n",
 		ServerID:  1,
 		Databases: []string{"shop", "blog", "shop"},
-		Accounts: []mysqlPairingDBAccount{
-			{Name: "shop", Username: "shop_user", Password: "ShopPass!1", Host: "127.0.0.1", Remark: "main shop"},
-			{Name: "mysql", Username: "bad", Password: "x"},
-		},
 	})
 	if err != nil {
 		t.Fatalf("encodeMySQLPairingToken: %v", err)
@@ -163,8 +184,7 @@ func TestMySQLPairingTokenRoundTripAndValidation(t *testing.T) {
 		t.Fatalf("decodeMySQLPairingToken: %v", err)
 	}
 	if decoded.Host != "192.168.10.97" || decoded.Port != 3306 || decoded.User != "ezrepl_abc123" ||
-		decoded.ServerID != 1 || len(decoded.Databases) != 2 || decoded.Databases[0] != "shop" || decoded.Databases[1] != "blog" ||
-		len(decoded.Accounts) != 1 || decoded.Accounts[0].Username != "shop_user" || decoded.Accounts[0].Password != "ShopPass!1" {
+		decoded.ServerID != 1 || len(decoded.Databases) != 2 || decoded.Databases[0] != "shop" || decoded.Databases[1] != "blog" {
 		t.Fatalf("unexpected decoded payload: %+v", decoded)
 	}
 
@@ -251,6 +271,14 @@ func TestMySQLMultiChannelHelpers(t *testing.T) {
 	if chRow.Channel != "ch_a1" || !chRow.Configured {
 		t.Fatalf("unexpected channel parse: %+v", chRow)
 	}
+	mariaRow := parseReplicaRowMap(map[string]string{
+		"connection_name": "maria_ch1",
+		"master_host":     "10.1.2.4",
+		"master_port":     "3306",
+	}, false)
+	if mariaRow.Channel != "maria_ch1" || !mariaRow.Configured {
+		t.Fatalf("unexpected MariaDB connection_name parse: %+v", mariaRow)
+	}
 
 	overlaps := findOverlappingChannelDBs([]MySQLReplicaStatus{
 		{Channel: "ch_a", ReplicateDoDBs: []string{"shop", "logs"}},
@@ -267,5 +295,15 @@ func TestMySQLMultiChannelHelpers(t *testing.T) {
 		if len(m) != 3 || m[1] == "" || m[2] == "" {
 			t.Fatalf("failed to parse master-data line: %s", sample)
 		}
+	}
+}
+
+func TestParseMySQLPairingSourceOutput(t *testing.T) {
+	data := "version\t5.7.44\nserver_uuid\tprimary-uuid\ngtid_executed\tuuid:1-3,\\nuuid2:1-2\n" +
+		"database\tinformation_schema\ndatabase\tshop\ndatabase\tinvalid.name\n"
+	version, vars, databases, err := parseMySQLPairingSourceOutput(data)
+	if err != nil || version != "5.7.44" || vars["server_uuid"] != "primary-uuid" ||
+		vars["gtid_executed"] != "uuid:1-3,\nuuid2:1-2" || len(databases) != 1 || databases[0] != "shop" {
+		t.Fatalf("unexpected native client output: %s, %v, %v, %v", version, vars, databases, err)
 	}
 }

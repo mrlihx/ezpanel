@@ -64,6 +64,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/instances/:engine/:instance/diagnostics/:view", m.databaseDiagnostics)
 	r.DELETE("/instances/:engine/:instance/diagnostics/:view", m.databaseDiagnostics)
 	m.mysqlReplicationRoutes(r)
+	m.redisReplicationRoutes(r)
 	r.GET("/columns", m.columns)
 	r.PUT("/columns", m.columns)
 	r.GET("/trash", m.trashList)

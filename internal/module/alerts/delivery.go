@@ -8,6 +8,7 @@ import (
 	"ezpanel/internal/store"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/quotedprintable"
 	"net"
@@ -525,7 +526,11 @@ func (m *Module) sendSystemNotice(ctx context.Context, ruleID string, channelIDs
 	for _, item := range items {
 		sendErr := m.send(ctx, item, title, message)
 		if logErr := m.writeDelivery(ruleID, title, item, sendErr); logErr != nil {
-			errs = append(errs, logErr)
+			if requireSelected {
+				slog.Warn("system notice delivery audit", "channel", item.ID, "error", logErr)
+			} else {
+				errs = append(errs, logErr)
+			}
 		}
 		if sendErr != nil {
 			errs = append(errs, sendErr)

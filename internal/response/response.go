@@ -22,6 +22,7 @@ const (
 	Conflict              = 1005
 	TooLarge              = 1006
 	RateLimited           = 1007
+	UploadTargetExists    = 1008
 	System                = 2001
 	PluginInvalid         = 3001
 	PluginConflict        = 3002
@@ -40,6 +41,7 @@ var failHTTPStatus = map[int]int{
 	Conflict:              409,
 	TooLarge:              413,
 	RateLimited:           429,
+	UploadTargetExists:    409,
 	System:                500,
 	PluginInvalid:         400,
 	PluginConflict:        409,

@@ -3,11 +3,13 @@ package website
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,51 +62,133 @@ func (m *Module) rotateManagedSiteLogs(ctx context.Context, now time.Time, daily
 	if len(sites) == 0 {
 		return nil
 	}
-	stamp := now.Format("20060102-150405")
-	stagedList := make([]stagedSiteLog, 0)
+	stamp := now.Format("20060102-150405.000000000")
+	var stagedList []stagedSiteLog
+	var stageErr error
+	dailyStamp := now.Format("20060102-")
+	dirs := make(map[string]bool)
 	for _, site := range sites {
 		logDir := filepath.Join(siteLogRoot, siteLogDirectory(site))
+		if dirs[logDir] {
+			continue
+		}
+		dirs[logDir] = true
 		for _, base := range []string{"access.log", "error.log"} {
 			full := filepath.Join(logDir, base)
-			info, err := os.Stat(full)
-			if err != nil || info.IsDir() || info.Size() == 0 {
+			files, err := filepath.Glob(full + ".rotating.*")
+			if err != nil {
+				stageErr = errors.Join(stageErr, err)
 				continue
 			}
-			if !dailyDue && info.Size() < siteLogMaxBytes {
-				continue
-			}
-			staged := full + ".rotating." + stamp
-			if err := os.Rename(full, staged); err != nil {
-				continue
-			}
-			stagedList = append(stagedList, stagedSiteLog{
-				src:    staged,
-				dst:    full + "." + stamp + ".gz",
-				dir:    logDir,
-				prefix: base + ".",
+			rotatedToday := slices.ContainsFunc(files, func(name string) bool {
+				return strings.HasPrefix(name, full+".rotating."+dailyStamp)
 			})
+			if dailyDue && !rotatedToday {
+				archives, err := filepath.Glob(full + "." + dailyStamp + "*.gz")
+				if err != nil {
+					stageErr = errors.Join(stageErr, err)
+				}
+				rotatedToday = len(archives) > 0
+			}
+			if info, err := os.Lstat(full); err == nil && info.Mode().IsRegular() && info.Size() > 0 &&
+				(dailyDue && !rotatedToday || info.Size() >= siteLogMaxBytes) {
+				staged := full + ".rotating." + stamp
+				if err := os.Rename(full, staged); err != nil {
+					stageErr = errors.Join(stageErr, err)
+					slog.Warn("runtime.site_log_stage_failed", "path", full, "error", err)
+				} else {
+					files = append(files, staged)
+				}
+			}
+			for _, staged := range files {
+				suffix := strings.TrimPrefix(staged, full+".rotating.")
+				if info, err := os.Lstat(staged); err == nil && info.Mode().IsRegular() {
+					stagedList = append(stagedList, stagedSiteLog{src: staged, dst: full + "." + suffix + ".gz", dir: logDir, prefix: base + "."})
+				}
+			}
 		}
 	}
 	if len(stagedList) == 0 {
-		return nil
+		return stageErr
 	}
-	reloadCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	reopenCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := m.reload(reloadCtx); err != nil {
-		slog.Warn("runtime.site_log_rotate_reload_failed", "error", err)
-		return err
+	if _, err := m.packages.OpenRestyCommand(reopenCtx, "-s", "reopen"); err != nil {
+		slog.Warn("runtime.site_log_rotate_reopen_failed", "error", err)
+		return errors.Join(stageErr, err)
 	}
-	go func(items []stagedSiteLog) {
-		for _, item := range items {
-			if err := gzipFile(item.src, item.dst); err != nil {
-				slog.Warn("runtime.site_log_gzip_failed", "path", item.src, "error", err)
+	// USR1 异步生效；仍有进程写入的归档留到下次检查。
+	openFiles, err := openRestyLogFiles(reopenCtx)
+	if err != nil {
+		slog.Warn("runtime.site_log_rotate_inspect_failed", "error", err)
+		return errors.Join(stageErr, err)
+	}
+	for _, item := range stagedList {
+		info, err := os.Stat(item.src)
+		if err != nil || slices.ContainsFunc(openFiles, func(f os.FileInfo) bool { return os.SameFile(f, info) }) {
+			continue
+		}
+		if err := gzipFile(item.src, item.dst); err != nil {
+			slog.Warn("runtime.site_log_gzip_failed", "path", item.src, "error", err)
+			continue
+		}
+		if err := os.Remove(item.src); err != nil {
+			slog.Warn("runtime.site_log_archive_remove_failed", "path", item.src, "error", err)
+			continue
+		}
+		pruneSiteLogArchives(item.dir, item.prefix)
+	}
+	return stageErr
+}
+
+func openRestyLogFiles(ctx context.Context) ([]os.FileInfo, error) {
+	procs, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	var files []os.FileInfo
+	for _, proc := range procs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, err := strconv.Atoi(proc.Name()); err != nil {
+			continue
+		}
+		dir := filepath.Join("/proc", proc.Name())
+		name, err := os.ReadFile(filepath.Join(dir, "comm"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch strings.TrimSpace(string(name)) {
+		case "nginx", "openresty":
+		default:
+			continue
+		}
+		fdDir := filepath.Join(dir, "fd")
+		entries, err := os.ReadDir(fdDir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, fd := range entries {
+			info, err := os.Stat(filepath.Join(fdDir, fd.Name()))
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			_ = os.Remove(item.src)
-			pruneSiteLogArchives(item.dir, item.prefix)
+			if err != nil {
+				return nil, err
+			}
+			if info.Mode().IsRegular() {
+				files = append(files, info)
+			}
 		}
-	}(stagedList)
-	return nil
+	}
+	return files, nil
 }
 
 func gzipFile(src, dst string) error {

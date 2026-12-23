@@ -114,7 +114,7 @@ func TestArchivedCronRunPreservesLogMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sqlDB.Close()
-	tasks, err := task.New(t.Context(), db, config.Config{InstallDir: dir})
+	tasks, err := task.New(t.Context(), db, config.Config{InstallDir: dir, TaskLogMaxBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}

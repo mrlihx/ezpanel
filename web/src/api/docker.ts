@@ -422,15 +422,22 @@ export type ComposeUpgradePreviewRow = {
 };
 
 export const composeUpgradePreview = (project: string, signal?: AbortSignal) =>
-  request<{ supported: boolean; list: ComposeUpgradePreviewRow[] }>(
+  request<{
+    supported: boolean;
+    list: ComposeUpgradePreviewRow[];
+    adminMigration?: { app: string; revision: string };
+  }>(
     `/api/docker/compose/projects/${encodeURIComponent(project)}/upgrade-preview`,
     { signal, silentError: true },
   );
 
-export const upgradeComposeProject = (project: string) =>
+export const upgradeComposeProject = (
+  project: string,
+  data?: { adminPassword: string; adminRevision: string },
+) =>
   request<{ taskId: string }>(
     `/api/docker/compose/${encodeURIComponent(project)}/upgrade`,
-    { method: 'POST' },
+    { method: 'POST', data },
   );
 
 export type ContainerFileEntry = {

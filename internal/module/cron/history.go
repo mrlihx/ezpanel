@@ -4,10 +4,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"ezpanel/internal/eventstream"
 	"ezpanel/internal/localize"
+	"ezpanel/internal/logview"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"ezpanel/internal/task"
@@ -70,15 +70,16 @@ func (m *Module) logs(c *gin.Context) {
 }
 
 type cronLogView struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	Size      int64  `json:"size"`
-	Log       string `json:"log"`
-	Truncated bool   `json:"truncated"`
-	LocalPath string `json:"localPath"`
-	Running   bool   `json:"running"`
-	Cursor    string `json:"cursor,omitempty"`
-	Append    bool   `json:"append,omitempty"`
+	Name            string `json:"name"`
+	Path            string `json:"path"`
+	Size            int64  `json:"size"`
+	Log             string `json:"log"`
+	Truncated       bool   `json:"truncated"`
+	LocalPath       string `json:"localPath"`
+	Running         bool   `json:"running"`
+	LegacyAvailable bool   `json:"legacyAvailable,omitempty"`
+	Cursor          string `json:"cursor,omitempty"`
+	Append          bool   `json:"append,omitempty"`
 }
 
 func logViewCursor(log string) string {
@@ -120,7 +121,19 @@ func (m *Module) logView(c *gin.Context) {
 			return
 		}
 	}
-	view, err := m.readLogView(job, startBound, endBound)
+	read := func(job store.CronJob) (cronLogView, error) {
+		if c.Query("view") == "raw" && startBound.IsZero() && endBound.IsZero() {
+			path := m.tasks.CronLogPath(job.ID)
+			raw, err := logview.ReadRecent(path, 0, 16<<20)
+			return cronLogView{
+				Name: job.Name, Path: path, Size: raw.Size, Log: raw.Content, Truncated: raw.Truncated,
+				Running:   job.LastStatus != nil && *job.LastStatus == "running",
+				LocalPath: m.localBackupPath(job.Type, decode(job)),
+			}, err
+		}
+		return m.readLogView(job, startBound, endBound)
+	}
+	view, err := read(job)
 	if err != nil {
 		failure(c, err)
 		return
@@ -153,7 +166,7 @@ func (m *Module) logView(c *gin.Context) {
 			s.Send("stream-error", "", localize.New("api.could_not_read_the_scheduled_task"))
 			return false
 		}
-		next, err := m.readLogView(job, startBound, endBound)
+		next, err := read(job)
 		if err != nil {
 			s.Send("stream-error", "", localize.New("api.could_not_read_task_logs"))
 			return false
@@ -176,6 +189,10 @@ func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) 
 	if err != nil {
 		return cronLogView{}, err
 	}
+	legacy := func(r store.Task) bool {
+		return r.LogPath == "" || (r.LogSize == nil && r.Status != "running" && strings.HasPrefix(filepath.Base(r.LogPath), "cron-"))
+	}
+	legacyAvailable := slices.ContainsFunc(allRows, legacy)
 	rows := make([]store.Task, 0, len(allRows))
 	for _, r := range allRows {
 		if !startBound.IsZero() && r.StartedAt.Before(startBound) {
@@ -186,24 +203,34 @@ func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) 
 		}
 		rows = append(rows, r)
 	}
+	const maxLogBytes = 16 << 20
+	remaining := int64(maxLogBytes)
 	truncated := false
+	filtered := !startBound.IsZero() || !endBound.IsZero()
 	blocks := make([]string, 0, len(rows))
 	for _, row := range rows {
-		log, err := task.ReadLogTail(row, math.MaxInt64)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if errors.Is(err, task.ErrLogTrimmed) {
+		if remaining == 0 {
 			truncated = true
 			break
+		}
+		if legacy(row) {
+			truncated = true
+			continue
+		}
+		log, err := task.ReadLogTail(row, remaining)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, task.ErrLogTrimmed) {
+			truncated = true
+			continue
 		}
 		if err != nil {
 			return cronLogView{}, localize.Error("error.could_not_read_task_logs")
 		}
 		if log.Content != "" {
 			blocks = append(blocks, log.Content)
+			remaining -= int64(len(log.Content))
+			remaining = max(0, remaining-1)
 		}
-		if log.Truncated {
+		if log.Truncated || row.LogTruncated {
 			truncated = true
 		}
 	}
@@ -213,25 +240,20 @@ func (m *Module) readLogView(job store.CronJob, startBound, endBound time.Time) 
 	if info, err := os.Stat(path); err == nil {
 		size = info.Size()
 	}
-	// 兼容旧版归档索引未保存 logPath 的记录：若时间范围内存在执行记录但未能按段读取，回退读取共享日志文件。
-	if len(blocks) == 0 && len(rows) > 0 && size > 0 {
-		const fallbackMaxBytes = 16 << 20 // 16 MiB safety cap
-		if f, err := os.Open(path); err == nil {
-			defer f.Close()
-			if size > fallbackMaxBytes {
-				_, _ = f.Seek(size-fallbackMaxBytes, 0)
-				truncated = true
-			}
-			if raw, err := io.ReadAll(io.LimitReader(f, fallbackMaxBytes)); err == nil && len(raw) > 0 {
-				blocks = append(blocks, strings.ToValidUTF8(string(raw), "\uFFFD"))
-			}
+	// 旧版共享日志没有可靠的执行区间，仅在查看全部时回退到原始文件。
+	if !filtered && len(blocks) == 0 && truncated && size > 0 {
+		raw, err := logview.ReadRecent(path, 0, maxLogBytes)
+		if err != nil {
+			return cronLogView{}, err
 		}
+		blocks = append(blocks, raw.Content)
 	}
 	localPath := m.localBackupPath(job.Type, decode(job))
 	return cronLogView{
 		Name: job.Name, Path: path, Size: size,
 		Log: strings.Join(blocks, "\n"), Truncated: truncated, LocalPath: localPath,
-		Running: job.LastStatus != nil && *job.LastStatus == "running",
+		LegacyAvailable: legacyAvailable && size > 0,
+		Running:         job.LastStatus != nil && *job.LastStatus == "running",
 	}, nil
 }
 

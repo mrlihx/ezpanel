@@ -3,6 +3,7 @@ package sysinfo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,14 +21,14 @@ func TestMonitorReportPeriods(t *testing.T) {
 		{"weekly", "2026-05-25"},
 		{"monthly", "2026-05-01"},
 	} {
-		cfg := monitorReportConfig{Enabled: true, Cycle: tc.cycle, Time: "08:00"}
+		cfg := monitorReportRecord{monitorReportConfig: monitorReportConfig{Enabled: true, Cycle: tc.cycle, Time: "08:00"}}
 		start, end := monitorReportRange(now, tc.cycle)
-		if !monitorReportDue(cfg, now) || monitorReportDue(cfg, now.Add(time.Minute)) ||
+		if !monitorReportSlotAt(cfg, now).Equal(now) || !monitorReportSlotAt(cfg, now.Add(time.Minute)).Equal(now) ||
 			start.Format(monitorDayLayout) != tc.start || end.Format(monitorDayLayout) != "2026-06-01" {
 			t.Fatalf("%s: got %s to %s", tc.cycle, start, end)
 		}
-		if tc.cycle != "daily" && monitorReportDue(cfg, now.AddDate(0, 0, 1)) {
-			t.Fatalf("%s unexpectedly due the next day", tc.cycle)
+		if tc.cycle != "daily" && !monitorReportSlotAt(cfg, now.AddDate(0, 0, 1)).Equal(now) {
+			t.Fatalf("%s missed the cross-day retry window", tc.cycle)
 		}
 	}
 }
@@ -73,7 +74,7 @@ func TestMonitorReportSendsOnceAndUsesSelectedChannels(t *testing.T) {
 		}
 		return nil
 	})
-	for _, at := range []time.Time{now.Add(-time.Minute), now, now.Add(15 * time.Second), now.Add(time.Minute)} {
+	for _, at := range []time.Time{now, now.Add(15 * time.Second), now.Add(time.Minute)} {
 		if err := m.runMonitorReport(t.Context(), at); err != nil {
 			t.Fatal(err)
 		}
@@ -88,16 +89,51 @@ func TestMonitorReportUsesHostTime(t *testing.T) {
 	hostZone := "Asia/Kathmandu"
 	m.SetMonitorReporter(func() string { return hostZone }, nil)
 	at := time.Date(2026, time.June, 1, 2, 15, 0, 0, time.UTC)
-	cfg := monitorReportConfig{Enabled: true, Cycle: "daily", Time: "08:00"}
-	if !monitorReportDue(cfg, at.In(m.monitorReportZone())) {
+	cfg := monitorReportRecord{monitorReportConfig: monitorReportConfig{Enabled: true, Cycle: "daily", Time: "08:00"}}
+	if !monitorReportSlotAt(cfg, at.In(m.monitorReportZone())).Equal(at) {
 		t.Fatal("report was not due at 08:00 host time")
 	}
 	hostZone = "UTC"
-	if monitorReportDue(cfg, at.In(m.monitorReportZone())) {
+	if slot := monitorReportSlotAt(cfg, at.In(m.monitorReportZone())); !slot.Equal(time.Date(2026, 5, 31, 8, 0, 0, 0, time.UTC)) {
 		t.Fatal("report ignored the updated host time zone")
 	}
 	hostZone = ""
 	if m.monitorReportZone() != time.Local {
 		t.Fatal("report did not fall back to system-local time")
+	}
+}
+
+func TestMonitorReportRetriesFailedChannelAfterScheduledMinute(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Module{db: db}
+	m.SetMonitorStorage(dir)
+	slot := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+	cfg := monitorReportRecord{monitorReportConfig: monitorReportConfig{
+		Enabled: true, Cycle: "weekly", Time: "08:00", ChannelIDs: []string{"unavailable", "healthy"},
+	}, EnabledAt: slot.Add(-time.Hour)}
+	data, _ := json.Marshal(cfg)
+	if err := db.Create(&store.Setting{Key: monitorReportSetting, Value: string(data)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sent := map[string]int{}
+	m.SetMonitorReporter(nil, func(_ context.Context, _ string, ids []string, _, _ string) error {
+		sent[ids[0]]++
+		if ids[0] == "unavailable" && sent[ids[0]] == 1 {
+			return errors.New("provider unavailable")
+		}
+		return nil
+	})
+	if err := m.runMonitorReport(t.Context(), slot.Add(time.Minute)); err == nil {
+		t.Fatal("expected first delivery failure")
+	}
+	if err := m.runMonitorReport(t.Context(), slot.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if sent["unavailable"] != 2 || sent["healthy"] != 1 {
+		t.Fatalf("unexpected report deliveries: %v", sent)
 	}
 }

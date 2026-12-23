@@ -38,6 +38,7 @@ type DatabaseInstance struct {
 	ConfigPath          string `json:"configPath,omitempty"`
 	ContainerHost       string `json:"containerHost"`
 	ContainerPort       int    `json:"containerPort"`
+	ReplicationTLSPort  int    `json:"replicationTlsPort,omitempty"`
 	NetworkReady        bool   `json:"networkReady"`
 	ContainerID         string `json:"-"`
 	ContainerIP         string `json:"-"`
@@ -141,6 +142,9 @@ func (m *Manager) DatabaseInstance(ctx context.Context, id, instance string) (Da
 	row.ConfigPath = m.databaseConfigPath(id, instance)
 	row.Port, _ = strconv.Atoi(info.databasePort(id))
 	row.RemoteAccess = info.databaseRemoteAccess(id)
+	if id == "redis" {
+		row.ReplicationTLSPort = info.redisReplicationTLSPort()
+	}
 	if desired := m.databaseRemoteAccess(id, instance); desired != row.RemoteAccess {
 		row.PendingRemoteAccess = &desired
 	}
@@ -191,6 +195,8 @@ func (m *Manager) databaseExtraBindings(id, instance, name, port string) ([]stri
 	}
 	return args, nil
 }
+
+const redisInitialPassword = "123456"
 
 func (m *Manager) InstallDatabaseInstance(ctx context.Context, id, name, version string, log func(string), selected SourceSelection) error {
 	release, err := m.dockerRelease(ctx, id, version, selected)
@@ -248,7 +254,12 @@ func (m *Manager) InstallDatabaseInstance(ctx context.Context, id, name, version
 					return err
 				}
 			}
-			password := hex.EncodeToString([]byte(rand.Text()))
+			var password string
+			if id == "redis" {
+				password = redisInitialPassword
+			} else {
+				password = hex.EncodeToString([]byte(rand.Text()))
+			}
 			if err := os.WriteFile(filepath.Join(state, "root-password"), []byte(password), 0600); err != nil {
 				return err
 			}
@@ -319,7 +330,7 @@ func (m *Manager) DatabaseInstanceAction(ctx context.Context, id, instanceID, ac
 			}
 			if info.databaseRemoteAccess(id) && m.syncDBPort != nil {
 				port, _ := strconv.Atoi(info.databasePort(id))
-				if err := m.syncDBPort(ctx, id, instanceID, port, true); err != nil {
+				if err := m.syncDBPort(ctx, id, instanceID, port, true, "", false); err != nil {
 					return err
 				}
 			}
@@ -335,8 +346,11 @@ func (m *Manager) DatabaseInstanceAction(ctx context.Context, id, instanceID, ac
 			args = []string{"rm", "-f", info.ID}
 		}
 		_, err = m.docker(ctx, 60*time.Second, args...)
+		if err == nil && action == "remove" && id == "redis" {
+			err = m.removeRedisReplicationTLSPort(ctx, instanceID)
+		}
 		if err == nil && action == "remove" && m.syncDBPort != nil {
-			err = m.syncDBPort(ctx, id, instanceID, 0, false)
+			err = m.syncDBPort(ctx, id, instanceID, 0, false, "", false)
 		}
 		if err == nil && launch && id == "mongodb" {
 			err = m.waitDatabaseAfterConfig(ctx, id, instanceID, name)

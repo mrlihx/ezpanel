@@ -286,7 +286,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                 <Button onClick={() => setRemoteOpen(true)}>
                   {translate('ui.remote_database_2')}
                 </Button>
-                {isAllMongo &&
+                {(engine === 'redis' || isAllMongo) &&
                 connections.data &&
                 connections.data.length > 1 ? (
                   <DatabaseInstancesStatus
@@ -306,6 +306,7 @@ export default function NoSQL({ engine }: { engine: 'mongodb' | 'redis' }) {
                           : undefined),
                       native:
                         connection.local && !!localApplication?.manageable,
+                      onAuthentication: () => setEditing(connection),
                     }))}
                     onChanged={refresh}
                   />

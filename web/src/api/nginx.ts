@@ -103,7 +103,10 @@ export const saveOpenrestyPerformance = (
   values: OpenRestyPerformanceValues,
   revision: string,
 ) =>
-  request('/api/software/openresty/performance', {
-    method: 'PUT',
-    data: { values, revision },
-  });
+  request<{ saved: boolean; applied: boolean }>(
+    '/api/software/openresty/performance',
+    {
+      method: 'PUT',
+      data: { values, revision },
+    },
+  );

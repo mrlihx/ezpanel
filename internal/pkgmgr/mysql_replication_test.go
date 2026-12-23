@@ -126,6 +126,17 @@ skip-log-bin
 	}
 }
 
+func TestResetDefaultMySQLChannelPreservesLegacyAndNamedFilters(t *testing.T) {
+	content := "[mysqld]\nskip-slave-start\nreplicate-do-db = legacy\nreplicate-wild-do-table = :default_db.%\nreplicate-wild-do-table = other:other_db.%\n"
+	channel := ""
+	paused := false
+	got := editMySQLReplicaStartup(content, &paused, true, &channel)
+	if !strings.Contains(got, "replicate-do-db = legacy") || !strings.Contains(got, "other:other_db.%") ||
+		strings.Contains(got, ":default_db.%") || strings.Contains(got, "skip-slave-start") {
+		t.Fatalf("default reset changed unrelated directives or retained its scoped settings: %s", got)
+	}
+}
+
 func TestEnsureMySQLServerCertFilesAndCAHelpers(t *testing.T) {
 	dataDir := t.TempDir()
 	caPEM, updated, err := ensureMySQLServerCertFiles(dataDir)

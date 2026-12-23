@@ -2,7 +2,6 @@ package toolbox
 
 import (
 	"context"
-	"fmt"
 	"net/netip"
 	"slices"
 	"sort"
@@ -21,7 +20,7 @@ type ipTrial struct {
 	Deadline time.Time `json:"deadline"`
 	confirm  func(context.Context) error
 	cancel   func(context.Context) error
-	timer    *time.Timer
+	expire   bool
 }
 
 type ipFamilySettings struct {
@@ -33,11 +32,12 @@ type ipFamilySettings struct {
 }
 
 type ipDevice struct {
-	ID      string           `json:"id"`
-	Name    string           `json:"name"`
-	Current []string         `json:"current"`
-	IPv4    ipFamilySettings `json:"ipv4"`
-	IPv6    ipFamilySettings `json:"ipv6"`
+	ID       string           `json:"id"`
+	Name     string           `json:"name"`
+	ReadOnly bool             `json:"readOnly,omitempty"`
+	Current  []string         `json:"current"`
+	IPv4     ipFamilySettings `json:"ipv4"`
+	IPv6     ipFamilySettings `json:"ipv6"`
 }
 
 type ipUpdateRequest struct {
@@ -65,15 +65,13 @@ func (m *Module) readIP(c *gin.Context) {
 		return
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-	if m.ipTry != nil && time.Now().After(m.ipTry.Deadline) {
-		m.ipTry = nil
-	}
+	trial := m.currentIPTrialLocked()
 	response.OK(c, gin.H{
 		"supported": true,
 		"editable":  backend.Editable(),
 		"backend":   backend.Name(),
 		"list":      list,
-		"trial":     m.ipTry,
+		"trial":     trial,
 	})
 }
 
@@ -124,7 +122,7 @@ func (m *Module) tryIP(c *gin.Context) {
 
 	m.ipMu.Lock()
 	defer m.ipMu.Unlock()
-	if m.ipTry != nil && time.Now().Before(m.ipTry.Deadline) {
+	if m.currentIPTrialLocked() != nil {
 		response.FailEvent(c, response.Invalid, "api.please_confirm_or_cancel_the_current_ip")
 		return
 	}
@@ -140,33 +138,20 @@ func (m *Module) tryIP(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if trial.timer == nil && trial.cancel != nil && backend.Name() != "netplan" {
-		m.armTrialRollbackLocked(trial)
+	if trial.expire {
+		m.ipTry = trial
 	}
-	m.ipTry = trial
-	response.OK(c, m.ipTry)
+	response.OK(c, trial)
 }
 
-func (m *Module) armTrialRollbackLocked(trial *ipTrial) {
-	wait := time.Until(trial.Deadline)
-	if wait <= 0 {
-		wait = ipTrySeconds * time.Second
-	}
-	trial.timer = time.AfterFunc(wait, func() {
-		m.ipMu.Lock()
-		if m.ipTry != trial {
-			m.ipMu.Unlock()
-			return
-		}
+func (m *Module) currentIPTrialLocked() *ipTrial {
+	if m.ipTry != nil && m.ipTry.expire && !time.Now().Before(m.ipTry.Deadline) {
 		m.ipTry = nil
-		cancelFn := trial.cancel
-		m.ipMu.Unlock()
-		if cancelFn != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_ = cancelFn(ctx)
-		}
-	})
+	}
+	if m.ipTry != nil {
+		return m.ipTry
+	}
+	return pendingIPFileTrial()
 }
 
 func (m *Module) finishIP(c *gin.Context) {
@@ -177,14 +162,10 @@ func (m *Module) finishIP(c *gin.Context) {
 	}
 	m.ipMu.Lock()
 	defer m.ipMu.Unlock()
-	if m.ipTry == nil || time.Now().After(m.ipTry.Deadline) {
-		m.ipTry = nil
+	trial := m.currentIPTrialLocked()
+	if trial == nil || (action == "confirm" && !time.Now().Before(trial.Deadline)) {
 		response.FailEvent(c, response.Invalid, "api.ip_setup_trial_has_been_completed")
 		return
-	}
-	trial := m.ipTry
-	if trial.timer != nil {
-		trial.timer.Stop()
 	}
 	ctx := context.WithoutCancel(c.Request.Context())
 	var err error
@@ -198,7 +179,7 @@ func (m *Module) finishIP(c *gin.Context) {
 		}
 	}
 	if err != nil {
-		fail(c, fmt.Errorf("%w", err))
+		fail(c, err)
 		return
 	}
 	m.ipTry = nil

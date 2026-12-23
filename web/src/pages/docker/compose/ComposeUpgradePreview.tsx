@@ -1,11 +1,21 @@
-import { Alert, Button, Modal, Space, Table, Tag, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Input,
+  Modal,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   composeUpgradePreview,
   upgradeComposeProject,
   type ComposeUpgradePreviewRow,
 } from '../../../api/docker';
-import { t } from '../../../i18n';
+import { useState } from 'react';
+import { bi, t } from '../../../i18n';
 
 const actions = {
   keep: { label: t('ui.compose_preview_keep'), color: 'default' },
@@ -51,8 +61,16 @@ export default function ComposeUpgradePreview({
     retry: false,
     staleTime: 0,
   });
+  const [password, setPassword] = useState('');
+  const migration = preview.data?.adminMigration;
   const upgrade = useMutation({
-    mutationFn: () => upgradeComposeProject(project),
+    mutationFn: () =>
+      upgradeComposeProject(
+        project,
+        migration
+          ? { adminPassword: password, adminRevision: migration.revision }
+          : undefined,
+      ),
     onSuccess: ({ taskId }) => onSubmitted(taskId),
   });
 
@@ -62,7 +80,9 @@ export default function ComposeUpgradePreview({
       width={840}
       title={t('ui.compose_upgrade_preview', project)}
       okText={t('ui.compose_upgrade_confirm')}
-      okButtonProps={{ disabled: preview.isFetching }}
+      okButtonProps={{
+        disabled: preview.isFetching || (!!migration && !password.trim()),
+      }}
       confirmLoading={upgrade.isPending}
       cancelButtonProps={{ disabled: upgrade.isPending }}
       onCancel={upgrade.isPending ? undefined : onClose}
@@ -94,6 +114,28 @@ export default function ComposeUpgradePreview({
             ) : undefined
           }
         />
+        {migration && (
+          <Alert
+            showIcon
+            type="warning"
+            message={bi(
+              '管理入口将改为仅监听本机并要求登录',
+              'The admin endpoint will bind to localhost and require sign-in',
+            )}
+            description={
+              <Input.Password
+                autoComplete="new-password"
+                aria-label={bi('管理员密码', 'Admin password')}
+                placeholder={bi(
+                  '设置 admin 登录密码',
+                  'Set the admin password',
+                )}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            }
+          />
+        )}
         {(preview.isFetching || preview.data?.supported) && (
           <Table<ComposeUpgradePreviewRow>
             rowKey="service"

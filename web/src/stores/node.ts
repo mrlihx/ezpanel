@@ -142,11 +142,6 @@ export const useNodeStore = create<NodeStoreState>((set) => ({
   setRemoteError: (remoteError) => set({ remoteError }),
 }));
 
-export function getActiveNode(): ManagedNode | undefined {
-  const { activeNodeId, nodes } = useNodeStore.getState();
-  return nodes.find((n) => n.id === activeNodeId);
-}
-
 export function getActiveNodeOrigin(): string {
   if (typeof window === 'undefined') return '';
   const { activeNodeId, nodes } = useNodeStore.getState();

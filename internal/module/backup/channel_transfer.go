@@ -227,6 +227,10 @@ func (target channelTarget) webdav(ctx context.Context, method, key string, body
 		request.Header.Set("Depth", "0")
 		request.Header.Set("Content-Type", "application/xml; charset=utf-8")
 	}
+	// HTTP 会关闭请求体，中转归档由备份调用方在登记前关闭。
+	if _, ok := body.(io.ReadCloser); ok {
+		request.Body = io.NopCloser(body)
+	}
 	if file, ok := body.(*os.File); ok {
 		if info, err := file.Stat(); err == nil {
 			request.ContentLength = info.Size()

@@ -869,6 +869,23 @@ export default function CertificateRequest({
             {activeOrder.error && (
               <Alert type="error" message={activeOrder.error} />
             )}
+            {!!activeOrder.dnsCleanupRecords?.length && (
+              <Alert
+                type="warning"
+                showIcon
+                message={bi(
+                  '部分 DNS 验证记录尚未确认清理，请在 DNS 服务商中核对这些 TXT 记录。',
+                  'Some DNS challenge records still need cleanup verification. Check these TXT records at your DNS provider.',
+                )}
+                description={activeOrder.dnsCleanupRecords.map((record) => (
+                  <div key={`${record.name}:${record.value}`}>
+                    <Typography.Text copyable>{record.name}</Typography.Text>
+                    {' · '}
+                    <Typography.Text copyable>{record.value}</Typography.Text>
+                  </div>
+                ))}
+              />
+            )}
             {activeOrder.status === 'pending' &&
               activeOrder.method === 'dns-01' && (
                 <>

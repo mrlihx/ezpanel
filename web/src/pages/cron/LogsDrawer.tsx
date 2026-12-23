@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { useState } from 'react';
 import {
   Alert,
@@ -33,6 +33,7 @@ type LogView = {
   running: boolean;
   cursor: string;
   append?: boolean;
+  legacyAvailable?: boolean;
 };
 
 export default function LogsDrawer({
@@ -58,7 +59,9 @@ export default function LogsDrawer({
   const params =
     period === 'custom'
       ? { from: dates?.[0], to: dates?.[1] }
-      : { days: period };
+      : period === 'raw'
+        ? { days: '0', view: 'raw' }
+        : { days: period };
   const query = useQuery({
     queryKey: [...logKey, period, params],
     queryFn: async ({ queryKey, signal }) => {
@@ -179,7 +182,7 @@ export default function LogsDrawer({
             </Button>
           </Space>
           <Segmented
-            value={period}
+            value={period === 'raw' ? '0' : period}
             onChange={(value) => {
               reset();
               setPeriod(value);
@@ -206,6 +209,36 @@ export default function LogsDrawer({
         )}
         {rangeReady && query.error && (
           <Alert type="error" message={query.error.message} showIcon />
+        )}
+        {(data?.legacyAvailable || period === 'raw') && (
+          <Alert
+            type="info"
+            showIcon
+            message={
+              period === 'raw'
+                ? bi(
+                    '共享日志原文包含多个时间段',
+                    'The raw shared log can include multiple time periods',
+                  )
+                : bi(
+                    '部分旧日志缺少执行区间，可查看共享日志原文',
+                    'Some older runs lack log offsets. Their output is available in the raw shared log.',
+                  )
+            }
+            action={
+              <Button
+                size="small"
+                onClick={() => {
+                  reset();
+                  setPeriod(period === 'raw' ? '0' : 'raw');
+                }}
+              >
+                {period === 'raw'
+                  ? bi('返回按执行查看', 'View by run')
+                  : bi('查看共享日志原文', 'View raw shared log')}
+              </Button>
+            }
+          />
         )}
         {data?.truncated && (
           <Alert

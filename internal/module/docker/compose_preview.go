@@ -46,6 +46,7 @@ type previewService struct {
 }
 
 type previewContainer struct {
+	ID      string            `json:"Id"`
 	ImageID string            `json:"ImageID"`
 	State   string            `json:"State"`
 	Labels  map[string]string `json:"Labels"`
@@ -153,6 +154,31 @@ func (m *Module) composeUpgradePreview(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	migration, err := m.adminComposeMigration(ctx, cli, project, "")
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var adminMigration any
+	if migration.app != "" {
+		yaml, env, err := m.composeFileState(project)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		staged, cleanup, err := stagedComposeFiles(project, composeFileChange{YAML: &migration.yaml, Env: &migration.env}, yaml, env)
+		defer cleanup()
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		if err := cli.checkAdminCompose(ctx, staged, migration.app); err != nil {
+			fail(c, err)
+			return
+		}
+		project = staged
+		adminMigration = gin.H{"app": migration.app, "revision": migration.revision}
+	}
 	var model struct {
 		Services map[string]previewService        `json:"services"`
 		Volumes  map[string]struct{ Name string } `json:"volumes"`
@@ -166,7 +192,7 @@ func (m *Module) composeUpgradePreview(c *gin.Context) {
 		return result.Stdout
 	}
 	if !cli.v2 || json.Unmarshal([]byte(runConfig("config", "--format", "json")), &model) != nil {
-		response.OK(c, gin.H{"supported": false, "list": []composePreviewRow{}})
+		response.OK(c, gin.H{"supported": false, "list": []composePreviewRow{}, "adminMigration": adminMigration})
 		return
 	}
 	hashes := make(map[string]string)
@@ -294,7 +320,7 @@ func (m *Module) composeUpgradePreview(c *gin.Context) {
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Service < rows[j].Service })
-	response.OK(c, gin.H{"supported": true, "list": rows})
+	response.OK(c, gin.H{"supported": true, "list": rows, "adminMigration": adminMigration})
 }
 
 func compareComposeService(name, image, target, hash string, actual []previewContainer) composePreviewRow {

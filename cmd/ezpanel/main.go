@@ -240,6 +240,8 @@ func run(args []string) error {
 	if e != nil {
 		return e
 	}
+	nodes.SetTasks(tasks)
+	nodes.SetLocalHandler(router)
 	metrics := sysinfo.New(ctx, a)
 	metrics.SetMonitorStorage(filepath.Join(cfg.DataDir(), "system-monitor"))
 	geoip.SetServerPublicIP(metrics.PublicIP)
@@ -348,12 +350,14 @@ func run(args []string) error {
 	router.RegisterModule(certificates)
 	applications := software.New(db, cfg, tasks, packages, a, websites.CheckEnvironment)
 	packages.SetDatabasePortSync(security.SyncDatabasePort)
+	packages.SetDatabaseReplicationPeerRemoval(security.RemoveRedisReplicationPeers)
 	security.SetFail2banSSHPortSync(packages.SyncFail2banSSHPort)
 	router.RegisterModule(applications)
 	go applications.RunClamSchedule(ctx)
 	go applications.RunRsyncSchedule(ctx)
 	databases := database.New(db, cfg, tasks, packages, a)
 	databases.SetPublicIP(metrics.PublicIP)
+	go databases.WatchMySQLReplicaRestarts(ctx)
 	metrics.SetSummarySources(db, databases.CountDatabases)
 	router.RegisterModule(databases)
 	router.RegisterModule(phpmyadmin.New(db, cfg, packages, a))
@@ -448,7 +452,9 @@ func run(args []string) error {
 	go nodes.RunAlertMonitor(ctx)
 	domains.SetAlertSender(alertModule.SendSystemNotice)
 	go domains.RunExpiryAlertLoop(ctx)
+	go certificates.RunDNSCleanup(ctx)
 	crons.SetAlertSender(cronAlertAdapter{alerts: alertModule})
+	nodes.SetFiles(files)
 	files.RegisterPublicRoutes(router.Engine)
 	toolboxMod.SetWAFCleanup(wafMod.CleanupHistory)
 	toolboxMod.SetMonitorCompact(siteMonitorMod.CompactLogs)
@@ -493,6 +499,8 @@ func run(args []string) error {
 	}
 	go websites.StartProjectsOnBoot(ctx)
 	go websites.RunSiteLogRotation(ctx)
+	go backups.RunTransferRecovery(ctx)
+	go files.RunTransferCleanup(ctx)
 	go packages.RunDatabaseLogRotation(ctx)
 	go alertModule.Run(ctx)
 	go wafMod.Run(ctx)

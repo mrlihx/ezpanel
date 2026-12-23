@@ -88,6 +88,7 @@ export type DNSRecord = {
   line?: string;
   proxied: boolean;
   value: string;
+  values?: string[];
   mx: number;
   ttl: number;
   remark: string;
@@ -101,6 +102,8 @@ export type DNSRecordInput = {
   line?: string;
   proxied?: boolean;
   value: string;
+  values?: string[];
+  previousValues?: string[];
   mx?: number;
   ttl?: number;
   remark?: string;

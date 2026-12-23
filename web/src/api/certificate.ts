@@ -49,6 +49,7 @@ export type CertificateOrder = {
   email: string;
   method: 'http-01' | 'dns-01';
   dnsProvider?: string;
+  dnsCleanupRecords?: { name: string; value: string }[];
   siteId: string;
   status: 'creating' | 'pending' | 'issuing' | 'valid' | 'failed' | 'cancelled';
   error: string;

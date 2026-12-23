@@ -1,5 +1,5 @@
 import LogPathLink from '../../components/LogPathLink';
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useState } from 'react';
 import {
@@ -22,7 +22,9 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   databaseDiagnostics,
+  getRedisInstancePassword,
   purgeMySQLBinaryLog,
+  updateRedisInstancePassword,
   type BinaryLog,
   type DatabaseMetrics,
 } from '../../api/database';
@@ -355,10 +357,15 @@ function useOptionEditor({ engine, id }: Target) {
   const save = useMutation({
     mutationFn: (values: Values) =>
       saveDatabaseInstanceOptions(engine, id, config.data!.revision, values),
-    onSuccess: (result) => {
+    onSuccess: (result, variables) => {
       client.setQueryData([...key, 'options'], result);
       void client.invalidateQueries({ queryKey: [...key, 'settings'] });
-      void message.success(appliesOnRestart);
+      void message.success(
+        engine === 'redis' &&
+          Object.keys(variables).every((key) => key === 'appendonly')
+          ? bi('AOF 状态已更新并保存', 'AOF state updated and saved')
+          : appliesOnRestart,
+      );
     },
   });
   return { config, save };
@@ -385,7 +392,8 @@ export function DatabaseOptions({
   running: boolean;
   onRestart: () => void;
 }) {
-  const { modal } = App.useApp();
+  const { modal, message } = App.useApp();
+  const client = useQueryClient();
   const { config, save } = useOptionEditor({ engine, id });
   const live = useQuery({
     queryKey: ['database-instance', engine, id, 'performance'],
@@ -393,7 +401,25 @@ export function DatabaseOptions({
       databaseDiagnostics<DatabaseMetrics>(engine, id, 'performance', signal),
     enabled: running && engine !== 'mongodb' && engine !== 'postgresql',
   });
+  const redisPasswordQuery = useQuery({
+    queryKey: ['database-instance', 'redis', id, 'password'],
+    queryFn: ({ signal }) => getRedisInstancePassword(id, signal),
+    enabled: engine === 'redis',
+  });
+  const saveRedisPassword = useMutation({
+    mutationFn: (password: string) => updateRedisInstancePassword(id, password),
+    onSuccess: (res) => {
+      client.setQueryData(['database-instance', 'redis', id, 'password'], res);
+      void client.invalidateQueries({ queryKey: ['redis-replication', id] });
+      void client.invalidateQueries({
+        queryKey: ['node-replication-overview'],
+      });
+    },
+  });
   const [draft, setDraft] = useState<Values>({});
+  const [redisPasswordDraft, setRedisPasswordDraft] = useState<string | null>(
+    null,
+  );
   if (config.isPending) return <Skeleton active />;
   if (config.error)
     return <Alert type="error" showIcon message={config.error.message} />;
@@ -410,6 +436,12 @@ export function DatabaseOptions({
   const value = (key: string) => draft[key] ?? original[key];
   const change = (key: string, next: string) =>
     setDraft((previous) => ({ ...previous, [key]: next }));
+  const currentRedisPassword = redisPasswordQuery.data?.password ?? '';
+  const redisPasswordValue = redisPasswordDraft ?? currentRedisPassword;
+  const redisPasswordChanged =
+    engine === 'redis' &&
+    redisPasswordDraft !== null &&
+    redisPasswordDraft !== currentRedisPassword;
   const finish = () => {
     const changes = Object.fromEntries(
       Object.entries(draft).filter(
@@ -418,13 +450,35 @@ export function DatabaseOptions({
           (val !== '' || key === 'cacheSizeGB'),
       ),
     );
-    if (!Object.keys(changes).length) return;
-    const commit = () =>
-      save.mutateAsync(changes, { onSuccess: () => setDraft({}) });
+    const hasOptionChanges = Object.keys(changes).length > 0;
+    if (!hasOptionChanges && !redisPasswordChanged) return;
+    const commit = async () => {
+      if (redisPasswordChanged) {
+        await saveRedisPassword.mutateAsync(redisPasswordDraft ?? '');
+        setRedisPasswordDraft(null);
+        if (!hasOptionChanges) {
+          void message.success(
+            bi('Redis 密码已更新并立即生效', 'Redis password updated'),
+          );
+        }
+      }
+      if (hasOptionChanges) {
+        await save.mutateAsync(changes, { onSuccess: () => setDraft({}) });
+      }
+    };
     if (changes.authorization === 'disabled') {
       modal.confirm({
         title: translate('ui.close_mongodb_security_clearance'),
         content: translate('ui.when_restarted_the_client_who_can_connect_to'),
+        onOk: commit,
+      });
+    } else if (engine === 'redis' && changes.appendonly === 'no') {
+      modal.confirm({
+        title: bi('关闭 AOF 并重启 Redis？', 'Disable AOF and restart Redis?'),
+        content: bi(
+          'Redis 会在停止写入后保存最终快照，再以 RDB 模式启动。期间会短暂中断连接。',
+          'Redis will take a final snapshot after writes stop, then start in RDB mode. Connections will briefly disconnect.',
+        ),
         onOk: commit,
       });
     } else {
@@ -550,18 +604,101 @@ export function DatabaseOptions({
           </>
         )}
         {engine === 'redis' && (
-          <Form.Item label={translate('ui.memory_phase_out_strategy')}>
-            <Select
-              aria-label={translate('ui.memory_phase_out_strategy')}
-              value={value('maxmemory-policy')}
-              onChange={(next) => change('maxmemory-policy', next)}
-              options={evictionPolicies.map((policy) => ({
-                label: policy,
-                value: policy,
-              }))}
-              style={{ width: 230, maxWidth: '100%' }}
-            />
-          </Form.Item>
+          <>
+            <Form.Item label={translate('ui.memory_phase_out_strategy')}>
+              <Select
+                aria-label={translate('ui.memory_phase_out_strategy')}
+                value={value('maxmemory-policy')}
+                onChange={(next) => change('maxmemory-policy', next)}
+                options={evictionPolicies.map((policy) => ({
+                  label: policy,
+                  value: policy,
+                }))}
+                style={{ width: 230, maxWidth: '100%' }}
+              />
+            </Form.Item>
+            <Form.Item
+              label={bi('AOF 持久化', 'AOF Persistence')}
+              extra={bi(
+                '开启时等待 AOF 重写完成。关闭前须已启用 RDB 自动快照。保存关闭操作时会短暂停机，完成快照后重启 Redis。',
+                'Enabling waits for the AOF rewrite. Disabling requires scheduled RDB snapshots and briefly stops Redis to take a final snapshot before restarting.',
+              )}
+            >
+              <Switch
+                aria-label={bi('AOF 持久化', 'AOF Persistence')}
+                checked={(value('appendonly') || 'no') === 'yes'}
+                disabled={!running}
+                onChange={(checked) =>
+                  change('appendonly', checked ? 'yes' : 'no')
+                }
+              />
+            </Form.Item>
+            {(value('appendonly') || 'no') === 'yes' && (
+              <Form.Item label={bi('AOF 刷盘策略', 'AOF Fsync Policy')}>
+                <Select
+                  aria-label={bi('AOF 刷盘策略', 'AOF Fsync Policy')}
+                  value={value('appendfsync') || 'everysec'}
+                  onChange={(next) => change('appendfsync', next)}
+                  options={[
+                    {
+                      value: 'everysec',
+                      label: bi(
+                        '每秒同步 (everysec · 推荐)',
+                        'Every second (everysec · Recommended)',
+                      ),
+                    },
+                    {
+                      value: 'always',
+                      label: bi(
+                        '每次写入同步 (always · 最安全)',
+                        'Every write (always · Safest)',
+                      ),
+                    },
+                    {
+                      value: 'no',
+                      label: bi(
+                        '由系统决定 (no · 性能最高)',
+                        'OS managed (no · Fastest)',
+                      ),
+                    },
+                  ]}
+                  style={{ width: 260, maxWidth: '100%' }}
+                />
+              </Form.Item>
+            )}
+            <Form.Item
+              label={bi('Redis 密码', 'Redis Password')}
+              extra={bi(
+                '开启远程访问或主从复制前必须设置访问密码；保存后立即生效并持久化',
+                'Required for remote access and replication; takes effect immediately',
+              )}
+            >
+              <Space>
+                <Input.Password
+                  aria-label={bi('Redis 密码', 'Redis Password')}
+                  value={redisPasswordValue}
+                  onChange={(e) => setRedisPasswordDraft(e.target.value)}
+                  placeholder={bi('无密码', 'No password')}
+                  style={{ width: 230, maxWidth: '100%' }}
+                />
+                <Button
+                  onClick={() => {
+                    const chars =
+                      'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+                    const bytes = new Uint8Array(20);
+                    crypto.getRandomValues(bytes);
+                    const generated = Array.from(
+                      bytes,
+                      (b) => chars[b % chars.length],
+                    ).join('');
+                    setRedisPasswordDraft(generated);
+                  }}
+                >
+                  {bi('随机生成', 'Generate')}
+                </Button>
+              </Space>
+            </Form.Item>
+          </>
         )}
         {engine === 'mongodb' && (
           <>
@@ -617,8 +754,9 @@ export function DatabaseOptions({
             <Button
               type="primary"
               htmlType="submit"
-              loading={save.isPending}
+              loading={save.isPending || saveRedisPassword.isPending}
               disabled={
+                !redisPasswordChanged &&
                 !Object.keys(draft).some(
                   (key) => draft[key] !== (original[key] ?? ''),
                 )

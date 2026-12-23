@@ -69,7 +69,7 @@ func (m *Manager) DatabaseInstanceOptions(ctx context.Context, id, instance stri
 			server = line == "[mysqld]" || line == "[server]"
 		} else if server {
 			key, value := databaseDirective(id, line)
-			if _, ok := databaseNumberOptions[id][key]; ok || key == "slow_query_log" || key == "long_query_time" || key == "maxmemory-policy" || (id == "postgresql" && (key == "shared_buffers" || key == "work_mem" || key == "effective_cache_size" || key == "temp_buffers" || key == "max_stack_depth" || key == "listen_addresses")) {
+			if _, ok := databaseNumberOptions[id][key]; ok || key == "slow_query_log" || key == "long_query_time" || key == "maxmemory-policy" || (id == "redis" && (key == "appendonly" || key == "appendfsync")) || (id == "postgresql" && (key == "shared_buffers" || key == "work_mem" || key == "effective_cache_size" || key == "temp_buffers" || key == "max_stack_depth" || key == "listen_addresses")) {
 				if id == "postgresql" && key == "listen_addresses" {
 					value = strings.Trim(value, "'\"")
 				}
@@ -127,6 +127,14 @@ func (m *Manager) SaveDatabaseInstanceOptions(ctx context.Context, id, instance,
 			}
 		case id == "redis" && key == "maxmemory-policy":
 			if slices.Contains([]string{"noeviction", "allkeys-lru", "allkeys-lfu", "allkeys-random", "volatile-lru", "volatile-lfu", "volatile-random", "volatile-ttl"}, value) {
+				continue
+			}
+		case id == "redis" && key == "appendonly":
+			if value == "yes" || value == "no" {
+				continue
+			}
+		case id == "redis" && key == "appendfsync":
+			if value == "everysec" || value == "always" || value == "no" {
 				continue
 			}
 		case id == "postgresql" && (key == "shared_buffers" || key == "work_mem" || key == "effective_cache_size" || key == "temp_buffers" || key == "max_stack_depth"):

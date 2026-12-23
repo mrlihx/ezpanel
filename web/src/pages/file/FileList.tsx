@@ -1,4 +1,5 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
+import { LOCAL_NODE_ID, useNodeStore } from '../../stores/node';
 import { useState } from 'react';
 import {
   Button,
@@ -36,6 +37,7 @@ export type FileAction =
   | 'locate'
   | 'share'
   | 'manage-share'
+  | 'sendToNode'
   | 'diff'
   | 'favorite';
 export const isArchive = (entry: FileEntry) =>
@@ -79,6 +81,9 @@ export default function FileList(props: Props) {
   const desktop = Grid.useBreakpoint().lg;
   const selecting = desktop === false && props.mobileSelect;
   const { entries, selection, onSelect, onAction, favoritePaths } = props;
+  const hasRemoteNodes = useNodeStore((s) =>
+    s.nodes.some((n) => !n.isLocal && n.id !== LOCAL_NODE_ID),
+  );
   const [contextRow, setContextRow] = useState<FileEntry | null>(null);
   const [morePath, setMorePath] = useState<string | null>(null);
   function menu(rows: FileEntry[]): MenuProps {
@@ -110,6 +115,9 @@ export default function FileList(props: Props) {
           { type: 'divider' },
           { key: 'download', label: translate('ui.download_3') },
           { key: 'share', label: translate('ui.share_file') },
+          ...(hasRemoteNodes
+            ? [{ key: 'sendToNode', label: bi('发送到节点', 'Send to Nodes') }]
+            : []),
           ...(entry.isDir
             ? [
                 {
@@ -142,6 +150,9 @@ export default function FileList(props: Props) {
             : []),
           { key: 'copy', label: translate('ui.copy_2') },
           { key: 'move', label: translate('ui.cut') },
+          ...(hasRemoteNodes
+            ? [{ key: 'sendToNode', label: bi('发送到节点', 'Send to Nodes') }]
+            : []),
           { key: 'delete', label: translate('ui.delete_3'), danger: true },
           { type: 'divider' },
           { key: 'compress', label: translate('ui.create_compression') },

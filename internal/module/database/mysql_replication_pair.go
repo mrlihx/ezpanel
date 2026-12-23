@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
@@ -31,7 +32,6 @@ import (
 	"ezpanel/internal/store"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -44,37 +44,30 @@ const (
 
 var replDBNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-type mysqlPairingDBAccount struct {
-	Name            string `json:"n"`
-	Username        string `json:"u,omitempty"`
-	Password        string `json:"p,omitempty"`
-	Host            string `json:"h,omitempty"`
-	AdditionalHosts string `json:"ah,omitempty"`
-	Remark          string `json:"r,omitempty"`
-}
+const mysqlReplicaChannelsPrefix = "mysql.replication.replicas."
 
 type mysqlPairingPayload struct {
-	Version   int                     `json:"v"`
-	Host      string                  `json:"h"`
-	Port      int                     `json:"p"`
-	User      string                  `json:"u"`
-	Password  string                  `json:"pw"`
-	CACert    string                  `json:"ca"`
-	ServerID  uint32                  `json:"sid"`
-	Databases []string                `json:"dbs,omitempty"`
-	Accounts  []mysqlPairingDBAccount `json:"ac,omitempty"`
+	Version   int      `json:"v"`
+	Host      string   `json:"h"`
+	Port      int      `json:"p"`
+	User      string   `json:"u"`
+	Password  string   `json:"pw"`
+	CACert    string   `json:"ca"`
+	ServerID  uint32   `json:"sid"`
+	Databases []string `json:"dbs,omitempty"`
 }
 
 type mysqlPrimaryEntryRecord struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name,omitempty"`
-	Host        string   `json:"host"`
-	Port        int      `json:"port"`
-	AllowedHost string   `json:"allowedHost,omitempty"`
-	Username    string   `json:"username"`
-	Databases   []string `json:"databases,omitempty"`
-	TokenEnc    string   `json:"tokenEnc"`
-	CreatedAt   string   `json:"createdAt"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name,omitempty"`
+	Host               string   `json:"host"`
+	Port               int      `json:"port"`
+	AllowedHost        string   `json:"allowedHost,omitempty"`
+	Username           string   `json:"username"`
+	Databases          []string `json:"databases,omitempty"`
+	TokenEnc           string   `json:"tokenEnc"`
+	CreatedAt          string   `json:"createdAt"`
+	OpenedRemoteAccess bool     `json:"openedRemoteAccess,omitempty"`
 }
 
 type mysqlCreatePairReq struct {
@@ -133,7 +126,7 @@ func replicaChannelsSettingKey(instance string) string {
 	if instance == "" {
 		instance = "default"
 	}
-	return "mysql.replication.replicas." + instance
+	return mysqlReplicaChannelsPrefix + instance
 }
 
 func (m *Module) loadMySQLReplicaChannelRecords(ctx context.Context, instance string) ([]mysqlReplicaChannelRecord, error) {
@@ -233,12 +226,6 @@ func (m *Module) loadMySQLPrimaryEntries(ctx context.Context, instance string, u
 	}
 	out := make([]MySQLPrimaryEntry, 0, len(records))
 	for _, rec := range records {
-		token := ""
-		if rec.TokenEnc != "" {
-			if dec, decErr := store.Decrypt(m.cfg.AESKey, rec.TokenEnc); decErr == nil {
-				token = dec
-			}
-		}
 		out = append(out, MySQLPrimaryEntry{
 			ID:          rec.ID,
 			Name:        rec.Name,
@@ -247,7 +234,7 @@ func (m *Module) loadMySQLPrimaryEntries(ctx context.Context, instance string, u
 			AllowedHost: rec.AllowedHost,
 			Username:    rec.Username,
 			Databases:   rec.Databases,
-			Token:       token,
+			HasToken:    rec.TokenEnc != "",
 			Active:      activeUsers[rec.Username],
 			CreatedAt:   rec.CreatedAt,
 		})
@@ -276,7 +263,7 @@ func (m *Module) syncReplicaChannelFiltersToConfig(ctx context.Context, row pkgm
 	var filters []string
 	for _, rec := range records {
 		for _, dbName := range rec.Databases {
-			if supportsChannelFilter && rec.Channel != "" {
+			if supportsChannelFilter {
 				filters = append(filters, rec.Channel+":"+dbName)
 			} else if !slices.Contains(filters, dbName) {
 				filters = append(filters, dbName)
@@ -294,123 +281,6 @@ func (m *Module) syncReplicaChannelFiltersToConfig(ctx context.Context, row pkgm
 		ReplicateDoDBs:   filters,
 	}, false)
 	return err
-}
-
-func (m *Module) setChannelDatabasesReadOnly(ctx context.Context, db *sql.DB, row pkgmgr.DatabaseInstance, targetDBs []string, readOnly bool) error {
-	if len(targetDBs) == 0 {
-		return nil
-	}
-	srv, err := m.mysqlInstanceServer(ctx, row)
-	if err != nil {
-		return err
-	}
-	type dbAccountRef struct {
-		dbName    string
-		grantName string
-		user      string
-		host      string
-	}
-	var refs []dbAccountRef
-	seen := map[string]bool{}
-	addRef := func(dbName, grantName, user, host string) {
-		key := dbName + "\x00" + user + "\x00" + host
-		if user == "" || user == "root" || strings.HasPrefix(user, "mysql.") || strings.HasPrefix(user, "ezrepl_") || seen[key] {
-			return
-		}
-		seen[key] = true
-		refs = append(refs, dbAccountRef{dbName: dbName, grantName: grantName, user: user, host: host})
-	}
-
-	grantNames := make(map[string]string, len(targetDBs))
-	for _, dbName := range targetDBs {
-		gn, gErr := dbGrantPattern(ctx, db, dbName)
-		if gErr != nil {
-			gn = dbName
-		}
-		grantNames[dbName] = gn
-	}
-
-	var metas []store.DatabaseMetadata
-	if m.db.WithContext(ctx).Where("server_id = ? AND name IN ?", srv.ID, targetDBs).Find(&metas).Error == nil {
-		for _, meta := range metas {
-			if meta.Username == "" {
-				continue
-			}
-			gn := grantNames[meta.Name]
-			for _, h := range metadataHosts(meta) {
-				if h != "" {
-					addRef(meta.Name, gn, meta.Username, h)
-				}
-			}
-			if _, companion, _, _, tErr := m.resolveAccessTargets(ctx, srv, meta.Host); tErr == nil && companion != "" {
-				addRef(meta.Name, gn, meta.Username, companion)
-			}
-		}
-	}
-
-	for _, dbName := range targetDBs {
-		gn := grantNames[dbName]
-		rows, qErr := db.QueryContext(ctx, "SELECT DISTINCT User, Host FROM mysql.db WHERE Db IN (?, ?) AND User <> 'root' AND User NOT LIKE 'mysql.%' AND User NOT LIKE 'ezrepl_%'", dbName, gn)
-		if qErr != nil {
-			continue
-		}
-		for rows.Next() {
-			var u, h string
-			if rows.Scan(&u, &h) == nil {
-				addRef(dbName, gn, u, h)
-			}
-		}
-		_ = rows.Close()
-	}
-
-	if len(refs) == 0 {
-		return nil
-	}
-
-	existingUsers := map[string]bool{}
-	if uRows, uErr := db.QueryContext(ctx, "SELECT User, Host FROM mysql.user"); uErr == nil {
-		for uRows.Next() {
-			var u, h string
-			if uRows.Scan(&u, &h) == nil {
-				existingUsers[u+"\x00"+h] = true
-			}
-		}
-		_ = uRows.Close()
-	}
-
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	_, sqlLogBinErr := conn.ExecContext(ctx, "SET SESSION sql_log_bin = 0")
-	defer func() {
-		if sqlLogBinErr == nil {
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "SET SESSION sql_log_bin = 1")
-		}
-		_ = conn.Close()
-	}()
-
-	for _, ref := range refs {
-		if len(existingUsers) > 0 && !existingUsers[ref.user+"\x00"+ref.host] {
-			continue
-		}
-		if readOnly {
-			if _, err := conn.ExecContext(ctx, "REVOKE ALL PRIVILEGES ON `"+ref.grantName+"`.* FROM ?@?", ref.user, ref.host); err != nil {
-				var myErr *mysql.MySQLError
-				if !errors.As(err, &myErr) || myErr.Number != 1141 {
-					return localize.Wrap("error.mysql_repl_user_grant_failed", 0, err)
-				}
-			}
-			if _, err := conn.ExecContext(ctx, "GRANT SELECT, SHOW VIEW ON `"+ref.grantName+"`.* TO ?@?", ref.user, ref.host); err != nil {
-				return localize.Wrap("error.mysql_repl_user_grant_failed", 0, err)
-			}
-		} else {
-			if _, err := conn.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+ref.grantName+"`.* TO ?@?", ref.user, ref.host); err != nil {
-				return localize.Wrap("error.mysql_repl_user_grant_failed", 0, err)
-			}
-		}
-	}
-	return nil
 }
 
 func (m *Module) resolveSuggestedPublicHost(ctx context.Context) string {
@@ -521,29 +391,16 @@ func decodeMySQLPairingToken(token string) (mysqlPairingPayload, error) {
 		return mysqlPairingPayload{}, err
 	}
 	payload.Databases = dbs
-	if len(payload.Accounts) > 0 {
-		cleanAccounts := make([]mysqlPairingDBAccount, 0, len(payload.Accounts))
-		seenDB := make(map[string]bool, len(payload.Accounts))
-		for _, acc := range payload.Accounts {
-			acc.Name = strings.TrimSpace(acc.Name)
-			acc.Username = strings.TrimSpace(acc.Username)
-			acc.Host = strings.TrimSpace(acc.Host)
-			if acc.Name == "" || !replDBNamePattern.MatchString(acc.Name) || isSystemMySQLSchema(acc.Name) || seenDB[acc.Name] {
-				continue
-			}
-			if acc.Username != "" && !replUsernamePattern.MatchString(acc.Username) {
-				acc.Username = ""
-				acc.Password = ""
-			}
-			if strings.ContainsRune(acc.Password, 0) {
-				acc.Password = ""
-			}
-			seenDB[acc.Name] = true
-			cleanAccounts = append(cleanAccounts, acc)
-		}
-		payload.Accounts = cleanAccounts
-	}
 	return payload, nil
+}
+
+// NormalizeMySQLPairingToken 兼容旧配对码，同时移除旧格式携带的业务账号。
+func NormalizeMySQLPairingToken(token string) (string, error) {
+	payload, err := decodeMySQLPairingToken(token)
+	if err != nil {
+		return "", err
+	}
+	return encodeMySQLPairingToken(payload)
 }
 
 func validateReplicationDBList(dbs []string) ([]string, error) {
@@ -689,185 +546,6 @@ func (m *Module) queryMySQLDatabasesWithServerID(ctx context.Context, db *sql.DB
 	return out
 }
 
-func (m *Module) collectPrimaryPairingDBAccounts(ctx context.Context, row pkgmgr.DatabaseInstance, targetDBs []string) []mysqlPairingDBAccount {
-	srv, err := m.mysqlInstanceServer(ctx, row)
-	if err != nil {
-		return nil
-	}
-	var metas []store.DatabaseMetadata
-	q := m.db.WithContext(ctx).Where("server_id = ?", srv.ID)
-	if len(targetDBs) > 0 {
-		q = q.Where("name IN ?", targetDBs)
-	}
-	if err := q.Order("name ASC").Find(&metas).Error; err != nil || len(metas) == 0 {
-		return nil
-	}
-	out := make([]mysqlPairingDBAccount, 0, len(metas))
-	for _, meta := range metas {
-		if !replDBNamePattern.MatchString(meta.Name) || isSystemMySQLSchema(meta.Name) {
-			continue
-		}
-		if meta.Username == "" && meta.Remark == "" {
-			continue
-		}
-		pw := ""
-		if meta.Username != "" && meta.PasswordEnc != "" {
-			if dec, decErr := store.Decrypt(m.cfg.AESKey, meta.PasswordEnc); decErr == nil {
-				pw = dec
-			}
-		}
-		out = append(out, mysqlPairingDBAccount{
-			Name:            meta.Name,
-			Username:        meta.Username,
-			Password:        pw,
-			Host:            meta.Host,
-			AdditionalHosts: meta.AdditionalHosts,
-			Remark:          meta.Remark,
-		})
-	}
-	return out
-}
-
-func (m *Module) syncReplicatedDatabaseAccounts(ctx context.Context, db *sql.DB, row pkgmgr.DatabaseInstance, accounts []mysqlPairingDBAccount) error {
-	if len(accounts) == 0 {
-		return nil
-	}
-	replicaSrv, err := m.mysqlInstanceServer(ctx, row)
-	if err != nil {
-		return err
-	}
-	// Resolve grant patterns before acquiring the single pooled connection (db uses MaxOpenConns=1).
-	grantNames := make(map[string]string, len(accounts))
-	for _, acc := range accounts {
-		if !replDBNamePattern.MatchString(acc.Name) || isSystemMySQLSchema(acc.Name) || acc.Username == "" {
-			continue
-		}
-		gn, gErr := dbGrantPattern(ctx, db, acc.Name)
-		if gErr != nil {
-			return gErr
-		}
-		grantNames[acc.Name] = gn
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	_, sqlLogBinErr := conn.ExecContext(ctx, "SET SESSION sql_log_bin = 0")
-	defer func() {
-		if sqlLogBinErr == nil {
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "SET SESSION sql_log_bin = 1")
-		}
-		_ = conn.Close()
-	}()
-
-	now := time.Now().UTC()
-	for _, acc := range accounts {
-		if !replDBNamePattern.MatchString(acc.Name) || isSystemMySQLSchema(acc.Name) {
-			continue
-		}
-		_ = m.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&databaseRecord{
-			Engine:    "mysql",
-			ServerID:  replicaSrv.ID,
-			Name:      acc.Name,
-			CreatedAt: now,
-		}).Error
-
-		if acc.Username != "" && replUsernamePattern.MatchString(acc.Username) {
-			rawHosts := metadataHosts(store.DatabaseMetadata{Host: acc.Host, AdditionalHosts: acc.AdditionalHosts})
-			reqHost := "localhost"
-			if len(rawHosts) > 0 && strings.TrimSpace(rawHosts[0]) != "" {
-				reqHost = strings.TrimSpace(rawHosts[0])
-			}
-			// A container subnet CIDR from the primary only makes sense on that primary's Docker bridge;
-			// map it to "localhost" so resolveAccessTargets binds the replica's own managed subnet.
-			if strings.Contains(reqHost, "/") {
-				reqHost = "localhost"
-			}
-			primaryHost, companionHost, _, _, err := m.resolveAccessTargets(ctx, replicaSrv, reqHost)
-			if err != nil {
-				return err
-			}
-			metaHosts := []string{primaryHost}
-			for _, h := range rawHosts[1:] {
-				h = strings.TrimSpace(h)
-				if h != "" && !strings.Contains(h, "/") && replHostPattern.MatchString(h) && !slices.Contains(metaHosts, h) {
-					metaHosts = append(metaHosts, h)
-				}
-			}
-			grantHosts := slices.Clone(metaHosts)
-			if companionHost != "" && !slices.Contains(grantHosts, companionHost) {
-				grantHosts = append(grantHosts, companionHost)
-			}
-
-			grantName := grantNames[acc.Name]
-			if grantName == "" {
-				grantName = acc.Name
-			}
-			for _, host := range grantHosts {
-				var count int
-				if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM mysql.user WHERE User = ? AND Host = ?", acc.Username, host).Scan(&count); err != nil {
-					return localize.Error("error.failed_to_check_account_number_of_the")
-				}
-				if count == 0 {
-					if acc.Password == "" {
-						continue
-					}
-					if _, err := conn.ExecContext(ctx, "CREATE USER ?@? IDENTIFIED BY ?", acc.Username, host, acc.Password); err != nil {
-						return localize.Wrap("error.mysql_repl_user_create_failed", 0, err)
-					}
-				} else if acc.Password != "" {
-					if _, err := conn.ExecContext(ctx, "ALTER USER ?@? IDENTIFIED BY ?", acc.Username, host, acc.Password); err != nil {
-						return localize.Wrap("error.mysql_repl_user_create_failed", 0, err)
-					}
-				}
-				if _, err := conn.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+grantName+"`.* TO ?@?", acc.Username, host); err != nil {
-					return localize.Wrap("error.mysql_repl_user_grant_failed", 0, err)
-				}
-			}
-
-			encrypted := ""
-			if acc.Password != "" {
-				encrypted, err = store.Encrypt(m.cfg.AESKey, acc.Password)
-				if err != nil {
-					return err
-				}
-			}
-			meta := store.DatabaseMetadata{
-				ServerID:        replicaSrv.ID,
-				Name:            acc.Name,
-				Username:        acc.Username,
-				Host:            metaHosts[0],
-				AdditionalHosts: strings.Join(metaHosts[1:], "\n"),
-				PasswordEnc:     encrypted,
-				Remark:          acc.Remark,
-			}
-			updateCols := []string{"username", "host", "additional_hosts", "remark"}
-			if acc.Password != "" {
-				updateCols = append(updateCols, "password_enc")
-			}
-			if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "server_id"}, {Name: "name"}},
-				DoUpdates: clause.AssignmentColumns(updateCols),
-			}).Create(&meta).Error; err != nil {
-				return err
-			}
-		} else if acc.Remark != "" {
-			meta := store.DatabaseMetadata{
-				ServerID: replicaSrv.ID,
-				Name:     acc.Name,
-				Remark:   acc.Remark,
-			}
-			if err := m.db.WithContext(ctx).Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "server_id"}, {Name: "name"}},
-				DoUpdates: clause.AssignmentColumns([]string{"remark"}),
-			}).Create(&meta).Error; err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func parseAllowedReplicaHosts(raw string) ([]string, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -915,10 +593,31 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 	}
 	var version string
 	_ = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
-	vars, err := mysqlPairs(ctx, db, "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('server_id','log_bin','gtid_mode','read_only','have_ssl','ssl_cert','tls_version','binlog_format','log_slave_updates')")
+	vars, err := mysqlPairs(ctx, db, "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('server_id','log_bin','gtid_mode','read_only','have_ssl','ssl_cert','tls_version','binlog_format','log_slave_updates','skip_name_resolve')")
 	_ = db.Close()
 	if err != nil {
 		return entry, payload, false, err
+	}
+
+	if strings.EqualFold(vars["skip_name_resolve"], "ON") || vars["skip_name_resolve"] == "1" {
+		var resolved []string
+		for _, allowed := range allowedHosts {
+			if net.ParseIP(allowed) != nil || strings.EqualFold(allowed, "localhost") || !isValidSourceHost(allowed) {
+				resolved = append(resolved, allowed)
+				continue
+			}
+			addresses, lookupErr := net.DefaultResolver.LookupNetIP(ctx, "ip", allowed)
+			if lookupErr != nil || len(addresses) == 0 {
+				return entry, payload, false, fmt.Errorf("无法解析从库白名单 %s，请填写从库实际出口 IP", allowed)
+			}
+			// MySQL 关闭反查时不会用域名匹配账户，保留解析出的 IP。
+			for _, addr := range addresses {
+				resolved = append(resolved, addr.Unmap().String())
+			}
+		}
+		slices.Sort(resolved)
+		allowedHosts = slices.Compact(resolved)
+		allowedHostStr = strings.Join(allowedHosts, ",")
 	}
 
 	if port == 0 {
@@ -968,7 +667,8 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 		return entry, payload, false, err
 	}
 
-	if enableRemoteAccess && !row.RemoteAccess {
+	openedRemoteAccess := enableRemoteAccess && !row.RemoteAccess
+	if openedRemoteAccess {
 		updatedRow, remErr := m.packages.SaveDatabaseInstanceRemoteAccess(ctx, "mysql", row.ID, true)
 		if remErr != nil {
 			return entry, payload, false, remErr
@@ -1062,7 +762,6 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 		CACert:    caPEM,
 		ServerID:  uint32(curSID),
 		Databases: dbs,
-		Accounts:  m.collectPrimaryPairingDBAccounts(ctx, row, dbs),
 	}
 	token, err := encodeMySQLPairingToken(payload)
 	if err != nil {
@@ -1076,15 +775,16 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 	}
 
 	rec := mysqlPrimaryEntryRecord{
-		ID:          store.ID(),
-		Name:        strings.TrimSpace(name),
-		Host:        host,
-		Port:        port,
-		AllowedHost: allowedHostStr,
-		Username:    user,
-		Databases:   dbs,
-		TokenEnc:    encToken,
-		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		ID:                 store.ID(),
+		Name:               strings.TrimSpace(name),
+		Host:               host,
+		Port:               port,
+		AllowedHost:        allowedHostStr,
+		Username:           user,
+		Databases:          dbs,
+		TokenEnc:           encToken,
+		CreatedAt:          time.Now().UTC().Format(time.RFC3339),
+		OpenedRemoteAccess: openedRemoteAccess,
 	}
 	records, err := m.loadMySQLPrimaryEntryRecords(ctx, row.ID)
 	if err != nil {
@@ -1106,6 +806,7 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 		Username:    rec.Username,
 		Databases:   rec.Databases,
 		Token:       token,
+		HasToken:    true,
 		Active:      true,
 		CreatedAt:   rec.CreatedAt,
 	}
@@ -1113,6 +814,9 @@ func (m *Module) createPairingOnPrimary(ctx context.Context, instance, name, hos
 }
 
 func (m *Module) createMySQLPairingToken(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	instance := c.Param("instance")
@@ -1164,8 +868,39 @@ func (m *Module) createMySQLPairingToken(c *gin.Context) {
 	})
 }
 
+func (m *Module) revealMySQLPairingToken(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
+	rows, err := m.loadMySQLPrimaryEntryRecords(c.Request.Context(), c.Param("instance"))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	id := c.Param("pairId")
+	for _, row := range rows {
+		if row.ID != id || row.TokenEnc == "" {
+			continue
+		}
+		token, err := store.Decrypt(m.cfg.AESKey, row.TokenEnc)
+		if err != nil {
+			failure(c, err)
+			return
+		}
+		token, err = NormalizeMySQLPairingToken(token)
+		if err != nil {
+			failure(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		response.OK(c, gin.H{"token": token})
+		return
+	}
+	response.FailEvent(c, response.NotFound, "error.mysql_repl_entry_not_found")
+}
+
 func (m *Module) deleteMySQLPairingEntry(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 55*time.Second)
 	defer cancel()
 	instance, pairID := c.Param("instance"), c.Param("pairId")
 	release, err := m.tasks.Acquire(LockKey("mysql:" + instance))
@@ -1191,20 +926,43 @@ func (m *Module) deleteMySQLPairingEntry(c *gin.Context) {
 		return
 	}
 	removed := records[index]
+	if replUsernamePattern.MatchString(removed.Username) {
+		_, db, err := m.openMySQLInstance(ctx, row.ID)
+		if err != nil {
+			failure(c, err)
+			return
+		}
+		hosts, _, err := parseAllowedReplicaHosts(removed.AllowedHost)
+		if err == nil {
+			for _, h := range hosts {
+				if _, err = db.ExecContext(ctx, "DROP USER IF EXISTS ?@?", removed.Username, h); err != nil {
+					break
+				}
+			}
+		}
+		_ = db.Close()
+		if err != nil {
+			failure(c, err)
+			return
+		}
+	}
 	records = slices.Delete(records, index, index+1)
+	if removed.OpenedRemoteAccess {
+		if len(records) > 0 {
+			records[0].OpenedRemoteAccess = true
+		} else if row.RemoteAccess {
+			// 只回收由配对自动开启的访问，不影响原先开放的实例。
+			updatedRow, err := m.packages.SaveDatabaseInstanceRemoteAccess(ctx, "mysql", row.ID, false)
+			if err != nil {
+				failure(c, err)
+				return
+			}
+			row = updatedRow
+		}
+	}
 	if err := m.saveMySQLPrimaryEntryRecords(ctx, row.ID, records); err != nil {
 		failure(c, err)
 		return
-	}
-
-	if row.Running && replUsernamePattern.MatchString(removed.Username) {
-		if _, db, openErr := m.openMySQLInstance(ctx, row.ID); openErr == nil {
-			hosts, _, _ := parseAllowedReplicaHosts(removed.AllowedHost)
-			for _, h := range hosts {
-				_, _ = db.ExecContext(ctx, "DROP USER IF EXISTS ?@?", removed.Username, h)
-			}
-			_ = db.Close()
-		}
 	}
 
 	state, err := m.buildMySQLReplicationState(ctx, row)
@@ -1243,25 +1001,15 @@ func (m *Module) inspectMySQLPairingToken(c *gin.Context) {
 	existingChannels := queryReplicaChannels(ctx, localDB, row, existingRecords)
 	_ = localDB.Close()
 
-	remoteDB, err := connectMySQLSource(ctx, payload.Host, payload.Port, payload.User, payload.Password, "verify_ca", payload.CACert)
+	version, remoteVars, remoteDBs, err := readMySQLPairingSource(ctx, row, payload, payload.Host, payload.Port)
 	if err != nil {
 		failure(c, classifyReplicationConnectError(err))
-		return
-	}
-	defer remoteDB.Close()
-
-	var version string
-	_ = remoteDB.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
-	remoteVars, err := mysqlPairs(ctx, remoteDB, "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('server_id','server_uuid','log_bin','gtid_mode','have_ssl','ssl_cert','tls_version')")
-	if err != nil {
-		failure(c, err)
 		return
 	}
 	if localVars["server_uuid"] != "" && remoteVars["server_uuid"] == localVars["server_uuid"] {
 		response.FailEvent(c, response.Invalid, "error.mysql_repl_cannot_replicate_from_self")
 		return
 	}
-	remoteDBs := queryRemoteNonSystemDBs(ctx, remoteDB)
 	targetDBs := payload.Databases
 	if len(targetDBs) == 0 {
 		targetDBs = remoteDBs
@@ -1537,15 +1285,9 @@ func (m *Module) applyPairingPayload(
 		dialPort = dialPortOverride
 	}
 
-	remoteDB, err := connectMySQLSource(ctx, dialHost, dialPort, payload.User, payload.Password, "verify_ca", payload.CACert)
+	_, remoteVars, remoteDBs, err := readMySQLPairingSource(ctx, row, payload, dialHost, dialPort)
 	if err != nil {
 		return res, state, classifyReplicationConnectError(err)
-	}
-	remoteVars, rErr := mysqlPairs(ctx, remoteDB, "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('server_uuid','log_bin','gtid_mode','gtid_executed')")
-	remoteDBs := queryRemoteNonSystemDBs(ctx, remoteDB)
-	_ = remoteDB.Close()
-	if rErr != nil {
-		return res, state, rErr
 	}
 	remoteUUID := strings.TrimSpace(remoteVars["server_uuid"])
 	if localVars["server_uuid"] != "" && remoteUUID == localVars["server_uuid"] {
@@ -1612,11 +1354,8 @@ func (m *Module) applyPairingPayload(
 		}
 		defer db.Close()
 
-		// Pre-create databases and configure username/password/permissions immediately before cloning.
+		// Pre-create databases before cloning.
 		if err := preCreateReplicatedDatabases(ctx, db, newDBs); err != nil {
-			return res, state, err
-		}
-		if err := m.syncReplicatedDatabaseAccounts(ctx, db, row, payload.Accounts); err != nil {
 			return res, state, err
 		}
 		if readOnly || existingRec.ReadOnly {
@@ -1642,11 +1381,21 @@ func (m *Module) applyPairingPayload(
 			if caErr != nil {
 				return res, state, caErr
 			}
-			existingRecords[mergeIdx].SyncPhase = "cloning"
-			existingRecords[mergeIdx].SyncError = ""
-			if err := m.saveMySQLReplicaChannelRecords(ctx, row.ID, existingRecords); err != nil {
+			m.mysqlReplMetaMu.Lock()
+			freshRecords, loadErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+			if loadErr == nil {
+				if fIdx := slices.IndexFunc(freshRecords, func(rec mysqlReplicaChannelRecord) bool {
+					return rec.Channel == existingRec.Channel
+				}); fIdx >= 0 {
+					freshRecords[fIdx].SyncPhase = "cloning"
+					freshRecords[fIdx].SyncError = ""
+					loadErr = m.saveMySQLReplicaChannelRecords(ctx, row.ID, freshRecords)
+				}
+			}
+			m.mysqlReplMetaMu.Unlock()
+			if loadErr != nil {
 				_ = pkgmgr.RemoveMySQLReplicaCACert(row, existingRec.Channel+"_merge")
-				return res, state, err
+				return res, state, loadErr
 			}
 			res.async = true
 			go m.runReplicaAsyncMerge(row, existingRec.Channel, payload, caContainerPath, newDBs, useNewSyntax, supportsChannelFilter)
@@ -1656,7 +1405,7 @@ func (m *Module) applyPairingPayload(
 			if supportsChannelFilter {
 				err = applyChannelFilterSQL(ctx, db, existingRec.Channel, mergedDBs)
 			} else {
-				err = applyGlobalFilter57(ctx, db, combinedChannelDBs(existingRecords), existingRecords)
+				err = applyGlobalFilter57(ctx, db, combinedChannelDBs(existingRecords))
 			}
 			if err != nil {
 				return res, state, localize.Wrap("error.mysql_repl_source_config_failed", 0, err)
@@ -1664,10 +1413,22 @@ func (m *Module) applyPairingPayload(
 			if err := startReplica(ctx, db, existingRec.Channel, useNewSyntax); err != nil {
 				return res, state, localize.Wrap("error.mysql_repl_start_failed", 0, err)
 			}
-			existingRecords[mergeIdx].SyncPhase = "ready"
-			existingRecords[mergeIdx].SyncError = ""
-			if err := m.saveMySQLReplicaChannelRecords(ctx, row.ID, existingRecords); err != nil {
-				return res, state, err
+			m.mysqlReplMetaMu.Lock()
+			freshRecords, loadErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+			if loadErr == nil {
+				if fIdx := slices.IndexFunc(freshRecords, func(rec mysqlReplicaChannelRecord) bool {
+					return rec.Channel == existingRec.Channel
+				}); fIdx >= 0 {
+					freshRecords[fIdx].Databases = mergedDBs
+					freshRecords[fIdx].SyncPhase = "ready"
+					freshRecords[fIdx].SyncError = ""
+					loadErr = m.saveMySQLReplicaChannelRecords(ctx, row.ID, freshRecords)
+					existingRecords = freshRecords
+				}
+			}
+			m.mysqlReplMetaMu.Unlock()
+			if loadErr != nil {
+				return res, state, loadErr
 			}
 			_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, existingRecords)
 		}
@@ -1728,20 +1489,24 @@ func (m *Module) applyPairingPayload(
 	}
 	defer db.Close()
 
-	// Pre-create databases and configure username/password/permissions immediately so they are visible right away.
+	// Pre-create databases so they are visible while the initial sync runs.
 	if err := preCreateReplicatedDatabases(ctx, db, targetDBs); err != nil {
 		_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
 		return res, state, err
 	}
-	if err := m.syncReplicatedDatabaseAccounts(ctx, db, row, payload.Accounts); err != nil {
-		_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
-		return res, state, err
-	}
+	appliedReadOnly := false
+	committed := false
+	defer func() {
+		if appliedReadOnly && !committed {
+			_ = m.setChannelDatabasesReadOnly(context.WithoutCancel(ctx), db, row, targetDBs, false)
+		}
+	}()
 	if readOnly {
 		if err := m.setChannelDatabasesReadOnly(ctx, db, row, targetDBs, true); err != nil {
 			_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
 			return res, state, err
 		}
+		appliedReadOnly = true
 	}
 
 	primaryEntries := m.loadMySQLPrimaryEntries(ctx, row.ID, localUsers)
@@ -1766,11 +1531,18 @@ func (m *Module) applyPairingPayload(
 
 	if syncExistingData && len(targetDBs) > 0 {
 		rec.SyncPhase = "cloning"
-		records := append([]mysqlReplicaChannelRecord{rec}, existingRecords...)
-		if err := m.saveMySQLReplicaChannelRecords(ctx, row.ID, records); err != nil {
-			_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
-			return res, state, err
+		m.mysqlReplMetaMu.Lock()
+		freshRecords, saveErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+		if saveErr == nil {
+			records := append([]mysqlReplicaChannelRecord{rec}, freshRecords...)
+			saveErr = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
 		}
+		m.mysqlReplMetaMu.Unlock()
+		if saveErr != nil {
+			_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
+			return res, state, saveErr
+		}
+		committed = true
 		res.async = true
 		res.clonedDBs = targetDBs
 		go m.runReplicaAsyncSetup(
@@ -1814,7 +1586,7 @@ func (m *Module) applyPairingPayload(
 	if supportsChannelFilter {
 		err = applyChannelFilterSQL(ctx, db, channel, payload.Databases)
 	} else {
-		err = applyGlobalFilter57(ctx, db, combinedChannelDBs(existingRecords, payload.Databases...), existingRecords)
+		err = applyGlobalFilter57(ctx, db, combinedChannelDBs(existingRecords, payload.Databases...))
 	}
 	if err != nil {
 		_ = resetReplicaAll(ctx, db, channel, useNewSyntax)
@@ -1827,17 +1599,46 @@ func (m *Module) applyPairingPayload(
 		return res, state, localize.Wrap("error.mysql_repl_start_failed", 0, err)
 	}
 
-	records := append([]mysqlReplicaChannelRecord{rec}, existingRecords...)
-	if err := m.saveMySQLReplicaChannelRecords(ctx, row.ID, records); err != nil {
+	m.mysqlReplMetaMu.Lock()
+	freshRecords, saveErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+	var records []mysqlReplicaChannelRecord
+	if saveErr == nil {
+		records = append([]mysqlReplicaChannelRecord{rec}, freshRecords...)
+		saveErr = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+	}
+	m.mysqlReplMetaMu.Unlock()
+	if saveErr != nil {
 		_ = stopReplica(ctx, db, channel, useNewSyntax)
 		_ = resetReplicaAll(ctx, db, channel, useNewSyntax)
 		_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
-		return res, state, err
+		return res, state, saveErr
 	}
+	committed = true
 	_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
 
 	state, err = m.buildMySQLReplicationState(ctx, row)
 	return res, state, err
+}
+
+func (m *Module) acquireMySQLInstanceLockWait(ctx context.Context, instance string, timeout time.Duration) (func(), error) {
+	if m.tasks == nil {
+		return func() {}, nil
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		release, err := m.tasks.Acquire(LockKey("mysql:" + instance))
+		if err == nil {
+			return release, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (m *Module) updateReplicaChannelSyncState(ctx context.Context, instance, channel, phase, syncErr string, autoPosition *bool) {
@@ -1912,8 +1713,18 @@ func (m *Module) runReplicaAsyncSetup(
 		return
 	}
 
+	// Serialize final channel activation against concurrent reset/action on the same instance.
+	releaseLock, lockErr := m.acquireMySQLInstanceLockWait(ctx, row.ID, 30*time.Second)
+	if lockErr != nil {
+		m.updateReplicaChannelSyncState(ctx, instance, channel, "failed", lockErr.Error(), nil)
+		return
+	}
+	defer releaseLock()
+
 	// Abort cleanly if the user deleted this channel while cloning was running.
+	m.mysqlReplMetaMu.Lock()
 	currentRecords, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+	m.mysqlReplMetaMu.Unlock()
 	if !slices.ContainsFunc(currentRecords, func(rec mysqlReplicaChannelRecord) bool { return rec.Channel == channel }) {
 		return
 	}
@@ -1943,16 +1754,10 @@ func (m *Module) runReplicaAsyncSetup(
 		return
 	}
 
-	var otherRecords []mysqlReplicaChannelRecord
-	for _, rec := range currentRecords {
-		if rec.Channel != channel {
-			otherRecords = append(otherRecords, rec)
-		}
-	}
 	if supportsChannelFilter {
 		err = applyChannelFilterSQL(ctx, db, channel, payload.Databases)
 	} else {
-		err = applyGlobalFilter57(ctx, db, combinedChannelDBs(currentRecords), otherRecords)
+		err = applyGlobalFilter57(ctx, db, combinedChannelDBs(currentRecords))
 	}
 	if err != nil {
 		_ = resetReplicaAll(ctx, db, channel, useNewSyntax)
@@ -2020,16 +1825,10 @@ func (m *Module) runReplicaAsyncMerge(
 	}
 	currentRecords[idx].Databases = mergedDBs
 
-	var otherRecords []mysqlReplicaChannelRecord
-	for _, rec := range currentRecords {
-		if rec.Channel != channel {
-			otherRecords = append(otherRecords, rec)
-		}
-	}
 	if supportsChannelFilter {
 		err = applyChannelFilterSQL(ctx, db, channel, currentRecords[idx].Databases)
 	} else {
-		err = applyGlobalFilter57(ctx, db, combinedChannelDBs(currentRecords), otherRecords)
+		err = applyGlobalFilter57(ctx, db, combinedChannelDBs(currentRecords))
 	}
 	if err != nil {
 		m.updateReplicaChannelSyncState(ctx, instance, channel, "failed", err.Error(), nil)
@@ -2122,13 +1921,91 @@ func classifyReplicationConnectError(err error) error {
 	switch {
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "no route to host"):
 		return localize.Wrap("error.mysql_repl_network_unreachable", 0, err)
-	case strings.Contains(msg, "x509:") || strings.Contains(msg, "tls:") || strings.Contains(msg, "certificate"):
+	case strings.Contains(msg, "x509:") || strings.Contains(msg, "certificate"):
 		return localize.Wrap("error.mysql_repl_tls_handshake_failed", 0, err)
 	case strings.Contains(msg, "access denied"):
 		return localize.Wrap("error.mysql_repl_auth_failed", 0, err)
 	default:
 		return err
 	}
+}
+
+const mysqlPairingSourceVariables = "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('server_id','server_uuid','log_bin','gtid_mode','gtid_executed','have_ssl','ssl_cert','tls_version')"
+
+func readMySQLPairingSource(ctx context.Context, row pkgmgr.DatabaseInstance, payload mysqlPairingPayload, dialHost string, dialPort int) (string, map[string]string, []string, error) {
+	db, err := connectMySQLSource(ctx, dialHost, dialPort, payload.User, payload.Password, "verify_ca", payload.CACert)
+	if err == nil {
+		defer db.Close()
+		var version string
+		if err := db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
+			return "", nil, nil, err
+		}
+		vars, err := mysqlPairs(ctx, db, mysqlPairingSourceVariables)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		return version, vars, queryRemoteNonSystemDBs(ctx, db), nil
+	}
+	if !isTLSHandshakeRetryable(err) || strings.Contains(strings.ToLower(row.Version), "mariadb") {
+		return "", nil, nil, err
+	}
+
+	// MySQL 5.7 有时只启用 DHE。用从库容器的 MySQL 客户端协商 TLS，继续验证配对码里的 CA。
+	docker, err := executor.LookPath("docker")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	probe := "probe_" + rand.Text()
+	caContainer, _, err := pkgmgr.SaveMySQLReplicaCACert(row, probe, payload.CACert)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	defer pkgmgr.RemoveMySQLReplicaCACert(row, probe)
+
+	const query = "SELECT 'version', VERSION(); " + mysqlPairingSourceVariables +
+		"; SELECT 'database', SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME;"
+	out, err := executor.RunEnv(ctx, 15*time.Second, append(executor.DefaultEnv(), "MYSQL_PWD="+payload.Password),
+		docker, "exec", "-e", "MYSQL_PWD", row.ContainerID, "mysql", "--no-defaults", "--protocol=TCP",
+		"--host="+payload.Host, "--port="+strconv.Itoa(payload.Port), "--user="+payload.User,
+		"--connect-timeout=5", "--ssl-mode=VERIFY_CA", "--ssl-ca="+caContainer, "--tls-version=TLSv1.2",
+		"--batch", "--skip-column-names", "--execute="+query)
+	if err != nil {
+		if detail := strings.TrimSpace(out.Stderr); detail != "" {
+			err = errors.New(response.Summary(detail, payload.Password))
+		}
+		return "", nil, nil, localize.Wrap("error.mysql_repl_test_connection_failed", 0, err)
+	}
+	if out.Truncated {
+		return "", nil, nil, errors.New("主库复制预检结果超出长度限制")
+	}
+	return parseMySQLPairingSourceOutput(out.Stdout)
+}
+
+func parseMySQLPairingSourceOutput(output string) (string, map[string]string, []string, error) {
+	var version string
+	vars := map[string]string{}
+	var databases []string
+	unescape := strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\r`, "\r", `\t`, "\t")
+	for line := range strings.SplitSeq(output, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "version":
+			version = value
+		case "database":
+			if !isSystemMySQLSchema(value) && replDBNamePattern.MatchString(value) {
+				databases = append(databases, value)
+			}
+		default:
+			vars[strings.ToLower(key)] = unescape.Replace(value)
+		}
+	}
+	if version == "" || vars["server_uuid"] == "" {
+		return "", nil, nil, errors.New("无法读取主库版本和 UUID")
+	}
+	return version, vars, databases, nil
 }
 
 func queryRemoteNonSystemDBs(ctx context.Context, db *sql.DB) []string {

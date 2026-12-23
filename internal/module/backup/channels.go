@@ -324,14 +324,7 @@ func (m *Module) saveChannel(c *gin.Context) {
 		err = db.Create(&row).Error
 	} else {
 		err = db.Transaction(func(tx *gorm.DB) error {
-			previousURL, _ := url.Parse(old.Endpoint)
-			locationChanged := old.Protocol != row.Protocol || !sameChannelServer(previousURL, target.url)
-			if row.Protocol == "s3" {
-				locationChanged = locationChanged || old.Fingerprint != row.Fingerprint
-			} else {
-				locationChanged = locationChanged || path.Clean("/"+previousURL.Path) != target.remotePath("")
-			}
-			if locationChanged {
+			if old.backupLocation() != row.backupLocation() {
 				if err := checkChannelLocation(tx, row.ID); err != nil {
 					return err
 				}
@@ -355,6 +348,9 @@ func (m *Module) saveChannel(c *gin.Context) {
 }
 
 func checkChannelLocation(tx *gorm.DB, id string) error {
+	if err := checkPendingBackupChannel(tx, id); err != nil {
+		return err
+	}
 	var count int64
 	if err := tx.Table("cron_jobs").Joins("JOIN tasks ON tasks.cron_job_id = cron_jobs.id").Where(channelJobCondition+" AND tasks.status = ?", id, "running").Count(&count).Error; err != nil {
 		return err
@@ -369,7 +365,7 @@ func channelFailure(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.FailEvent(c, response.NotFound, "api.backup_channel_does_not_exist")
-	case errors.Is(err, errChannelJobs), errors.Is(err, errChannelActive):
+	case errors.Is(err, errChannelJobs), errors.Is(err, errChannelActive), errors.Is(err, errChannelPendingBackup):
 		response.FailError(c, response.Conflict, err)
 	default:
 		response.FailEvent(c, response.Internal, "api.backup_channel_operation_failed")
@@ -381,6 +377,9 @@ const channelJobCondition = "CASE WHEN json_valid(cron_jobs.config) THEN json_ex
 func (m *Module) deleteChannel(c *gin.Context) {
 	id := c.Param("id")
 	err := m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := checkPendingBackupChannel(tx, id); err != nil {
+			return err
+		}
 		var count int64
 		if err := tx.Model(&store.CronJob{}).Where(channelJobCondition, id).Count(&count).Error; err != nil {
 			return err

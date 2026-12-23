@@ -25,11 +25,12 @@ import (
 const uploadChunkSize = 8 << 20
 
 type uploadSession struct {
-	Target      string
-	Fingerprint string
-	Size        int64
-	User        uint
-	Overwrite   bool
+	Target       string
+	Fingerprint  string
+	Size         int64
+	User         uint
+	Overwrite    bool
+	SkipExisting bool `json:"skipExisting,omitempty"`
 }
 
 func (m *Module) uploadRoot() string {
@@ -48,11 +49,12 @@ func (m *Module) lockUpload(c *gin.Context, id string) (func(), bool) {
 
 func (m *Module) beginUpload(c *gin.Context) {
 	var input struct {
-		Dir         string `json:"dir"`
-		Path        string `json:"path"`
-		Size        int64  `json:"size"`
-		Fingerprint string `json:"fingerprint"`
-		Overwrite   bool   `json:"overwrite"`
+		Dir          string `json:"dir"`
+		Path         string `json:"path"`
+		Size         int64  `json:"size"`
+		Fingerprint  string `json:"fingerprint"`
+		Overwrite    bool   `json:"overwrite"`
+		SkipExisting bool   `json:"skipExisting"`
 	}
 	if !response.Bind(c, &input) {
 		return
@@ -97,11 +99,15 @@ func (m *Module) beginUpload(c *gin.Context) {
 		return
 	}
 	if _, err = uploadTargetInfo(target, input.Overwrite); err != nil {
-		fail(c, err)
+		if input.SkipExisting && !input.Overwrite && errors.Is(err, errConflict) {
+			response.FailEvent(c, response.UploadTargetExists, "file.already_exists")
+		} else {
+			fail(c, err)
+		}
 		return
 	}
 
-	session := uploadSession{target, input.Fingerprint, input.Size, auth.Current(c).User.ID, input.Overwrite}
+	session := uploadSession{target, input.Fingerprint, input.Size, auth.Current(c).User.ID, input.Overwrite, input.SkipExisting}
 	metadata, _ := json.Marshal(session)
 	id := fmt.Sprintf("%x", sha256.Sum256(metadata))
 	root := m.uploadRoot()
@@ -263,6 +269,11 @@ func (m *Module) finishUpload(c *gin.Context) {
 		}
 		old, err := uploadTargetInfo(target, session.Overwrite)
 		if err != nil {
+			if session.SkipExisting && !session.Overwrite && errors.Is(err, errConflict) {
+				_ = os.RemoveAll(staging)
+				response.FailEvent(c, response.UploadTargetExists, "file.already_exists")
+				return nil
+			}
 			return err
 		}
 		if err = commitFile(partial, target, old, session.Overwrite, 0755); errors.Is(err, syscall.EXDEV) {

@@ -107,7 +107,24 @@ func (m *Module) order(c *gin.Context) {
 		return
 	}
 	dnsProv, _ := m.dnsProvider(c.Request.Context(), row.ID)
-	response.OK(c, orderView(row, m.orderBrand(c.Request.Context(), row.ID), dnsProv, localize.FromRequest(c.Request)))
+	view := orderView(row, m.orderBrand(c.Request.Context(), row.ID), dnsProv, localize.FromRequest(c.Request))
+	if row.Status != "creating" && row.Status != "pending" && row.Status != "issuing" {
+		var pending []store.Setting
+		if err := m.db.WithContext(c.Request.Context()).
+			Where("key LIKE ? AND json_extract(value, '$.OrderID') = ?", acmeDNSCleanupPrefix+"%", row.ID).Find(&pending).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		var records []DNSRecord
+		for _, item := range pending {
+			var cleanup acmeDNSCleanup
+			if err := json.Unmarshal([]byte(item.Value), &cleanup); err == nil {
+				records = append(records, cleanup.Record)
+			}
+		}
+		view["dnsCleanupRecords"] = records
+	}
+	response.OK(c, view)
 }
 func validateOrder(domains []string, email, method, site string, terms bool) ([]string, string, error) {
 	if !terms {
@@ -610,7 +627,7 @@ func (m *Module) issue(ctx context.Context, id string, complete bool, log *task.
 		return nil
 	}
 	if provider != "" {
-		cleanup, err := m.publishDNS(ctx, provider, records, log)
+		cleanup, err := m.publishDNS(ctx, id, provider, records, log)
 		defer cleanup()
 		if err != nil {
 			return err

@@ -19,31 +19,41 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { files, type FileEntry } from '../../api/file';
+import { useNodeStore } from '../../stores/node';
 import { formatTime } from '../../utils/format';
 import { LAYOUT } from '../../styles/tokens';
 import './DirectoryPicker.css';
 
 export default function DirectoryPicker({
   initialPath,
+  title = translate('ui.select_folder'),
+  nodeId: requestedNodeId,
+  showSelectedPath = true,
   onSelect,
   onClose,
 }: {
   initialPath: string;
+  title?: string;
+  nodeId?: string;
+  showSelectedPath?: boolean;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
   const { modal, message } = App.useApp();
+  const currentNodeId = useNodeStore((state) => state.activeNodeId);
+  const nodeId = requestedNodeId ?? currentNodeId;
+  const headers = { 'X-Panel-Node': nodeId };
   const [path, setPath] = useState(initialPath),
     [address, setAddress] = useState(initialPath),
     [keyword, setKeyword] = useState(''),
     [page, setPage] = useState(1),
     [selected, setSelected] = useState<string>();
   const query = useQuery({
-    queryKey: ['file-directories', path, keyword, page],
+    queryKey: ['file-directories', nodeId, path, keyword, page],
     queryFn: ({ signal }) =>
       files<{ path: string; list: FileEntry[]; total: number }>(
         '/directories',
-        { params: { path, keyword, page, page_size: 20 }, signal },
+        { params: { path, keyword, page, page_size: 20 }, headers, signal },
       ),
   });
   const current = query.data?.path || path;
@@ -58,7 +68,7 @@ export default function DirectoryPicker({
   const parts = current.split('/').filter(Boolean);
   return (
     <Modal
-      title={translate('ui.select_folder')}
+      title={title}
       open
       width={LAYOUT.trashModalWidth}
       onCancel={onClose}
@@ -143,6 +153,7 @@ export default function DirectoryPicker({
                 await files('/create', {
                   method: 'POST',
                   data: { path, type: 'dir' },
+                  headers,
                 });
                 setSelected(path);
                 await query.refetch();
@@ -205,7 +216,10 @@ export default function DirectoryPicker({
                 type="link"
                 size="small"
                 disabled={row.protected}
-                onClick={() => go(row.path)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  go(row.path);
+                }}
               >
                 <Space>
                   <FolderFilled />
@@ -227,14 +241,18 @@ export default function DirectoryPicker({
           },
         ]}
       />
-      <Typography.Text>
-        {translate('ui.synchronising_folder_3')}
-      </Typography.Text>
-      <Input
-        value={target}
-        readOnly
-        aria-label={translate('ui.current_selected_folder')}
-      />
+      {showSelectedPath && (
+        <>
+          <Typography.Text>
+            {translate('ui.synchronising_folder_3')}
+          </Typography.Text>
+          <Input
+            value={target}
+            readOnly
+            aria-label={translate('ui.current_selected_folder')}
+          />
+        </>
+      )}
     </Modal>
   );
 }

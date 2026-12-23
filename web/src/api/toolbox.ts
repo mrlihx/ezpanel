@@ -51,6 +51,7 @@ export type IPSettingsData = {
     id: string;
     name: string;
     current: string[];
+    readOnly?: boolean;
     ipv4: IPFamilySettings;
     ipv6: IPFamilySettings;
   }[];

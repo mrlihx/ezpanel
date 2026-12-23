@@ -706,3 +706,51 @@ func TestSyncthingMarkerRemarks(t *testing.T) {
 		t.Fatalf(".stignore custom override=%q", rows[2].Remark)
 	}
 }
+
+func TestNodeTransferPreservesExistingFiles(t *testing.T) {
+	m, root := fixture(t)
+	ctx := context.Background()
+	src, dest := filepath.Join(root, "src"), filepath.Join(root, "target")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(src, 0755))
+	must(os.MkdirAll(filepath.Join(dest, "src"), 0755))
+	must(os.WriteFile(filepath.Join(src, "duplicate"), []byte("new"), 0644))
+	must(os.WriteFile(filepath.Join(src, "new-file"), nil, 0644))
+	must(os.WriteFile(filepath.Join(dest, "src", "duplicate"), []byte("old"), 0644))
+	must(os.WriteFile(filepath.Join(dest, "src.tar.gz"), []byte("existing archive"), 0644))
+	must(os.Symlink("duplicate", filepath.Join(src, "link")))
+	staging, err := m.NewTransferStaging()
+	must(err)
+	info, err := os.Stat(staging)
+	must(err)
+	if info.Mode().Perm() != 0700 {
+		t.Fatalf("staging directory permissions = %o", info.Mode().Perm())
+	}
+	archive := filepath.Join(staging, "source.tar.gz")
+	must(m.PackTransfer(ctx, src, "src", archive))
+	must(m.DeliverTransfer(ctx, archive, dest, true, false))
+	if err := m.DeliverTransfer(ctx, archive, dest, true, false); !errors.Is(err, ErrTransferSkipped) {
+		t.Fatalf("existing extracted files should be counted as skipped: %v", err)
+	}
+	if err := m.DeliverTransfer(ctx, archive, filepath.Join(dest, "src.tar.gz"), false, false); !errors.Is(err, ErrTransferSkipped) {
+		t.Fatalf("existing destination should be counted as skipped: %v", err)
+	}
+	for name, expected := range map[string]string{
+		"src/duplicate": "old", "src/new-file": "", "src.tar.gz": "existing archive",
+	} {
+		raw, err := os.ReadFile(filepath.Join(dest, name))
+		if err != nil || string(raw) != expected {
+			t.Fatalf("%s = %q, %v", name, raw, err)
+		}
+	}
+	must(m.DeliverTransfer(ctx, filepath.Join(src, "new-file"), filepath.Join(dest, "src", "duplicate"), false, true))
+	raw, err := os.ReadFile(filepath.Join(dest, "src", "duplicate"))
+	if err != nil || len(raw) != 0 {
+		t.Fatalf("empty file replacement = %q, %v", raw, err)
+	}
+}

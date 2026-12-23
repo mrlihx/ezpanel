@@ -31,7 +31,8 @@ type monitorReportConfig struct {
 
 type monitorReportRecord struct {
 	monitorReportConfig
-	Locale localize.Locale `json:"locale"`
+	Locale    localize.Locale `json:"locale"`
+	EnabledAt time.Time       `json:"enabledAt,omitempty"`
 }
 
 type monitorReporter struct {
@@ -120,14 +121,14 @@ func (m *Module) saveMonitorReport(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	prev, _ := m.readMonitorReport(ctx)
-	record := monitorReportRecord{monitorReportConfig: cfg, Locale: localize.FromRequest(c.Request)}
+	record := monitorReportRecord{monitorReportConfig: cfg, Locale: localize.FromRequest(c.Request), EnabledAt: prev.EnabledAt}
+	if cfg.Enabled && (!prev.Enabled || prev.Cycle != cfg.Cycle || prev.Time != cfg.Time) {
+		record.EnabledAt = time.Now().Truncate(time.Minute)
+	}
 	data, _ := json.Marshal(record)
 	if err := m.db.WithContext(ctx).Save(&store.Setting{Key: monitorReportSetting, Value: string(data)}).Error; err != nil {
 		response.FailError(c, response.System, err)
 		return
-	}
-	if prev.Cycle != cfg.Cycle || prev.Time != cfg.Time {
-		_ = m.db.WithContext(ctx).Delete(&store.Setting{}, "key = ?", monitorReportSlot).Error
 	}
 	if cfg.Enabled {
 		c.Set("panel.auditName", localize.Encode(localize.New("monitor.audit.report_enabled", localize.New("monitor.audit.cycle."+cfg.Cycle), cfg.Time)))
@@ -143,26 +144,45 @@ func (m *Module) testMonitorReport(c *gin.Context) {
 		return
 	}
 	record := monitorReportRecord{monitorReportConfig: cfg, Locale: localize.FromRequest(c.Request)}
-	if err := m.sendMonitorReport(c.Request.Context(), record, time.Now().In(m.monitorReportZone()), true); err != nil {
+	if err := m.sendMonitorReport(c.Request.Context(), record, time.Now().In(m.monitorReportZone()), true, nil); err != nil {
 		response.FailError(c, response.System, err)
 		return
 	}
 	response.OK(c, nil)
 }
 
-func monitorReportDue(cfg monitorReportConfig, now time.Time) bool {
-	if !cfg.Enabled || cfg.Time != now.Format("15:04") {
-		return false
+func monitorReportSlotAt(cfg monitorReportRecord, now time.Time) time.Time {
+	clock, err := time.Parse("15:04", cfg.Time)
+	if !cfg.Enabled || err != nil {
+		return time.Time{}
 	}
+	day := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, now.Location())
+	slot := day
+	window := 24 * time.Hour
 	switch cfg.Cycle {
 	case "daily":
-		return true
+		if slot.After(now) {
+			slot = slot.AddDate(0, 0, -1)
+		}
 	case "weekly":
-		return now.Weekday() == time.Monday
+		window = 48 * time.Hour
+		slot = day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
+		if slot.After(now) {
+			slot = slot.AddDate(0, 0, -7)
+		}
 	case "monthly":
-		return now.Day() == 1
+		window = 48 * time.Hour
+		slot = day.AddDate(0, 0, 1-day.Day())
+		if slot.After(now) {
+			slot = slot.AddDate(0, -1, 0)
+		}
+	default:
+		return time.Time{}
 	}
-	return false
+	if now.Sub(slot) >= window || slot.Before(cfg.EnabledAt) {
+		return time.Time{}
+	}
+	return slot
 }
 
 func monitorReportRange(now time.Time, cycle string) (time.Time, time.Time) {
@@ -201,25 +221,52 @@ func (m *Module) RunMonitorReports(ctx context.Context) {
 	}
 }
 
+type monitorReportProgress struct {
+	Slot      string          `json:"slot"`
+	Delivered map[string]bool `json:"delivered"`
+}
+
 func (m *Module) runMonitorReport(ctx context.Context, now time.Time) error {
 	cfg, err := m.readMonitorReport(ctx)
-	if err != nil || !monitorReportDue(cfg.monitorReportConfig, now) {
+	if err != nil {
 		return err
 	}
-	slot := now.Format(monitorDayLayout)
+	slot := monitorReportSlotAt(cfg, now)
+	if slot.IsZero() {
+		return nil
+	}
 	var previous store.Setting
 	err = m.db.WithContext(ctx).First(&previous, "key = ?", monitorReportSlot).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	if previous.Value == slot {
+	// 兼容升级前已经尝试发送的日期，避免升级当天向所有渠道重复投递。
+	if previous.Value == slot.Format(monitorDayLayout) && cfg.EnabledAt.IsZero() {
 		return nil
 	}
-	// 先记录本次发送，面板在同一分钟重启或部分渠道失败时不会重复投递。
-	if err = m.db.WithContext(ctx).Save(&store.Setting{Key: monitorReportSlot, Value: slot}).Error; err != nil {
-		return err
+	key := cfg.Cycle + "/" + slot.Format(time.RFC3339)
+	progress := monitorReportProgress{Slot: key, Delivered: map[string]bool{}}
+	if strings.HasPrefix(previous.Value, "{") {
+		var saved monitorReportProgress
+		if err := json.Unmarshal([]byte(previous.Value), &saved); err != nil {
+			return err
+		}
+		if saved.Slot == key && saved.Delivered != nil {
+			progress = saved
+		}
 	}
-	return m.sendMonitorReport(ctx, cfg, now, false)
+	cfg.ChannelIDs = slices.DeleteFunc(cfg.ChannelIDs, func(id string) bool { return progress.Delivered[id] })
+	if len(cfg.ChannelIDs) == 0 {
+		return nil
+	}
+	return m.sendMonitorReport(ctx, cfg, slot, false, func(channelID string) error {
+		progress.Delivered[channelID] = true
+		raw, err := json.Marshal(progress)
+		if err != nil {
+			return err
+		}
+		return m.db.WithContext(context.WithoutCancel(ctx)).Save(&store.Setting{Key: monitorReportSlot, Value: string(raw)}).Error
+	})
 }
 
 type reportMetric struct {
@@ -277,7 +324,7 @@ func monitorReportBytes(bytes float64) string {
 	return fmt.Sprintf("%.1f %s", bytes, units[unit])
 }
 
-func (m *Module) sendMonitorReport(ctx context.Context, cfg monitorReportRecord, now time.Time, test bool) error {
+func (m *Module) sendMonitorReport(ctx context.Context, cfg monitorReportRecord, now time.Time, test bool, accepted func(string) error) error {
 	start, end := monitorReportRange(now, cfg.Cycle)
 	m.monitor.mu.Lock()
 	dir, retention := m.monitor.dir, m.monitor.settings.RetentionDays
@@ -383,5 +430,15 @@ func (m *Module) sendMonitorReport(ctx context.Context, cfg monitorReportRecord,
 	if m.monitorReports.send == nil {
 		return errors.New("monitor reporter not configured")
 	}
-	return m.monitorReports.send(localize.WithLocale(ctx, locale), "monitor-report", cfg.ChannelIDs, title, strings.Join(lines, "\n"))
+	ctx = localize.WithLocale(ctx, locale)
+	body := strings.Join(lines, "\n")
+	var errs []error
+	for _, channelID := range cfg.ChannelIDs {
+		if err := m.monitorReports.send(ctx, "monitor-report", []string{channelID}, title, body); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", channelID, err))
+		} else if accepted != nil {
+			errs = append(errs, accepted(channelID))
+		}
+	}
+	return errors.Join(errs...)
 }

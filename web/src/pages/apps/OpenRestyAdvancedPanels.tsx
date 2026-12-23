@@ -526,18 +526,25 @@ export function OpenRestyPerformancePanel() {
   const saveMutation = useMutation({
     mutationFn: (values: OpenRestyPerformanceValues) =>
       saveOpenrestyPerformance(values, perf.data!.revision),
-    onSuccess: async () => {
+    onSuccess: ({ applied }) => {
+      void message.success(
+        applied
+          ? bi(
+              '性能配置已保存并重新加载 OpenResty',
+              'Performance settings saved and OpenResty reloaded',
+            )
+          : bi(
+              '性能配置已保存，OpenResty 启动后生效',
+              'Performance settings saved and will apply when OpenResty starts',
+            ),
+      );
+    },
+    onSettled: async () => {
       await perf.refetch();
       await client.invalidateQueries({
         queryKey: ['app-settings', 'openresty'],
       });
       setReloadKey((k) => k + 1);
-      void message.success(
-        bi(
-          '性能配置已保存并重新加载 OpenResty',
-          'Performance settings saved and OpenResty reloaded',
-        ),
-      );
     },
   });
 

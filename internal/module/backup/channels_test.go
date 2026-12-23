@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -339,5 +340,41 @@ func TestChannelDirectorySwitchAndDeleteWithExistingBackups(t *testing.T) {
 	// Deleting backup record after its channel was deleted must also succeed cleanly.
 	if err := mod.RemoveFile(context.Background(), oldBackup.BackupFile, ""); err != nil {
 		t.Fatalf("渠道已删除时清理旧备份失败：%v", err)
+	}
+}
+
+func TestWebDAVUploadLeavesArchiveOpenForRegistration(t *testing.T) {
+	archive, err := os.CreateTemp(t.TempDir(), "scheduled-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	const contents = "scheduled backup archive"
+	if _, err := archive.WriteString(contents); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || string(raw) != contents || r.ContentLength != int64(len(contents)) {
+			t.Errorf("unexpected PUT body %q, size %d, error %v", raw, r.ContentLength, err)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(server.Close)
+	address, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := channelTarget{url: address}
+	body, err := target.webdav(t.Context(), http.MethodPut, "scheduled.sql.gz", archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+	if err := archive.Close(); err != nil {
+		t.Fatalf("the backup caller could not close its archive: %v", err)
 	}
 }

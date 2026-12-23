@@ -165,9 +165,6 @@ export const probeNodes = (nodeIds?: string[], signal?: AbortSignal) =>
     silentError: true,
   });
 
-export const listNodeGroups = (signal?: AbortSignal) =>
-  request<NodeGroup[]>('/api/nodes/groups', { signal });
-
 export const createNodeGroup = (data: { name: string; sortOrder?: number }) =>
   request<NodeGroup>('/api/nodes/groups', { method: 'POST', data });
 
@@ -268,4 +265,115 @@ export const batchExecNodes = (data: {
   request<{ results: BatchExecResult[] }>('/api/nodes/exec', {
     method: 'POST',
     data,
+  });
+
+export type NodeReplicationInstance = {
+  nodeId: string;
+  nodeName: string;
+  engine: 'mysql' | 'redis';
+  instanceId: string;
+  instanceName: string;
+  version: string;
+  running: boolean;
+  port: number;
+  remoteAccess: boolean;
+  suggestedHost: string;
+  publicHost?: string;
+  replicationTlsPort?: number;
+  role: 'primary' | 'replica' | 'standalone' | 'unknown';
+  databases?: string[];
+  passwordConfigured?: boolean;
+};
+
+export type NodeReplicationLink = {
+  key: string;
+  engine: 'mysql' | 'redis';
+  replicaNodeId: string;
+  replicaNodeName: string;
+  replicaInstance: string;
+  primaryHost: string;
+  primaryPort: number;
+  primaryNodeId?: string;
+  primaryNodeName?: string;
+  channel?: string;
+  healthy: boolean;
+  running?: boolean;
+  linkStatus: string;
+  ioRunning?: string;
+  sqlRunning?: string;
+  lagSeconds?: number | null;
+  lastIOSeconds?: number;
+  lastError?: string;
+};
+
+export const getNodeReplicationOverview = (
+  signal?: AbortSignal,
+  refresh = false,
+) =>
+  request<{
+    instances: NodeReplicationInstance[];
+    links: NodeReplicationLink[];
+    issues: {
+      nodeName: string;
+      engine: string;
+      instance?: string;
+      message: string;
+    }[];
+  }>('/api/nodes/replication/overview', {
+    signal,
+    params: refresh ? { refresh: '1' } : undefined,
+    headers: { 'X-Panel-Node': 'local' },
+  });
+
+export const setupNodeReplication = (data: {
+  engine: 'mysql' | 'redis';
+  name?: string;
+  primaryNodeId: string;
+  primaryInstance: string;
+  primaryHost: string;
+  primaryPort: number;
+  enableRemoteAccess: boolean;
+  autoFirewallWhitelist?: boolean;
+  publicTLS?: boolean;
+  replaceData?: boolean;
+  databases?: string[];
+  syncExistingData?: boolean;
+  readOnly?: boolean;
+  replicas: { nodeId: string; instance: string; host?: string }[];
+}) =>
+  request<{ taskId: string }>('/api/nodes/replication/setup', {
+    method: 'POST',
+    data,
+    headers: { 'X-Panel-Node': 'local' },
+  });
+
+export const runNodeReplicationAction = (data: {
+  engine: 'mysql' | 'redis';
+  nodeId: string;
+  instance: string;
+  action: 'start' | 'stop' | 'delete';
+  channel?: string;
+  primaryNodeId?: string;
+}) =>
+  request<{ cleanupSkipped?: boolean } | null>(
+    '/api/nodes/replication/action',
+    {
+      method: 'POST',
+      data,
+      headers: { 'X-Panel-Node': 'local' },
+    },
+  );
+
+export const submitNodeFileTransfer = (data: {
+  sourceNodeId: string;
+  sourcePaths: string[];
+  targetNodeIds: string[];
+  targetDir: string;
+  conflictPolicy: 'overwrite' | 'skip';
+  autoExtract: boolean;
+}) =>
+  request<{ taskId: string }>('/api/nodes/file-transfer', {
+    method: 'POST',
+    data,
+    headers: { 'X-Panel-Node': 'local' },
   });

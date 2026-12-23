@@ -177,7 +177,7 @@ func (m *Manager) cloudflaredStatus(ctx context.Context) (State, error) {
 	return state, nil
 }
 
-func (m *Manager) installCloudflared(ctx context.Context, version string, updating bool, log func(string), selected ...SourceSelection) (State, error) {
+func (m *Manager) installCloudflared(ctx context.Context, version string, log func(string), selected ...SourceSelection) (State, error) {
 	if log == nil {
 		log = func(string) {}
 	}
@@ -221,46 +221,42 @@ func (m *Manager) installCloudflared(ctx context.Context, version string, updati
 			return err
 		}
 
-		tmpPath := filepath.Join(binDir, ".cloudflared.download")
-		defer os.Remove(tmpPath)
+		stage, err := os.MkdirTemp(binDir, ".install-")
+		if err != nil {
+			return err
+		}
+		keepStage := false
+		defer func() {
+			if !keepStage {
+				_ = os.RemoveAll(stage)
+			}
+		}()
+
+		tmpPath := filepath.Join(stage, "cloudflared")
 		if err := m.downloadFileHTTP(ctx, dlURL, tmpPath, 150<<20); err != nil {
 			return localize.Wrap("cloudflared.download_failed", 0, err)
 		}
 		if err := os.Chmod(tmpPath, 0755); err != nil {
 			return err
 		}
-		if updating {
-			_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "stop", cloudflaredUnitName)
-		}
-		binPath := m.CloudflaredBinary()
-		if err := os.Rename(tmpPath, binPath); err != nil {
+		target.Version, err = m.verifyTunnelBinary(ctx, tmpPath, "--version", target.Version)
+		if err != nil {
 			return err
-		}
-		_ = os.Remove("/usr/local/bin/cloudflared")
-		_ = os.Symlink(binPath, "/usr/local/bin/cloudflared")
-
-		if target.Version == "latest" {
-			if out, err := m.Run(ctx, 5*time.Second, nil, binPath, "--version"); err == nil {
-				if match := versionPattern.FindString(out.Stdout + " " + out.Stderr); match != "" {
-					target.Version = match
-				}
-			}
 		}
 		if _, err := os.Stat(m.CloudflaredEnvPath()); errors.Is(err, os.ErrNotExist) {
-			_ = writeFileAtomic(m.CloudflaredEnvPath(), []byte("# Cloudflare Tunnel 配置文件\nTUNNEL_TOKEN=\nEXTRA_ARGS=\n"), 0600)
-		}
-		unit := cloudflaredUnitContent(binPath, m.CloudflaredEnvPath(), m.CloudflaredLogPath(), root)
-		if err := writeFileAtomic("/etc/systemd/system/"+cloudflaredUnitName, []byte(unit), 0644); err != nil {
-			return err
-		}
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
-		if err := m.writeCloudflaredRecord(cloudflaredRecord{Version: target.Version, Source: choice}); err != nil {
-			return err
-		}
-		if updating {
-			if cfg, err := m.CloudflaredConfig(); err == nil && cfg.HasToken {
-				_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "restart", cloudflaredUnitName)
+			if err := writeFileAtomic(m.CloudflaredEnvPath(), []byte("# Cloudflare Tunnel 配置文件\nTUNNEL_TOKEN=\nEXTRA_ARGS=\n"), 0600); err != nil {
+				return err
 			}
+		} else if err != nil {
+			return err
+		}
+		binPath := m.CloudflaredBinary()
+		unit := cloudflaredUnitContent(binPath, m.CloudflaredEnvPath(), m.CloudflaredLogPath(), root)
+		if err := m.installTunnel(ctx, stage, cloudflaredUnitName, unit, []string{binPath}, false, false, log, func() error {
+			return m.writeCloudflaredRecord(cloudflaredRecord{Version: target.Version, Source: choice})
+		}); err != nil {
+			keepStage = errors.Is(err, errTunnelRollbackIncomplete)
+			return err
 		}
 		localize.Emit(ctx, log, localize.New("cloudflared.log.installed", target.Version))
 		return nil
@@ -273,11 +269,10 @@ func (m *Manager) installCloudflared(ctx context.Context, version string, updati
 
 func (m *Manager) removeCloudflared(ctx context.Context) (State, error) {
 	err := m.ApplicationChange("cloudflared", func() error {
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "disable", "--now", cloudflaredUnitName)
-		_ = os.Remove("/etc/systemd/system/" + cloudflaredUnitName)
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
-		_ = os.Remove("/usr/local/bin/cloudflared")
-		return os.RemoveAll(m.layout().AppDir("cloudflared"))
+		root := m.layout().AppDir("cloudflared")
+		bin := m.CloudflaredBinary()
+		unit := cloudflaredUnitContent(bin, m.CloudflaredEnvPath(), m.CloudflaredLogPath(), root)
+		return m.removeTunnel(ctx, cloudflaredUnitName, unit, root, bin)
 	})
 	if err != nil {
 		return State{}, err

@@ -17,6 +17,7 @@ import (
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
+	"ezpanel/internal/store"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-sql-driver/mysql"
@@ -61,7 +62,8 @@ type MySQLPrimaryEntry struct {
 	AllowedHost string   `json:"allowedHost,omitempty"`
 	Username    string   `json:"username"`
 	Databases   []string `json:"databases,omitempty"`
-	Token       string   `json:"token"`
+	Token       string   `json:"token,omitempty"`
+	HasToken    bool     `json:"hasToken"`
 	Active      bool     `json:"active"`
 	CreatedAt   string   `json:"createdAt"`
 }
@@ -207,6 +209,7 @@ func (m *Module) mysqlReplicationRoutes(r *gin.RouterGroup) {
 	g.POST("/action", m.mysqlReplicationAction)
 	g.POST("/tls/init", m.initMySQLReplicationTLS)
 	g.POST("/pair/create", m.createMySQLPairingToken)
+	g.POST("/pair/:pairId/reveal", m.revealMySQLPairingToken)
 	g.DELETE("/pair/:pairId", m.deleteMySQLPairingEntry)
 	g.POST("/pair/inspect", m.inspectMySQLPairingToken)
 	g.POST("/pair/apply", m.applyMySQLPairingToken)
@@ -335,7 +338,7 @@ func (m *Module) buildMySQLReplicationStateWithDB(ctx context.Context, row pkgmg
 		hasReplica := len(state.Replicas) > 0
 		switch {
 		case hasPrimary && hasReplica:
-			state.Role = "both"
+			state.Role = "primary_and_replica"
 		case hasPrimary:
 			state.Role = "primary"
 		case hasReplica:
@@ -857,33 +860,53 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 	useNewSyntax := !isMaria && (major > 8 || (major == 8 && (minor > 0 || patch >= 23)))
 
 	switch in.Action {
-	case "start":
-		err = startReplica(ctx, db, channel, useNewSyntax)
-		if err == nil {
-			m.mysqlReplMetaMu.Lock()
-			records, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
-			if idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
-				return rec.Channel == channel || (channel != "" && rec.ID == channel)
-			}); idx >= 0 && records[idx].Stopped {
-				records[idx].Stopped = false
-				_ = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
-			}
-			_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
-			m.mysqlReplMetaMu.Unlock()
+	case "start", "stop":
+		m.mysqlReplMetaMu.Lock()
+		defer m.mysqlReplMetaMu.Unlock()
+		var records []mysqlReplicaChannelRecord
+		records, err = m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+		if err != nil {
+			break
 		}
-	case "stop":
-		err = stopReplica(ctx, db, channel, useNewSyntax)
-		if err == nil {
-			m.mysqlReplMetaMu.Lock()
-			records, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
-			if idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
-				return rec.Channel == channel || (channel != "" && rec.ID == channel)
-			}); idx >= 0 && !records[idx].Stopped {
-				records[idx].Stopped = true
-				_ = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+		wasPaused := hasStoppedReplicaChannel(records)
+		idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
+			return rec.Channel == channel || (channel != "" && rec.ID == channel)
+		})
+		if idx >= 0 {
+			channel = records[idx].Channel
+		}
+		if in.Action == "stop" && (idx < 0 || !wasPaused) {
+			// 旧通道可能还未登记。先保留其实际配置，才能在重启后区分暂停意图。
+			for _, live := range queryReplicaChannels(ctx, db, row, records) {
+				if live.Configured && !slices.ContainsFunc(records, func(rec mysqlReplicaChannelRecord) bool { return rec.Channel == live.Channel }) {
+					records = append(records, mysqlReplicaChannelRecord{
+						ID: store.ID(), Channel: live.Channel, SourceHost: live.SourceHost,
+						SourcePort: live.SourcePort, SourceUser: live.SourceUser, SourceUUID: live.SourceUUID,
+						Databases: live.ReplicateDoDBs, AutoPosition: live.AutoPosition,
+						Stopped: live.IORunning == "No" && live.SQLRunning == "No",
+					})
+					if live.Channel == channel {
+						idx = len(records) - 1
+					}
+				}
 			}
-			_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
-			m.mysqlReplMetaMu.Unlock()
+			if idx < 0 {
+				err = errors.New("找不到要暂停的 MySQL 复制通道")
+				break
+			}
+		}
+		if in.Action == "start" {
+			err = startReplica(ctx, db, channel, useNewSyntax)
+		} else {
+			err = stopReplica(ctx, db, channel, useNewSyntax)
+		}
+		if err == nil && idx >= 0 {
+			records[idx].Stopped = in.Action == "stop"
+			err = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+		}
+		if err == nil && (wasPaused || in.Action == "stop") {
+			paused := hasStoppedReplicaChannel(records)
+			err = m.packages.UpdateMySQLReplicaStartup(ctx, row.ID, &paused, mysqlSupportsSkipReplicaStart(version), nil)
 		}
 	case "readonly", "readwrite":
 		wantRO := in.Action == "readonly"
@@ -913,11 +936,28 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 			targetDBs = queryRemoteNonSystemDBs(ctx, db)
 		}
 		if err = m.setChannelDatabasesReadOnly(ctx, db, row, targetDBs, wantRO); err == nil && idx >= 0 {
-			records[idx].ReadOnly = wantRO
-			err = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+			m.mysqlReplMetaMu.Lock()
+			if fresh, loadErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID); loadErr == nil {
+				if freshIdx := slices.IndexFunc(fresh, func(rec mysqlReplicaChannelRecord) bool {
+					return rec.Channel == channel
+				}); freshIdx >= 0 {
+					fresh[freshIdx].ReadOnly = wantRO
+					err = m.saveMySQLReplicaChannelRecords(ctx, row.ID, fresh)
+				}
+			} else {
+				err = loadErr
+			}
+			m.mysqlReplMetaMu.Unlock()
 		}
 	case "reset":
-		records, _ := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+		m.mysqlReplMetaMu.Lock()
+		records, loadErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID)
+		m.mysqlReplMetaMu.Unlock()
+		if loadErr != nil {
+			err = loadErr
+			break
+		}
+		wasPaused := hasStoppedReplicaChannel(records)
 		idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
 			return rec.Channel == channel || (channel != "" && rec.ID == channel)
 		})
@@ -934,29 +974,58 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 			}
 		}
 		if err == nil {
-			_ = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
-
+			var removed mysqlReplicaChannelRecord
+			hasRemoved := false
 			if idx >= 0 {
-				removed := records[idx]
-				records = slices.Delete(records, idx, idx+1)
-				_ = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+				removed = records[idx]
+				hasRemoved = true
 				if removed.ReadOnly {
 					restoreDBs := removed.Databases
 					if len(restoreDBs) == 0 {
 						restoreDBs = queryRemoteNonSystemDBs(ctx, db)
 					}
-					_ = m.setChannelDatabasesReadOnly(ctx, db, row, restoreDBs, false)
+					if err = m.setChannelDatabasesReadOnly(ctx, db, row, restoreDBs, false); err != nil {
+						break
+					}
 				}
 			}
-			supportsChannelFilter := !isMaria && (major > 8 || (major == 8 && (minor > 0 || patch >= 1)))
-			if supportsChannelFilter {
-				if channel == "" {
-					_ = applyChannelFilterSQL(ctx, db, channel, nil)
+			m.mysqlReplMetaMu.Lock()
+			if fresh, fErr := m.loadMySQLReplicaChannelRecords(ctx, row.ID); fErr == nil {
+				records = fresh
+				if freshIdx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
+					return rec.Channel == channel
+				}); freshIdx >= 0 {
+					records = slices.Delete(records, freshIdx, freshIdx+1)
+					hasRemoved = true
 				}
 			} else {
-				_ = applyGlobalFilter57(ctx, db, combinedChannelDBs(records), records)
+				err = fErr
 			}
-			_ = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
+			if err == nil && hasRemoved {
+				err = m.saveMySQLReplicaChannelRecords(ctx, row.ID, records)
+			}
+			m.mysqlReplMetaMu.Unlock()
+			if err == nil {
+				err = pkgmgr.RemoveMySQLReplicaCACert(row, channel)
+			}
+			if err == nil {
+				supportsChannelFilter := !isMaria && (major > 8 || (major == 8 && (minor > 0 || patch >= 1)))
+				if !supportsChannelFilter {
+					if !isMaria {
+						err = applyGlobalFilter57(ctx, db, combinedChannelDBs(records))
+					}
+					if err == nil {
+						err = m.syncReplicaChannelFiltersToConfig(ctx, row, db, records)
+					}
+				} else {
+					var startup *bool
+					if wasPaused {
+						paused := hasStoppedReplicaChannel(records)
+						startup = &paused
+					}
+					err = m.packages.UpdateMySQLReplicaStartup(ctx, row.ID, startup, mysqlSupportsSkipReplicaStart(version), &channel)
+				}
+			}
 		}
 	}
 	if err != nil {
@@ -1102,7 +1171,11 @@ func buildReplicationSourceSQL(in mysqlReplicationSourceReq, caContainerPath str
 		return "", nil, localize.Error("error.mysql_repl_tls_mode_invalid")
 	}
 
-	return verb + strings.Join(clauses, ", ") + channelSQLClause(channel), args, nil
+	suffix := ""
+	if channel != "" {
+		suffix = channelSQLClause(channel)
+	}
+	return verb + strings.Join(clauses, ", ") + suffix, args, nil
 }
 
 func isValidSourceHost(host string) bool {
@@ -1259,9 +1332,6 @@ func validateChannelName(channel string) (string, error) {
 }
 
 func channelSQLClause(channel string) string {
-	if channel == "" {
-		return ""
-	}
 	return " FOR CHANNEL '" + channel + "'"
 }
 
@@ -1329,7 +1399,7 @@ func combinedChannelDBs(records []mysqlReplicaChannelRecord, extra ...string) []
 // applyGlobalFilter57 applies a global REPLICATE_DO_DB filter on MySQL 5.7 (which lacks FOR CHANNEL
 // on CHANGE REPLICATION FILTER), temporarily pausing SQL threads of running channels and only
 // resuming those that were running beforehand.
-func applyGlobalFilter57(ctx context.Context, db *sql.DB, dbs []string, otherChannels []mysqlReplicaChannelRecord) error {
+func applyGlobalFilter57(ctx context.Context, db *sql.DB, dbs []string) error {
 	runningSQL := map[string]bool{}
 	if rows, qErr := db.QueryContext(ctx, "SHOW SLAVE STATUS"); qErr == nil {
 		if cols, colErr := rows.Columns(); colErr == nil {
@@ -1346,13 +1416,13 @@ func applyGlobalFilter57(ctx context.Context, db *sql.DB, dbs []string, otherCha
 	}
 	stopped := make([]string, 0, len(runningSQL))
 	for chName := range runningSQL {
-		if _, sErr := db.ExecContext(ctx, "STOP SLAVE SQL_THREAD"+channelSQLClause(chName)); sErr == nil {
+		if sErr := execWithSyntaxFallback(ctx, db, replicaControlSQL("STOP", chName, " SQL_THREAD", false)); sErr == nil {
 			stopped = append(stopped, chName)
 		}
 	}
 	_, err := db.ExecContext(ctx, "CHANGE REPLICATION FILTER REPLICATE_DO_DB = (), REPLICATE_WILD_DO_TABLE = ("+formatWildDoTableList(dbs)+")")
 	for _, chName := range stopped {
-		_, _ = db.ExecContext(ctx, "START SLAVE SQL_THREAD"+channelSQLClause(chName))
+		_ = execWithSyntaxFallback(ctx, db, replicaControlSQL("START", chName, " SQL_THREAD", false))
 	}
 	return err
 }
@@ -1375,60 +1445,69 @@ func hasStoppedReplicaChannel(records []mysqlReplicaChannelRecord) bool {
 // When any replica channel is explicitly stopped, my.cnf has skip-replica-start / skip-slave-start
 // so stopped channels never auto-start; this helper then starts only the non-stopped channels.
 func (m *Module) resumeActiveMySQLReplicas(parentCtx context.Context, instanceID string) {
+	_ = m.restoreActiveMySQLReplicas(parentCtx, instanceID)
+}
+
+func (m *Module) restoreActiveMySQLReplicas(parentCtx context.Context, instanceID string) error {
 	ctx, cancel := context.WithTimeout(parentCtx, 45*time.Second)
 	defer cancel()
+	release, err := m.tasks.Acquire(LockKey("mysql:" + instanceID))
+	if err != nil {
+		return err
+	}
+	defer release()
 	records, err := m.loadMySQLReplicaChannelRecords(ctx, instanceID)
 	if err != nil || !hasStoppedReplicaChannel(records) {
-		return
+		return err
 	}
-	var toStart []string
-	for _, rec := range records {
-		if !rec.Stopped && rec.SyncPhase != "cloning" {
-			toStart = append(toStart, rec.Channel)
-		}
-	}
-	if len(toStart) == 0 {
-		return
-	}
-	_, db, err := m.openMySQLInstanceAfterRestart(ctx, instanceID, true)
+	row, db, err := m.openMySQLInstanceAfterRestart(ctx, instanceID, true)
 	if err != nil {
-		return
+		return err
 	}
 	defer db.Close()
 	var version string
 	_ = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
 	major, minor, patch, isMaria := parseMySQLVersion(version)
 	useNewSyntax := !isMaria && (major > 8 || (major == 8 && (minor > 0 || patch >= 23)))
-	for _, ch := range toStart {
-		_ = startReplica(ctx, db, ch, useNewSyntax)
+	var restoreErr error
+	for _, live := range queryReplicaChannels(ctx, db, row, records) {
+		idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool { return rec.Channel == live.Channel })
+		if idx < 0 || live.IORunning == "" || records[idx].SyncPhase == "cloning" {
+			continue
+		}
+		if records[idx].Stopped {
+			if live.IORunning != "No" || live.SQLRunning != "No" {
+				restoreErr = errors.Join(restoreErr, stopReplica(ctx, db, live.Channel, useNewSyntax))
+			}
+		} else if live.IORunning == "No" || live.SQLRunning == "No" {
+			restoreErr = errors.Join(restoreErr, startReplica(ctx, db, live.Channel, useNewSyntax))
+		}
 	}
+	return restoreErr
 }
 
 func startReplica(ctx context.Context, db *sql.DB, channel string, useNewSyntax bool) error {
-	suffix := channelSQLClause(channel)
-	queries := []string{"START SLAVE" + suffix, "START REPLICA" + suffix}
-	if useNewSyntax {
-		queries = []string{"START REPLICA" + suffix, "START SLAVE" + suffix}
-	}
-	return execWithSyntaxFallback(ctx, db, queries)
+	return execWithSyntaxFallback(ctx, db, replicaControlSQL("START", channel, "", useNewSyntax))
 }
 
 func stopReplica(ctx context.Context, db *sql.DB, channel string, useNewSyntax bool) error {
-	suffix := channelSQLClause(channel)
-	queries := []string{"STOP SLAVE" + suffix, "STOP REPLICA" + suffix}
-	if useNewSyntax {
-		queries = []string{"STOP REPLICA" + suffix, "STOP SLAVE" + suffix}
-	}
-	return execWithSyntaxFallback(ctx, db, queries)
+	return execWithSyntaxFallback(ctx, db, replicaControlSQL("STOP", channel, "", useNewSyntax))
 }
 
 func resetReplicaAll(ctx context.Context, db *sql.DB, channel string, useNewSyntax bool) error {
-	suffix := channelSQLClause(channel)
-	queries := []string{"RESET SLAVE ALL" + suffix, "RESET REPLICA ALL" + suffix}
+	return execWithSyntaxFallback(ctx, db, replicaControlSQL("RESET", channel, " ALL", useNewSyntax))
+}
+
+func replicaControlSQL(action, channel, modifier string, useNewSyntax bool) []string {
+	legacy := action + " SLAVE"
+	modern := action + " REPLICA"
+	suffix := modifier + channelSQLClause(channel)
+	// MariaDB 10.7 以前在命令后直接指定连接名。默认通道也必须显式指定。
+	queries := []string{legacy + suffix, modern + suffix, legacy + " '" + channel + "'" + modifier}
 	if useNewSyntax {
-		queries = []string{"RESET REPLICA ALL" + suffix, "RESET SLAVE ALL" + suffix}
+		queries[0], queries[1] = queries[1], queries[0]
 	}
-	return execWithSyntaxFallback(ctx, db, queries)
+	return queries
 }
 
 func execWithSyntaxFallback(ctx context.Context, db *sql.DB, queries []string) error {
@@ -1583,7 +1662,11 @@ func queryReplicationUsers(ctx context.Context, db *sql.DB) []MySQLReplicationUs
 func queryReplicaChannels(ctx context.Context, db *sql.DB, row pkgmgr.DatabaseInstance, records []mysqlReplicaChannelRecord) []MySQLReplicaStatus {
 	liveByChannel := map[string]MySQLReplicaStatus{}
 	var liveOrder []string
-	for _, query := range []string{"SHOW REPLICA STATUS", "SHOW SLAVE STATUS"} {
+	queries := []string{"SHOW REPLICA STATUS", "SHOW SLAVE STATUS"}
+	if strings.Contains(strings.ToLower(row.Version), "mariadb") {
+		queries = append([]string{"SHOW ALL SLAVES STATUS"}, queries...)
+	}
+	for _, query := range queries {
 		rows, err := db.QueryContext(ctx, query)
 		if err != nil {
 			continue
@@ -1598,7 +1681,7 @@ func queryReplicaChannels(ctx context.Context, db *sql.DB, row pkgmgr.DatabaseIn
 			if scanErr != nil {
 				continue
 			}
-			ch := firstMapValue(rowMap, "Channel_Name")
+			ch := firstMapValue(rowMap, "Channel_Name", "Connection_name")
 			_, hasCA := pkgmgr.MySQLReplicaCAContainerPath(row, ch)
 			parsed := parseReplicaRowMap(rowMap, hasCA)
 			if parsed.Configured {
@@ -1667,7 +1750,7 @@ func queryReplicaChannels(ctx context.Context, db *sql.DB, row pkgmgr.DatabaseIn
 
 func parseReplicaRowMap(rowMap map[string]string, caConfigured bool) MySQLReplicaStatus {
 	st := MySQLReplicaStatus{
-		Channel:      firstMapValue(rowMap, "Channel_Name"),
+		Channel:      firstMapValue(rowMap, "Channel_Name", "Connection_name"),
 		CAConfigured: caConfigured,
 	}
 	st.SourceHost = firstMapValue(rowMap, "Source_Host", "Master_Host")

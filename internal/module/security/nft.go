@@ -167,6 +167,7 @@ func (m *Module) nftConfig(ctx context.Context, state firewallState) (string, er
 		fmt.Fprintf(&text, "chain %s { type filter hook %s priority 0; policy %s;\n", chain, hook, policy)
 		if direction == "in" {
 			text.WriteString("iifname lo accept\n")
+			writeRedisSourceGuards(&text, state.Rules, "tcp dport")
 			if state.BlockPing {
 				text.WriteString("icmp type echo-request drop\nicmpv6 type echo-request drop\n")
 			}
@@ -297,7 +298,9 @@ func (m *Module) nftConfig(ctx context.Context, state firewallState) (string, er
 		bridges[i] = strconv.Quote(name)
 	}
 	fmt.Fprintf(&text, "chain docker_guard { type filter hook forward priority -10; policy accept; ct status dnat oifname { %s } jump docker_policy; }\n", strings.Join(bridges, ", "))
-	text.WriteString("chain docker_policy {\niifname lo accept\nct state established,related accept\nct state invalid drop\n")
+	text.WriteString("chain docker_policy {\niifname lo accept\n")
+	writeRedisSourceGuards(&text, state.Rules, "ct direction original meta l4proto tcp ct original proto-dst")
+	text.WriteString("ct state established,related accept\nct state invalid drop\n")
 	ordered := []Rule{}
 	for _, row := range state.Rules {
 		if row.Kind == "ip" && row.Policy == "allow" {
@@ -442,6 +445,42 @@ func (m *Module) nftConfig(ctx context.Context, state firewallState) (string, er
 	text.WriteString("}\n}\n")
 	return text.String(), nil
 }
+
+// 受限的 Redis 端口先丢弃白名单以外的流量，避免后续通用放行规则覆盖限制。
+func writeRedisSourceGuards(out *strings.Builder, rules []Rule, portMatch string) {
+	for _, row := range rules {
+		if !row.Enabled || row.Peer == "" || row.Peer == "any" || !strings.HasPrefix(row.Origin, "database:redis:") ||
+			row.Kind != "port" || row.Policy != "allow" || (row.Direction != "in" && row.Direction != "both") ||
+			(row.Protocol != "tcp" && row.Protocol != "both") {
+			continue
+		}
+		port := portMatch + " { " + row.Ports + " }"
+		if row.ExpiresAt != nil {
+			if !row.ExpiresAt.After(time.Now()) {
+				continue
+			}
+			port = fmt.Sprintf("meta time < %d %s", row.ExpiresAt.Unix(), port)
+		}
+		for _, family := range []string{"ip", "ip6"} {
+			var peers []string
+			for _, peer := range strings.Fields(row.Peer) {
+				if strings.Contains(peer, ":") == (family == "ip6") {
+					peers = append(peers, peer)
+				}
+			}
+			if len(peers) > 0 {
+				fmt.Fprintf(out, "%s saddr != { %s } %s counter drop\n", family, strings.Join(peers, ", "), port)
+			} else {
+				protocol := "ipv4"
+				if family == "ip6" {
+					protocol = "ipv6"
+				}
+				fmt.Fprintf(out, "meta nfproto %s %s counter drop\n", protocol, port)
+			}
+		}
+	}
+}
+
 func (m *Module) applyFirewall(ctx context.Context, state firewallState, clientIP string) (err error) {
 	state.TrustedIP = clientIP
 	oldState, err := m.readFirewall()

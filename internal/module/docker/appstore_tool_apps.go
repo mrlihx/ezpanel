@@ -21,16 +21,20 @@ var kafkaClientUser = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func prepareToolStoreCredentials(appID string, env map[string]string) error {
 	switch appID {
-	case "maxkey", "apollo":
+	case "maxkey", "apollo", "dozzle", "traefik":
 		key, prefix := "MAXKEY_ADMIN_PASSWORD", "{bcrypt}"
-		if appID == "apollo" {
-			key, prefix = "APOLLO_ADMIN_PASSWORD", ""
+		if appID != "maxkey" {
+			key, prefix = strings.ToUpper(appID)+"_ADMIN_PASSWORD", ""
 		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(env[key]), bcrypt.DefaultCost)
 		if err != nil {
 			return localize.Error("error.the_initial_administrator_password_cannot_exceed_72")
 		}
-		env[key+"_HEX"] = hex.EncodeToString([]byte(prefix + string(hash)))
+		if appID == "dozzle" || appID == "traefik" {
+			env[key+"_HASH"] = string(hash)
+		} else {
+			env[key+"_HEX"] = hex.EncodeToString([]byte(prefix + string(hash)))
+		}
 		delete(env, key)
 	case "qbittorrent":
 		username := env["QBITTORRENT_ADMIN_USER"]

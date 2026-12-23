@@ -142,7 +142,7 @@ export const router = createBrowserRouter(
       <Route path="/login" element={<OpenLoginPage />} />
       <Route element={<RequireAuth />}>
         <Route
-          path="nodes"
+          path="nodes/:section?/:engine?"
           element={
             <Suspense fallback={<RouteLoadingFallback />}>
               <NodesCenterPage />

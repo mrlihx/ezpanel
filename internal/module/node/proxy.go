@@ -17,6 +17,7 @@ import (
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
+	"ezpanel/internal/module/database"
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -150,6 +151,20 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 	method := c.Request.Method
 	// 仅对前端已登录交互态且具备 node 权限后的业务路由放行；先拦截管理员专属接口。
 	switch {
+	case strings.HasPrefix(reqPath, "/api/db/instances/mysql/") &&
+		(strings.HasSuffix(reqPath, "/replication/pair/create") ||
+			strings.Contains(reqPath, "/replication/pair/") && strings.HasSuffix(reqPath, "/reveal")),
+		strings.HasPrefix(reqPath, "/api/db/instances/redis/") &&
+			(strings.HasSuffix(reqPath, "/replication/pair") ||
+				strings.HasSuffix(reqPath, "/replication/pair/reveal")):
+		return rejectAdminOnlyRemote(c)
+
+	case reqPath == "/api/files/transfer/staging",
+		strings.HasPrefix(reqPath, "/api/files/transfer/staging/"),
+		reqPath == "/api/files/transfer/destination",
+		reqPath == "/api/files/transfer/empty-file":
+		return rejectAdminOnlyRemote(c)
+
 	case strings.HasPrefix(reqPath, "/api/auth/users"),
 		reqPath == "/api/auth/sso/config",
 		strings.HasPrefix(reqPath, "/api/auth/totp"),
@@ -398,6 +413,20 @@ func (m *Module) Middleware() gin.HandlerFunc {
 			return
 		}
 
+		if replicationRPCRequiresTLS(c.Request.Method, reqPath) {
+			if err := validateReplicationTransport(target); err != nil {
+				response.FailError(c, response.Invalid, err)
+				return
+			}
+		}
+		if c.Request.Method == "POST" && strings.HasPrefix(reqPath, "/api/db/instances/mysql/") &&
+			strings.HasSuffix(reqPath, "/replication/action") {
+			if err := m.requireNodeCapabilities(c.Request.Context(), []string{target.ID}, nodeCapabilityMySQLScopedControl, "MySQL 通道控制", captureLocalAuth(c)); err != nil {
+				response.FailError(c, response.Invalid, err)
+				return
+			}
+		}
+
 		token, err := store.Decrypt(m.cfg.Current().AESKey, target.TokenEnc)
 		if err != nil {
 			msg := localize.FromRequest(c.Request).Render(localize.New("error.node_token_decrypt_failed"))
@@ -446,6 +475,7 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 
 	reqPath := c.Request.URL.Path
 	method := c.Request.Method
+	mysqlReplication := isMySQLReplicationPath(reqPath)
 	locale := localize.FromRequest(c.Request)
 	acceptLang := c.GetHeader("Accept-Language")
 
@@ -509,7 +539,7 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 				out.Header.Set("X-Panel-Proxy-Origin", masterOriginStr)
 			}
 			// 避免 SSE / JSON 错误页因上游压缩缓冲导致流延迟或转换失败。
-			if strings.Contains(strings.ToLower(out.Header.Get("Accept")), "text/event-stream") {
+			if mysqlReplication || strings.Contains(strings.ToLower(out.Header.Get("Accept")), "text/event-stream") {
 				out.Header.Del("Accept-Encoding")
 			}
 			out.Header.Set("Authorization", "Bearer "+token)
@@ -567,6 +597,16 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 
 			// 仅在认证失败或非 2xx JSON 响应时检查并改写 1002 -> 5021，避免影响正常大文件与 SSE 流式传输。
 			contentType := strings.ToLower(res.Header.Get("Content-Type"))
+			if mysqlReplication && res.StatusCode == http.StatusNotFound && method == http.MethodPost && strings.HasSuffix(reqPath, "/reveal") {
+				if err := m.revealLegacyMySQLPairing(c.Request.Context(), target.ID, reqPath, res); err != nil {
+					return err
+				}
+			}
+			if mysqlReplication && method != http.MethodHead && res.StatusCode == http.StatusOK && strings.Contains(contentType, "application/json") {
+				if err := filterMySQLReplicationResponse(res, reqPath); err != nil {
+					return err
+				}
+			}
 			if res.StatusCode == http.StatusUnauthorized || (res.StatusCode >= 400 && strings.Contains(contentType, "application/json")) {
 				rewritten, errCode := m.rewriteAuthFailureIfNeeded(res, target, locale)
 				if rewritten {
@@ -602,6 +642,101 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 	status := c.Writer.Status()
 	success := !handledByProxy && status < 400
 	m.recordProxyAudit(c, target, method, reqPath, success, recordedErrCode)
+}
+
+func (m *Module) revealLegacyMySQLPairing(ctx context.Context, nodeID, path string, res *http.Response) error {
+	statusPath, suffix, ok := strings.Cut(path, "/pair/")
+	if !ok {
+		return nil
+	}
+	id := strings.TrimSuffix(suffix, "/reveal")
+	var state struct {
+		Primary struct {
+			Entries []struct {
+				ID    string `json:"id"`
+				Token string `json:"token"`
+			} `json:"entries"`
+		} `json:"primary"`
+	}
+	if err := m.callNodeJSON(ctx, nodeID, http.MethodGet, statusPath, nil, localAuthSnapshot{}, 10*time.Second, &state); err != nil {
+		return err
+	}
+	for _, entry := range state.Primary.Entries {
+		if entry.ID != id || entry.Token == "" {
+			continue
+		}
+		token, err := database.NormalizeMySQLPairingToken(entry.Token)
+		if err != nil {
+			return err
+		}
+		payload, err := json.Marshal(gin.H{"code": 0, "data": gin.H{"token": token}})
+		if err != nil {
+			return err
+		}
+		_ = res.Body.Close()
+		res.Body = io.NopCloser(bytes.NewReader(payload))
+		res.StatusCode, res.Status = http.StatusOK, "200 OK"
+		res.ContentLength = int64(len(payload))
+		res.Header.Del("Content-Encoding")
+		res.Header.Set("Content-Length", strconv.Itoa(len(payload)))
+		res.Header.Set("Content-Type", "application/json; charset=utf-8")
+		res.Header.Set("Cache-Control", "no-store")
+		return nil
+	}
+	return nil
+}
+
+func filterMySQLReplicationResponse(res *http.Response, path string) error {
+	defer res.Body.Close()
+	var env map[string]any
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 16<<20))
+	decoder.UseNumber()
+	if err := decoder.Decode(&env); err != nil {
+		return err
+	}
+	if data, ok := env["data"].(map[string]any); ok {
+		// 旧节点会把配对码附在普通状态响应里，代理只保留元数据。
+		state := data
+		if nested, ok := data["state"].(map[string]any); ok {
+			state = nested
+		}
+		if primary, ok := state["primary"].(map[string]any); ok {
+			if entries, ok := primary["entries"].([]any); ok {
+				for _, value := range entries {
+					if entry, ok := value.(map[string]any); ok {
+						if token, ok := entry["token"].(string); ok && token != "" {
+							entry["hasToken"] = true
+						}
+						delete(entry, "token")
+					}
+				}
+			}
+		}
+		if entry, ok := data["entry"].(map[string]any); ok {
+			delete(entry, "token")
+		}
+		if token, ok := data["token"].(string); ok {
+			if !strings.HasSuffix(path, "/pair/create") && !strings.HasSuffix(path, "/reveal") {
+				delete(data, "token")
+			} else {
+				clean, err := database.NormalizeMySQLPairingToken(token)
+				if err != nil {
+					return err
+				}
+				data["token"] = clean
+				res.Header.Set("Cache-Control", "no-store")
+			}
+		}
+	}
+	payload, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	res.Body = io.NopCloser(bytes.NewReader(payload))
+	res.ContentLength = int64(len(payload))
+	res.Header.Set("Content-Length", strconv.Itoa(len(payload)))
+	res.Header.Del("ETag")
+	return nil
 }
 
 func (m *Module) rewriteAuthFailureIfNeeded(res *http.Response, target Node, locale localize.Locale) (bool, int) {
@@ -747,6 +882,7 @@ func (m *Module) proxyWebSocket(c *gin.Context, target Node, targetURL *url.URL,
 	var clientWriteMu, upstreamWriteMu sync.Mutex
 
 	// 主控会话过期监控：若本地用户被登出或禁用，立即断开代理隧道。
+	reqCtx := c.Request.Context()
 	go func() {
 		tick := time.NewTicker(auth.SessionRecheckInterval)
 		defer tick.Stop()
@@ -754,7 +890,7 @@ func (m *Module) proxyWebSocket(c *gin.Context, target Node, targetURL *url.URL,
 			select {
 			case <-done:
 				return
-			case <-c.Request.Context().Done():
+			case <-reqCtx.Done():
 				finish()
 				return
 			case <-tick.C:

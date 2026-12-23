@@ -49,10 +49,6 @@ func IsPluginProvider(provider string) (string, bool) {
 	return id, ok && id != ""
 }
 
-func (s PluginProviderSpec) HasCapability(capName string) bool {
-	return slices.Contains(s.Capabilities, capName)
-}
-
 type pluginDNSClient struct {
 	bridge   PluginDNSBridge
 	pluginID string

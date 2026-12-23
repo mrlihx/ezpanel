@@ -19,12 +19,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
 )
 
 type Module struct {
+	transferMu   sync.Mutex
 	db           *gorm.DB
 	cfg          config.Config
 	policy       *pathsafe.Policy
@@ -76,6 +78,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/create", m.create)
 	r.POST("/rename", m.renameFile)
 	r.POST("/transfer/preview", m.transfer)
+	m.nodeTransferRoutes(r)
 	r.POST("/copy", m.transfer)
 	r.POST("/move", m.transfer)
 	r.POST("/delete", m.delete)
@@ -173,12 +176,18 @@ func (m *Module) submit(c *gin.Context, action string, targets []string, op func
 				e = op(ctx, target)
 			}
 			code, event := errorResult(e)
-			result.Results = append(result.Results, task.ItemResult{Target: target, Code: code, Msg: localize.Encode(event)})
-			if e != nil {
+			item := task.ItemResult{Target: target, Code: code, Msg: localize.Encode(event)}
+			switch {
+			case errors.Is(e, ErrTransferSkipped):
+				event = localize.New("file.transfer_skipped")
+				item.Code, item.Msg, item.Skipped = 0, localize.Encode(event), true
+				result.SkippedCount++
+			case e != nil:
 				result.FailedCount++
-			} else {
+			default:
 				result.SuccessCount++
 			}
+			result.Results = append(result.Results, item)
 			log.Event(localize.New("file.task_result", target, event))
 		}
 		return result, nil

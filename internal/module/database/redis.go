@@ -133,18 +133,29 @@ func (m *Module) withRedis(c *gin.Context, fn func(*redisConnection) error) {
 	}
 }
 func withRedisConnection(parent context.Context, v noSQLConnection, password, database string, fn func(*redisConnection) error) error {
+	var config *tls.Config
+	if v.TLS {
+		config = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: v.Host}
+	}
+	return withRedisConnectionConfig(parent, v, password, database, config, fn)
+}
+
+func withRedisConnectionConfig(parent context.Context, v noSQLConnection, password, database string, config *tls.Config, fn func(*redisConnection) error) error {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	address := net.JoinHostPort(v.Host, strconv.Itoa(v.Port))
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	var conn net.Conn
 	var err error
-	if v.TLS {
-		conn, err = (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: v.Host}}).DialContext(ctx, "tcp", address)
+	if config != nil {
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: config}).DialContext(ctx, "tcp", address)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", address)
 	}
 	if err != nil {
+		if config != nil {
+			return fmt.Errorf("Redis TLS 连接失败：%w", err)
+		}
 		return localize.Error("error.redis_connection_failed_please_check_address_and")
 	}
 	defer conn.Close()
@@ -162,8 +173,10 @@ func withRedisConnection(parent context.Context, v noSQLConnection, password, da
 			return localize.Error("error.redis_authentication_failed")
 		}
 	}
-	if _, err = r.cmd("SELECT", database); err != nil {
-		return err
+	if database != "" {
+		if _, err = r.cmd("SELECT", database); err != nil {
+			return err
+		}
 	}
 	return fn(r)
 }

@@ -121,27 +121,31 @@ func archiveKind(path string) (kind string, baseName string, supportsPassword bo
 }
 
 type extraction struct {
-	Password  string
-	Encoding  string
-	DirMode   os.FileMode
-	UID, GID  int
-	Overwrite bool
-	Smart     bool
-	KeepMode  bool
-	siteRoot  string
-	tarLink   func(string, *tar.Header) error
+	Password     string
+	Encoding     string
+	DirMode      os.FileMode
+	UID, GID     int
+	Overwrite    bool
+	SkipExisting bool
+	transfer     bool
+	Smart        bool
+	KeepMode     bool
+	siteRoot     string
+	tarLink      func(string, *tar.Header) error
 }
 
 func (m *Module) extract(c *gin.Context) {
 	var in struct {
-		Path      string `json:"path"`
-		Dest      string `json:"dest"`
-		Smart     bool   `json:"smartFolder"`
-		Password  string `json:"password"`
-		Encoding  string `json:"encoding"`
-		DirMode   string `json:"dirMode"`
-		Owner     string `json:"owner"`
-		Overwrite bool   `json:"overwrite"`
+		Path         string `json:"path"`
+		Dest         string `json:"dest"`
+		Smart        bool   `json:"smartFolder"`
+		Password     string `json:"password"`
+		Encoding     string `json:"encoding"`
+		DirMode      string `json:"dirMode"`
+		Owner        string `json:"owner"`
+		Overwrite    bool   `json:"overwrite"`
+		SkipExisting bool   `json:"skipExisting"`
+		Transfer     bool   `json:"transfer"`
 	}
 	if !response.Bind(c, &in) {
 		return
@@ -189,7 +193,7 @@ func (m *Module) extract(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.leave_the_password_blank_this_archive_format")
 		return
 	}
-	opts := extraction{Password: in.Password, Encoding: in.Encoding, DirMode: os.FileMode(mode), UID: -1, GID: -1, Overwrite: in.Overwrite, Smart: in.Smart}
+	opts := extraction{Password: in.Password, Encoding: in.Encoding, DirMode: os.FileMode(mode), UID: -1, GID: -1, Overwrite: in.Overwrite, SkipExisting: in.SkipExisting, Smart: in.Smart, transfer: in.Transfer}
 	if in.Owner != "" {
 		owner, e := user.Lookup(in.Owner)
 		if e != nil {
@@ -716,6 +720,7 @@ func (m *Module) extractWithOptions(ctx context.Context, src, dest string, opts 
 		}
 	}
 	var total int64
+	skipped := false
 	dirModes := map[string]os.FileMode{}
 	err = walk(true, func(name string, mode os.FileMode, reader io.Reader) error {
 		target := filepath.Join(dest, name)
@@ -733,9 +738,18 @@ func (m *Module) extractWithOptions(ctx context.Context, src, dest string, opts 
 			if opts.KeepMode {
 				dirModes[target] = mode.Perm()
 			}
+			if opts.transfer && opts.SkipExisting {
+				if info, err := os.Lstat(target); err == nil && info.IsDir() {
+					skipped = true
+				}
+			}
 			return ensureDir(target)
 		}
 		old, oldErr := os.Lstat(target)
+		if oldErr == nil && opts.SkipExisting && !opts.Overwrite {
+			skipped = true
+			return nil
+		}
 		if oldErr == nil && (!opts.Overwrite || !old.Mode().IsRegular()) {
 			return errConflict
 		}
@@ -853,6 +867,9 @@ func (m *Module) extractWithOptions(ctx context.Context, src, dest string, opts 
 				return e
 			}
 		}
+	}
+	if opts.transfer && skipped && len(created) == 0 && len(replaced) == 0 {
+		return ErrTransferSkipped
 	}
 	return nil
 }

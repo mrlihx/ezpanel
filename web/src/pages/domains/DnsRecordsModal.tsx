@@ -91,6 +91,7 @@ type DraftRecord = {
   line: string;
   proxied: boolean;
   value: string;
+  previousValues?: string[];
   mx: number;
   ttl: number;
   remark: string;
@@ -183,6 +184,7 @@ export default function DnsRecordsModal({
     [recordsQuery.data?.capabilities, domain?.capabilities],
   );
   const isCloudflare = providerType === 'cloudflare';
+  const isHuawei = providerType === 'huaweicloud';
   const isPlugin = providerType.startsWith('plugin:');
   const supportsLine =
     providerType === 'aliyun' ||
@@ -227,6 +229,13 @@ export default function DnsRecordsModal({
         proxied:
           isCloudflare && canProxyType(draft.type) ? draft.proxied : false,
         value,
+        values: isHuawei
+          ? value
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+          : undefined,
+        previousValues: draft.previousValues,
         mx: draft.type === 'MX' ? draft.mx || 10 : 0,
         ttl: draft.ttl,
         remark: draft.remark.trim(),
@@ -299,13 +308,25 @@ export default function DnsRecordsModal({
   };
 
   const startEdit = (record: DNSRecord) => {
+    if (isHuawei && !record.values?.length) {
+      message.warning(
+        bi(
+          '请先同步解析记录，再编辑记录集',
+          'Sync DNS records before editing this record set',
+        ),
+      );
+      return;
+    }
     setEditingId(record.id);
     setDraft({
       host: record.host,
       type: record.type,
       line: record.line || (providerType === 'aliyun' ? 'default' : '默认'),
       proxied: record.proxied,
-      value: record.value,
+      value: isHuawei
+        ? (record.values ?? [record.value]).join('\n')
+        : record.value,
+      previousValues: isHuawei ? record.values : undefined,
       mx: record.mx || 10,
       ttl: record.ttl || (isCloudflare ? 1 : 600),
       remark: record.remark || '',
@@ -347,7 +368,9 @@ export default function DnsRecordsModal({
       if (!kw) return true;
       return (
         r.host.toLowerCase().includes(kw) ||
-        r.value.toLowerCase().includes(kw) ||
+        (r.values ?? [r.value]).some((value) =>
+          value.toLowerCase().includes(kw),
+        ) ||
         (r.remark ?? '').toLowerCase().includes(kw) ||
         r.type.toLowerCase().includes(kw)
       );
@@ -500,6 +523,24 @@ export default function DnsRecordsModal({
       width: 280,
       render: (val: string, record) => {
         if (editingId === record.id && draft) {
+          if (isHuawei) {
+            return (
+              <Input.TextArea
+                size="small"
+                autoSize={{ minRows: 1, maxRows: 5 }}
+                placeholder={
+                  draft.type === 'MX'
+                    ? bi(
+                        '每行填写优先级和邮件服务器，例如 10 mail.example.com',
+                        'Enter priority and mail server per line, e.g. 10 mail.example.com',
+                      )
+                    : bi('每行一个记录值', 'One record value per line')
+                }
+                value={draft.value}
+                onChange={(e) => setDraft({ ...draft, value: e.target.value })}
+              />
+            );
+          }
           return (
             <Input
               size="small"
@@ -513,40 +554,49 @@ export default function DnsRecordsModal({
           );
         }
         return (
-          <Typography.Text copyable style={{ wordBreak: 'break-all' }}>
-            {val}
+          <Typography.Text
+            copyable
+            style={{ wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}
+          >
+            {record.values?.join('\n') ?? val}
           </Typography.Text>
         );
       },
     },
-    {
-      title: bi('MX 优先级', 'MX Priority'),
-      dataIndex: 'mx',
-      width: 96,
-      align: 'center',
-      render: (val: number, record) => {
-        if (editingId === record.id && draft) {
-          if (draft.type !== 'MX') {
-            return <Typography.Text type="secondary">-</Typography.Text>;
-          }
-          return (
-            <InputNumber
-              size="small"
-              min={1}
-              max={65535}
-              style={{ width: '100%' }}
-              value={draft.mx}
-              onChange={(v) => setDraft({ ...draft, mx: Number(v) || 10 })}
-            />
-          );
-        }
-        return record.type === 'MX' ? (
-          val
-        ) : (
-          <Typography.Text type="secondary">-</Typography.Text>
-        );
-      },
-    },
+    ...(!isHuawei
+      ? ([
+          {
+            title: bi('MX 优先级', 'MX Priority'),
+            dataIndex: 'mx',
+            width: 96,
+            align: 'center',
+            render: (val: number, record) => {
+              if (editingId === record.id && draft) {
+                if (draft.type !== 'MX') {
+                  return <Typography.Text type="secondary">-</Typography.Text>;
+                }
+                return (
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={65535}
+                    style={{ width: '100%' }}
+                    value={draft.mx}
+                    onChange={(v) =>
+                      setDraft({ ...draft, mx: Number(v) || 10 })
+                    }
+                  />
+                );
+              }
+              return record.type === 'MX' ? (
+                val
+              ) : (
+                <Typography.Text type="secondary">-</Typography.Text>
+              );
+            },
+          },
+        ] satisfies ColumnsType<DNSRecord>)
+      : []),
     {
       title: 'TTL',
       dataIndex: 'ttl',

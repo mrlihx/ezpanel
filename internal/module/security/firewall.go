@@ -31,21 +31,22 @@ const panelPortRemark = "面板管理端口"
 var countryCodePattern = regexp.MustCompile(`^[a-z]{2}$`)
 
 type Rule struct {
-	ID         string     `json:"id"`
-	Kind       string     `json:"kind"`
-	Protocol   string     `json:"protocol"`
-	Ports      string     `json:"ports"`
-	Peer       string     `json:"peer"`
-	Policy     string     `json:"policy"`
-	Direction  string     `json:"direction"`
-	TargetIP   string     `json:"targetIP"`
-	TargetPort int        `json:"targetPort"`
-	Country    string     `json:"country"`
-	Remark     string     `json:"remark"`
-	Origin     string     `json:"origin"`
-	Enabled    bool       `json:"enabled"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	ExpiresAt  *time.Time `json:"expiresAt"`
+	ID               string     `json:"id"`
+	Kind             string     `json:"kind"`
+	Protocol         string     `json:"protocol"`
+	Ports            string     `json:"ports"`
+	Peer             string     `json:"peer"`
+	ReplicationPeers string     `json:"replicationPeers,omitempty"`
+	Policy           string     `json:"policy"`
+	Direction        string     `json:"direction"`
+	TargetIP         string     `json:"targetIP"`
+	TargetPort       int        `json:"targetPort"`
+	Country          string     `json:"country"`
+	Remark           string     `json:"remark"`
+	Origin           string     `json:"origin"`
+	Enabled          bool       `json:"enabled"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	ExpiresAt        *time.Time `json:"expiresAt"`
 }
 type firewallRow struct {
 	Rule
@@ -659,7 +660,7 @@ func validateRule(row *Rule) error {
 		row.Peer = "any"
 	} else {
 		values := strings.Fields(row.Peer)
-		if len(values) == 0 || len(values) > 100 {
+		if len(values) == 0 {
 			return localize.Error("error.1_to_100_ip_or_web_segments")
 		}
 		normalized := []string{}
@@ -680,6 +681,9 @@ func validateRule(row *Rule) error {
 				normalized = append(normalized, value)
 				seen[value] = true
 			}
+		}
+		if len(normalized) > 100 {
+			return localize.Error("error.1_to_100_ip_or_web_segments")
 		}
 		row.Peer = strings.Join(normalized, "\n")
 	}
@@ -808,6 +812,7 @@ func (m *Module) saveRule(c *gin.Context) {
 		return
 	}
 	row.Country = strings.ToLower(row.Country)
+	row.ReplicationPeers = ""
 	c.Set("panel.auditName", firewallRuleSummary(row))
 	if err := validateRule(&row); err != nil {
 		response.FailError(c, response.Invalid, err)
@@ -1191,13 +1196,18 @@ func (m *Module) syncServicePort(ctx context.Context, origin, remark string, por
 	return write(m.firewallPath(), data, 0600)
 }
 
+var errRedisWhitelistRequired = errors.New("Redis 已启用远程访问，请先在防火墙中为现有客户端设置来源白名单，再添加复制节点")
+
 // SyncDatabasePort 在数据库实例切换“允许远程访问”或变更端口/删除时自动联动防火墙规则。
-func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, port int, enabled bool) error {
+func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, port int, enabled bool, peers string, alreadyRemote bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	state, err := m.readFirewall()
 	if err != nil {
 		return err
+	}
+	if peers != "" && !state.Enabled {
+		return errors.New("请先启用面板防火墙，再应用数据库来源白名单")
 	}
 	if !state.Seeded {
 		ssh, serr := sshPorts(ctx)
@@ -1226,6 +1236,7 @@ func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, por
 	remark := label + " (" + instance + ") 远程访问"
 
 	found := false
+	previousPeers := ""
 	nextRules := make([]Rule, 0, len(state.Rules)+1)
 	for _, row := range state.Rules {
 		if row.Origin != origin {
@@ -1240,6 +1251,21 @@ func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, por
 		if port > 0 {
 			row.Ports = strconv.Itoa(port)
 		}
+		if peers != "" {
+			previousPeers = row.Peer
+			if row.Kind != "port" || row.Policy != "allow" || row.Direction != "in" ||
+				(row.Protocol != "tcp" && row.Protocol != "both") {
+				return errRedisWhitelistRequired
+			}
+			if alreadyRemote && (row.Peer == "" || row.Peer == "any" || !row.Enabled) {
+				return errRedisWhitelistRequired
+			}
+			if row.Peer == "" || row.Peer == "any" {
+				row.Peer = peers
+			} else {
+				row.Peer += "\n" + peers
+			}
+		}
 		row.Enabled = enabled
 		if row.Remark == "" {
 			row.Remark = remark
@@ -1247,12 +1273,19 @@ func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, por
 		nextRules = append(nextRules, row)
 	}
 	if !found && enabled && port > 0 {
+		if peers != "" && alreadyRemote {
+			return errRedisWhitelistRequired
+		}
+		peer := peers
+		if peer == "" {
+			peer = "any"
+		}
 		nextRules = append(nextRules, Rule{
 			ID:        store.ID(),
 			Kind:      "port",
 			Protocol:  "tcp",
 			Ports:     strconv.Itoa(port),
-			Peer:      "any",
+			Peer:      peer,
 			Policy:    "allow",
 			Direction: "in",
 			Remark:    remark,
@@ -1260,6 +1293,24 @@ func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, por
 			Enabled:   true,
 			CreatedAt: time.Now().UTC(),
 		})
+	}
+	if peers != "" {
+		for i := range nextRules {
+			if nextRules[i].Origin == origin {
+				row := &nextRules[i]
+				if err := validateRule(row); err != nil {
+					return err
+				}
+				owned := strings.Fields(row.ReplicationPeers)
+				existing := strings.Fields(previousPeers)
+				for _, peer := range strings.Fields(row.Peer) {
+					if !slices.Contains(existing, peer) {
+						owned = append(owned, peer)
+					}
+				}
+				row.ReplicationPeers = strings.Join(owned, "\n")
+			}
+		}
 	}
 	if slices.Equal(state.Rules, nextRules) {
 		return nil
@@ -1273,4 +1324,48 @@ func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, por
 		return err
 	}
 	return write(m.firewallPath(), data, 0600)
+}
+
+// 只撤销编排添加的来源，用户原先配置的白名单仍由用户管理。
+func (m *Module) RemoveRedisReplicationPeers(ctx context.Context, instance, peers string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, err := m.readFirewall()
+	if err != nil {
+		return err
+	}
+	remove := map[string]bool{}
+	for _, raw := range strings.Fields(peers) {
+		ip, err := netip.ParseAddr(raw)
+		if err != nil {
+			return err
+		}
+		remove[netip.PrefixFrom(ip, ip.BitLen()).String()] = true
+	}
+	origin := "database:redis:" + instance
+	for i, row := range state.Rules {
+		if row.Origin != origin || row.ReplicationPeers == "" {
+			continue
+		}
+		owned := strings.Fields(row.ReplicationPeers)
+		remaining := slices.DeleteFunc(strings.Fields(row.Peer), func(peer string) bool {
+			return remove[peer] && slices.Contains(owned, peer)
+		})
+		if len(remaining) == 0 {
+			state.Rules = slices.Delete(state.Rules, i, i+1)
+		} else {
+			row.Peer = strings.Join(remaining, "\n")
+			row.ReplicationPeers = strings.Join(slices.DeleteFunc(owned, func(peer string) bool { return remove[peer] }), "\n")
+			state.Rules[i] = row
+		}
+		if state.Enabled {
+			return m.applyFirewall(ctx, state, state.TrustedIP)
+		}
+		data, err := json.MarshalIndent(state, "", "  ")
+		if err != nil {
+			return err
+		}
+		return write(m.firewallPath(), data, 0600)
+	}
+	return nil
 }

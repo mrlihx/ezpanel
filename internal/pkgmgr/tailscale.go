@@ -279,30 +279,40 @@ func (m *Manager) installTailscale(ctx context.Context, version string, updating
 			}
 		}
 
-		tmpTar := filepath.Join(root, ".tailscale.tgz")
-		defer os.Remove(tmpTar)
+		stage, err := os.MkdirTemp(binDir, ".install-")
+		if err != nil {
+			return err
+		}
+		keepStage := false
+		defer func() {
+			if !keepStage {
+				_ = os.RemoveAll(stage)
+			}
+		}()
+
+		tmpTar := filepath.Join(stage, "tailscale.tgz")
 		if err := m.downloadFileHTTP(ctx, target.URL, tmpTar, 200<<20); err != nil {
 			return localize.Wrap("tailscale.download_failed", 0, err)
 		}
-		if updating {
-			_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "stop", tailscaleUnitName)
-		}
 		localize.Emit(ctx, log, localize.New("tailscale.log.extract"))
-		if err := extractTailscaleTarball(tmpTar, binDir); err != nil {
+		if err := extractTailscaleTarball(tmpTar, stage); err != nil {
 			return err
 		}
-		_ = os.Remove("/usr/local/bin/tailscale")
-		_ = os.Remove("/usr/local/bin/tailscaled")
-		_ = os.Symlink(m.TailscaleBinary(), "/usr/local/bin/tailscale")
-		_ = os.Symlink(m.TailscaledBinary(), "/usr/local/bin/tailscaled")
-
+		for _, name := range []string{"tailscale", "tailscaled"} {
+			arg := "version"
+			if name == "tailscaled" {
+				arg = "--version"
+			}
+			if _, err := m.verifyTunnelBinary(ctx, filepath.Join(stage, name), arg, target.Version); err != nil {
+				return err
+			}
+		}
 		unit := tailscaleUnitContent(m.TailscaledBinary(), m.TailscaleStatePath(), m.TailscaleLogPath(), root)
-		if err := writeFileAtomic("/etc/systemd/system/"+tailscaleUnitName, []byte(unit), 0644); err != nil {
-			return err
-		}
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "enable", "--now", tailscaleUnitName)
-		if err := m.writeTailscaleRecord(tailscaleRecord{Version: target.Version, Source: choice}); err != nil {
+		if err := m.installTunnel(ctx, stage, tailscaleUnitName, unit,
+			[]string{m.TailscaleBinary(), m.TailscaledBinary()}, !updating, true, log, func() error {
+				return m.writeTailscaleRecord(tailscaleRecord{Version: target.Version, Source: choice})
+			}); err != nil {
+			keepStage = errors.Is(err, errTunnelRollbackIncomplete)
 			return err
 		}
 		localize.Emit(ctx, log, localize.New("tailscale.log.installed", target.Version))
@@ -316,12 +326,9 @@ func (m *Manager) installTailscale(ctx context.Context, version string, updating
 
 func (m *Manager) removeTailscale(ctx context.Context) (State, error) {
 	err := m.ApplicationChange("tailscale", func() error {
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "disable", "--now", tailscaleUnitName)
-		_ = os.Remove("/etc/systemd/system/" + tailscaleUnitName)
-		_, _ = m.Run(ctx, 15*time.Second, nil, "systemctl", "daemon-reload")
-		_ = os.Remove("/usr/local/bin/tailscale")
-		_ = os.Remove("/usr/local/bin/tailscaled")
-		return os.RemoveAll(m.layout().AppDir("tailscale"))
+		root := m.layout().AppDir("tailscale")
+		unit := tailscaleUnitContent(m.TailscaledBinary(), m.TailscaleStatePath(), m.TailscaleLogPath(), root)
+		return m.removeTunnel(ctx, tailscaleUnitName, unit, root, m.TailscaleBinary(), m.TailscaledBinary())
 	})
 	if err != nil {
 		return State{}, err

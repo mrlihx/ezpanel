@@ -11,6 +11,7 @@ type Instance = {
   instanceId?: string;
   native?: boolean;
   version?: string;
+  onAuthentication?: () => void;
 };
 
 const actions = {
@@ -134,6 +135,7 @@ export default function DatabaseInstancesStatus({
                       version={instance.version}
                       running={!!instance.running}
                       onChanged={onChanged}
+                      onAuthentication={instance.onAuthentication}
                     />
                   )}
                 </Space>

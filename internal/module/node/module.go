@@ -2,11 +2,14 @@ package node
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
+	"ezpanel/internal/module/file"
+	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -15,6 +18,9 @@ type Module struct {
 	db           *gorm.DB
 	cfg          config.Config
 	auth         *auth.Service
+	tasks        *task.Manager
+	localHandler http.Handler
+	files        *file.Module
 	pool         *transportPool
 	bufPool      *proxyBufferPool
 	agentMu      sync.Mutex
@@ -27,6 +33,8 @@ type Module struct {
 	lastCycleMu  sync.Mutex
 	lastCycleAt  time.Time
 	localSummary func(context.Context) SummarySnapshot
+	replCacheMu  sync.Mutex
+	replCache    *replicationOverviewCache
 }
 
 func New(db *gorm.DB, cfg config.Config, a *auth.Service) (*Module, error) {
@@ -53,6 +61,18 @@ func (m *Module) SetAlertSender(sender AlertSender) {
 
 func (m *Module) SetLocalSummary(fn func(context.Context) SummarySnapshot) {
 	m.localSummary = fn
+}
+
+func (m *Module) SetTasks(t *task.Manager) {
+	m.tasks = t
+}
+
+func (m *Module) SetFiles(files *file.Module) {
+	m.files = files
+}
+
+func (m *Module) SetLocalHandler(h http.Handler) {
+	m.localHandler = h
 }
 
 func (m *Module) Close() {
@@ -88,4 +108,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	nodes.POST("/groups", m.createGroup)
 	nodes.PUT("/groups/:id", m.updateGroup)
 	nodes.DELETE("/groups/:id", m.deleteGroup)
+	nodes.GET("/replication/overview", m.replicationOverview)
+	nodes.POST("/replication/setup", m.replicationSetup)
+	nodes.POST("/replication/action", m.replicationAction)
+	nodes.POST("/file-transfer", m.fileTransfer)
 }
