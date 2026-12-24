@@ -8,6 +8,8 @@ import type {
   NodeTLSMode,
 } from '../stores/node';
 
+export const REDIS_PUBLIC_TLS_CAPABILITY = 'node-redis-replication-tls-v1';
+
 export type NodeAgentConfig = {
   enabled: boolean;
   tokenConfigured: boolean;
@@ -299,11 +301,18 @@ export type NodeReplicationLink = {
   healthy: boolean;
   running?: boolean;
   linkStatus: string;
+  actionable?: boolean;
   ioRunning?: string;
   sqlRunning?: string;
   lagSeconds?: number | null;
   lastIOSeconds?: number;
   lastError?: string;
+};
+
+export type NodeReplicationRecovery = {
+  key: string;
+  taskId: string;
+  link: NodeReplicationLink;
 };
 
 export const getNodeReplicationOverview = (
@@ -313,6 +322,7 @@ export const getNodeReplicationOverview = (
   request<{
     instances: NodeReplicationInstance[];
     links: NodeReplicationLink[];
+    recoveries?: NodeReplicationRecovery[];
     issues: {
       nodeName: string;
       engine: string;
@@ -322,6 +332,39 @@ export const getNodeReplicationOverview = (
   }>('/api/nodes/replication/overview', {
     signal,
     params: refresh ? { refresh: '1' } : undefined,
+    headers: { 'X-Panel-Node': 'local' },
+  });
+
+export const recoverNodeReplication = (
+  data: Pick<NodeReplicationRecovery, 'key' | 'taskId'>,
+) =>
+  request<null>('/api/nodes/replication/recover', {
+    method: 'POST',
+    data,
+    headers: { 'X-Panel-Node': 'local' },
+  });
+
+export const getRedisReplicationPublicHost = (
+  nodeId: string,
+  signal?: AbortSignal,
+) =>
+  request<{ host: string }>('/api/nodes/replication/redis/public-host', {
+    signal,
+    params: { nodeId },
+    headers: { 'X-Panel-Node': 'local' },
+    silentError: true,
+  });
+
+export const migrateRedisReplicationTLS = (data: {
+  nodeId: string;
+  instance: string;
+  currentHost: string;
+  host: string;
+  replaceData: boolean;
+}) =>
+  request<{ taskId: string }>('/api/nodes/replication/redis/migrate-tls', {
+    method: 'POST',
+    data,
     headers: { 'X-Panel-Node': 'local' },
   });
 
@@ -354,6 +397,7 @@ export const runNodeReplicationAction = (data: {
   action: 'start' | 'stop' | 'delete';
   channel?: string;
   primaryNodeId?: string;
+  managed?: boolean;
 }) =>
   request<{ cleanupSkipped?: boolean } | null>(
     '/api/nodes/replication/action',

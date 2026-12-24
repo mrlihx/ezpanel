@@ -2,6 +2,10 @@ package pkgmgr
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -11,7 +15,91 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ezpanel/internal/config"
+	"ezpanel/internal/executor"
 )
+
+func TestRedisTLSRotationRestoresOldCertificateWhenCommitFails(t *testing.T) {
+	const oldHost, newHost, port = "203.0.113.1", "203.0.113.2", 16380
+	cfg, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	m.Configure(cfg)
+	m.LookPath = func(string) (string, error) { return "docker", nil }
+	restarts := 0
+	m.Run = func(_ context.Context, _ time.Duration, _ []string, _ string, args ...string) (executor.Result, error) {
+		switch args[0] {
+		case "container":
+			return executor.Result{Stdout: `[{"Id":"redis-fixture","Config":{"Labels":{"ezpanel.managed":"true"}},"State":{"Running":true,"Status":"running"},"HostConfig":{"PortBindings":{"6380/tcp":[{"HostIP":"0.0.0.0","HostPort":"16380"}]}}}]`}, nil
+		case "restart":
+			restarts++
+		case "exec":
+			return executor.Result{Stdout: "PONG"}, nil
+		default:
+			t.Fatalf("unexpected Docker command: %v", args)
+		}
+		return executor.Result{}, nil
+	}
+	dataDir := filepath.Join(m.databaseInstanceRoot("redis", "default"), "data")
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := m.databaseConfigPath("redis", "default")
+	if err := writeHostConfig(path, []byte(redisManagedServerTLSConfig())); err != nil {
+		t.Fatal(err)
+	}
+	oldServer, oldClient, err := newRedisReplicationTLS(net.ParseIP(oldHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRedisTLSFiles(dataDir, redisServerTLSDir, oldServer); err != nil {
+		t.Fatal(err)
+	}
+	oldBinding, err := json.Marshal(redisTLSBinding{Host: oldHost, Port: port, Client: oldClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHostConfig(m.redisTLSBindingPath("default"), oldBinding); err != nil {
+		t.Fatal(err)
+	}
+	failCommit := errors.New("fixture commit failure")
+	err = m.RotateRedisReplicationTLS(t.Context(), "default", oldHost, newHost, func(int, RedisReplicationTLS) error { return failCommit })
+	if !errors.Is(err, failCommit) || restarts != 2 {
+		t.Fatalf("rotation rollback = %v, restart count = %d", err, restarts)
+	}
+	certPath := filepath.Join(dataDir, redisServerTLSDir, "cert.pem")
+	cert, err := os.ReadFile(certPath)
+	if err != nil || string(cert) != oldServer.Cert {
+		t.Fatal("original TLS certificate was not restored")
+	}
+	if host, boundPort := m.RedisReplicationTLSEndpoint("default"); host != oldHost || boundPort != port {
+		t.Fatalf("original endpoint was not restored: %s:%d", host, boundPort)
+	}
+	err = m.RotateRedisReplicationTLS(t.Context(), "default", oldHost, newHost, func(newPort int, client RedisReplicationTLS) error {
+		if newPort != port || client.CA == oldClient.CA {
+			t.Fatal("rotation should preserve the port and issue new trust material")
+		}
+		return nil
+	})
+	if err != nil || restarts != 3 {
+		t.Fatalf("rotation = %v, restart count = %d", err, restarts)
+	}
+	cert, err = os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(cert)
+	if block == nil {
+		t.Fatal("expected rotated server certificate")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.VerifyHostname(newHost) != nil || leaf.VerifyHostname(oldHost) == nil {
+		t.Fatalf("unexpected certificate identity: %v", err)
+	}
+}
 
 func TestRedisReplicationOverMutualTLS(t *testing.T) {
 	serverBinary, err := exec.LookPath("redis-server")

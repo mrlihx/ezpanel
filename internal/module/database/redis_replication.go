@@ -76,6 +76,10 @@ type redisReplicationStatusDTO struct {
 	StatusError           string             `json:"statusError,omitempty"`
 	SavedPairingHost      string             `json:"savedPairingHost,omitempty"`
 	SavedPairingPort      int                `json:"savedPairingPort,omitempty"`
+	SavedPairingPublicTLS bool               `json:"savedPairingPublicTLS,omitempty"`
+	PublicTLSSupported    bool               `json:"publicTLSSupported"`
+	ReplicationTLSHost    string             `json:"replicationTlsHost,omitempty"`
+	ReplicationTLSPort    int                `json:"replicationTlsPort,omitempty"`
 }
 
 type savedRedisPairingRecord struct {
@@ -158,6 +162,7 @@ func (m *Module) redisReplicationRoutes(r *gin.RouterGroup) {
 	g.GET("", m.redisReplicationStatus)
 	g.POST("/pair", m.redisCreatePair)
 	g.POST("/pair/reveal", m.redisRevealPair)
+	g.POST("/pair/rotate", m.redisRotatePair)
 	g.DELETE("/pair/replicas/:ref", m.deleteRedisPairingReplica)
 	g.POST("/check-join", m.redisCheckJoin)
 	g.POST("/inspect", m.redisInspectPair)
@@ -486,7 +491,9 @@ func (m *Module) collectRedisReplicationStatus(ctx context.Context, instance str
 		MasterLastIOSeconds: -1,
 		SlaveReadOnly:       true,
 		Slaves:              []redisReplicaPeer{},
+		PublicTLSSupported:  true,
 	}
+	out.ReplicationTLSHost, out.ReplicationTLSPort = m.packages.RedisReplicationTLSEndpoint(row.ID)
 	checkStartupRole := false
 	if settings, err := m.packages.DatabaseInstanceSettings(ctx, "redis", instance); err == nil {
 		checkStartupRole = !pkgmgr.RedisConfigHasIncludes(settings.Content)
@@ -498,6 +505,9 @@ func (m *Module) collectRedisReplicationStatus(ctx context.Context, instance str
 	if token != "" {
 		out.HasSavedPairing = true
 		out.SavedPairingHost, out.SavedPairingPort = pairHost, pairPort
+		if payload, err := decodeRedisPairingToken(token); err == nil {
+			out.SavedPairingPublicTLS = payload.TLS != nil
+		}
 	}
 	entry, password, credErr := m.loadLocalRedisCredentials(ctx, row)
 	if credErr == nil {
@@ -913,13 +923,117 @@ func (m *Module) redisRevealPair(c *gin.Context) {
 	if !auth.RequireAdminSession(c) {
 		return
 	}
-	token, _, _ := m.loadSavedRedisPairing(c.Request.Context(), c.Param("instance"))
+	instance := c.Param("instance")
+	token, host, port := m.loadSavedRedisPairing(c.Request.Context(), instance)
 	if token == "" {
 		response.Fail(c, response.NotFound, "未生成 Redis 配对码")
 		return
 	}
+	payload, err := decodeRedisPairingToken(token)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	publicTLS := payload.TLS != nil
+	allowlist := []string{}
+	if m.redisAllowlist != nil {
+		firewallID := instance
+		if publicTLS {
+			firewallID += "-tls"
+		}
+		allowlist, err = m.redisAllowlist(firewallID)
+		if err != nil {
+			failure(c, err)
+			return
+		}
+	}
 	c.Header("Cache-Control", "no-store")
-	response.OK(c, gin.H{"token": token})
+	response.OK(c, gin.H{"token": token, "host": host, "port": port, "publicTLS": publicTLS, "allowlist": allowlist})
+}
+
+func (m *Module) redisRotatePair(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
+	var in struct {
+		CurrentHost string `json:"currentHost"`
+		Host        string `json:"host"`
+	}
+	if !response.Bind(c, &in) {
+		return
+	}
+	ctx, instance := c.Request.Context(), c.Param("instance")
+	host, err := redisReplicationHost(ctx, strings.TrimSpace(in.Host), true)
+	if err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	release, err := m.tasks.Acquire(LockKey("redis:" + instance))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	defer release()
+	state, err := m.collectRedisReplicationStatus(ctx, instance)
+	if err != nil || !state.StateKnown || state.Role != "master" || state.ConfiguredReplicaHost != "" {
+		response.Fail(c, response.Invalid, "仅运行中的 Redis 主库可以变更公网 TLS 地址")
+		return
+	}
+	var setting store.Setting
+	db := m.db.WithContext(ctx)
+	if err := db.First(&setting, "key = ?", redisPairingSettingKey(instance)).Error; err != nil {
+		failure(c, err)
+		return
+	}
+	var record savedRedisPairingRecord
+	if err := json.Unmarshal([]byte(setting.Value), &record); err != nil {
+		failure(c, err)
+		return
+	}
+	previous, err := store.Decrypt(m.cfg.AESKey, record.TokenEnc)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	payload, err := decodeRedisPairingToken(previous)
+	if err != nil || payload.Username != redisReplicationUser || payload.Password == "" {
+		response.Fail(c, response.Invalid, "无法读取现有复制账号，请先核对主库配对配置")
+		return
+	}
+	var token string
+	err = m.packages.RotateRedisReplicationTLS(ctx, instance, in.CurrentHost, host, func(port int, bundle pkgmgr.RedisReplicationTLS) error {
+		payload.Host, payload.Port, payload.TLS = host, port, &bundle
+		config, err := redisPairingTLSConfig(payload)
+		if err != nil {
+			return err
+		}
+		if err := withRedisConnectionConfig(ctx, noSQLConnection{Host: "127.0.0.1", Port: port, Username: payload.Username}, payload.Password, "", config, func(conn *redisConnection) error {
+			_, err := conn.cmd("PING")
+			return err
+		}); err != nil {
+			return fmt.Errorf("新主库证书或复制账号验证失败: %w", err)
+		}
+		token, err = encodeRedisPairingToken(payload)
+		if err != nil {
+			return err
+		}
+		enc, err := store.Encrypt(m.cfg.AESKey, token)
+		if err != nil {
+			return err
+		}
+		record.Host, record.Port, record.TokenEnc = host, port, enc
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		return db.Model(&setting).Update("value", string(raw)).Error
+	})
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	response.OK(c, gin.H{"token": token, "host": host, "port": payload.Port, "unmanaged": record.Unmanaged})
 }
 
 func (m *Module) redisInspectPair(c *gin.Context) {
@@ -1049,13 +1163,15 @@ func (m *Module) preflightRedisReplica(ctx context.Context, row pkgmgr.DatabaseI
 func (m *Module) redisJoinReplica(c *gin.Context) {
 	instance := c.Param("instance")
 	var in struct {
-		Token       string `json:"token"`
-		Host        string `json:"host"`
-		Port        int    `json:"port"`
-		Username    string `json:"username"`
-		Password    string `json:"password"`
-		ReadOnly    *bool  `json:"readOnly"`
-		ReplaceData bool   `json:"replaceData"`
+		Token              string `json:"token"`
+		Host               string `json:"host"`
+		Port               int    `json:"port"`
+		Username           string `json:"username"`
+		Password           string `json:"password"`
+		ReadOnly           *bool  `json:"readOnly"`
+		ReplaceData        bool   `json:"replaceData"`
+		ExpectedSourceHost string `json:"expectedSourceHost"`
+		ExpectedSourcePort int    `json:"expectedSourcePort"`
 	}
 	if !response.Bind(c, &in) {
 		return
@@ -1091,7 +1207,7 @@ func (m *Module) redisJoinReplica(c *gin.Context) {
 		return
 	}
 	defer release()
-	if row.ContainerID == "" || !row.Running && !in.ReplaceData {
+	if row.ContainerID == "" || !row.Running && (!in.ReplaceData || in.ExpectedSourceHost != "") {
 		response.Fail(c, response.Invalid, "请启动从库以检查现有数据，或明确允许替换数据")
 		return
 	}
@@ -1158,6 +1274,16 @@ func (m *Module) redisJoinReplica(c *gin.Context) {
 		return
 	}
 	err = m.applyRedisRoleChange(ctx, row, settings, next, func(conn *redisConnection, publish func() error) (bool, error) {
+		if in.ExpectedSourceHost != "" {
+			configuredHost, configuredPort, _ := parseRedisConfReplicaOf(settings.Content)
+			role, err := conn.cmd("ROLE")
+			fields, _ := role.([]any)
+			if err != nil || configuredPort != in.ExpectedSourcePort ||
+				(configuredHost != in.ExpectedSourceHost && configuredHost != host) ||
+				(!redisRoleMatches(fields, in.ExpectedSourceHost, in.ExpectedSourcePort) && !redisRoleMatches(fields, host, payload.Port)) {
+				return false, errors.New("从库复制来源已变更，请核对后再迁移")
+			}
+		}
 		alreadyJoined := false
 		if !in.ReplaceData {
 			// 保护空库检查和角色切换之间的窗口，避免业务在这期间写入新数据。

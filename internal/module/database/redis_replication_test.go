@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/pkgmgr"
@@ -184,6 +185,41 @@ func TestRedisPublicPairingDoesNotFallBackToPlaintext(t *testing.T) {
 	}
 	if _, err := redisPairingTLSConfig(out); err == nil {
 		t.Fatal("invalid CA was accepted")
+	}
+}
+
+func TestRedisPairingValidatesTransportAndAllowlist(t *testing.T) {
+	packages := pkgmgr.New()
+	packages.LookPath = func(string) (string, error) { return "docker", nil }
+	packages.Run = func(_ context.Context, _ time.Duration, _ []string, _ string, args ...string) (executor.Result, error) {
+		if len(args) < 2 || args[0] != "container" || args[1] != "inspect" {
+			t.Fatalf("invalid pairing should not change the container: %v", args)
+		}
+		return executor.Result{Stdout: `[{"Id":"redis-fixture","Config":{"Labels":{"ezpanel.managed":"true"}},"State":{"Running":true}}]`}, nil
+	}
+	m := &Module{packages: packages}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{User: store.User{ID: 1, Role: "admin"}, Token: "fixture"})
+	})
+	m.redisReplicationRoutes(router.Group(""))
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"host":"192.0.2.10","port":6379}`, "私网或加密 VPN"},
+		{`{"host":"10.0.0.10","publicTLS":true}`, "主库公网 IPv4"},
+		{`{"host":"192.0.2.10","publicTLS":true}`, "公网出口 IP"},
+		{`{"host":"192.0.2.10","publicTLS":true,"replicaIps":["10.0.0.20"]}`, "白名单地址与所选 Redis 复制模式不匹配"},
+		{`{"host":"10.0.0.10","port":6379,"replicaIps":["192.0.2.20"]}`, "白名单地址与所选 Redis 复制模式不匹配"},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/instances/redis/default/replication/pair", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.want) {
+			t.Fatalf("pairing must reject %s with %q, got %d %s", tc.body, tc.want, w.Code, w.Body.String())
+		}
 	}
 }
 

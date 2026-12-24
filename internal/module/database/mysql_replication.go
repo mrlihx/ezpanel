@@ -194,8 +194,11 @@ type mysqlTestSourceReq struct {
 }
 
 type mysqlReplicationActionReq struct {
-	Action  string `json:"action"`
-	Channel string `json:"channel"`
+	Action             string `json:"action"`
+	Channel            string `json:"channel"`
+	ExpectedSourceHost string `json:"expectedSourceHost"`
+	ExpectedSourcePort int    `json:"expectedSourcePort"`
+	ExpectedSourceUser string `json:"expectedSourceUser"`
 }
 
 func (m *Module) mysqlReplicationRoutes(r *gin.RouterGroup) {
@@ -820,6 +823,14 @@ func (m *Module) configureMySQLReplicationSource(c *gin.Context) {
 	response.OK(c, state)
 }
 
+func mysqlReplicaRecordIndex(records []mysqlReplicaChannelRecord, channel string, exact bool) int {
+	idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool { return rec.Channel == channel })
+	if idx < 0 && channel != "" && !exact {
+		idx = slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool { return rec.ID == channel })
+	}
+	return idx
+}
+
 func (m *Module) mysqlReplicationAction(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
@@ -854,6 +865,15 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 	}
 	defer db.Close()
 
+	exactChannel := in.ExpectedSourceHost != ""
+	if exactChannel && !slices.ContainsFunc(queryReplicaChannels(ctx, db, row, nil), func(live MySQLReplicaStatus) bool {
+		return live.Channel == channel && strings.EqualFold(live.SourceHost, in.ExpectedSourceHost) &&
+			live.SourcePort == in.ExpectedSourcePort && live.SourceUser == in.ExpectedSourceUser
+	}) {
+		failure(c, errors.New("MySQL 复制通道的来源或账号已变更，请刷新后重试"))
+		return
+	}
+
 	var version string
 	_ = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
 	major, minor, patch, isMaria := parseMySQLVersion(version)
@@ -869,9 +889,7 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 			break
 		}
 		wasPaused := hasStoppedReplicaChannel(records)
-		idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
-			return rec.Channel == channel || (channel != "" && rec.ID == channel)
-		})
+		idx := mysqlReplicaRecordIndex(records, channel, exactChannel)
 		if idx >= 0 {
 			channel = records[idx].Channel
 		}
@@ -915,9 +933,7 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 			err = recErr
 			break
 		}
-		idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
-			return rec.Channel == channel || (channel != "" && rec.ID == channel)
-		})
+		idx := mysqlReplicaRecordIndex(records, channel, exactChannel)
 		var targetDBs []string
 		if idx >= 0 {
 			channel = records[idx].Channel
@@ -958,9 +974,7 @@ func (m *Module) mysqlReplicationAction(c *gin.Context) {
 			break
 		}
 		wasPaused := hasStoppedReplicaChannel(records)
-		idx := slices.IndexFunc(records, func(rec mysqlReplicaChannelRecord) bool {
-			return rec.Channel == channel || (channel != "" && rec.ID == channel)
-		})
+		idx := mysqlReplicaRecordIndex(records, channel, exactChannel)
 		if idx >= 0 {
 			channel = records[idx].Channel
 		}

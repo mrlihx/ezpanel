@@ -357,6 +357,7 @@ func run(args []string) error {
 	go applications.RunRsyncSchedule(ctx)
 	databases := database.New(db, cfg, tasks, packages, a)
 	databases.SetPublicIP(metrics.PublicIP)
+	databases.SetRedisReplicationAllowlist(security.RedisReplicationAllowlist)
 	go databases.WatchMySQLReplicaRestarts(ctx)
 	metrics.SetSummarySources(db, databases.CountDatabases)
 	router.RegisterModule(databases)

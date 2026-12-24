@@ -1304,12 +1304,17 @@ func TestReplicationSuggestedIP(t *testing.T) {
 func TestReplicationOverviewUsesReportedNodeIPs(t *testing.T) {
 	master := setupPanelEnv(t, nil)
 	var overviewCalls atomic.Int32
-	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var privateOnly atomic.Bool
+	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var data any
 		switch r.URL.Path {
 		case "/api/sysinfo/overview":
 			overviewCalls.Add(1)
-			data = map[string][]string{"ips": {"203.0.113.10", "10.2.3.4"}}
+			ips := []string{"10.2.3.4", "2001:db8::5"}
+			if !privateOnly.Load() {
+				ips = append([]string{"203.0.113.10"}, ips...)
+			}
+			data = map[string][]string{"ips": ips}
 		case "/api/software/mysql/instances", "/api/software/redis/instances":
 			data = map[string]any{"list": []map[string]any{{"id": "default", "running": true}}}
 		case "/api/db/instances/mysql/default/replication", "/api/db/instances/redis/default/replication":
@@ -1328,7 +1333,7 @@ func TestReplicationOverviewUsesReportedNodeIPs(t *testing.T) {
 	node := Node{
 		ID: store.ID(), Name: "agent",
 		Endpoint: strings.Replace(agent.URL, "127.0.0.1", "localhost", 1),
-		TokenEnc: token, TLSMode: TLSModeSystem,
+		TokenEnc: token, TLSMode: TLSModePin, CertFingerprint: FormatCertFingerprint(agent.Certificate()),
 	}
 	if err := master.db.Create(&node).Error; err != nil {
 		t.Fatal(err)
@@ -1347,19 +1352,36 @@ func TestReplicationOverviewUsesReportedNodeIPs(t *testing.T) {
 	for _, inst := range result.Data.Instances {
 		if inst.NodeID == node.ID {
 			got[inst.Engine] = inst.SuggestedHost
+			if inst.Engine == "redis" && inst.PublicHost != "203.0.113.10" {
+				t.Fatalf("Redis overview public host = %q", inst.PublicHost)
+			}
 		}
 	}
 	if got["mysql"] != "203.0.113.10" || got["redis"] != "10.2.3.4" || overviewCalls.Load() != 1 {
 		t.Fatalf("suggestions %v, overview fetches %d", got, overviewCalls.Load())
 	}
+	for _, want := range []string{"203.0.113.10", ""} {
+		privateOnly.Store(want == "")
+		res := doJSON(t, master.srv, http.MethodGet, master.origin+"/api/nodes/replication/redis/public-host?nodeId="+node.ID, nil, master.cookie, nil)
+		var result struct{ Data struct{ Host string } }
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &result) != nil || result.Data.Host != want {
+			t.Fatalf("manual Redis public host = %q, want %q (status %d)", result.Data.Host, want, res.Code)
+		}
+	}
 }
 
-func TestReplicationOverviewScopesReplicaLinksToManagedNodes(t *testing.T) {
+func TestReplicationOverviewListsOnlyControllerBindings(t *testing.T) {
 	replicaStatus := map[string]gin.H{
-		"mysql": {"replicas": []gin.H{
-			{"channel": "external", "sourceHost": "10.0.2.10", "sourcePort": 3306},
-			{"channel": "local", "sourceHost": "10.0.3.20", "sourcePort": 3307},
-		}},
+		"mysql": {
+			"primary": gin.H{"entries": []gin.H{{"id": "mysql-pair", "username": "ezrepl_controller"}}},
+			"replicas": []gin.H{
+				{"channel": "", "sourceHost": "10.0.2.10", "sourcePort": 3306, "sourceUser": "ezrepl_controller"},
+				{"channel": "managed", "sourceHost": "10.0.2.10", "sourcePort": 3306, "sourceUser": "ezrepl_controller"},
+				{"channel": "manual", "sourceHost": "10.0.2.10", "sourcePort": 3306, "sourceUser": "ezrepl_controller"},
+				{"channel": "replaced", "sourceHost": "10.0.2.10", "sourcePort": 3306, "sourceUser": "manual_account"},
+				{"channel": "moved", "sourceHost": "10.0.3.20", "sourcePort": 3307},
+			},
+		},
 		"redis": {"role": "slave", "stateKnown": true, "running": true, "masterHost": "10.0.2.10", "masterPort": 6379},
 	}
 	replicaIPs := []string{"10.0.2.20", "10.0.3.20"}
@@ -1386,7 +1408,7 @@ func TestReplicationOverviewScopesReplicaLinksToManagedNodes(t *testing.T) {
 	worker.mod.SetLocalHandler(statusHandler)
 	readLinks := func(panel *testEnv) []replicationLinkItem {
 		t.Helper()
-		res := doJSON(t, panel.srv, http.MethodGet, panel.origin+"/api/nodes/replication/overview", nil, panel.cookie, nil)
+		res := doJSON(t, panel.srv, http.MethodGet, panel.origin+"/api/nodes/replication/overview?refresh=1", nil, panel.cookie, nil)
 		var payload struct {
 			Code int
 			Data struct {
@@ -1398,8 +1420,8 @@ func TestReplicationOverviewScopesReplicaLinksToManagedNodes(t *testing.T) {
 		}
 		return payload.Data.Links
 	}
-	if links := readLinks(worker); len(links) != 1 || links[0].Channel != "local" || links[0].PrimaryNodeID != localNodeID {
-		t.Fatalf("worker overview should only list the same-node link: %+v", links)
+	if links := readLinks(worker); len(links) != 0 {
+		t.Fatalf("worker without bindings should not list discovered links: %+v", links)
 	}
 	for _, engine := range []string{"mysql", "redis"} {
 		res := doJSON(t, worker.srv, http.MethodGet, worker.origin+"/api/db/instances/"+engine+"/default/replication", nil, worker.cookie, nil)
@@ -1411,6 +1433,7 @@ func TestReplicationOverviewScopesReplicaLinksToManagedNodes(t *testing.T) {
 	agent := httptest.NewTLSServer(statusHandler)
 	t.Cleanup(agent.Close)
 	controller := setupPanelEnv(t, nil)
+	controller.mod.SetLocalHandler(statusHandler)
 	token, err := store.Encrypt(controller.cfg.Current().AESKey, "test-node-token")
 	if err != nil {
 		t.Fatal(err)
@@ -1419,9 +1442,37 @@ func TestReplicationOverviewScopesReplicaLinksToManagedNodes(t *testing.T) {
 	if err := controller.db.Create(&node).Error; err != nil {
 		t.Fatal(err)
 	}
+	if links := readLinks(controller); len(links) != 0 {
+		t.Fatalf("controller without bindings should not list discovered links: %+v", links)
+	}
+	primary := replicationBinding{PrimaryNode: localNodeID, PrimaryInstance: "default", PrimaryHost: "10.0.2.10", PrimaryPort: 3306, PairRef: "mysql-pair"}
+	for _, channel := range []string{"", "managed", "replaced", "moved"} {
+		if err := controller.mod.saveReplicationBinding(t.Context(), "mysql", node.ID, "default", channel, primary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary.PrimaryPort, primary.PairRef = 6379, "redis-pair"
+	if err := controller.mod.saveReplicationBinding(t.Context(), "redis", node.ID, "default", "", primary); err != nil {
+		t.Fatal(err)
+	}
 	links := readLinks(controller)
-	if len(links) != 3 || links[0].Channel != "external" || links[2].Engine != "redis" {
-		t.Fatalf("controller overview should retain managed worker links: %+v", links)
+	if len(links) != 3 || links[0].Engine != "mysql" || links[0].Channel != "" || links[1].Channel != "managed" || links[2].Engine != "redis" {
+		t.Fatalf("controller should only list matching default and named MySQL channels and the bound Redis replica: %+v", links)
+	}
+	for _, link := range links {
+		if link.PrimaryNodeID != localNodeID || link.ReplicaNodeID != node.ID {
+			t.Fatalf("displayed links should use their saved node identities: %+v", link)
+		}
+	}
+	primary.PrimaryPort = 6380
+	if err := controller.mod.saveReplicationBinding(t.Context(), "redis", node.ID, "default", "", primary); err != nil {
+		t.Fatal(err)
+	}
+	if links := readLinks(controller); len(links) != 2 || links[1].Engine != "mysql" {
+		t.Fatalf("Redis with a changed endpoint should not appear: %+v", links)
+	}
+	if links := readLinks(worker); len(links) != 0 {
+		t.Fatalf("worker should not show the controller's relationships: %+v", links)
 	}
 }
 
@@ -1435,20 +1486,35 @@ func TestMixedMySQLReplicationControlsAndLegacyPairing(t *testing.T) {
 	}
 	legacyToken := "EZREPL1:" + base64.RawURLEncoding.EncodeToString(buf.Bytes())
 	var calls atomic.Int32
-	makeAgent := func(current, tls bool) *httptest.Server {
+	makeAgent := func(scoped, exact, tls bool) *httptest.Server {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var data any
 			switch r.URL.Path {
 			case "/api/node-agent/summary":
 				summary := SummarySnapshot{PanelVersion: "legacy"}
-				if current {
-					summary.Capabilities = []string{nodeCapabilityMySQLScopedControl}
+				if scoped {
+					summary.Capabilities = append(summary.Capabilities, nodeCapabilityMySQLScopedControl)
+				}
+				if exact {
+					summary.Capabilities = append(summary.Capabilities, nodeCapabilityMySQLExactControl)
 				}
 				data = summary
 			case "/api/db/instances/mysql/default/replication/action":
+				var action map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&action); err != nil ||
+					(!exact && len(action) != 2) || (exact && action["expectedSourceUser"] != "ezrepl_fixture") {
+					t.Errorf("incompatible request (exact=%v): %+v, %v", exact, action, err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
 				calls.Add(1)
 			case "/api/db/instances/mysql/default/replication":
-				data = gin.H{"primary": gin.H{"entries": []gin.H{{"id": "pair", "token": legacyToken}}}}
+				data = gin.H{"running": true, "primary": gin.H{"entries": []gin.H{{"id": "pair", "token": legacyToken}}},
+					"replicas": []gin.H{
+						{"channel": "", "id": "default", "sourceHost": "10.1.2.3", "sourcePort": 3306, "sourceUser": "ezrepl_fixture"},
+						{"channel": "named", "sourceHost": "10.1.2.3", "sourcePort": 3306, "sourceUser": "ezrepl_fixture"},
+						{"channel": "default", "sourceHost": "10.1.2.3", "sourcePort": 3306, "sourceUser": "ezrepl_fixture"},
+					}}
 			default:
 				http.NotFound(w, r)
 				return
@@ -1467,17 +1533,20 @@ func TestMixedMySQLReplicationControlsAndLegacyPairing(t *testing.T) {
 	}
 	var legacyID string
 	for i, tc := range []struct {
-		current, https, insecure bool
-		channel                  string
-		allowed                  bool
+		scoped, exact, https, insecure bool
+		channel                        string
+		allowed                        bool
 	}{
 		{channel: "named"},
 		{https: true, insecure: true, channel: "named"},
 		{https: true},
 		{https: true, channel: "named", allowed: true},
-		{current: true, https: true, allowed: true},
+		{https: true, channel: "default"},
+		{scoped: true, https: true, allowed: true},
+		{scoped: true, exact: true, https: true, allowed: true},
+		{scoped: true, exact: true, https: true, channel: "default", allowed: true},
 	} {
-		agent := makeAgent(tc.current, tc.https)
+		agent := makeAgent(tc.scoped, tc.exact, tc.https)
 		t.Cleanup(agent.Close)
 		node := Node{ID: store.ID(), Name: fmt.Sprintf("fixture-%d", i), Endpoint: agent.URL, TokenEnc: bearer, TLSMode: TLSModeSystem}
 		if tc.https {
@@ -1491,12 +1560,16 @@ func TestMixedMySQLReplicationControlsAndLegacyPairing(t *testing.T) {
 		if err := panel.db.Create(&node).Error; err != nil {
 			t.Fatal(err)
 		}
-		if tc.https && !tc.current && !tc.insecure {
+		if tc.https && !tc.scoped && !tc.insecure {
 			legacyID = node.ID
+		}
+		binding := replicationBinding{PrimaryNode: localNodeID, PrimaryInstance: "primary", PrimaryHost: "10.1.2.3", PrimaryPort: 3306, SourceUser: "ezrepl_fixture"}
+		if err := panel.mod.saveReplicationBinding(t.Context(), "mysql", node.ID, "default", tc.channel, binding); err != nil {
+			t.Fatal(err)
 		}
 		before := calls.Load()
 		w := doJSON(t, panel.srv, http.MethodPost, panel.origin+"/api/nodes/replication/action",
-			gin.H{"engine": "mysql", "nodeId": node.ID, "instance": "default", "action": "stop", "channel": tc.channel}, panel.cookie, nil)
+			gin.H{"engine": "mysql", "nodeId": node.ID, "instance": "default", "action": "stop", "channel": tc.channel, "managed": true}, panel.cookie, nil)
 		if (w.Code == http.StatusOK) != tc.allowed || (calls.Load() > before) != tc.allowed {
 			t.Fatalf("unexpected control result for %+v: %d %s", tc, w.Code, w.Body.String())
 		}
@@ -1571,7 +1644,7 @@ func TestRedisReplicationDeletionPreservesPairingSemantics(t *testing.T) {
 	}
 }
 
-func TestDeleteLegacyMySQLReplicationMatchesPrimaryAndAccount(t *testing.T) {
+func TestDeleteManagedMySQLReplicationMatchesPrimaryAndAccount(t *testing.T) {
 	panel := setupPanelEnv(t, nil)
 	var deletes []string
 	panel.mod.SetLocalHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1593,6 +1666,11 @@ func TestDeleteLegacyMySQLReplicationMatchesPrimaryAndAccount(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(gin.H{"code": 0, "data": data})
 	}))
+	binding := replicationBinding{PrimaryNode: localNodeID, PrimaryInstance: "primary", PrimaryHost: "db.example.test",
+		PrimaryPort: 3306, PairRef: "expected", SourceUser: "pair-user"}
+	if err := panel.mod.saveReplicationBinding(t.Context(), "mysql", localNodeID, "replica", "replica", binding); err != nil {
+		t.Fatal(err)
+	}
 	res := doJSON(t, panel.srv, http.MethodPost, panel.origin+"/api/nodes/replication/action",
 		gin.H{"engine": "mysql", "nodeId": localNodeID, "instance": "replica", "action": "delete", "channel": "replica", "primaryNodeId": localNodeID}, panel.cookie, nil)
 	var reply apiEnvelope

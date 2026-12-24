@@ -261,6 +261,15 @@ func (m *Module) list(c *gin.Context) {
 		}
 		return cmp < 0
 	})
+	// 定位时复用列表排序和分页，确保返回页包含目标文件。
+	if focus := c.Query("focus"); focus != "" && !directoriesOnly {
+		for i, info := range infos {
+			if info.Name() == focus {
+				page = i/size + 1
+				break
+			}
+		}
+	}
 	total := len(infos)
 	start := total
 	if page-1 <= total/size {
@@ -278,7 +287,7 @@ func (m *Module) list(c *gin.Context) {
 	if c.Query("include_shares") == "true" {
 		m.markSharedEntries(c.Request.Context(), rows)
 	}
-	response.OK(c, gin.H{"list": rows, "total": total, "path": path})
+	response.OK(c, gin.H{"list": rows, "total": total, "path": path, "page": page})
 }
 func (m *Module) content(c *gin.Context) {
 	path, e := m.policy.Check(c.Query("path"), false)

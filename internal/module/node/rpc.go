@@ -66,7 +66,9 @@ const (
 	nodeCapabilityRedisReplication   = "node-redis-replication-v1"
 	nodeCapabilityRedisJoinPreflight = "node-redis-join-preflight-v2"
 	nodeCapabilityRedisPublicTLS     = "node-redis-replication-tls-v1"
+	nodeCapabilityRedisTLSMigration  = "node-redis-replication-tls-migration-v1"
 	nodeCapabilityMySQLScopedControl = "node-mysql-scoped-replication-v1"
+	nodeCapabilityMySQLExactControl  = "node-mysql-exact-replication-v1"
 )
 
 func (m *Module) requireNodeCapabilities(ctx context.Context, ids []string, capability, operation string, authHdr localAuthSnapshot) error {

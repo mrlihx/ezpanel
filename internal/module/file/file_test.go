@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -257,12 +258,25 @@ func TestListingOver5000(t *testing.T) {
 	var body struct {
 		Data struct {
 			Total int
+			Page  int
 			List  []Entry
 		}
 	}
 	json.Unmarshal(w.Body.Bytes(), &body)
 	if body.Data.Total != 5002 || len(body.Data.List) != 2 {
 		t.Fatalf("%s", w.Body.String())
+	}
+	for _, tc := range []struct {
+		order string
+		page  int
+	}{{"asc", 8}, {"desc", 4}} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/list?path="+url.QueryEscape(dir)+"&page_size=500&focus=03500&order="+tc.order, nil)
+		r.ServeHTTP(w, req)
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Data.Page != tc.page ||
+			!slices.ContainsFunc(body.Data.List, func(entry Entry) bool { return entry.Name == "03500" }) {
+			t.Fatalf("focus with %s sort: status %d, page %d, parse error %v", tc.order, w.Code, body.Data.Page, err)
+		}
 	}
 }
 func TestInvalidPathAndResidualErrors(t *testing.T) {

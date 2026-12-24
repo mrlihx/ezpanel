@@ -26,6 +26,8 @@ import { Database, Link2, Plus, RefreshCw } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   getNodeReplicationOverview,
+  recoverNodeReplication,
+  REDIS_PUBLIC_TLS_CAPABILITY,
   runNodeReplicationAction,
   setupNodeReplication,
   type NodeReplicationInstance,
@@ -52,7 +54,7 @@ export default function NodeReplicationPanel({
   const redisUpgradeHint = (nodeId: string, primary: boolean) => {
     const summary = nodes.find((n) => n.id === nodeId)?.summary;
     const capability = redisPublicTLS
-      ? 'node-redis-replication-tls-v1'
+      ? REDIS_PUBLIC_TLS_CAPABILITY
       : primary
         ? 'node-redis-replication-v1'
         : 'node-redis-join-preflight-v2';
@@ -264,6 +266,16 @@ export default function NodeReplicationPanel({
     onSettled: refreshOverview,
   });
 
+  const recoveryMutation = useMutation({
+    mutationFn: recoverNodeReplication,
+    onSuccess: () => {
+      void message.success(
+        bi('历史编排已补登', 'Previous orchestration registered'),
+      );
+    },
+    onSettled: refreshOverview,
+  });
+
   const openMysqlModal = () => {
     const first = mysqlInstances.find((i) => i.running) ?? mysqlInstances[0];
     if (first) {
@@ -332,6 +344,16 @@ export default function NodeReplicationPanel({
   };
 
   const renderStatusCell = (r: NodeReplicationLink) => {
+    if (r.linkStatus === 'migrating')
+      return (
+        <Tag color="processing">
+          {bi('TLS 地址待迁移完成', 'TLS address migration pending')}
+        </Tag>
+      );
+    if (r.linkStatus === 'unverified')
+      return (
+        <Tag color="warning">{bi('复制来源待核验', 'Source unverified')}</Tag>
+      );
     if (r.linkStatus === 'syncing')
       return <Tag color="processing">{bi('初始同步中', 'Initial sync')}</Tag>;
     if (r.linkStatus === 'unknown')
@@ -356,7 +378,8 @@ export default function NodeReplicationPanel({
           </Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {r.primaryHost}:{r.primaryPort}
-            {r.channel ? ` · ${r.channel}` : ''}
+            {engine === 'mysql' &&
+              ` · ${r.channel || bi('默认通道', 'Default channel')}`}
           </Typography.Text>
         </Space>
       ),
@@ -384,10 +407,10 @@ export default function NodeReplicationPanel({
             render: (_: unknown, r: NodeReplicationLink) => (
               <Space size={4} wrap>
                 <Tag color={r.ioRunning === 'Yes' ? 'success' : 'error'}>
-                  IO: {r.ioRunning || 'No'}
+                  IO: {r.ioRunning || '—'}
                 </Tag>
                 <Tag color={r.sqlRunning === 'Yes' ? 'success' : 'error'}>
-                  SQL: {r.sqlRunning || 'No'}
+                  SQL: {r.sqlRunning || '—'}
                 </Tag>
               </Space>
             ),
@@ -432,6 +455,8 @@ export default function NodeReplicationPanel({
         const label = translate(active ? 'ui.stop' : 'ui.start');
         const disabled =
           actionMutation.isPending ||
+          r.actionable === false ||
+          ['unknown', 'unverified', 'migrating'].includes(r.linkStatus) ||
           (engine === 'mysql' && ['stopped', 'syncing'].includes(r.linkStatus));
         const target = {
           engine,
@@ -439,6 +464,7 @@ export default function NodeReplicationPanel({
           instance: r.replicaInstance,
           channel: r.channel,
           primaryNodeId: r.primaryNodeId,
+          managed: true,
         };
         return (
           <Space size={4}>
@@ -496,6 +522,10 @@ export default function NodeReplicationPanel({
 
   const issues =
     overview.data?.issues?.filter((issue) => issue.engine === activeTab) ?? [];
+  const recoveries =
+    overview.data?.recoveries?.filter(
+      ({ link }) => link.engine === activeTab,
+    ) ?? [];
 
   return (
     <Space direction="vertical" size={SPACING.md} style={{ width: '100%' }}>
@@ -527,6 +557,48 @@ export default function NodeReplicationPanel({
                 ))}
               </ul>
             }
+            style={{ marginBottom: SPACING.md }}
+          />
+        )}
+        {recoveries.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={bi(
+              '历史编排待核对',
+              'Previous orchestration needs review',
+            )}
+            description={recoveries.map(({ key, taskId, link }) => (
+              <Flex key={key + taskId} align="center" gap={8} wrap>
+                <span>
+                  {link.primaryNodeName} ({link.primaryHost}:{link.primaryPort})
+                  → {link.replicaNodeName} / {link.replicaInstance}
+                  {link.engine === 'mysql' &&
+                    ` · ${link.channel || bi('默认通道', 'Default channel')}`}
+                </span>
+                <Popconfirm
+                  title={bi(
+                    '确认这条关系由本控制端创建？',
+                    'Was this relationship created by this controller?',
+                  )}
+                  description={bi(
+                    '确认后将登记当前关系，数据库配置不变。',
+                    'This registers the current relationship and leaves database settings unchanged.',
+                  )}
+                  onConfirm={() =>
+                    recoveryMutation.mutateAsync({ key, taskId })
+                  }
+                >
+                  <Button
+                    type="link"
+                    size="small"
+                    disabled={recoveryMutation.isPending}
+                  >
+                    {bi('确认补登', 'Confirm registration')}
+                  </Button>
+                </Popconfirm>
+              </Flex>
+            ))}
             style={{ marginBottom: SPACING.md }}
           />
         )}
@@ -1063,10 +1135,7 @@ export default function NodeReplicationPanel({
                 onChange={(v) =>
                   setRedisPrimaryPort(v ?? (redisPublicTLS ? 0 : 6379))
                 }
-                disabled={
-                  redisPublicTLS &&
-                  Boolean(selectedRedisPrimary?.replicationTlsPort)
-                }
+                disabled={redisPublicTLS}
               />
             </Space>
           </Form.Item>
@@ -1199,16 +1268,17 @@ export default function NodeReplicationPanel({
           <Form.Item label={bi('从库只读模式', 'Replica Read-Only')}>
             <Space align="center" size={20} wrap>
               <Switch checked={redisReadOnly} onChange={setRedisReadOnly} />
-              <Checkbox
-                checked={redisEnableRemote && !redisPublicTLS}
-                disabled={redisPublicTLS}
-                onChange={(e) => setRedisEnableRemote(e.target.checked)}
-              >
-                {bi(
-                  '自动开启主库远程访问',
-                  'Auto-enable primary remote access',
-                )}
-              </Checkbox>
+              {!redisPublicTLS && (
+                <Checkbox
+                  checked={redisEnableRemote}
+                  onChange={(e) => setRedisEnableRemote(e.target.checked)}
+                >
+                  {bi(
+                    '自动开启主库远程访问',
+                    'Auto-enable primary remote access',
+                  )}
+                </Checkbox>
+              )}
               <Checkbox
                 checked={whitelistRedis}
                 disabled={redisPublicTLS}

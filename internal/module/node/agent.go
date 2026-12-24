@@ -315,7 +315,7 @@ func (m *Module) agentSummary(c *gin.Context) {
 	}
 	snap := m.collectLocalSummary(c.Request.Context())
 	capabilities := slices.Clone(snap.Capabilities)
-	snap.Capabilities = append(capabilities, nodeCapabilityFileTransfer, nodeCapabilityRedisReplication, nodeCapabilityRedisJoinPreflight, nodeCapabilityRedisPublicTLS, nodeCapabilityMySQLScopedControl)
+	snap.Capabilities = append(capabilities, nodeCapabilityFileTransfer, nodeCapabilityRedisReplication, nodeCapabilityRedisJoinPreflight, nodeCapabilityRedisPublicTLS, nodeCapabilityRedisTLSMigration, nodeCapabilityMySQLScopedControl, nodeCapabilityMySQLExactControl)
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "ok", "data": snap})
 }

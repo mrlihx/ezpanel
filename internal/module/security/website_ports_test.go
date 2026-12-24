@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestRedisReplicationPeerRemovalPreservesExistingRules(t *testing.T) {
 	ctx := t.Context()
 	const origin = "database:redis:default-tls"
 	state := firewallState{Rules: []Rule{
-		{Origin: origin, Peer: "192.0.2.10/32\n192.0.2.11/32", ReplicationPeers: "192.0.2.11/32"},
+		{Origin: origin, Kind: "port", Direction: "in", Policy: "allow", Enabled: true, Peer: "192.0.2.10/32\n192.0.2.11/32", ReplicationPeers: "192.0.2.11/32"},
 		{Origin: "manual", Peer: "192.0.2.11/32"},
 		{Origin: "database:redis:other-tls", Peer: "192.0.2.11/32", ReplicationPeers: "192.0.2.11/32"},
 	}}
@@ -25,6 +26,9 @@ func TestRedisReplicationPeerRemovalPreservesExistingRules(t *testing.T) {
 	}
 	if err := write(module.firewallPath(), raw, 0600); err != nil {
 		t.Fatal(err)
+	}
+	if peers, err := module.RedisReplicationAllowlist("default-tls"); err != nil || !slices.Equal(peers, []string{"192.0.2.10/32", "192.0.2.11/32"}) {
+		t.Fatalf("Redis TLS allowlist = %v, err = %v", peers, err)
 	}
 	if err := module.RemoveRedisReplicationPeers(ctx, "default-tls", "192.0.2.10 192.0.2.11"); err != nil {
 		t.Fatal(err)

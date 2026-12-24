@@ -52,12 +52,18 @@ func (m *Manager) redisTLSBindingPath(instance string) string {
 }
 
 func (m *Manager) redisReplicationTLSPort(instance string) int {
+	_, port := m.RedisReplicationTLSEndpoint(instance)
+	return port
+}
+
+// RedisReplicationTLSEndpoint 返回绑定地址和端口，不返回客户端证书。
+func (m *Manager) RedisReplicationTLSEndpoint(instance string) (host string, port int) {
 	var binding redisTLSBinding
 	raw, err := os.ReadFile(m.redisTLSBindingPath(instance))
 	if err == nil && json.Unmarshal(raw, &binding) == nil && binding.Port > 0 && binding.Port <= 65535 {
-		return binding.Port
+		return binding.Host, binding.Port
 	}
-	return 0
+	return "", 0
 }
 
 func (info containerInfo) redisReplicationTLSPort() int {
@@ -98,14 +104,15 @@ func (m *Manager) EnableRedisReplicationTLS(ctx context.Context, instance, revis
 			if redisConfigHasTLS(current.Content) {
 				return errors.New("主库已有 TLS 配置，请先核对监听端口与证书")
 			}
-			if port == 0 {
-				listener, err := net.Listen("tcp4", "0.0.0.0:0")
-				if err != nil {
-					return err
-				}
-				port = listener.Addr().(*net.TCPAddr).Port
-				_ = listener.Close()
+			if port != 0 {
+				return errors.New("首次启用公网 Redis TLS 时端口由面板自动分配")
 			}
+			listener, err := net.Listen("tcp4", "0.0.0.0:0")
+			if err != nil {
+				return err
+			}
+			port = listener.Addr().(*net.TCPAddr).Port
+			_ = listener.Close()
 			if port == row.Port {
 				return errors.New("公网 TLS 端口须与 Redis 普通端口不同")
 			}
@@ -170,6 +177,83 @@ func (m *Manager) EnableRedisReplicationTLS(ctx context.Context, instance, revis
 		return nil
 	})
 	return binding.Port, binding.Client, err
+}
+
+// RotateRedisReplicationTLS keeps the published port and firewall unchanged.
+func (m *Manager) RotateRedisReplicationTLS(ctx context.Context, instance, currentHost, host string, commit func(int, RedisReplicationTLS) error) error {
+	return m.ApplicationChange("redis", func() error {
+		row, err := m.DatabaseInstance(ctx, "redis", instance)
+		if err != nil {
+			return err
+		}
+		bindingPath := m.redisTLSBindingPath(instance)
+		raw, err := os.ReadFile(bindingPath)
+		if err != nil {
+			return err
+		}
+		var binding redisTLSBinding
+		if err := json.Unmarshal(raw, &binding); err != nil {
+			return err
+		}
+		if !row.Running || binding.Port <= 0 || row.ReplicationTLSPort != binding.Port {
+			return errors.New("请先启动主库并确认已发布原公网 TLS 端口")
+		}
+		if binding.Host == host {
+			return commit(binding.Port, binding.Client)
+		}
+		if binding.Host != currentHost {
+			return errors.New("公网 TLS 地址已改变，请刷新后重试")
+		}
+		settings, err := m.DatabaseInstanceSettings(ctx, "redis", instance)
+		if err != nil {
+			return err
+		}
+		if !redisHasManagedServerTLS(settings.Content) {
+			return errors.New("公网 Redis TLS 配置已被修改，请先核对监听配置")
+		}
+		dir, err := resolveInsideDir(row.DataDir, redisServerTLSDir)
+		if err != nil {
+			return err
+		}
+		var previous RedisReplicationTLS
+		for name, value := range map[string]*string{"ca.pem": &previous.CA, "cert.pem": &previous.Cert, "key.pem": &previous.Key} {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return err
+			}
+			*value = string(data)
+		}
+		server, client, err := newRedisReplicationTLS(net.ParseIP(host))
+		if err != nil {
+			return err
+		}
+		binding.Host, binding.Client = host, client
+		next, err := json.Marshal(binding)
+		if err != nil {
+			return err
+		}
+		if err := writeRedisTLSFiles(row.DataDir, redisServerTLSDir, server); err != nil {
+			return errors.Join(err, writeRedisTLSFiles(row.DataDir, redisServerTLSDir, previous))
+		}
+		_, err = m.docker(ctx, 60*time.Second, "restart", row.ContainerID)
+		if err == nil {
+			err = m.waitDatabaseAfterConfig(ctx, "redis", row.ID, row.ContainerHost)
+		}
+		if err == nil {
+			err = writeHostConfig(bindingPath, next)
+		}
+		if err == nil {
+			err = commit(binding.Port, client)
+		}
+		if err != nil {
+			restore := errors.Join(writeRedisTLSFiles(row.DataDir, redisServerTLSDir, previous), writeHostConfig(bindingPath, raw))
+			if restore == nil {
+				_, restore = m.docker(context.WithoutCancel(ctx), 60*time.Second, "restart", row.ContainerID)
+			}
+			return errors.Join(err, restore)
+		}
+		return nil
+	})
 }
 
 func redisManagedServerTLSConfig() string {

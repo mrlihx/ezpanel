@@ -43,6 +43,7 @@ type Module struct {
 	packages        *pkgmgr.Manager
 	auth            *auth.Service
 	publicIP        func(context.Context) string
+	redisAllowlist  func(string) ([]string, error)
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.Manager, a *auth.Service) *Module {
@@ -55,8 +56,11 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.M
 }
 
 func (m *Module) SetPublicIP(fn func(context.Context) string) { m.publicIP = fn }
-func (m *Module) Name() string                                { return "database" }
-func LockKey(sid string) string                               { return "database:" + sid }
+func (m *Module) SetRedisReplicationAllowlist(fn func(string) ([]string, error)) {
+	m.redisAllowlist = fn
+}
+func (m *Module) Name() string  { return "database" }
+func LockKey(sid string) string { return "database:" + sid }
 func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/db")
 	r.GET("/env", m.environment)

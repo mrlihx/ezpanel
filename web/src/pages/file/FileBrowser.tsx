@@ -151,6 +151,8 @@ export default function FileBrowser({
   const [editingPath, setEditingPath] = useState(false);
   const [pathInput, setPathInput] = useState(path);
   const pathLookup = useRef<AbortController | null>(null);
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const [focusPath, setFocusPath] = useState<string>();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [sort, setSort] = useState('name');
@@ -277,6 +279,7 @@ export default function FileBrowser({
       setPathInput(initialPath);
       setPage(1);
       setSelection([]);
+      setFocusPath(undefined);
       setMobileSelect(false);
       setSearch('');
       setKeyword('');
@@ -295,14 +298,15 @@ export default function FileBrowser({
     void trash.refetch();
     setSelection([]);
   };
-  function go(next: string) {
+  function go(next: string, target?: { page?: number; path: string }) {
     if (next !== path) {
       setHistory([...history.slice(0, cursor + 1), next]);
       setCursor(cursor + 1);
     }
     onPathChange(next);
-    setPage(1);
+    setPage(target?.page ?? 1);
     setSelection([]);
+    setFocusPath(target?.path);
     setMobileSelect(false);
     setSearch('');
     setKeyword('');
@@ -313,6 +317,7 @@ export default function FileBrowser({
     onPathChange(history[index]);
     setPage(1);
     setSelection([]);
+    setFocusPath(undefined);
     setMobileSelect(false);
     setSearch('');
     setKeyword('');
@@ -576,11 +581,22 @@ export default function FileBrowser({
     try {
       const { entry } = await fileProperties(next, false, signal);
       if (signal.aborted) return;
-      go(
-        entry.isDir || entry.linkIsDir
-          ? entry.path
-          : entry.path.slice(0, entry.path.lastIndexOf('/')) || '/',
-      );
+      if (entry.isDir || entry.linkIsDir) {
+        go(entry.path);
+        return;
+      }
+      const parent = entry.path.slice(0, entry.path.lastIndexOf('/')) || '/';
+      const result = await files<{ page?: number }>('/list', {
+        params: {
+          path: parent,
+          focus: entry.name,
+          page_size: pageSize,
+          sort,
+          order,
+        },
+        signal,
+      });
+      if (!signal.aborted) go(parent, { page: result.page, path: entry.path });
     } catch {
       // 请求层负责提示错误。路径未确认前不更新当前目录和历史。
       if (!signal.aborted) setEditingPath(false);
@@ -665,22 +681,23 @@ export default function FileBrowser({
   const segments = path.split('/').filter(Boolean);
   const selectable = entries.filter((entry) => !entry.protected);
   useEffect(() => {
-    if (!active || !focusName || !entries.length) return;
-    const target = entries.find((entry) => entry.name === focusName);
+    if (!active || (!focusPath && !focusName)) return;
+    const target = entries.find((entry) =>
+      focusPath ? entry.path === focusPath : entry.name === focusName,
+    );
     if (!target) return;
     const frame = window.requestAnimationFrame(() => {
       setSelection([target.path]);
-      onFocused?.();
-      const escaped =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(target.path)
-          : target.path.replace(/"/g, '\\"');
-      document
-        .querySelector<HTMLElement>(`tr[data-row-key="${escaped}"]`)
+      if (focusPath) setFocusPath(undefined);
+      else onFocused?.();
+      Array.from(
+        workspaceRef.current?.querySelectorAll('tr[data-row-key]') ?? [],
+      )
+        .find((row) => row.getAttribute('data-row-key') === target.path)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [active, entries, focusName, onFocused]);
+  }, [active, entries, focusName, focusPath, onFocused]);
   const selectedEntries = selectable.filter((entry) =>
     selection.includes(entry.path),
   );
@@ -718,6 +735,7 @@ export default function FileBrowser({
   return (
     <>
       <section
+        ref={workspaceRef}
         className="file-workspace"
         aria-label={translate('ui.file_manager')}
         tabIndex={0}

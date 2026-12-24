@@ -235,6 +235,22 @@ func TestMySQLPairingTokenRoundTripAndValidation(t *testing.T) {
 	}
 }
 
+func TestMySQLReplicationRecordSelectionUsesExactChannel(t *testing.T) {
+	records := []mysqlReplicaChannelRecord{{ID: "named", Channel: ""}, {ID: "other", Channel: "named"}}
+	if got := mysqlReplicaRecordIndex(records, "named", true); got != 1 {
+		t.Fatalf("named channel selected record %d", got)
+	}
+	if got := mysqlReplicaRecordIndex(records, "", true); got != 0 {
+		t.Fatalf("default channel selected record %d", got)
+	}
+	if got := mysqlReplicaRecordIndex(records[:1], "named", true); got != -1 {
+		t.Fatalf("missing channel fell back to record %d", got)
+	}
+	if got := mysqlReplicaRecordIndex(records[:1], "named", false); got != 0 {
+		t.Fatalf("manual lookup lost support for an existing record ID: %d", got)
+	}
+}
+
 func TestMySQLMultiChannelHelpers(t *testing.T) {
 	q, _, err := buildReplicationSourceSQL(mysqlReplicationSourceReq{
 		Channel:        "ch_primary1",

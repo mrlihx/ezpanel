@@ -550,6 +550,10 @@ export type RedisReplicationStatus = {
   hasSavedPairing: boolean;
   savedPairingHost?: string;
   savedPairingPort?: number;
+  savedPairingPublicTLS?: boolean;
+  publicTLSSupported?: boolean;
+  replicationTlsHost?: string;
+  replicationTlsPort?: number;
 };
 
 const redisReplicationPath = (instanceId: string) =>
@@ -571,6 +575,7 @@ export const createRedisPairingToken = (
     port?: number;
     enableRemoteAccess?: boolean;
     replicaIps?: string[];
+    publicTLS?: boolean;
   },
 ) =>
   request<{ token: string; host: string; port: number; hasPassword: boolean }>(
@@ -579,12 +584,15 @@ export const createRedisPairingToken = (
   );
 
 export const revealRedisPairingToken = (instanceId: string) =>
-  request<{ token: string }>(
-    `${redisReplicationPath(instanceId)}/pair/reveal`,
-    {
-      method: 'POST',
-    },
-  );
+  request<{
+    token: string;
+    host?: string;
+    port?: number;
+    publicTLS?: boolean;
+    allowlist?: string[];
+  }>(`${redisReplicationPath(instanceId)}/pair/reveal`, {
+    method: 'POST',
+  });
 
 export const inspectRedisPairingToken = (instanceId: string, token: string) =>
   request<{ host: string; port: number; hasPassword: boolean }>(

@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Descriptions,
   Divider,
   Flex,
   Form,
@@ -14,6 +15,7 @@ import {
   Modal,
   Popconfirm,
   Segmented,
+  Select,
   Skeleton,
   Space,
   Switch,
@@ -44,17 +46,16 @@ import {
   setRedisReplicaReadOnly,
   type RedisReplicaPeer,
 } from '../../api/database';
-import { runNodeReplicationAction } from '../../api/node';
+import {
+  getRedisReplicationPublicHost,
+  migrateRedisReplicationTLS,
+  REDIS_PUBLIC_TLS_CAPABILITY,
+  runNodeReplicationAction,
+} from '../../api/node';
 import { useIsAdmin } from '../../stores/auth';
 import { useNodeStore } from '../../stores/node';
 import { SPACING } from '../../styles/tokens';
-
-function browserHostFallback(): string {
-  if (typeof window === 'undefined') return '';
-  const h = window.location.hostname;
-  if (!h || h === 'localhost' || h === '127.0.0.1' || h === '::1') return '';
-  return h;
-}
+import TaskDrawer from '../../components/TaskDrawer';
 
 export default function RedisReplicationPanel({
   id,
@@ -69,16 +70,27 @@ export default function RedisReplicationPanel({
   const { message } = App.useApp();
   const client = useQueryClient();
   const nodeId = useNodeStore((s) => s.activeNodeId);
+  const nodePublicTLS = useNodeStore((s) =>
+    s.nodes
+      .find((node) => node.id === nodeId)
+      ?.summary?.capabilities?.includes(REDIS_PUBLIC_TLS_CAPABILITY),
+  );
   const isAdmin = useIsAdmin();
 
   const [pairModalOpen, setPairModalOpen] = useState(false);
   const [joinModalOpen, setJoinModalOpen] = useState(false);
 
-  const [pairHost, setPairHost] = useState(browserHostFallback);
+  const [pairPublicTLS, setPairPublicTLS] = useState(false);
+  const [pairHostInput, setPairHostInput] = useState<string>();
   const [pairPort, setPairPort] = useState<number | null>(null);
   const [enableRemote, setEnableRemote] = useState(false);
   const [replicaIPs, setReplicaIPs] = useState('');
-  const [generatedToken, setGeneratedToken] = useState('');
+  const [pairDetailsOpen, setPairDetailsOpen] = useState(false);
+  const [migrationOpen, setMigrationOpen] = useState(false);
+  const [migrationHostInput, setMigrationHostInput] = useState<string>();
+  const [confirmMigration, setConfirmMigration] = useState(false);
+  const [migrationTask, setMigrationTask] = useState<string | null>(null);
+  const [migrationTaskOpen, setMigrationTaskOpen] = useState(false);
 
   const [joinMode, setJoinMode] = useState<'token' | 'manual'>('token');
   const [joinToken, setJoinToken] = useState('');
@@ -94,23 +106,52 @@ export default function RedisReplicationPanel({
   const [manualPassword, setManualPassword] = useState('');
   const [readOnly, setReadOnly] = useState(true);
 
-  const queryKey = ['redis-replication', id];
+  const queryKey = ['redis-replication', id, nodeId];
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => redisReplicationStatus(id, signal),
     refetchInterval: running ? 5000 : false,
   });
 
+  const boundTLSHost = query.data?.replicationTlsHost;
+  const publicHostQuery = useQuery({
+    queryKey: ['redis-replication-public-host', nodeId],
+    enabled:
+      isAdmin &&
+      (migrationOpen || (pairModalOpen && pairPublicTLS && !boundTLSHost)),
+    queryFn: ({ signal }) => getRedisReplicationPublicHost(nodeId, signal),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const pairHost =
+    pairHostInput ??
+    (pairPublicTLS
+      ? boundTLSHost || publicHostQuery.data?.host || ''
+      : (!query.data?.savedPairingPublicTLS && query.data?.savedPairingHost) ||
+        '');
+
+  const revealMutation = useMutation({
+    mutationFn: () => revealRedisPairingToken(id),
+  });
+
+  const openPairDetails = () => {
+    setPairDetailsOpen(true);
+    revealMutation.mutate();
+  };
+
+  const pairPeers = replicaIPs.split(/[\s,]+/).filter(Boolean);
   const pairMutation = useMutation({
     mutationFn: () =>
       createRedisPairingToken(id, {
         host: pairHost.trim(),
-        port: pairPort ?? query.data?.port ?? 6379,
-        enableRemoteAccess: enableRemote,
-        replicaIps: replicaIPs.split(/[\s,]+/).filter(Boolean),
+        port: pairPublicTLS ? 0 : (pairPort ?? (query.data?.port || 6379)),
+        enableRemoteAccess: !pairPublicTLS && enableRemote,
+        replicaIps: pairPeers,
+        publicTLS: pairPublicTLS,
       }),
-    onSuccess: (res) => {
-      setGeneratedToken(res.token);
+    onSuccess: () => {
+      setPairModalOpen(false);
+      openPairDetails();
       void client.invalidateQueries({ queryKey });
       onChanged();
       void message.success(
@@ -119,9 +160,22 @@ export default function RedisReplicationPanel({
     },
   });
 
-  const revealMutation = useMutation({
-    mutationFn: () => revealRedisPairingToken(id),
-    onSuccess: (res) => setGeneratedToken(res.token),
+  const migrationHost = migrationHostInput ?? publicHostQuery.data?.host ?? '';
+  const migrationMutation = useMutation({
+    mutationFn: (host: string) =>
+      migrateRedisReplicationTLS({
+        nodeId,
+        instance: id,
+        currentHost: boundTLSHost ?? '',
+        host,
+        replaceData: confirmMigration,
+      }),
+    onSuccess: ({ taskId }, host) => {
+      setMigrationHostInput(host);
+      setMigrationOpen(false);
+      setMigrationTask(taskId);
+      setMigrationTaskOpen(true);
+    },
   });
 
   const inspectMutation = useMutation({
@@ -237,15 +291,72 @@ export default function RedisReplicationPanel({
     status.masterLinkStatus === 'up' && !status.masterSyncInProgress;
   const passwordReady = status.passwordConfigured;
   const hasSavedPairing = status.hasSavedPairing;
+  const pairTLSAvailable = status.publicTLSSupported || nodePublicTLS;
+  const requirePairPeers =
+    pairPublicTLS || (enableRemote && !status.remoteAccess);
 
-  const openPairModal = () => {
-    setPairHost(status.savedPairingHost || pairHost || browserHostFallback());
-    setPairPort(status.savedPairingPort || status.port || 6379);
-    setGeneratedToken('');
+  const fillPairTransport = (publicTLS: boolean) => {
+    const savedForMode =
+      hasSavedPairing && Boolean(status.savedPairingPublicTLS) === publicTLS;
+    const savedPort = savedForMode ? status.savedPairingPort : undefined;
+    setPairPublicTLS(publicTLS);
+    setPairHostInput(undefined);
+    setPairPort(
+      publicTLS
+        ? status.replicationTlsPort || savedPort || null
+        : savedPort || status.port || 6379,
+    );
     setReplicaIPs('');
     setEnableRemote(false);
+  };
+
+  const openPairModal = () => {
+    fillPairTransport(
+      Boolean(pairTLSAvailable && status.savedPairingPublicTLS),
+    );
+    setPairDetailsOpen(false);
     setPairModalOpen(true);
   };
+
+  const pairActions = (
+    <Space wrap>
+      <Button
+        size={isPrimary ? 'small' : undefined}
+        type="primary"
+        icon={<KeyRound size={14} />}
+        disabled={
+          !isAdmin || (!hasSavedPairing && (!running || !passwordReady))
+        }
+        onClick={hasSavedPairing ? openPairDetails : openPairModal}
+      >
+        {hasSavedPairing
+          ? bi('查看配对码', 'View Pairing Token')
+          : bi('生成主从配对码', 'Generate Pairing Token')}
+      </Button>
+      {hasSavedPairing && (
+        <Button
+          size={isPrimary ? 'small' : undefined}
+          disabled={!isAdmin || !running || !passwordReady}
+          onClick={openPairModal}
+        >
+          {bi('重新生成', 'Regenerate')}
+        </Button>
+      )}
+      {boundTLSHost && (
+        <Button
+          size={isPrimary ? 'small' : undefined}
+          disabled={!isAdmin || !running}
+          onClick={() => {
+            setMigrationHostInput(undefined);
+            setConfirmMigration(false);
+            setMigrationOpen(true);
+          }}
+        >
+          {bi('变更 TLS 主库 IP', 'Change TLS Primary IP')}
+        </Button>
+      )}
+    </Space>
+  );
 
   const openJoinModal = () => {
     setJoinToken('');
@@ -553,19 +664,7 @@ export default function RedisReplicationPanel({
             `已连接从库 (${status.connectedSlaves})`,
             `Connected Replicas (${status.connectedSlaves})`,
           )}
-          extra={
-            <Button
-              size="small"
-              type="primary"
-              icon={<KeyRound size={13} />}
-              disabled={!running || !passwordReady}
-              onClick={openPairModal}
-            >
-              {hasSavedPairing
-                ? bi('查看配对码', 'View Pairing Token')
-                : bi('生成配对码', 'Generate Pairing Token')}
-            </Button>
-          }
+          extra={pairActions}
           style={{ borderRadius: 12 }}
         >
           <Table<RedisReplicaPeer>
@@ -638,18 +737,7 @@ export default function RedisReplicationPanel({
                   )}
                 </Typography.Text>
               </div>
-              <div>
-                <Button
-                  type="primary"
-                  icon={<KeyRound size={14} />}
-                  disabled={!running || !passwordReady}
-                  onClick={openPairModal}
-                >
-                  {hasSavedPairing
-                    ? bi('查看配对码', 'View Pairing Token')
-                    : bi('生成主从配对码', 'Generate Pairing Token')}
-                </Button>
-              </div>
+              <div>{pairActions}</div>
             </Flex>
           </Card>
 
@@ -692,71 +780,26 @@ export default function RedisReplicationPanel({
         </div>
       )}
 
-      {/* 生成/查看配对码弹窗 */}
       <Modal
         open={pairModalOpen}
         centered
-        title={
-          generatedToken
-            ? bi('查看 Redis 主从配对码', 'Redis Pairing Token')
-            : bi('生成 Redis 主从配对码', 'Generate Redis Pairing Token')
-        }
+        title={bi('生成 Redis 主从配对码', 'Generate Redis Pairing Token')}
         width={560}
+        okText={bi('生成配对码', 'Generate')}
+        confirmLoading={pairMutation.isPending}
+        okButtonProps={{
+          disabled:
+            !isAdmin ||
+            !pairHost.trim() ||
+            !passwordReady ||
+            !status.running ||
+            (pairPublicTLS &&
+              (!pairTLSAvailable ||
+                Boolean(boundTLSHost && boundTLSHost !== pairHost.trim()))) ||
+            (requirePairPeers && pairPeers.length === 0),
+        }}
+        onOk={() => pairMutation.mutate()}
         onCancel={() => setPairModalOpen(false)}
-        footer={
-          generatedToken ? (
-            <Space>
-              <Button onClick={() => setPairModalOpen(false)}>
-                {bi('关闭', 'Close')}
-              </Button>
-              <Button
-                loading={pairMutation.isPending}
-                onClick={() => setGeneratedToken('')}
-              >
-                {bi('重新生成配对码', 'Regenerate Token')}
-              </Button>
-              <Button
-                type="primary"
-                icon={<Copy size={14} />}
-                onClick={() => {
-                  copy(generatedToken);
-                  void message.success(
-                    bi('配对码已复制', 'Pairing token copied'),
-                  );
-                }}
-              >
-                {bi('复制配对码', 'Copy Token')}
-              </Button>
-            </Space>
-          ) : (
-            <Space>
-              <Button onClick={() => setPairModalOpen(false)}>
-                {translate('ui.cancel')}
-              </Button>
-              {hasSavedPairing && (
-                <Button
-                  loading={revealMutation.isPending}
-                  onClick={() => revealMutation.mutate()}
-                >
-                  {bi('查看配对码', 'Reveal Token')}
-                </Button>
-              )}
-              <Button
-                type="primary"
-                loading={pairMutation.isPending}
-                disabled={
-                  !pairHost.trim() ||
-                  !passwordReady ||
-                  !status.running ||
-                  (enableRemote && !status.remoteAccess && !replicaIPs.trim())
-                }
-                onClick={() => pairMutation.mutate()}
-              >
-                {bi('生成配对码', 'Generate')}
-              </Button>
-            </Space>
-          )
-        }
         destroyOnHidden
       >
         <Form
@@ -766,66 +809,258 @@ export default function RedisReplicationPanel({
           colon={false}
           style={{ marginTop: 12 }}
         >
+          <Form.Item label={bi('连接方式', 'Transport')}>
+            <Select
+              value={pairPublicTLS ? 'public-tls' : 'private'}
+              disabled={pairMutation.isPending}
+              options={[
+                { value: 'private', label: bi('私网 / VPN', 'Private / VPN') },
+                {
+                  value: 'public-tls',
+                  label: pairTLSAvailable
+                    ? bi('公网 TLS', 'Public TLS')
+                    : bi(
+                        '公网 TLS（节点需升级）',
+                        'Public TLS (node upgrade required)',
+                      ),
+                  disabled: !pairTLSAvailable,
+                },
+              ]}
+              onChange={(value) => fillPairTransport(value === 'public-tls')}
+            />
+          </Form.Item>
           <Form.Item label={bi('主库连接地址', 'Primary Host')} required>
             <Input
               value={pairHost}
-              onChange={(e) => setPairHost(e.target.value)}
-              placeholder={bi(
-                '从库可访问的 IP 或域名（不可填 127.0.0.1）',
-                'Reachable IP or domain (not 127.0.0.1)',
-              )}
+              onChange={(e) => setPairHostInput(e.target.value)}
+              placeholder={
+                pairPublicTLS
+                  ? publicHostQuery.isFetching
+                    ? bi(
+                        '正在获取公网 IPv4，可手动填写',
+                        'Detecting public IPv4. You can enter it manually.',
+                      )
+                    : bi('主库公网 IPv4', 'Primary public IPv4')
+                  : bi(
+                      '私网、VPN 或内网域名',
+                      'Private, VPN or internal DNS address',
+                    )
+              }
             />
           </Form.Item>
-          <Form.Item label={bi('主库端口', 'Primary Port')} required>
-            <InputNumber
-              min={1}
-              max={65535}
-              style={{ width: 140 }}
-              value={pairPort ?? status.port ?? 6379}
-              onChange={(v) => setPairPort(v)}
-            />
-          </Form.Item>
-          <Form.Item label={bi('开启远程访问', 'Remote Access')}>
-            <Space>
-              <Switch checked={enableRemote} onChange={setEnableRemote} />
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {bi(
-                  '未开启时按填写的从库白名单启用远程访问',
-                  'Enable access using the replica allowlist',
-                )}
+          {pairPublicTLS ? (
+            <Form.Item label={bi('TLS 端口', 'TLS Port')}>
+              <Typography.Text>
+                {status.replicationTlsPort ||
+                  bi('自动分配', 'Assigned automatically')}
               </Typography.Text>
-            </Space>
-          </Form.Item>
+            </Form.Item>
+          ) : (
+            <>
+              <Form.Item label={bi('主库端口', 'Primary Port')} required>
+                <InputNumber
+                  min={1}
+                  max={65535}
+                  style={{ width: 140 }}
+                  value={pairPort ?? (status.port || 6379)}
+                  onChange={setPairPort}
+                />
+              </Form.Item>
+              <Form.Item label={bi('开启远程访问', 'Remote Access')}>
+                <Switch checked={enableRemote} onChange={setEnableRemote} />
+              </Form.Item>
+            </>
+          )}
           <Form.Item
             label={bi('从库白名单', 'Replica Allowlist')}
-            extra={bi(
-              '填写从库的私网或 VPN 出口 IP，新增远程访问时必填。已配置的来源会保留。',
-              'Enter private or VPN egress IPs. Existing allowed sources are preserved.',
-            )}
+            required={requirePairPeers}
+            extra={
+              pairPublicTLS
+                ? bi(
+                    '填写从库公网出口 IPv4，多个地址用逗号或空格分隔。',
+                    'Enter replica public egress IPv4 addresses separated by commas or spaces.',
+                  )
+                : bi(
+                    '填写从库的私网或 VPN 出口 IP，新增远程访问时必填。已配置的来源会保留。',
+                    'Enter private or VPN egress IPs. Existing allowed sources are preserved.',
+                  )
+            }
           >
             <Input
               value={replicaIPs}
               onChange={(e) => setReplicaIPs(e.target.value)}
             />
           </Form.Item>
-          {generatedToken && (
-            <>
-              <Divider style={{ margin: '12px 0' }} />
-              <Form.Item
-                label={bi('配对码', 'Pairing Token')}
-                style={{ marginBottom: 0 }}
-              >
-                <Input.TextArea
-                  readOnly
-                  rows={3}
-                  value={generatedToken}
-                  style={{ fontFamily: 'monospace', fontSize: 12 }}
-                />
-              </Form.Item>
-            </>
+          {pairPublicTLS && (
+            <Typography.Text type="secondary">
+              {boundTLSHost && boundTLSHost !== pairHost.trim()
+                ? bi(
+                    '已绑定其他公网 IP，请使用「变更 TLS 主库 IP」切换。',
+                    'Use Change TLS Primary IP to switch the bound address.',
+                  )
+                : bi(
+                    '首次启用会短暂重启主库并创建独立 TLS 端口。请在从库粘贴配对码接入。',
+                    'First-time setup briefly restarts the primary to create a dedicated TLS port. Use the token to join the replica.',
+                  )}
+            </Typography.Text>
           )}
         </Form>
       </Modal>
+
+      <Modal
+        open={pairDetailsOpen}
+        centered
+        title={bi('查看 Redis 主从配对码', 'Redis Pairing Token')}
+        width={560}
+        onCancel={() => {
+          setPairDetailsOpen(false);
+          revealMutation.reset();
+        }}
+        footer={[
+          <Button
+            key="close"
+            onClick={() => {
+              setPairDetailsOpen(false);
+              revealMutation.reset();
+            }}
+          >
+            {bi('关闭', 'Close')}
+          </Button>,
+          <Button
+            key="copy"
+            type="primary"
+            icon={<Copy size={14} />}
+            disabled={!revealMutation.data}
+            onClick={() => {
+              if (revealMutation.data && copy(revealMutation.data.token)) {
+                void message.success(
+                  bi('配对码已复制', 'Pairing token copied'),
+                );
+              }
+            }}
+          >
+            {bi('复制配对码', 'Copy Token')}
+          </Button>,
+        ]}
+        destroyOnHidden
+      >
+        {revealMutation.isPending && (
+          <Skeleton active paragraph={{ rows: 4 }} />
+        )}
+        {revealMutation.error && (
+          <Alert type="error" showIcon message={revealMutation.error.message} />
+        )}
+        {revealMutation.data && (
+          <Descriptions column={1} size="small">
+            <Descriptions.Item label={bi('连接方式', 'Transport')}>
+              {(revealMutation.data.publicTLS ?? status.savedPairingPublicTLS)
+                ? bi('公网 TLS', 'Public TLS')
+                : bi('私网 / VPN', 'Private / VPN')}
+            </Descriptions.Item>
+            <Descriptions.Item label={bi('主库地址', 'Primary Address')}>
+              {revealMutation.data.host ?? status.savedPairingHost}
+            </Descriptions.Item>
+            <Descriptions.Item
+              label={
+                (revealMutation.data.publicTLS ?? status.savedPairingPublicTLS)
+                  ? bi('TLS 端口', 'TLS Port')
+                  : bi('主库端口', 'Primary Port')
+              }
+            >
+              {revealMutation.data.port ?? status.savedPairingPort}
+            </Descriptions.Item>
+            <Descriptions.Item label={bi('从库白名单', 'Replica Allowlist')}>
+              {revealMutation.data.allowlist
+                ? revealMutation.data.allowlist.join(', ') ||
+                  bi('未配置', 'Not configured')
+                : bi(
+                    '当前节点未返回白名单',
+                    'Allowlist unavailable on this node',
+                  )}
+            </Descriptions.Item>
+            <Descriptions.Item label={bi('配对码', 'Pairing Token')}>
+              <Input.TextArea
+                readOnly
+                rows={4}
+                value={revealMutation.data.token}
+                style={{ fontFamily: 'monospace', fontSize: 12 }}
+              />
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      </Modal>
+
+      <Modal
+        open={migrationOpen}
+        centered
+        title={bi('变更 Redis TLS 主库 IP', 'Change Redis TLS Primary IP')}
+        width={560}
+        okText={bi('提交迁移', 'Submit Migration')}
+        confirmLoading={migrationMutation.isPending}
+        okButtonProps={{ disabled: !confirmMigration || !migrationHost.trim() }}
+        onOk={() => migrationMutation.mutate(migrationHost.trim())}
+        onCancel={() => setMigrationOpen(false)}
+        destroyOnHidden
+      >
+        <Alert
+          type="warning"
+          showIcon
+          message={bi(
+            '证书轮换会短暂中断复制。受管从库会自动迁移，手动配对的从库需使用新配对码。',
+            'Certificate rotation briefly interrupts replication. Managed replicas migrate automatically. Manually paired replicas need the new token.',
+          )}
+        />
+        <Form
+          layout="horizontal"
+          labelCol={{ flex: '120px' }}
+          wrapperCol={{ flex: '1 1 0' }}
+          colon={false}
+          style={{ marginTop: 12 }}
+        >
+          <Form.Item label={bi('当前地址', 'Current Address')}>
+            <Typography.Text code>
+              {boundTLSHost}:{status.replicationTlsPort}
+            </Typography.Text>
+          </Form.Item>
+          <Form.Item label={bi('目标公网 IPv4', 'Target Public IPv4')} required>
+            <Input
+              value={migrationHost}
+              onChange={(event) => setMigrationHostInput(event.target.value)}
+              placeholder={bi(
+                '失败后可填写同一 IP 重试',
+                'Enter the same IP to retry failed replicas',
+              )}
+            />
+          </Form.Item>
+          <Checkbox
+            checked={confirmMigration}
+            onChange={(event) => setConfirmMigration(event.target.checked)}
+          >
+            {bi(
+              '确认全量同步可能替换从库数据',
+              'I understand a full sync may replace replica data',
+            )}
+          </Checkbox>
+        </Form>
+      </Modal>
+      <TaskDrawer
+        title={bi('Redis TLS 地址迁移', 'Redis TLS Address Migration')}
+        taskId={migrationTask}
+        open={migrationTaskOpen}
+        forceLocal
+        onClose={() => setMigrationTaskOpen(false)}
+        watchWhenClosed
+        onSettled={() => {
+          void client.invalidateQueries({ queryKey });
+          onChanged();
+        }}
+        onRetry={() => {
+          setMigrationTaskOpen(false);
+          setConfirmMigration(false);
+          void query.refetch();
+          setMigrationOpen(true);
+        }}
+      />
 
       {/* 接入主库弹窗 */}
       <Modal

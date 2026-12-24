@@ -54,11 +54,14 @@ type replicationLinkItem struct {
 	Healthy         bool   `json:"healthy"`
 	Running         bool   `json:"running"`
 	LinkStatus      string `json:"linkStatus"`
+	Actionable      bool   `json:"actionable"`
 	IORunning       string `json:"ioRunning,omitempty"`
 	SQLRunning      string `json:"sqlRunning,omitempty"`
 	LagSeconds      *int   `json:"lagSeconds,omitempty"`
 	LastError       string `json:"lastError,omitempty"`
 	LastIOSeconds   *int   `json:"lastIOSeconds,omitempty"`
+	sourceUser      string
+	createdAt       string
 }
 
 type dbInstanceListResp struct {
@@ -83,15 +86,25 @@ type replicationStatusIssue struct {
 }
 
 type replicationOverviewCache struct {
-	instances []replicationNodeInstance
-	links     []replicationLinkItem
-	expiresAt time.Time
+	instances  []replicationNodeInstance
+	links      []replicationLinkItem
+	recoveries []replicationRecovery
+	expiresAt  time.Time
 }
 
 func (m *Module) invalidateReplicationCache() {
 	m.replCacheMu.Lock()
 	m.replCache = nil
 	m.replCacheMu.Unlock()
+}
+
+type mysqlPrimaryPair struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Username  string `json:"username"`
+	CreatedAt string `json:"createdAt"`
 }
 
 type mysqlReplResp struct {
@@ -101,18 +114,14 @@ type mysqlReplResp struct {
 		Name string `json:"name"`
 	} `json:"databases"`
 	Primary struct {
-		Entries []struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			Host     string `json:"host"`
-			Port     int    `json:"port"`
-			Username string `json:"username"`
-		} `json:"entries"`
+		Entries  []mysqlPrimaryPair `json:"entries"`
 		Replicas []struct {
 			Host string `json:"host"`
 		} `json:"replicas"`
 	} `json:"primary"`
 	Replicas []struct {
+		ID                  string `json:"id"`
+		CreatedAt           string `json:"createdAt"`
 		Channel             string `json:"channel"`
 		SourceHost          string `json:"sourceHost"`
 		SourcePort          int    `json:"sourcePort"`
@@ -141,6 +150,11 @@ type redisReplResp struct {
 	MasterLastIOSeconds   int    `json:"masterLastIOSeconds"`
 	ConfiguredReplicaHost string `json:"configuredReplicaHost"`
 	ConfiguredReplicaPort int    `json:"configuredReplicaPort"`
+	SlaveReadOnly         bool   `json:"slaveReadOnly"`
+	SavedPairingHost      string `json:"savedPairingHost"`
+	SavedPairingPort      int    `json:"savedPairingPort"`
+	ReplicationTLSHost    string `json:"replicationTlsHost"`
+	ReplicationTLSPort    int    `json:"replicationTlsPort"`
 }
 
 type replicationTarget struct {
@@ -233,11 +247,37 @@ func (m *Module) replicationNodeIPs(ctx context.Context, nodeID string, authHdr 
 	return overview.IPs
 }
 
+func (m *Module) redisReplicationPublicHost(c *gin.Context) {
+	if !requireMasterAdmin(c) {
+		return
+	}
+	nodeID := c.DefaultQuery("nodeId", localNodeID)
+	if err := m.requireReplicationTransport(nodeID); err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	// 手动配对使用节点自报的公网地址，避免把面板反代入口当作主库。
+	host := redisSuggestedPublicIP("", func() []string {
+		return m.replicationNodeIPs(c.Request.Context(), nodeID, captureLocalAuth(c), 4*time.Second)
+	})
+	response.OK(c, gin.H{"host": host})
+}
+
 func (m *Module) replicationOverview(c *gin.Context) {
 	if !requireMasterAdmin(c) {
 		return
 	}
-	forceRefresh := strings.EqualFold(strings.TrimSpace(c.Query("refresh")), "1") ||
+	var confirm replicationRecovery
+	if c.Request.Method == "POST" {
+		if !response.Bind(c, &confirm) {
+			return
+		}
+		if confirm.Key == "" || confirm.TaskID == "" {
+			response.Fail(c, response.Invalid, "请选择待核对的历史编排")
+			return
+		}
+	}
+	forceRefresh := c.Request.Method == "POST" || strings.EqualFold(strings.TrimSpace(c.Query("refresh")), "1") ||
 		strings.EqualFold(strings.TrimSpace(c.Query("refresh")), "true")
 	if !forceRefresh {
 		m.replCacheMu.Lock()
@@ -245,9 +285,10 @@ func (m *Module) replicationOverview(c *gin.Context) {
 		m.replCacheMu.Unlock()
 		if cached != nil && time.Now().Before(cached.expiresAt) {
 			response.OK(c, gin.H{
-				"instances": cached.instances,
-				"links":     cached.links,
-				"issues":    []replicationStatusIssue{},
+				"instances":  cached.instances,
+				"links":      cached.links,
+				"issues":     []replicationStatusIssue{},
+				"recoveries": cached.recoveries,
 			})
 			return
 		}
@@ -263,6 +304,8 @@ func (m *Module) replicationOverview(c *gin.Context) {
 	var mu sync.Mutex
 	var instances []replicationNodeInstance
 	var links []replicationLinkItem
+	mysqlPairs := map[[2]string][]mysqlPrimaryPair{}
+	redisStates := map[[2]string]redisReplResp{}
 	issues := []replicationStatusIssue{}
 	addIssue := func(node, engine, instance, message string) {
 		mu.Lock()
@@ -273,13 +316,11 @@ func (m *Module) replicationOverview(c *gin.Context) {
 	const perCallTimeout = 4 * time.Second
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
-	targetIPs := make([][]string, len(targets))
-	for i, target := range targets {
+	for _, target := range targets {
 		readIPs := sync.OnceValue(func() []string {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			targetIPs[i] = m.replicationNodeIPs(ctx, target.ID, authHdr, perCallTimeout)
-			return targetIPs[i]
+			return m.replicationNodeIPs(ctx, target.ID, authHdr, perCallTimeout)
 		})
 		for _, engine := range []string{"mysql", "redis"} {
 			wg.Add(1)
@@ -340,6 +381,9 @@ func (m *Module) replicationOverview(c *gin.Context) {
 						if engine == "mysql" {
 							var st mysqlReplResp
 							if err := m.callNodeJSON(ctx, t.ID, "GET", "/api/db/instances/mysql/"+url.PathEscape(inst.ID)+"/replication", nil, authHdr, perCallTimeout, &st); err == nil {
+								mu.Lock()
+								mysqlPairs[[2]string{t.ID, inst.ID}] = st.Primary.Entries
+								mu.Unlock()
 								if inst.Running {
 									item.Role = "standalone"
 								}
@@ -388,6 +432,8 @@ func (m *Module) replicationOverview(c *gin.Context) {
 										PrimaryHost:     ch.SourceHost,
 										PrimaryPort:     ch.SourcePort,
 										Channel:         ch.Channel,
+										sourceUser:      ch.SourceUser,
+										createdAt:       ch.CreatedAt,
 										Healthy:         healthy,
 										Running:         running,
 										LinkStatus:      linkStatus,
@@ -404,6 +450,9 @@ func (m *Module) replicationOverview(c *gin.Context) {
 						} else if engine == "redis" {
 							var st redisReplResp
 							if err := m.callNodeJSON(ctx, t.ID, "GET", "/api/db/instances/redis/"+url.PathEscape(inst.ID)+"/replication", nil, authHdr, perCallTimeout, &st); err == nil {
+								mu.Lock()
+								redisStates[[2]string{t.ID, inst.ID}] = st
+								mu.Unlock()
 								pwCfg := st.PasswordConfigured
 								item.PasswordConfigured = &pwCfg
 								if st.StateKnown {
@@ -414,11 +463,9 @@ func (m *Module) replicationOverview(c *gin.Context) {
 								}
 								if st.Role == "slave" || !st.StateKnown && st.ConfiguredReplicaHost != "" {
 									item.Role = "replica"
-									host := st.MasterHost
-									port := st.MasterPort
+									host, port := st.ConfiguredReplicaHost, st.ConfiguredReplicaPort
 									if host == "" {
-										host = st.ConfiguredReplicaHost
-										port = st.ConfiguredReplicaPort
+										host, port = st.MasterHost, st.MasterPort
 									}
 									healthy := st.StateKnown && st.MasterLinkStatus == "up" && !st.MasterSyncInProgress
 									linkStatus := st.MasterLinkStatus
@@ -467,52 +514,20 @@ func (m *Module) replicationOverview(c *gin.Context) {
 	}
 	wg.Wait()
 
-	type nodeIdentity struct{ id, name string }
-	hostToNode := map[string]nodeIdentity{}
 	nodeNames := map[string]string{}
-	addHost := func(host string, node nodeIdentity) {
-		if host == "" {
-			return
-		}
-		host = strings.ToLower(host)
-		if previous, exists := hostToNode[host]; exists && previous.id != node.id {
-			// 不同私网可能使用同一地址，不能把链路归给任意一个节点。
-			hostToNode[host] = nodeIdentity{}
-			return
-		}
-		hostToNode[host] = node
-	}
-	for i, target := range targets {
-		identity := nodeIdentity{target.ID, target.Name}
+	for _, target := range targets {
 		nodeNames[target.ID] = target.Name
-		addHost(target.SuggestedHost, identity)
-		for _, ip := range targetIPs[i] {
-			if addr, err := netip.ParseAddr(ip); err == nil && addr.IsGlobalUnicast() {
-				addHost(addr.Unmap().String(), identity)
-			}
-		}
 	}
-	for _, item := range instances {
-		addHost(item.SuggestedHost, nodeIdentity{item.NodeID, item.NodeName})
-		addHost(item.PublicHost, nodeIdentity{item.NodeID, item.NodeName})
+	links, recoveries, err := m.reconcileReplicationLinks(ctx, links, nodeNames, mysqlPairs, redisStates, confirm)
+	if err != nil {
+		response.FailError(c, response.System, err)
+		return
 	}
-	for i := range links {
-		link := &links[i]
-		matched := hostToNode[strings.ToLower(link.PrimaryHost)]
-		if matched.id == "" && link.ReplicaNodeID == localNodeID && m.db != nil {
-			key := replicationBindingKey(link.Engine, link.ReplicaNodeID, link.ReplicaInstance, link.Channel)
-			binding, err := m.loadReplicationBinding(ctx, key)
-			if name, ok := nodeNames[binding.PrimaryNode]; err == nil && ok &&
-				binding.PrimaryHost == link.PrimaryHost && binding.PrimaryPort == link.PrimaryPort {
-				matched = nodeIdentity{binding.PrimaryNode, name}
-			}
-		}
-		link.PrimaryNodeID, link.PrimaryNodeName = matched.id, matched.name
+	if c.Request.Method == "POST" {
+		m.invalidateReplicationCache()
+		response.OK(c, nil)
+		return
 	}
-	// 本机作为从库时，外部主库的复制关系只在本机实例设置中展示。
-	links = slices.DeleteFunc(links, func(link replicationLinkItem) bool {
-		return link.ReplicaNodeID == localNodeID && link.PrimaryNodeID == ""
-	})
 
 	sort.Slice(instances, func(i, j int) bool {
 		if instances[i].NodeID != instances[j].NodeID {
@@ -547,11 +562,11 @@ func (m *Module) replicationOverview(c *gin.Context) {
 		m.replCacheMu.Lock()
 		m.replCache = nil
 		if len(issues) == 0 {
-			m.replCache = &replicationOverviewCache{instances: instances, links: links, expiresAt: time.Now().Add(replicationOverviewCacheTTL)}
+			m.replCache = &replicationOverviewCache{instances: instances, links: links, recoveries: recoveries, expiresAt: time.Now().Add(replicationOverviewCacheTTL)}
 		}
 		m.replCacheMu.Unlock()
 	}
-	response.OK(c, gin.H{"instances": instances, "links": links, "issues": issues})
+	response.OK(c, gin.H{"instances": instances, "links": links, "issues": issues, "recoveries": recoveries})
 }
 
 func (m *Module) replicationSetup(c *gin.Context) {
@@ -839,26 +854,27 @@ func (m *Module) replicationSetup(c *gin.Context) {
 				joinErr = m.callNodeJSON(ctx, rep.NodeID, "POST", endpoint+"/join",
 					map[string]any{"token": token, "readOnly": readOnly, "replaceData": in.ReplaceData},
 					authHdr, 45*time.Second, &redisSource)
+				binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance, PrimaryHost: primaryHost, PrimaryPort: primaryPort, PublicTLS: in.PublicTLS}
 				if tracksReplicas {
-					binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance, PrimaryHost: primaryHost, PrimaryPort: primaryPort, PairRef: redisRefs[idx], PublicTLS: in.PublicTLS}
-					previous := previousRedisBindings[idx]
-					configured := joinErr == nil
-					if !configured {
-						if err := m.callNodeJSON(ctx, rep.NodeID, "GET", endpoint, nil, authHdr, 10*time.Second, &redisSource); err == nil {
-							configured = redisSource.ConfiguredReplicaHost == primaryHost && redisSource.ConfiguredReplicaPort == primaryPort
-							if !configured && previous.PairRef != binding.PairRef {
-								_, err = m.removeRedisPrimaryBinding(ctx, binding, authHdr)
-								joinErr = errors.Join(joinErr, err)
-							}
+					binding.PairRef = redisRefs[idx]
+				}
+				previous := previousRedisBindings[idx]
+				configured := joinErr == nil
+				if !configured {
+					if err := m.callNodeJSON(ctx, rep.NodeID, "GET", endpoint, nil, authHdr, 10*time.Second, &redisSource); err == nil {
+						configured = redisSource.ConfiguredReplicaHost == primaryHost && redisSource.ConfiguredReplicaPort == primaryPort
+						if !configured && tracksReplicas && previous.PairRef != binding.PairRef {
+							_, err = m.removeRedisPrimaryBinding(ctx, binding, authHdr)
+							joinErr = errors.Join(joinErr, err)
 						}
 					}
-					if configured {
-						saveErr := m.saveReplicationBinding(ctx, engine, rep.NodeID, rep.Instance, "", binding)
-						joinErr = errors.Join(joinErr, saveErr)
-						if saveErr == nil && previous.PairRef != "" && previous.PairRef != binding.PairRef {
-							_, cleanupErr := m.removeRedisPrimaryBinding(ctx, previous, authHdr)
-							joinErr = errors.Join(joinErr, cleanupErr)
-						}
+				}
+				if configured {
+					saveErr := m.saveReplicationBinding(ctx, engine, rep.NodeID, rep.Instance, "", binding)
+					joinErr = errors.Join(joinErr, saveErr)
+					if saveErr == nil && tracksReplicas && previous.PairRef != "" && previous.PairRef != binding.PairRef {
+						_, cleanupErr := m.removeRedisPrimaryBinding(ctx, previous, authHdr)
+						joinErr = errors.Join(joinErr, cleanupErr)
 					}
 				}
 				if joinErr == nil && !redisSource.Running {
@@ -877,11 +893,16 @@ func (m *Module) replicationSetup(c *gin.Context) {
 					authHdr, 5*time.Minute, &applied)
 				channel = applied.Channel
 				mysqlMerged = applied.Merged
-				if joinErr == nil && !mysqlMerged && mysqlPairID != "" {
-					mysqlPairStillNeeded = true
-					binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance, PrimaryHost: primaryHost, PrimaryPort: primaryPort, PairRef: mysqlPairID}
-					bindingErr = m.saveReplicationBinding(ctx, engine, rep.NodeID, rep.Instance, channel, binding)
+				if joinErr == nil && !mysqlMerged {
+					if mysqlPairID == "" || mysqlPairUser == "" {
+						bindingErr = errors.New("从库已接入，但主库未返回配对记录或复制账号，无法登记编排")
+					} else {
+						mysqlPairStillNeeded = true
+						binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance, PrimaryHost: primaryHost, PrimaryPort: primaryPort, PairRef: mysqlPairID, SourceUser: mysqlPairUser}
+						bindingErr = m.saveReplicationBinding(ctx, engine, rep.NodeID, rep.Instance, channel, binding)
+					}
 				} else if joinErr == nil && mysqlMerged {
+					bindingErr = errors.New("从库已合并配置，但未返回现有通道的复制账号，无法登记编排")
 					for _, replica := range applied.State.Replicas {
 						if replica.Channel == channel && replica.SourceUser != "" {
 							binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance,
@@ -898,7 +919,7 @@ func (m *Module) replicationSetup(c *gin.Context) {
 					for _, item := range state.Replicas {
 						if item.SourceUser == mysqlPairUser && mysqlPairUser != "" {
 							mysqlPairStillNeeded = true
-							binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance, PrimaryHost: primaryHost, PrimaryPort: primaryPort, PairRef: mysqlPairID}
+							binding := replicationBinding{PrimaryNode: in.PrimaryNodeID, PrimaryInstance: in.PrimaryInstance, PrimaryHost: primaryHost, PrimaryPort: primaryPort, PairRef: mysqlPairID, SourceUser: mysqlPairUser}
 							joinErr = errors.Join(joinErr, m.saveReplicationBinding(ctx, engine, rep.NodeID, rep.Instance, item.Channel, binding))
 							break
 						}
@@ -1029,6 +1050,7 @@ func (m *Module) replicationAction(c *gin.Context) {
 		Action        string `json:"action"`
 		Channel       string `json:"channel"`
 		PrimaryNodeID string `json:"primaryNodeId"`
+		Managed       bool   `json:"managed"`
 	}
 	if !response.Bind(c, &in) {
 		return
@@ -1048,26 +1070,68 @@ func (m *Module) replicationAction(c *gin.Context) {
 		response.FailError(c, response.Invalid, err)
 		return
 	}
-	if engine == "mysql" && in.Channel == "" {
-		if err := m.requireNodeCapabilities(ctx, []string{in.NodeID}, nodeCapabilityMySQLScopedControl, "MySQL 默认复制通道操作", authHdr); err != nil {
+	managed := in.Managed || in.PrimaryNodeID != ""
+	exactMySQLControl := in.NodeID == localNodeID
+	if engine == "mysql" && in.NodeID != localNodeID && (in.Channel == "" || managed) {
+		var summary SummarySnapshot
+		if err := m.callNodeJSON(ctx, in.NodeID, "GET", "/api/node-agent/summary", nil, authHdr, 5*time.Second, &summary); err != nil {
 			response.FailError(c, response.Invalid, err)
 			return
 		}
+		if in.Channel == "" && !slices.Contains(summary.Capabilities, nodeCapabilityMySQLScopedControl) {
+			response.Fail(c, response.Invalid, "请先升级从库面板，再操作 MySQL 默认复制通道")
+			return
+		}
+		// 旧节点严格校验 JSON，只能接收原有的操作和通道字段。
+		exactMySQLControl = slices.Contains(summary.Capabilities, nodeCapabilityMySQLExactControl)
 	}
 	defer m.invalidateReplicationCache()
 	switch {
 	case in.Action == "delete", engine == "mysql" && in.Action == "reset", engine == "redis" && in.Action == "promote":
-		skipped, err := m.deleteReplicationLink(ctx, engine, in.NodeID, in.Instance, in.Channel, in.PrimaryNodeID, authHdr)
+		skipped, err := m.deleteReplicationLink(ctx, engine, in.NodeID, in.Instance, in.Channel, managed, exactMySQLControl, authHdr)
 		if err != nil {
 			response.FailError(c, response.System, err)
 			return
 		}
 		response.OK(c, gin.H{"cleanupSkipped": skipped})
 	case engine == "mysql" && (in.Action == "start" || in.Action == "stop"):
+		payload := map[string]any{"action": in.Action, "channel": in.Channel}
+		if managed {
+			binding, err := m.loadReplicationBinding(ctx, replicationBindingKey(engine, in.NodeID, in.Instance, in.Channel))
+			verified := false
+			if err == nil && !binding.Deleted && binding.SourceUser != "" && binding.PrimaryNode != "" {
+				var state mysqlReplResp
+				path := "/api/db/instances/mysql/" + url.PathEscape(in.Instance) + "/replication"
+				err = m.callNodeJSON(ctx, in.NodeID, "GET", path, nil, authHdr, 10*time.Second, &state)
+				if err == nil && !exactMySQLControl && state.hasChannelAlias(in.Channel) {
+					err = errLegacyMySQLChannelAlias
+				}
+				if err == nil {
+					for _, source := range state.Replicas {
+						if state.Running && source.Channel == in.Channel && binding.matchesSource(source.SourceHost, source.SourcePort) &&
+							source.SourceUser == binding.SourceUser {
+							verified = true
+							if exactMySQLControl {
+								payload = mysqlReplicationActionPayload(in.Action, in.Channel, source.SourceHost, source.SourcePort, source.SourceUser)
+							}
+							break
+						}
+					}
+				}
+			}
+			if err != nil {
+				response.FailError(c, response.System, err)
+				return
+			}
+			if !verified {
+				response.Fail(c, response.Invalid, "无法确认 MySQL 通道的复制来源和账号，请刷新后核对实例设置")
+				return
+			}
+		}
 		var out mysqlReplResp
 		if err := m.callNodeJSON(ctx, in.NodeID, "POST",
 			"/api/db/instances/mysql/"+url.PathEscape(in.Instance)+"/replication/action",
-			map[string]string{"action": in.Action, "channel": in.Channel}, authHdr, 30*time.Second, &out); err != nil {
+			payload, authHdr, 30*time.Second, &out); err != nil {
 			response.FailError(c, response.System, err)
 			return
 		}
@@ -1075,4 +1139,20 @@ func (m *Module) replicationAction(c *gin.Context) {
 	default:
 		response.Fail(c, response.Invalid, "不支持的复制操作")
 	}
+}
+
+var errLegacyMySQLChannelAlias = errors.New("MySQL 通道名称与另一通道的记录 ID 冲突，请先升级从库面板")
+
+func (state mysqlReplResp) hasChannelAlias(channel string) bool {
+	for _, source := range state.Replicas {
+		if channel != "" && source.Channel != channel && source.ID == channel {
+			return true
+		}
+	}
+	return false
+}
+
+func mysqlReplicationActionPayload(action, channel, host string, port int, user string) map[string]any {
+	return map[string]any{"action": action, "channel": channel, "expectedSourceHost": host,
+		"expectedSourcePort": port, "expectedSourceUser": user}
 }

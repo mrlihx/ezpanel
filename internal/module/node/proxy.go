@@ -156,7 +156,8 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 			strings.Contains(reqPath, "/replication/pair/") && strings.HasSuffix(reqPath, "/reveal")),
 		strings.HasPrefix(reqPath, "/api/db/instances/redis/") &&
 			(strings.HasSuffix(reqPath, "/replication/pair") ||
-				strings.HasSuffix(reqPath, "/replication/pair/reveal")):
+				strings.HasSuffix(reqPath, "/replication/pair/reveal") ||
+				strings.HasSuffix(reqPath, "/replication/pair/rotate")):
 		return rejectAdminOnlyRemote(c)
 
 	case reqPath == "/api/files/transfer/staging",

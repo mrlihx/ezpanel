@@ -1326,6 +1326,24 @@ func (m *Module) SyncDatabasePort(ctx context.Context, app, instance string, por
 	return write(m.firewallPath(), data, 0600)
 }
 
+// RedisReplicationAllowlist 读取该实例由面板管理的入站来源。
+func (m *Module) RedisReplicationAllowlist(instance string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, err := m.readFirewall()
+	if err != nil {
+		return nil, err
+	}
+	peers := []string{}
+	for _, row := range state.Rules {
+		if row.Origin == "database:redis:"+instance && row.Enabled && row.Kind == "port" && row.Policy == "allow" && row.Direction == "in" {
+			peers = append(peers, strings.Fields(row.Peer)...)
+		}
+	}
+	slices.Sort(peers)
+	return slices.Compact(peers), nil
+}
+
 // 只撤销编排添加的来源，用户原先配置的白名单仍由用户管理。
 func (m *Module) RemoveRedisReplicationPeers(ctx context.Context, instance, peers string) error {
 	m.mu.Lock()
