@@ -19,7 +19,7 @@
 
 ## Common workflows
 
-- **Publish a website or web service.** Choose PHP, Go, Python, Node.js, or Java for each project, then manage domains, HTTPS certificates, and backups. Java projects can run an executable JAR, deploy a WAR on Tomcat, or start with a custom command. Use a reverse proxy to route a domain to a service already running.
+- **Publish a website or web service.** Choose PHP, Go, Python, Node.js, Java, .NET, or Bun for each project, then manage domains, HTTPS certificates, and backups. Java projects can run an executable JAR, deploy a WAR on Tomcat, or start with a custom command. Use a reverse proxy to route a domain to a service already running.
 - **Deploy a self-hosted application.** Choose WordPress, Gitea, Nextcloud, or another application from the Docker app store. Set the image tag, ports, and environment variables. Templates that support an external database can use a panel-managed instance. Open Compose to inspect each project's status, configuration, and logs.
 - **Monitor day-to-day operations.** See host resources on the dashboard, then use Site Monitoring for traffic, visitors, response status, and access logs by site. Observe WAF rule matches before enabling blocking for individual sites. Manage backups, scheduled tasks, and alerts from the same panel.
 
@@ -73,13 +73,14 @@ As root, run `ezpanel` to open the administration menu. Select a numbered option
 | Module | What you can do |
 | --- | --- |
 | Overview and message box | Track CPU, memory, disk, network traffic, processes, and server information. Check background task status and logs in the message box. |
-| Websites and certificates | Deploy PHP, Go, Python, Node.js, Java, and reverse-proxy sites. Manage domains, runtimes, rewrite rules, redirects, access logs, and site backups. Issue and renew ACME certificates, bind them to multiple domains, and configure HTTPS redirects. |
+| Websites, domains, and certificates | Deploy PHP, Go, Python, Node.js, Java, .NET, Bun, and reverse-proxy sites. Manage DNS records, runtimes, access logs, and site backups. Issue certificates from multiple providers, renew ACME certificates, and configure HTTPS redirects. |
 | Databases | Manage MySQL, PostgreSQL, MongoDB, Redis, and local SQLite files. Depending on the engine, install containerized instances, connect to remote databases, manage accounts and permissions, browse data, import and export, back up and restore, or inspect performance. |
+| Multi-node management | Register and monitor nodes, configure alerts, and run batch commands or upgrades. Set up MySQL and Redis replication and transfer files between nodes. See the [multi-node guide](docs/multi-node.en.md). |
 | Docker and app stores | Manage containers, images, networks, volumes, and registries. Import, edit, and deploy Compose projects and inspect their logs. Deploy from the signed Docker catalog or install runtimes, database instances, and host tools from the panel app store. |
 | Files and terminal | Edit and search files, change permissions, download from URLs, clone Git repositories, and handle archives, trash, public links, and WebDAV. Maintain hosts with the web terminal, remote SSH, SFTP, and saved commands. |
 | System security and WAF | Manage the firewall, SSH, and system hardening. Use real-time directory protection on supported Linux kernels. Configure per-site WAF monitoring or blocking, allowlists and denylists, rules, IP bans, and protection trends. |
 | Website monitoring | Filter page views, unique visitors, IPs, requests, traffic, and response times by site and date. Analyze visitor regions, crawlers, clients, URIs, referrers, and status codes. Inspect access, error, and slow-request logs. |
-| Scheduled tasks, backups, and alerts | Schedule scripts, URL requests, project restarts, certificate renewal, and backups. Back up sites, databases, and directories. Send alerts through email, webhooks, or supported plugins. Check service availability over HTTP, TCP, or Ping. |
+| Scheduled tasks, backups, and alerts | Schedule scripts, URL requests, project restarts, certificate renewal, and backups. Back up sites, databases, and directories locally or to S3, WebDAV, and other remote targets. Send alerts through email, webhooks, WeCom, DingTalk, Feishu, WeChat ClawBot, or supported plugins. Check service availability over HTTP, TCP, or Ping. |
 | Panel settings and host tools | Manage accounts, sessions, TOTP, the panel domain, TLS, external credentials, and audit logs. Maintain systemd services, networking, mirrors, disks, time zones, and swap. |
 | Automation and extensions | Use scoped, expiring OpenAPI tokens or connect to MCP on a dedicated port with its own credentials. Use the plugin SDK to add menus, jobs, event handlers, backup storage, notifications, and more. |
 
@@ -90,14 +91,14 @@ See the [operations guide](docs/operations.en.md) for setup, feature locations, 
 <details>
 <summary>Websites · Project types, runtimes, and SSL</summary>
 
-![Website list showing PHP, reverse proxy, Go, Python, Node.js, and Java project tabs](docs/screenshots/en/websites.webp)
+![Website list showing PHP, reverse proxy, Go, Python, Node.js, Java, .NET, and Bun project tabs](docs/screenshots/en/websites.webp)
 
 </details>
 
 <details>
-<summary>Databases · MySQL instances and account management</summary>
+<summary>Databases · MySQL accounts, permissions, and backups</summary>
 
-![Database page showing five database engines and two running MySQL instances](docs/screenshots/en/databases.webp)
+![Database page showing five database engines and MySQL account, permission, import, and backup actions](docs/screenshots/en/databases.webp)
 
 </details>
 
@@ -122,9 +123,24 @@ See the [operations guide](docs/operations.en.md) for setup, feature locations, 
 
 </details>
 
+<details>
+<summary>System monitoring · Resource history and reports</summary>
+
+![System monitoring in dark mode showing report controls, log retention, resource usage, and load averages](docs/screenshots/en/system-monitor.webp)
+
+</details>
+
+<details>
+<summary>Multi-Node Center · Node status and batch operations</summary>
+
+![Multi-Node Center showing connectivity, resource usage, and controls for batch operations, replication, and file transfer](docs/screenshots/en/multi-node.webp)
+
+</details>
+
 ## Documentation
 
 - [Installation, feature locations, networking, upgrades, and rollback](docs/operations.en.md)
+- [Multi-node management, MySQL and Redis replication, and file transfer](docs/multi-node.en.md)
 - [OpenAPI guide](docs/openapi.en.md) · [OpenAPI 3.1 specification](docs/openapi.en.yaml)
 - [Source builds, architecture, and releases](docs/development.en.md)
 - [Plugin development](docs/plugin-dev.en.md) · [Demo plugin](examples/ezpanel-demo-plugin/README.en.md)

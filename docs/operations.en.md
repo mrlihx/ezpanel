@@ -2,6 +2,8 @@
 
 [简体中文](operations.md) · English
 
+This guide describes the current source tree. If an installed release is missing a feature, check the build and the capabilities advertised by the nodes involved.
+
 ## Before installing and signing in
 
 For production, use a Linux amd64 or arm64 host running Ubuntu 22.04+ or Debian 12+. Run the [installation command](../README.en.md#install) as root in an interactive terminal. The installer sets up Docker Engine and Compose on first install. Install website runtimes and database instances as needed from the panel app store.
@@ -18,7 +20,7 @@ For production, use a Linux amd64 or arm64 host running Ubuntu 22.04+ or Debian 
 
 ## Local builds and custom release sources
 
-Run `make build` to build the panel for both supported Linux architectures and generate `SHA256SUMS`. The installer also accepts an HTTPS release directory explicitly trusted by the administrator.
+Run `make build` to build the panel for both supported Linux architectures and generate `SHA256SUMS`. See [Development and builds](development.en.md#local-development) for versioned and amd64-only builds. For the single-architecture example, use `./dist/amd64` in place of `./dist` below. The installer also accepts an HTTPS release directory explicitly trusted by the administrator.
 
 ```bash
 sudo bash scripts/install.sh install --release-dir ./dist
@@ -115,11 +117,13 @@ After five failed password checks from one IP, sign-in from that IP is locked fo
 | Create a site and bind a certificate | Install OpenResty and any required runtimes in **App store**, then create the site under **Websites**. In SSL settings, choose the domain to configure. Multiple domains can share a certificate that covers all of them. Check coverage before enabling HTTPS redirects. |
 | Deploy a Java project | Install Java or Tomcat in **App store → Runtimes** and choose a launch mode under **Websites → Java projects**. Run an executable JAR, such as a Spring Boot application, deploy a WAR on Tomcat, or enter a custom command. |
 | Manage a database | Install or manage instances under **App store → Databases**. Open **Databases** to work with engine-specific databases, users, backups, and diagnostics. Containers connected through the panel network can use the database while its host port remains bound to loopback. |
+| Manage multiple nodes | Open **Multi-Node Center** from the sidebar node switcher. Run batch operations, set up MySQL or Redis replication, or transfer files between nodes. See the [multi-node guide](multi-node.en.md) for setup and upgrade requirements. |
 | Deploy from the Docker app store | In **Docker → App store**, check ports and dependencies. WordPress, Halo, and Nextcloud use a panel-managed MySQL instance. Paperless-ngx uses Redis. Dify and Immich require a dedicated PostgreSQL database with the vector extension and panel-managed Redis. Dify also needs a separate plugin database. Some templates accept a public URL. Configure public reverse proxies and certificates in **Websites**. |
 | Troubleshoot a Compose deployment | Check task logs for failed image pulls, port conflicts, or initialization errors. Registered deployments appear in **Compose**. Templates that support retry also offer it in the app store. Verify backups of named volumes and host directories before recreating a project. |
 | Share files | Directory links show current contents. New files appear when they meet the share's path restrictions. Directory archives are limited to 1,000 files and 500 MiB before compression. |
 | Maintain a server | **Tools** includes disk cleanup, systemd services, hosts, IP settings, time zones, disk mounts, package mirrors, command auditing, and swap. Save and manage commands under **Terminal → Saved commands**, or select them inside a terminal session. |
 | Configure alerts and availability checks | In **Settings → Alerts**, configure channels and rules, then open availability checks to see HTTP, TCP, and Ping results. |
+| Review system history and try network changes | Open **Tools → System monitoring** to configure retention and scheduled reports. In **Tools → IP Settings**, try network changes and confirm them before the timer expires. The panel attempts to restore the previous configuration on timeout. |
 | Choose an IP geolocation database | In **Settings → Basic settings → IP location database**, select a source. Choosing QQWry downloads IPv4 data automatically. The existing database handles IPv6 and requests made during the download. |
 | Set up external automation | Create expiring API tokens with module permissions in **Settings** and follow the [OpenAPI guide](openapi.en.md). MCP and plugins use separate authentication. |
 
@@ -131,24 +135,42 @@ After five failed password checks from one IP, sign-in from that IP is locked fo
 - **Domain access and direct access.** If a program listens on container address `0.0.0.0:5185` and maps to host port `46769`, the standard reverse proxy connects to `127.0.0.1:46769` on the host. Enable the port access checkbox to publish and allow the host port in the managed firewall. Configure cloud security groups separately. For a port conflict, check host listeners and existing container mappings. For a startup check failure, read the project logs and verify where the application listens and how it responds over HTTP.
 - **PHP extension mirrors.** On builds that offer the option, the PHP install form lets you select an APT mirror for the container. By default it uses the base image's sources. A selected mirror is applied when the new PHP environment is built. Registry pulls and host package mirrors are configured separately. A new PHP environment prepares `bcmath`, `sysvsem`, `sockets`, `soap`, `shmop`, `pcntl`, OPcache, `intl`, `gettext`, `gd`, and `ftp` by default, reusing extensions already loaded by the base image.
 
+- **.NET and Bun projects.** Install the runtime in the app store, then select its project type under **Websites** and set the start command and ports. You can also install Cloudflared or Tailscale in the panel app store and complete setup in the application's settings.
+- **Site policies and runtime diagnostics.** Use website project settings to manage hotlink protection and traffic limits. OpenResty application settings provide configuration and runtime information. **PHP Info** shows the current PHP CLI environment. FPM pools may have their own settings.
+
+### DNS hosting and certificates
+
+Configure and test a DNS account under **Domains & SSL → DNS Providers**, then register the domain under **Domains** to manage its records. Built-in providers include Cloudflare, Alibaba Cloud, Tencent Cloud DNSPod, Huawei Cloud, Volcengine, and Baidu AI Cloud. Use the credential type shown by the provider form. The domain page also shows WHOIS information. Removing an entry from the panel leaves the provider's DNS records intact.
+
+Use **Domains & SSL → SSL Certificates** to request or manage certificates. Select an available brand and validation method. For automatic DNS validation, use a provider that can manage the target domain. Keep the credential available for renewal.
+
 ### Databases and Docker management
 
-- **Databases** shows instances, databases, and accounts by engine. MySQL instance settings include live metrics, sessions, and slow queries. PostgreSQL, MongoDB, and Redis have engine-specific interfaces. The SQLite add dialog registers an existing SQLite 3 file on the server.
+- **Databases** shows instances, databases, and accounts by engine. A single instance has lifecycle controls in the toolbar. With multiple instances, open the popover to operate on each instance. MySQL instance settings include live metrics, sessions, slow queries, and parameter settings. PostgreSQL, MongoDB, and Redis have engine-specific interfaces. Register an existing SQLite 3 file or open the read-only SQLite browser from the file list. See [replication connection requirements](multi-node.en.md#replication-connection-requirements) for MySQL and Redis pairing and orchestration.
 - **Docker → Containers** shows port mappings, resource use, configuration, and logs, with lifecycle controls. Use the Images, Networks, Volumes, and Registries tabs to manage images, connectivity, persistent storage, and registries. Volume details show a structured view and Docker's raw data.
-- **Docker → Compose** manages imported projects and deployments from the app store. Open a project to view its Compose file, environment, containers, and logs. Docker registries and mirrors control image pulls. Package sources inside a container come from its image or build configuration.
+- **Docker → Compose** manages imported projects and deployments from the app store. Open a project to view its Compose file, environment, containers, and logs. Use the upgrade preview to review services, current images, and candidate images before confirming an upgrade. If a managed Dozzle or Traefik project requires an admin endpoint migration, set an administrator password. The migrated admin endpoint binds to localhost. Docker registries and mirrors control image pulls. Package sources inside a container come from its image or build configuration.
 
 ### Files, terminals, and scheduled tasks
 
-- **Files** supports uploads, editing, search, permissions, remote URL downloads, and Git cloning. Use public links for files intended for sharing. Configure **Files → More → WebDAV** for mountable shares or separate authentication.
+- **Files** supports uploads, editing, search, permissions, remote URL downloads, and Git cloning. Use public links for files intended for sharing. Configure **Files → More → WebDAV** for mountable shares or separate authentication. See [File transfer and Send to Node](multi-node.en.md#file-transfer-and-send-to-node) to send files or folders across nodes.
 - **Terminal** gives administrators a local terminal. Users can connect to their authorized remote SSH hosts. File transfer uses the target server's SFTP permissions.
-- **Scheduled tasks** supports Cron previews, manual runs, and run history. Tasks run in the background and their output is available in the log view. Configure timeouts, retries, and failure alerts per task. The standard panel service runs as root and starts shell scripts with `/bin/bash`. If a script switches user or invokes a container, check directory permissions for the effective user inside that process.
+- **Scheduled tasks** supports Cron previews, manual runs, and run history. Tasks run in the background and their output is available in the log view. Configure timeouts, retries, and failure alerts per task. You can also remove records in bulk from the run history. The standard panel service runs as root and starts shell scripts with `/bin/bash`. If a script switches user or invokes a container, check directory permissions for the effective user inside that process.
 
 ### Backup coverage, notifications, and credentials
 
-- Under **Settings → Backup settings**, configure WebDAV, FTP, SFTP, or a supported plugin destination. Choose the backup job and storage for each site, database, or directory. Check the backup type, destination, and timestamp before restoring. Panel upgrade snapshots primarily recover the panel program and data. Back up business data separately by application, database, and volume.
-- Under **Settings → Alerts**, configure email sender and recipient addresses, webhooks, and notification rules. Review delivery results and the separate check history for availability targets. Traffic statistics are available under **Website monitoring**.
+- **Backup targets.** Under **Settings → Backup Settings**, add and test a WebDAV, FTP, SFTP, S3-compatible, or supported plugin destination. Enable it and select it in the website, database, or directory backup schedule. Manually created backups write a local file. The schedule controls whether a local copy of a remote backup is retained. Check the type, destination, and timestamp before restoring. Panel upgrade snapshots recover the panel program and data. Back up applications, databases, and volumes separately.
+- **S3-compatible storage.** Enter the endpoint, existing bucket, region, Access Key ID, and Secret Access Key. Set an optional prefix such as `ezpanel`. Use `auto` for Cloudflare R2's region. Self-hosted MinIO and RustFS can use path-style addressing as appropriate for the deployment. Alibaba OSS and Tencent COS use virtual-hosted style. Test the channel, then run a backup and review its log.
+- **Backup failures and recovery.** Check the run log to distinguish database export, archive creation, and remote upload. If an older WebDAV job reports `file already closed` after uploading, check the remote file and the panel backup record before rerunning it. If a remote upload is pending registration, keep the original endpoint, bucket, and prefix while the panel verifies and registers the remote object. To change locations, add a channel and move the schedules to it. Existing backups can still be accessed through their original channel.
+- **Notification channels.** In **Settings → Alerts**, configure email, webhooks, WeCom, DingTalk, Feishu, WeChat ClawBot, or plugin channels. Group bots use their webhook and any required signing secret. ClawBot supports QR code binding. Test delivery before selecting a channel in an alert rule, node alert, or scheduled monitoring report. Review HTTP, TCP, and Ping results in the availability checks.
 - **Settings → External credentials** stores API secrets that can be bound to slots declared by plugins. Use separate OpenAPI or MCP credentials for external automation. See [OpenAPI](openapi.en.md) and [plugin authorization](plugin-dev.en.md#permission-and-authorization-settings).
 
+### System monitoring and reports
+
+Under **Tools → System monitoring**, enable long-term monitoring and save the log retention period. The panel samples once per minute. Use the date filters to review CPU, memory, disk, load, and network trends. **Monitoring report** can run daily, every Monday, or on the first of each month. Select an enabled notification channel and set a send time in the time zone shown in the dialog. You can send a test report before saving.
+
+### Log viewing
+
+- Some log windows show a tail from the last 24 hours by default. To view earlier raw logs, open the displayed path in the file manager. Task logs with paginated history can load earlier entries from the top of the view.
 ### Website monitoring and WAF
 
 - Under **Website monitoring → Website list**, enable data collection for each site and configure its slow-request threshold as needed. Use **Overview** to select a site and date range, then choose charts or a table. Open access, error, or slow-request logs to investigate individual requests.

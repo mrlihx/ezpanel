@@ -23,13 +23,30 @@ make lint
 # 执行后端单元测试
 make test
 
-# 构建 Linux amd64 / arm64 发布产物与 SHA256SUMS（输出到 dist/）
-make build VERSION=1.0.0
+# 构建 Linux amd64 / arm64 开发二进制及 SHA256SUMS（输出到 dist/）
+make build
+
+# 构建标注发行版本的 Linux 双架构二进制
+make build VERSION=0.2.4 RELEASE_TAG=v0.2.4
 ```
 
 > 首次打开 Vite 开发地址前，请先在同一浏览器访问 `make init-dev` 输出的面板安全入口地址以获取入口 Cookie。
 
-`make frontend` 会压缩嵌入二进制的 Monaco Worker。面板在原有资源地址提供脚本，按浏览器支持情况返回 gzip 或原始内容。只运行 `npm run build` 会生成可由普通静态服务器直接预览的产物。
+`make frontend` 调用 `npm run build` 执行 TypeScript 检查、Vite 构建和静态资源预压缩。Go 会嵌入 `web/dist/`。面板按客户端支持情况提供 gzip 或原始内容。要生成供普通静态服务器预览的未预压缩资源，可在 `web/` 安装依赖后单独运行 `npm exec -- vite build`。
+
+只需要一个架构时，先用仓库指定的 Node 24 构建前端，再编译目标程序。例如构建 Linux amd64 的 `0.2.4` 版本：
+
+```bash
+make frontend
+mkdir -p dist/amd64
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -tags "nomsgpack remote_catalog" \
+  -ldflags "-s -w -X ezpanel/internal/version.Version=0.2.4 -X ezpanel/internal/version.ReleaseTag=v0.2.4" \
+  -o dist/amd64/ezpanel-linux-amd64 ./cmd/ezpanel
+(cd dist/amd64 && sha256sum ezpanel-linux-amd64 > SHA256SUMS)
+```
+
+macOS 可用 `shasum -a 256` 替代 `sha256sum` 生成校验清单。可在 Linux amd64 上用 `dist/amd64/ezpanel-linux-amd64 version` 和 `dist/amd64/ezpanel-linux-amd64 version --tag` 核对版本及标签。示例在 `dist/amd64/` 存放单架构二进制及校验清单。使用 `remote_catalog` 构建时，应用模板由签名应用目录提供。需要内置应用模板的本地构建可用 `make build VERSION=0.2.4`。正式发行的打包和签名由下方的自动发布流程完成。
 
 ### 按改动范围验证
 
@@ -39,9 +56,9 @@ make build VERSION=1.0.0
 
 ## 开发机与接口文档
 
-本机开发可执行 `make dev`。团队内部的 Ubuntu 开发机部署脚本和服务配置由各开发环境单独提供。
+本机开发可执行 `make dev`。已有本地开发机配置的工作区可用 `scripts/dev-vm.sh refresh` 构建和更新 Ubuntu 开发面板。脚本会检查活动任务并在替换前保存快照。该脚本、SSH 目标和服务配置由各开发环境单独提供。
 
-HTTP 模块由 main 注册，面板登录会话与 API 令牌经过路由权限判断。[OpenAPI 规范](openapi.yaml)记录面向外部自动化的接口。修改这类路由时，同时核对方法、路径、模块权限、参数和响应结构。插件 Host `/host/v1` 以及独立端口的 MCP 接口属于各自协议。
+HTTP 模块由 main 注册，面板登录会话与 API 令牌经过路由权限判断。[OpenAPI 规范](openapi.yaml)记录面向外部自动化的接口。修改这类路由时，同时核对方法、路径、模块权限、参数和响应结构。插件 Host `/host/v1` 以及独立端口的 MCP 接口属于各自协议。「多机管理中心」的编排、文件互传及节点代理使用面板内部接口，相关用法见[多机管理指南](multi-node.md)。
 
 ## 插件开发
 

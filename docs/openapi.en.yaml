@@ -651,6 +651,7 @@ paths:
       operationId: listBackupStorages
       tags: [ backup ]
       summary: "List backup destinations"
+      description: Lists local storage and available enabled remote channels, such as S3 and WebDAV.
       x-ezpanel-module: backup
       responses:
         "200":
@@ -663,7 +664,12 @@ paths:
                   - properties:
                       data:
                         type: array
-                        items: { type: object }
+                        items:
+                          type: object
+                          required: [ id, name ]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
         default: { $ref: "#/components/responses/Error" }
   /api/backups/{kind}:
     get:

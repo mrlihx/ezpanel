@@ -349,7 +349,7 @@ events: [site.backup.finished]
 
 ### 5.4 渠道、服务与钩子扩展
 
-- **备份存储渠道**（高风险，`backup.storage` + `backupProvider`）：实现 `panelsdk.BackupStorage`（`Test` / `Upload` / `Open` / `Delete`）并通过 `p.OnBackupStorage` 注册。
+- **备份存储渠道**（高风险，`backup.storage` + `backupProvider`）：实现 `panelsdk.BackupStorage`（`Test` / `Upload` / `Open` / `Delete`）并通过 `p.OnBackupStorage` 注册。`Upload` 接收归档流和相对于渠道根目录的 `Key`。读取时若对象不存在，`Open` 返回 `fs.ErrNotExist`，让面板区分对象缺失和存储访问失败。
 - **通知渠道**（`notifications.provider` + `notificationProvider`）：通过 `p.OnNotification` 接收 `ProviderNotice` 并投递（15 秒超时）。
 - **ACME DNS 验证渠道**（`acme.dns` + `dnsProvider`）：通过 `p.OnDNSChange` 处理 TXT 记录 `present` / `remove`。
 - **外部凭据**（高风险，`credentials.read` + `credentialSlots`）：使用 `Host.Credential(ctx, slot)` 读取绑定明文。

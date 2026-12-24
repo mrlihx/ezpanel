@@ -344,7 +344,7 @@ Receive events with `p.OnEvent(func(ctx context.Context, event panelsdk.Event) e
 
 ### 5.4 Providers, services, and hooks
 
-- **Backup storage** (high-risk `backup.storage` with `backupProvider`). Implement `panelsdk.BackupStorage` (`Test`, `Upload`, `Open`, `Delete`) and register it with `p.OnBackupStorage`.
+- **Backup storage** (high-risk `backup.storage` with `backupProvider`). Implement `panelsdk.BackupStorage` (`Test`, `Upload`, `Open`, `Delete`) and register it with `p.OnBackupStorage`. `Upload` receives an archive stream and a `Key` relative to the channel root. When the object is missing, return `fs.ErrNotExist` from `Open` so the panel can distinguish a missing backup from a storage access failure.
 - **Notifications** (`notifications.provider` and `notificationProvider`). Receive `ProviderNotice` in `p.OnNotification` and deliver it within 15 seconds.
 - **ACME DNS** (`acme.dns` and `dnsProvider`). Implement TXT record `present` and `remove` in `p.OnDNSChange`.
 - **External credentials** (high-risk `credentials.read` and `credentialSlots`). Read the value bound to a slot with `Host.Credential(ctx, slot)`.

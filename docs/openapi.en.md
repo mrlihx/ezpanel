@@ -35,6 +35,10 @@ The specification lists commonly used endpoints. Operations marked `x-ezpanel-ad
 
 Use the panel for interactive operations. MCP uses a dedicated port and its own credentials. See [MCP on a dedicated port](operations.en.md#mcp-on-a-dedicated-port). Plugins use the [Host API](plugin-dev.en.md#4-go-sdk-and-host-api) to access host capabilities.
 
+Node registration, batch operations, file transfer, and database replication orchestration require an administrator panel session on the controller. Use the workflows in the [multi-node guide](multi-node.en.md).
+
+`GET /api/backups/storages` lists local storage and available remote targets, including enabled S3 and WebDAV channels. Each entry returns `id` and `name`. Configure channels in the panel's backup settings and select remote targets in scheduled jobs. Manual site backups write to local storage.
+
 ## Responses and asynchronous tasks
 
 JSON responses use `{ "code": 0, "msg": "ok", "data": … }`. On failure, `data` is `null`. Common HTTP statuses are `400` for invalid parameters, `401` for invalid credentials, `403` for permission or origin failures, `404` for missing resources, `409` for a conflict, and `429` for rate limiting. Most list requests use `page` and `page_size`. Limits are listed per endpoint in the specification.

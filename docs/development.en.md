@@ -19,13 +19,30 @@ make lint
 # Run Go unit tests
 make test
 
-# Build Linux amd64 and arm64 release binaries and SHA256SUMS in dist/
-make build VERSION=1.0.0
+# Build Linux amd64 and arm64 development binaries with SHA256SUMS in dist/
+make build
+
+# Build both architectures with release version metadata
+make build VERSION=0.2.4 RELEASE_TAG=v0.2.4
 ```
 
 Before visiting the Vite server for the first time, open the panel security entry printed by `make init-dev` in the same browser. This sets the entry cookie.
 
-`make frontend` compresses the Monaco workers embedded in the binary. The panel serves the scripts at their original URLs with gzip when the browser supports it and serves uncompressed content otherwise. Run `npm run build` on its own to generate assets for a standard static preview server.
+`make frontend` runs `npm run build` for TypeScript checks, Vite bundling, and static asset precompression. Go embeds `web/dist/`. The panel serves gzip or uncompressed content according to client support. For a standard static preview without the precompression step, install the dependencies in `web/` and run `npm exec -- vite build`.
+
+To build a single architecture, build the frontend with the repository's Node 24 version and compile the target binary. For example, build Linux amd64 version `0.2.4`:
+
+```bash
+make frontend
+mkdir -p dist/amd64
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -tags "nomsgpack remote_catalog" \
+  -ldflags "-s -w -X ezpanel/internal/version.Version=0.2.4 -X ezpanel/internal/version.ReleaseTag=v0.2.4" \
+  -o dist/amd64/ezpanel-linux-amd64 ./cmd/ezpanel
+(cd dist/amd64 && sha256sum ezpanel-linux-amd64 > SHA256SUMS)
+```
+
+On macOS, use `shasum -a 256` in place of `sha256sum` to generate the checksum manifest. On Linux amd64, use `dist/amd64/ezpanel-linux-amd64 version` and `dist/amd64/ezpanel-linux-amd64 version --tag` to check the version and release tag. The example writes the single-architecture binary and manifest to `dist/amd64/`. Builds that use `remote_catalog` load application templates from the signed catalog. For a local build with bundled templates, run `make build VERSION=0.2.4`. The automated workflow below packages and signs official releases.
 
 ### Validate a change
 
@@ -35,9 +52,9 @@ Before visiting the Vite server for the first time, open the panel security entr
 
 ## Development VM and API documentation
 
-Run `make dev` for local development. Teams can supply their own deployment script and service configuration for a development VM.
+Run `make dev` for local development. If the workspace has a configured Ubuntu development VM, run `scripts/dev-vm.sh refresh` to build and refresh that panel. The script checks active jobs and saves a snapshot before replacement. The script, SSH target, and service configuration are provided by each development environment.
 
-The main program registers the HTTP modules. Route permissions apply to both signed-in sessions and API tokens. The [OpenAPI specification](openapi.en.yaml) covers endpoints used by external automation. When editing those endpoints, check methods, paths, module permissions, parameters, and response schemas. The plugin Host API at `/host/v1` and MCP on its own port follow separate protocols.
+The main program registers the HTTP modules. Route permissions apply to both signed-in sessions and API tokens. The [OpenAPI specification](openapi.en.yaml) covers endpoints used by external automation. When editing those endpoints, check methods, paths, module permissions, parameters, and response schemas. The plugin Host API at `/host/v1` and MCP on its own port follow separate protocols. Replication orchestration, file transfers, and node proxying use internal panel routes. See the [multi-node guide](multi-node.en.md) for panel workflows.
 
 ## Plugin development
 
