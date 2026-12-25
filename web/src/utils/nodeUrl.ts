@@ -101,6 +101,7 @@ export function switchNode(
 ) {
   const nextId = nodeId.trim() || LOCAL_NODE_ID;
   useNodeStore.getState().setActiveNode(nextId);
+  void options?.queryClient?.cancelQueries();
   options?.queryClient?.clear();
   useMessageBox.getState().close();
   window.dispatchEvent(

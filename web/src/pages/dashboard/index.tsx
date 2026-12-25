@@ -61,6 +61,7 @@ import {
   type Summary,
 } from '../../api/sysinfo';
 import { useWebSocket } from '../../hooks/useWebSocket';
+import { useNodeStore } from '../../stores/node';
 import {
   CHART_COLORS,
   FONT_SIZE,
@@ -90,6 +91,11 @@ type TimeRange = { start: number; end: number };
 type TimeSelection = TimeRange & { followLatest: boolean; history?: TimeRange };
 
 export default function Dashboard() {
+  const activeNodeId = useNodeStore((s) => s.activeNodeId);
+  return <DashboardView key={activeNodeId} activeNodeId={activeNodeId} />;
+}
+
+function DashboardView({ activeNodeId }: { activeNodeId: string }) {
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const client = useQueryClient();
@@ -118,6 +124,7 @@ export default function Dashboard() {
   }, []);
   const receive = useCallback(
     (frame: MonitorFrame) => {
+      if (useNodeStore.getState().activeNodeId !== activeNodeId) return;
       const point = frame.point;
       if (point) {
         const ts = Date.parse(point.ts);
@@ -131,7 +138,8 @@ export default function Dashboard() {
           return first < 0 ? [point] : [...previous.slice(first), point];
         });
       }
-      if (frame.overview) client.setQueryData(['sysinfo'], frame.overview);
+      if (frame.overview)
+        client.setQueryData(['sysinfo', activeNodeId], frame.overview);
       if (frame.processError || frame.top)
         setProcessStreamFailed(frame.processError === true);
       if (frame.top) {
@@ -166,7 +174,7 @@ export default function Dashboard() {
         setNetworkFeed(frame.network);
       }
     },
-    [client],
+    [client, activeNodeId],
   );
   const subscription = JSON.stringify({
     processes: monitor === 'process' ? processFilter : undefined,
@@ -183,12 +191,12 @@ export default function Dashboard() {
   const connected = connection === 'connected';
   const processLive = connected && !processStreamFailed;
   const info = useQuery({
-    queryKey: ['sysinfo'],
+    queryKey: ['sysinfo', activeNodeId],
     queryFn: ({ signal }) => overview(signal),
     enabled: !connected,
   });
   const counts = useQuery({
-    queryKey: ['sysinfo-summary'],
+    queryKey: ['sysinfo-summary', activeNodeId],
     queryFn: ({ signal }) => summary(signal),
     refetchInterval: (query) => (query.state.error ? false : 60000),
   });
@@ -214,7 +222,7 @@ export default function Dashboard() {
   );
   const historyRange = activeSelection?.history;
   const history = useQuery({
-    queryKey: ['sysinfo-history', historyRange],
+    queryKey: ['sysinfo-history', activeNodeId, historyRange],
     queryFn: ({ signal }) => historyPoints(historyRange!, signal),
     enabled: !!historyRange,
   });

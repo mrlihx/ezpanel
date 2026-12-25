@@ -12,6 +12,7 @@ import (
 	"ezpanel/internal/response"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm/clause"
 )
 
@@ -404,30 +405,46 @@ func (m *Module) users(c *gin.Context) {
 		if e != nil {
 			return localize.Error("error.account_reading_failed")
 		}
-		for _, item := range out {
-			rows, e := db.QueryContext(ctx, "SHOW GRANTS FOR ?@?", item["username"], item["host"])
-			if e != nil {
-				return localize.Error("error.failed_to_read_account_authorization_check_permissions")
-			}
-			grants := []string{}
-			for rows.Next() {
-				var grant string
-				if e = rows.Scan(&grant); e != nil {
-					rows.Close()
+		if len(out) > 1 {
+			db.SetMaxOpenConns(min(6, len(out)))
+			db.SetMaxIdleConns(min(6, len(out)))
+		}
+		grantsByIdx := make([][]string, len(out))
+		group, gctx := errgroup.WithContext(ctx)
+		group.SetLimit(6)
+		for idx, item := range out {
+			user, _ := item["username"].(string)
+			host, _ := item["host"].(string)
+			group.Go(func() error {
+				grows, qerr := db.QueryContext(gctx, "SHOW GRANTS FOR ?@?", user, host)
+				if qerr != nil {
+					return localize.Error("error.failed_to_read_account_authorization_check_permissions")
+				}
+				defer grows.Close()
+				grants := []string{}
+				for grows.Next() {
+					var grant string
+					if serr := grows.Scan(&grant); serr != nil {
+						return localize.Error("error.authorise_reading_failed")
+					}
+					upper := strings.ToUpper(grant)
+					if at := strings.Index(upper, " IDENTIFIED "); at >= 0 {
+						grant = grant[:at]
+					}
+					grants = append(grants, grant)
+				}
+				if rerr := grows.Err(); rerr != nil {
 					return localize.Error("error.authorise_reading_failed")
 				}
-				upper := strings.ToUpper(grant)
-				if at := strings.Index(upper, " IDENTIFIED "); at >= 0 {
-					grant = grant[:at]
-				}
-				grants = append(grants, grant)
-			}
-			e = rows.Err()
-			rows.Close()
-			if e != nil {
-				return localize.Error("error.authorise_reading_failed")
-			}
-			item["grants"] = grants
+				grantsByIdx[idx] = grants
+				return nil
+			})
+		}
+		if e = group.Wait(); e != nil {
+			return e
+		}
+		for idx := range out {
+			out[idx]["grants"] = grantsByIdx[idx]
 		}
 		response.OK(c, out)
 		return nil

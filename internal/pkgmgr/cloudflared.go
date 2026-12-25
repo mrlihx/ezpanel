@@ -459,15 +459,21 @@ func (m *Manager) downloadFileHTTP(ctx context.Context, rawURL, dstPath string, 
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	written, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
+	closeErr := f.Close()
 	if err != nil {
+		_ = os.Remove(dstPath)
 		return err
 	}
 	if written > maxBytes {
+		_ = os.Remove(dstPath)
 		return localize.Error("error.download_file_exceeds_limit")
 	}
-	return f.Close()
+	if closeErr != nil {
+		_ = os.Remove(dstPath)
+		return closeErr
+	}
+	return nil
 }
 
 func applyGitHubProxy(rawURL, proxy string) string {

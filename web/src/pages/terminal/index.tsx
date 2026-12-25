@@ -53,16 +53,17 @@ import { SPACING } from '../../styles/tokens';
 import Commands from './Commands';
 import { HostForm, HostList } from './Hosts';
 import SftpSidebar from './SftpSidebar';
-import TerminalReplayModal, {
+import {
   loadTerminalRecordings,
   saveTerminalRecordings,
   type TerminalRecording,
-} from './TerminalReplayModal';
+} from './terminalRecordings';
 import { useIsAdmin } from '../../stores/auth';
 import { useNodeStore } from '../../stores/node';
 import './terminal.css';
 
 const Session = lazy(() => import('./session'));
+const TerminalReplayModal = lazy(() => import('./TerminalReplayModal'));
 const hostKey = ['terminal', 'hosts'];
 const localLabel = translate('ui.local_servers');
 
@@ -902,16 +903,20 @@ export default function TerminalPage() {
           getContainer={getPopupContainer}
         />
       )}
-      <TerminalReplayModal
-        open={replayOpen}
-        recordings={recordings}
-        onDelete={(id) => {
-          const nextList = recordings.filter((r) => r.id !== id);
-          setRecordings(nextList);
-          saveTerminalRecordings(nextList, activeNodeId);
-        }}
-        onClose={() => setReplayOpen(false)}
-      />
+      {replayOpen && (
+        <Suspense fallback={null}>
+          <TerminalReplayModal
+            open={replayOpen}
+            recordings={recordings}
+            onDelete={(id) => {
+              const nextList = recordings.filter((r) => r.id !== id);
+              setRecordings(nextList);
+              saveTerminalRecordings(nextList, activeNodeId);
+            }}
+            onClose={() => setReplayOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
