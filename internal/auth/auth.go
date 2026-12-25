@@ -49,14 +49,15 @@ type LoginAlertSender interface {
 }
 
 type Session struct {
-	User        store.User
-	Token       string
-	ExpiresAt   time.Time
-	IsAPIToken  bool
-	APITokenID  string
-	TokenScopes string
-	IsNodeProxy bool
-	ClientIP    string
+	User         store.User
+	Token        string
+	ExpiresAt    time.Time
+	IsAPIToken   bool
+	APITokenID   string
+	TokenScopes  string
+	IsNodeProxy  bool
+	ProxyUserKey string
+	ClientIP     string
 }
 type Service struct {
 	db           *gorm.DB
@@ -236,7 +237,18 @@ func Current(c *gin.Context) Session { v, _ := c.Get("panel.session"); s, _ := v
 // RecheckSession 保持最初的凭据类型，流式连接也能感知令牌吊销。
 func (s *Service) RecheckSession(session Session) (Session, error) {
 	if session.IsNodeProxy {
-		return s.CheckNodeToken(session.Token, session.ClientIP)
+		checked, err := s.CheckNodeToken(session.Token, session.ClientIP)
+		if err != nil {
+			return Session{}, err
+		}
+		if effectiveRole(session.User) != "admin" {
+			checked.User.Role = session.User.Role
+			checked.User.IsSystem = false
+			checked.User.Permissions = session.User.Permissions
+			checked.User.Username = session.User.Username
+			checked.ProxyUserKey = session.ProxyUserKey
+		}
+		return checked, nil
 	}
 	if session.IsAPIToken {
 		return s.CheckAPIToken(session.Token)
@@ -254,7 +266,9 @@ func (s *Service) requestSession(c *gin.Context) Session {
 		if strings.HasPrefix(raw, apiTokenPrefix) {
 			session, _ = s.CheckAPIToken(raw)
 		} else if strings.HasPrefix(raw, NodeTokenPrefix) && c.GetHeader("X-Panel-Node-Proxy") == "1" {
-			session, _ = s.CheckNodeToken(raw, s.ClientIP(c))
+			if checked, err := s.CheckNodeToken(raw, s.ClientIP(c)); err == nil {
+				session = applyNodeProxyCaller(checked, c.Request.Header)
+			}
 		}
 	}
 	if session.Token == "" {

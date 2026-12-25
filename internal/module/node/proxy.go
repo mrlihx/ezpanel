@@ -239,9 +239,6 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		if !session.CanAccessModule("plugins") {
 			return rejectModuleRemote(c)
 		}
-		if strings.HasPrefix(reqPath, "/plugin/") && strings.Contains(reqPath, "/api/") {
-			return rejectAdminOnlyRemote(c)
-		}
 		if strings.HasPrefix(reqPath, "/api/plugins/") && (strings.HasSuffix(reqPath, "/logs") || (isWriteMethod(method) && !strings.HasSuffix(reqPath, "/ui-session"))) {
 			return rejectAdminOnlyRemote(c)
 		}
@@ -296,11 +293,17 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 	case strings.HasPrefix(reqPath, "/api/websites/") && (strings.HasSuffix(reqPath, "/rewrite") || strings.HasSuffix(reqPath, "/config") || (strings.Contains(reqPath, "/snapshots/") && strings.HasSuffix(reqPath, "/restore"))) && isWriteMethod(method),
 		reqPath == "/api/phpmyadmin/settings" && isWriteMethod(method),
 		strings.HasPrefix(reqPath, "/api/db/postgresql/") && strings.HasSuffix(reqPath, "/query") && isWriteMethod(method),
-		strings.HasPrefix(reqPath, "/api/domains/providers/") && reqPath != "/api/domains/providers/types",
+		strings.HasPrefix(reqPath, "/api/db/sqlite/files/") && strings.HasSuffix(reqPath, "/query") && isWriteMethod(method),
+		(reqPath == "/api/domains/providers" && isWriteMethod(method)) || (strings.HasPrefix(reqPath, "/api/domains/providers/") && reqPath != "/api/domains/providers/types"),
 		strings.HasPrefix(reqPath, "/api/certificates/") && (strings.HasSuffix(reqPath, "/download") || (isWriteMethod(method) && (strings.HasPrefix(reqPath, "/api/certificates/orders") || strings.HasPrefix(reqPath, "/api/certificates/brands")))),
-		reqPath == "/api/software/cloudflared/config" && isWriteMethod(method),
-		strings.HasPrefix(reqPath, "/api/software/tailscale/") && isWriteMethod(method),
+		strings.HasPrefix(reqPath, "/api/software/") && (isWriteMethod(method) && reqPath != "/api/software/check-updates" || strings.HasSuffix(reqPath, "/password")),
+		reqPath == "/api/waf/trusted-proxies" || strings.HasPrefix(reqPath, "/api/waf/trusted-proxies/"),
 		reqPath == "/api/waf/cdn-origins" || strings.HasPrefix(reqPath, "/api/waf/cdn-origins/"),
+		(reqPath == "/api/waf/config" || reqPath == "/api/waf/config/reset" || reqPath == "/api/waf/config/import" || reqPath == "/api/waf/engine/sync" || reqPath == "/api/waf/events") && isWriteMethod(method),
+		strings.HasPrefix(reqPath, "/api/waf/lists/deny_ip") && isWriteMethod(method),
+		strings.HasPrefix(reqPath, "/api/waf/bans/") && strings.HasSuffix(reqPath, "/firewall") && isWriteMethod(method),
+		reqPath == "/api/oplogs/clear" || (strings.HasPrefix(reqPath, "/api/logs/") && method == http.MethodDelete),
+		strings.HasPrefix(reqPath, "/api/toolbox/") && isWriteMethod(method) && reqPath != "/api/toolbox/dns/test" && reqPath != "/api/toolbox/mirrors/test" && reqPath != "/api/toolbox/cleanup/large-files",
 		strings.HasPrefix(reqPath, "/api/toolbox/monitor") && (isWriteMethod(method) || strings.HasSuffix(reqPath, "/report")):
 		return rejectAdminOnlyRemote(c)
 	}
@@ -557,6 +560,7 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 
 	reqPath := c.Request.URL.Path
 	method := c.Request.Method
+	session := auth.Current(c)
 	mysqlReplication := isMySQLReplicationPath(reqPath)
 	locale := localize.FromRequest(c.Request)
 	acceptLang := c.GetHeader("Accept-Language")
@@ -610,6 +614,7 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 					lower == "x-panel-node",
 					lower == "x-panel-activity",
 					lower == "x-panel-proxy-origin",
+					strings.HasPrefix(lower, "x-panel-proxy-"),
 					strings.HasPrefix(lower, "x-forwarded-"):
 					out.Header.Del(name)
 				}
@@ -626,6 +631,12 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 			}
 			if token != "" {
 				out.Header.Set("Authorization", "Bearer "+token)
+			}
+			if session.Token != "" {
+				out.Header.Set(auth.NodeProxyRoleHeader, session.EffectiveRole())
+				out.Header.Set(auth.NodeProxyPermissionsHeader, session.EffectivePermissions())
+				out.Header.Set(auth.NodeProxyUserHeader, session.User.Username)
+				out.Header.Set(auth.NodeProxyUserIDHeader, strconv.FormatUint(uint64(session.User.ID), 10))
 			}
 			out.Header.Set("X-Panel-Request", "1")
 			out.Header.Set("X-Panel-Node-Proxy", "1")
@@ -896,6 +907,12 @@ func (m *Module) proxyWebSocket(c *gin.Context, target Node, targetURL *url.URL,
 	dialHeader.Set("Authorization", "Bearer "+token)
 	dialHeader.Set("X-Panel-Request", "1")
 	dialHeader.Set("X-Panel-Node-Proxy", "1")
+	if session.Token != "" {
+		dialHeader.Set(auth.NodeProxyRoleHeader, session.EffectiveRole())
+		dialHeader.Set(auth.NodeProxyPermissionsHeader, session.EffectivePermissions())
+		dialHeader.Set(auth.NodeProxyUserHeader, session.User.Username)
+		dialHeader.Set(auth.NodeProxyUserIDHeader, strconv.FormatUint(uint64(session.User.ID), 10))
+	}
 	if lang := c.GetHeader("Accept-Language"); lang != "" {
 		dialHeader.Set("Accept-Language", lang)
 	}

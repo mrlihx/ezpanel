@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -138,7 +139,14 @@ var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[
 var forbiddenExecPattern = regexp.MustCompile(`^(ba|da|z|k|fi|c|tc)?sh$|^(python[0-9.]*|node|perl|ruby|php[0-9.]*|lua[0-9.]*|env|sudo|su|xargs|busybox|find|awk|gawk|sed|make|nohup|setsid|systemd-run|tar|git|rsync|ssh|scp|sftp|docker|podman|systemctl|chmod|chown|cp|mv|rm|dd|tee|curl|wget|gcc|cc|clang|go|java|unzip|7z|7za|7zz|socat|nc|ncat|crontab|at)$`)
 
 func hasPrivilegedPluginPermission(perms []string) bool {
+	return hasEffectivePrivilegedPluginPermission(perms, nil)
+}
+
+func hasEffectivePrivilegedPluginPermission(perms, disabled []string) bool {
 	for _, perm := range perms {
+		if len(disabled) > 0 && slices.Contains(disabled, perm) {
+			continue
+		}
 		switch perm {
 		case "exec.run", "fs.write", "credentials.read", "databases.restore", "compose.deploy", "websites.write", "docker.write":
 			return true

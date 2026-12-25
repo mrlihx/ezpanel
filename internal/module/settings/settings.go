@@ -157,10 +157,14 @@ func (m *Module) read(c *gin.Context) {
 	policy := m.auth.SecurityPolicy()
 	session := auth.Current(c)
 	user := session.User
-	groups := m.readMenuGroups(user)
+	groups := m.readSessionMenuGroups(session)
 	c.Header("Cache-Control", "no-store")
-	data := gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readHiddenMenus(user), "menuOrder": m.readMenuOrder(user, groups), "menuGroups": groups, "username": user.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": s.Entry, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML}
-	if !session.IsAPIToken && user.Role == "admin" && s.TLSKey != "" {
+	entryValue := ""
+	if session.IsAdminSession() {
+		entryValue = s.Entry
+	}
+	data := gin.H{"alias": s.Alias, "idleMinutes": s.IdleMinutes, "siteRoot": s.SiteRoot, "backupRoot": s.BackupRoot, "geoIpSource": s.GeoIPSource, "hiddenMenus": m.readSessionHiddenMenus(session), "menuOrder": m.readSessionMenuOrder(session, groups), "menuGroups": groups, "username": user.Username, "boundDomain": s.BoundDomain, "sslEnabled": s.TLSCert != "", "certificate": cert, "certificateId": s.PanelCertificateID, "certificateInfo": certificateInfo, "keyConfigured": s.TLSKey != "", "publicUrl": s.PublicURL, "port": s.Port, "entry": entryValue, "userAgentEnabled": policy.UserAgentEnabled, "userAgentAllow": policy.UserAgentAllow, "unauthStatus": policy.UnauthStatus, "unauthHtml": policy.UnauthHTML}
+	if session.IsAdminSession() && s.TLSKey != "" {
 		if keyData, err := os.ReadFile(s.TLSKey); err == nil {
 			data["privateKey"] = privateKeyPEM(keyData)
 		}
@@ -207,6 +211,104 @@ func normalizeMenuGroupIcon(id, icon string) string {
 
 func accountMenuKey(key string, user store.User) string {
 	return key + "." + strconv.FormatUint(uint64(user.ID), 10)
+}
+
+func sessionMenuKey(key string, session auth.Session) string {
+	if session.ProxyUserKey != "" {
+		return key + "." + session.ProxyUserKey
+	}
+	return accountMenuKey(key, session.User)
+}
+
+func (m *Module) readSessionMenuSetting(session auth.Session, key string) string {
+	if session.ProxyUserKey == "" {
+		return m.readMenuSetting(session.User, key)
+	}
+	if m.db == nil {
+		return ""
+	}
+	var row store.Setting
+	if err := m.db.First(&row, "key = ?", sessionMenuKey(key, session)).Error; err != nil {
+		return ""
+	}
+	return row.Value
+}
+
+func (m *Module) readSessionMenuGroups(session auth.Session) []MenuGroup {
+	if session.ProxyUserKey == "" {
+		return m.readMenuGroups(session.User)
+	}
+	var raw []MenuGroup
+	if err := json.Unmarshal([]byte(m.readSessionMenuSetting(session, menuGroupsSettingKey)), &raw); err != nil {
+		return []MenuGroup{}
+	}
+	out := make([]MenuGroup, 0, len(raw))
+	seenGroups := make(map[string]bool, len(raw))
+	seenItems := make(map[string]bool)
+	for _, g := range raw {
+		id := strings.TrimSpace(g.ID)
+		title := strings.TrimSpace(g.Title)
+		if !menuGroupIDPattern.MatchString(id) || seenGroups[id] {
+			continue
+		}
+		if titleLen := utf8.RuneCountInString(title); titleLen == 0 || titleLen > 20 {
+			continue
+		}
+		seenGroups[id] = true
+		items := make([]string, 0, len(g.Items))
+		for _, item := range g.Items {
+			if validGroupableMenuKey(item) && !seenItems[item] {
+				seenItems[item] = true
+				items = append(items, item)
+			}
+		}
+		out = append(out, MenuGroup{
+			ID:    id,
+			Title: title,
+			Icon:  normalizeMenuGroupIcon(id, strings.TrimSpace(g.Icon)),
+			Items: items,
+		})
+	}
+	return out
+}
+
+func (m *Module) readSessionHiddenMenus(session auth.Session) []string {
+	if session.ProxyUserKey == "" {
+		return m.readHiddenMenus(session.User)
+	}
+	var raw []string
+	if err := json.Unmarshal([]byte(m.readSessionMenuSetting(session, hiddenMenusSettingKey)), &raw); err != nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(raw))
+	for _, key := range raw {
+		if validHideableMenuKey(key) && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+func (m *Module) readSessionMenuOrder(session auth.Session, groups []MenuGroup) []string {
+	if session.ProxyUserKey == "" {
+		return m.readMenuOrder(session.User, groups)
+	}
+	validGroups := make(map[string]bool, len(groups)+1)
+	validGroups[menuGroupKeyPrefix+"extensions"] = true
+	for _, g := range groups {
+		validGroups[menuGroupKeyPrefix+g.ID] = true
+	}
+	var raw []string
+	if err := json.Unmarshal([]byte(m.readSessionMenuSetting(session, menuOrderSettingKey)), &raw); err != nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(raw))
+	for _, key := range raw {
+		if (validGroupableMenuKey(key) || validGroups[key]) && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 func (m *Module) readMenuSetting(user store.User, key string) string {
@@ -293,7 +395,7 @@ func (m *Module) menus(c *gin.Context) {
 	if !auth.RequireInteractiveSession(c) {
 		return
 	}
-	user := auth.Current(c).User
+	session := auth.Current(c)
 	var in struct {
 		HiddenMenus []string    `json:"hiddenMenus"`
 		MenuOrder   []string    `json:"menuOrder"`
@@ -371,7 +473,7 @@ func (m *Module) menus(c *gin.Context) {
 	if in.MenuOrder != nil {
 		activeGroups := cleanGroups
 		if in.MenuGroups == nil {
-			activeGroups = m.readMenuGroups(user)
+			activeGroups = m.readSessionMenuGroups(session)
 		}
 		validGroupKeys := make(map[string]bool, len(activeGroups)+1)
 		validGroupKeys[menuGroupKeyPrefix+"extensions"] = true
@@ -396,7 +498,7 @@ func (m *Module) menus(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			return tx.Save(&store.Setting{Key: accountMenuKey(key, user), Value: string(encoded)}).Error
+			return tx.Save(&store.Setting{Key: sessionMenuKey(key, session), Value: string(encoded)}).Error
 		}
 		if in.HiddenMenus != nil {
 			if err := saveJSON(hiddenMenusSettingKey, cleanHidden); err != nil {
@@ -523,6 +625,11 @@ func (m *Module) account(c *gin.Context) {
 		}
 		if saved.RowsAffected != 1 {
 			return auth.ErrCredentials
+		}
+		if in.NewPassword != "" {
+			if err := tx.Where("user_id = ?", user.ID).Delete(&store.APIToken{}).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Where("user_id = ?", user.ID).Delete(&store.AuthSession{}).Error
 	})
@@ -768,7 +875,13 @@ func (m *Module) network(c *gin.Context) {
 			return
 		}
 	} else if loginRequired {
-		if e = m.db.Model(&store.User{}).Where("id > 0").Update("auth_version", gorm.Expr("auth_version + 1")).Error; e != nil {
+		e = m.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&store.User{}).Where("id > 0").Update("auth_version", gorm.Expr("auth_version + 1")).Error; err != nil {
+				return err
+			}
+			return tx.Where("user_id > 0").Delete(&store.AuthSession{}).Error
+		})
+		if e != nil {
 			restoreNetwork(localize.Error("error.could_not_refresh_panel_login_session"))
 			return
 		}

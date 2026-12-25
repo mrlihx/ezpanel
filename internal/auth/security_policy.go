@@ -153,9 +153,6 @@ func (s *Service) ApplySecurityPolicy(ctx context.Context, currentUA string, pol
 				if err := tx.Model(&store.User{}).Where("id > 0").Update("auth_version", gorm.Expr("auth_version + 1")).Error; err != nil {
 					return err
 				}
-				if err := tx.Where("user_id > 0").Delete(&store.APIToken{}).Error; err != nil {
-					return err
-				}
 				return tx.Where("user_id > 0").Delete(&store.AuthSession{}).Error
 			}
 			return nil

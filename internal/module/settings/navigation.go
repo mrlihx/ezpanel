@@ -71,7 +71,11 @@ func validNavigation(section, value string) bool {
 }
 
 func (m *Module) navigation(c *gin.Context) {
-	prefix := fmt.Sprintf("navigation.%d.", auth.Current(c).User.ID)
+	session := auth.Current(c)
+	prefix := fmt.Sprintf("navigation.%d.", session.User.ID)
+	if session.ProxyUserKey != "" {
+		prefix = "navigation." + session.ProxyUserKey + "."
+	}
 	if c.Request.Method == "GET" {
 		var rows []store.Setting
 		if err := m.db.Where("key LIKE ?", prefix+"%").Find(&rows).Error; err != nil {

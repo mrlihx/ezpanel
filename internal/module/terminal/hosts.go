@@ -43,13 +43,16 @@ type hostCredential struct {
 
 var dnsAddress = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$`)
 
-func hostPrefix(userID uint) string {
-	return fmt.Sprintf("terminal.host.%d.", userID)
+func hostPrefix(session auth.Session) string {
+	if session.ProxyUserKey != "" {
+		return "terminal.host." + session.ProxyUserKey + "."
+	}
+	return fmt.Sprintf("terminal.host.%d.", session.User.ID)
 }
 
 func (m *Module) listHosts(c *gin.Context) {
 	var settings []store.Setting
-	if err := m.db.WithContext(c.Request.Context()).Where("key LIKE ?", hostPrefix(auth.Current(c).User.ID)+"%").Find(&settings).Error; err != nil {
+	if err := m.db.WithContext(c.Request.Context()).Where("key LIKE ?", hostPrefix(auth.Current(c))+"%").Find(&settings).Error; err != nil {
 		response.Fail(c, response.Internal, "")
 		return
 	}
@@ -118,7 +121,7 @@ func (m *Module) saveHost(c *gin.Context) {
 	}
 
 	db := m.db.WithContext(c.Request.Context())
-	prefix := hostPrefix(auth.Current(c).User.ID)
+	prefix := hostPrefix(auth.Current(c))
 	var previous savedHost
 	var previousValue string
 	var err error
@@ -189,7 +192,7 @@ func (m *Module) saveHost(c *gin.Context) {
 
 func (m *Module) deleteHost(c *gin.Context) {
 	id := c.Param("id")
-	result := m.db.WithContext(c.Request.Context()).Delete(&store.Setting{Key: hostPrefix(auth.Current(c).User.ID) + id})
+	result := m.db.WithContext(c.Request.Context()).Delete(&store.Setting{Key: hostPrefix(auth.Current(c)) + id})
 	if result.Error != nil {
 		hostFailure(c, result.Error)
 		return

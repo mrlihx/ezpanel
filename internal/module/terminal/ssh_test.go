@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 	"golang.org/x/crypto/ssh"
@@ -82,16 +83,20 @@ func TestSSHRequiresConfirmationBeforeAuthentication(t *testing.T) {
 		ID: "fixture", Name: "SSH fixture", Address: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
 		Username: "fixture", AuthType: "password", Fingerprint: "SHA256:previous",
 	}, Secret: secret}
-	key := hostPrefix(1) + host.ID
+	caller := auth.Session{User: store.User{ID: 1}}
+	key := hostPrefix(caller) + host.ID
 	raw, _ := json.Marshal(host)
 	if err := db.Create(&store.Setting{Key: key, Value: string(raw)}).Error; err != nil {
 		t.Fatal(err)
+	}
+	if proxied := hostPrefix(auth.Session{User: store.User{ID: 1}, ProxyUserKey: "proxy:7"}); proxied == hostPrefix(caller) {
+		t.Fatalf("proxied hostPrefix %q must be isolated from local admin %q", proxied, hostPrefix(caller))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
 	declined := errors.New("declined")
-	_, err = m.startSSH(ctx, 1, host.ID, 80, 24, func(prompt hostKeyPrompt) error {
+	_, err = m.startSSH(ctx, caller, host.ID, 80, 24, func(prompt hostKeyPrompt) error {
 		if prompt.Fingerprint != fingerprint || prompt.Previous != host.Fingerprint {
 			return errors.New("unexpected host fingerprint")
 		}
@@ -100,7 +105,7 @@ func TestSSHRequiresConfirmationBeforeAuthentication(t *testing.T) {
 	if !errors.Is(err, declined) || authenticated.Load() != 0 {
 		t.Fatalf("declined fingerprint: auth attempts %d, err %v", authenticated.Load(), err)
 	}
-	terminal, err := m.startSSH(ctx, 1, host.ID, 80, 24, func(prompt hostKeyPrompt) error {
+	terminal, err := m.startSSH(ctx, caller, host.ID, 80, 24, func(prompt hostKeyPrompt) error {
 		if authenticated.Load() != 0 || prompt.Fingerprint != fingerprint {
 			return errors.New("unexpected authentication or fingerprint")
 		}

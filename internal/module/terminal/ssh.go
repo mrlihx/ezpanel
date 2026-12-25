@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"golang.org/x/crypto/ssh"
@@ -26,9 +27,9 @@ type hostKeyPrompt struct {
 	Previous    string `json:"previous,omitempty"`
 }
 
-func (m *Module) startSSH(ctx context.Context, userID uint, id string, cols, rows int, confirm func(hostKeyPrompt) error) (terminalIO, error) {
+func (m *Module) startSSH(ctx context.Context, caller auth.Session, id string, cols, rows int, confirm func(hostKeyPrompt) error) (terminalIO, error) {
 	var terminal terminalIO
-	hostKey := hostPrefix(userID) + id
+	hostKey := hostPrefix(caller) + id
 	db := m.db.WithContext(ctx)
 	host, original, err := loadHost(db, hostKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {

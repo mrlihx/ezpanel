@@ -106,6 +106,10 @@ func hasModulePermission(perms, module string) bool {
 	return perms == "*" || slices.Contains(strings.Split(perms, ","), module)
 }
 
+func (s Session) EffectiveRole() string { return effectiveRole(s.User) }
+
+func (s Session) EffectivePermissions() string { return effectivePermissions(s.User) }
+
 func (s Session) IsAdminSession() bool {
 	return s.Token != "" && s.User.ID != 0 && !s.User.Disabled && !s.IsAPIToken && effectiveRole(s.User) == "admin"
 }

@@ -140,7 +140,8 @@ func (m *Module) proxy(c *gin.Context) {
 			}
 		}
 	}()
-	if !session.IsAdminSession() && hasPrivilegedPluginPermission(manifest.Permissions) {
+	grant, _ := m.grant(p.ID)
+	if !session.IsAdminSession() && hasEffectivePrivilegedPluginPermission(manifest.Permissions, grant.DisabledPermissions) {
 		response.FailEvent(c, response.Forbidden, "api.only_administrators_can_operate")
 		return
 	}

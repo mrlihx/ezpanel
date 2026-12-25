@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,9 +18,42 @@ import (
 )
 
 const (
-	NodeTokenPrefix     = "eznode_"
-	NodeAgentSettingKey = "panel.node_agent"
+	NodeTokenPrefix            = "eznode_"
+	NodeAgentSettingKey        = "panel.node_agent"
+	NodeProxyRoleHeader        = "X-Panel-Proxy-Role"
+	NodeProxyPermissionsHeader = "X-Panel-Proxy-Permissions"
+	NodeProxyUserHeader        = "X-Panel-Proxy-User"
+	NodeProxyUserIDHeader      = "X-Panel-Proxy-User-Id"
 )
+
+func applyNodeProxyCaller(session Session, hdr http.Header) Session {
+	if !session.IsNodeProxy || hdr == nil {
+		return session
+	}
+	role := strings.ToLower(strings.TrimSpace(hdr.Get(NodeProxyRoleHeader)))
+	if role == "" || role == "admin" {
+		return session
+	}
+	session.User.Role = "user"
+	session.User.IsSystem = false
+	perms, err := normalizePermissions(hdr.Get(NodeProxyPermissionsHeader))
+	if err != nil || perms == "*" {
+		perms = ""
+	}
+	session.User.Permissions = perms
+	if uname := strings.TrimSpace(hdr.Get(NodeProxyUserHeader)); usernamePattern.MatchString(uname) {
+		session.User.Username = uname
+	}
+	uidRaw := strings.TrimSpace(hdr.Get(NodeProxyUserIDHeader))
+	if uid, err := strconv.ParseUint(uidRaw, 10, 64); err == nil && uid > 0 {
+		session.ProxyUserKey = "proxy:" + strconv.FormatUint(uid, 10)
+	} else if session.User.Username != "" {
+		session.ProxyUserKey = "proxy:" + session.User.Username
+	} else {
+		session.ProxyUserKey = "proxy:user"
+	}
+	return session
+}
 
 type NodeAgentConfig struct {
 	Enabled     bool       `json:"enabled"`

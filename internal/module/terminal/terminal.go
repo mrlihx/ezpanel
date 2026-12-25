@@ -217,7 +217,7 @@ func (m *Module) socket(c *gin.Context) {
 	}
 	var terminal terminalIO
 	if hostID != "" {
-		terminal, err = m.startSSH(ctx, session.User.ID, hostID, cols, rows, func(prompt hostKeyPrompt) error {
+		terminal, err = m.startSSH(ctx, session, hostID, cols, rows, func(prompt hostKeyPrompt) error {
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := conn.WriteJSON(prompt); err != nil {
 				return localize.Error("error.could_not_send_ssh_fingerprint_confirmation")

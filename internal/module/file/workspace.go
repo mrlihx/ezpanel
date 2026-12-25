@@ -25,9 +25,16 @@ type fileWorkspace struct {
 	Active string         `json:"active"`
 }
 
+func workspaceSettingKey(session auth.Session) string {
+	if session.ProxyUserKey != "" {
+		return "files.workspace." + session.ProxyUserKey
+	}
+	return fmt.Sprintf("files.workspace.%d", session.User.ID)
+}
+
 func (m *Module) workspace(c *gin.Context) {
 	var setting store.Setting
-	key := fmt.Sprintf("files.workspace.%d", auth.Current(c).User.ID)
+	key := workspaceSettingKey(auth.Current(c))
 	err := m.db.Where("key = ?", key).First(&setting).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.OK(c, fileWorkspace{Tabs: []directoryTab{{ID: "1", Path: "/"}}, Active: "1"})
@@ -69,7 +76,7 @@ func (m *Module) saveWorkspace(c *gin.Context) {
 		response.FailEvent(c, response.System, "api.failed_to_save_file_workspace")
 		return
 	}
-	key := fmt.Sprintf("files.workspace.%d", auth.Current(c).User.ID)
+	key := workspaceSettingKey(auth.Current(c))
 	err = m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&store.Setting{Key: key, Value: string(data)}).Error
 	if err != nil {
 		response.FailEvent(c, response.System, "api.failed_to_save_file_workspace")

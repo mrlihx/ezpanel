@@ -1682,3 +1682,105 @@ func TestDeleteManagedMySQLReplicationMatchesPrimaryAndAccount(t *testing.T) {
 		t.Fatalf("cleanup = %v, want %v", deletes, want)
 	}
 }
+
+func TestNodeProxyPropagatesNonAdminRoleAndIsolatesSensitiveData(t *testing.T) {
+	agent := setupPanelEnv(t, func(_ *gin.Engine, g *gin.RouterGroup) {
+		g.GET("/api/settings", func(c *gin.Context) {
+			session := auth.Current(c)
+			response.OK(c, gin.H{
+				"role":         session.EffectiveRole(),
+				"permissions":  session.EffectivePermissions(),
+				"isAdmin":      session.IsAdminSession(),
+				"proxyUserKey": session.ProxyUserKey,
+			})
+		})
+	})
+	ts := httptest.NewServer(agent.srv)
+	t.Cleanup(ts.Close)
+
+	rot := doJSON(t, agent.srv, http.MethodPost, agent.origin+"/api/node-agent/token/rotate", map[string]any{}, agent.cookie, nil)
+	if rot.Code != http.StatusOK {
+		t.Fatalf("rotate failed: %d %s", rot.Code, rot.Body.String())
+	}
+	var rotateResp struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rot.Body.Bytes(), &rotateResp); err != nil {
+		t.Fatal(err)
+	}
+
+	master := setupPanelEnv(t, nil)
+	tokenEnc, err := store.Encrypt(master.cfg.Current().AESKey, rotateResp.Data.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedNode := Node{
+		ID:       store.ID(),
+		Name:     "worker-1",
+		Endpoint: ts.URL,
+		TokenEnc: tokenEnc,
+		TLSMode:  TLSModeSystem,
+	}
+	if err := master.db.Create(&managedNode).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	hash, _ := bcrypt.GenerateFromPassword([]byte("SubUserPass123"), bcrypt.MinCost)
+	subUser := store.User{
+		Username:     "operator1",
+		PasswordHash: string(hash),
+		AuthVersion:  1,
+		Role:         "user",
+		Permissions:  "node,settings,waf",
+	}
+	if err := master.db.Create(&subUser).Error; err != nil {
+		t.Fatal(err)
+	}
+	subToken, err := master.authSvc.Issue(subUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subCookie := &http.Cookie{Name: "panel_token", Value: subToken}
+
+	// Without NodeGrant -> denied (403).
+	ungranted := doJSON(t, master.srv, http.MethodGet, master.origin+"/api/settings?_node="+managedNode.ID, nil, subCookie, nil)
+	if ungranted.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 before granting node access, got %d", ungranted.Code)
+	}
+
+	if err := master.db.Create(&NodeGrant{UserID: subUser.ID, NodeID: managedNode.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	res := doJSON(t, master.srv, http.MethodGet, master.origin+"/api/settings?_node="+managedNode.ID, nil, subCookie, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200 on proxied /api/settings, got %d: %s", res.Code, res.Body.String())
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			Role         string `json:"role"`
+			Permissions  string `json:"permissions"`
+			IsAdmin      bool   `json:"isAdmin"`
+			ProxyUserKey string `json:"proxyUserKey"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Data.Role != "user" || env.Data.IsAdmin || env.Data.ProxyUserKey == "" || !strings.Contains(env.Data.Permissions, "settings") {
+		t.Fatalf("expected remote node to enforce non-admin role with isolated ProxyUserKey, got %+v", env.Data)
+	}
+
+	wafBlocked := doJSON(t, master.srv, http.MethodPut, master.origin+"/api/waf/trusted-proxies?_node="+managedNode.ID, gin.H{"cidrs": []string{"127.0.0.1/32"}}, subCookie, nil)
+	if wafBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected non-admin PUT /api/waf/trusted-proxies via node proxy to return 403, got %d: %s", wafBlocked.Code, wafBlocked.Body.String())
+	}
+
+	noPermBlocked := doJSON(t, master.srv, http.MethodGet, master.origin+"/api/websites?_node="+managedNode.ID, nil, subCookie, nil)
+	if noPermBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected non-admin without website permission via node proxy to return 403, got %d: %s", noPermBlocked.Code, noPermBlocked.Body.String())
+	}
+}
