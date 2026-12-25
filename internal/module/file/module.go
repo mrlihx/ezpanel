@@ -1,7 +1,9 @@
 package file
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
@@ -62,9 +64,94 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (
 	}
 	return m, nil
 }
+func isNonAdminRestrictedPath(raw string) bool {
+	if !filepath.IsAbs(raw) {
+		return false
+	}
+	clean := filepath.Clean(raw)
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		// 若目标尚不存在，尝试解析最近的已存在父目录。
+		cur := clean
+		for {
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				resolved = clean
+				break
+			}
+			if r, perr := filepath.EvalSymlinks(parent); perr == nil {
+				rel, rerr := filepath.Rel(parent, clean)
+				if rerr == nil {
+					resolved = filepath.Join(r, rel)
+				} else {
+					resolved = clean
+				}
+				break
+			}
+			cur = parent
+		}
+	}
+	for _, root := range []string{"/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/run", "/var/run", "/var/lib/docker", "/var/lib/containerd", "/private/etc", "/private/var/run"} {
+		if pathsafe.Contains(root, resolved) || pathsafe.Contains(root, clean) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkJSONPaths(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return isNonAdminRestrictedPath(x)
+	case []any:
+		for _, item := range x {
+			if checkJSONPaths(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, val := range x {
+			if checkJSONPaths(val) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *Module) guardNonAdminSystemPaths(c *gin.Context) {
+	if auth.Current(c).IsAdminSession() {
+		c.Next()
+		return
+	}
+	for _, vals := range c.Request.URL.Query() {
+		for _, v := range vals {
+			if isNonAdminRestrictedPath(v) {
+				fail(c, pathsafe.ErrProtected)
+				c.Abort()
+				return
+			}
+		}
+	}
+	ct := strings.ToLower(c.GetHeader("Content-Type"))
+	if strings.Contains(ct, "application/json") && c.Request.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4<<20))
+		c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+		if err == nil && len(raw) > 0 {
+			var payload any
+			if json.Unmarshal(raw, &payload) == nil && checkJSONPaths(payload) {
+				fail(c, pathsafe.ErrProtected)
+				c.Abort()
+				return
+			}
+		}
+	}
+	c.Next()
+}
+
 func (m *Module) Name() string { return "file" }
 func (m *Module) Routes(g *gin.RouterGroup) {
-	r := g.Group("/api/files", func(c *gin.Context) { auth.RequireFileSession(c) })
+	r := g.Group("/api/files", func(c *gin.Context) { auth.RequireFileSession(c) }, m.guardNonAdminSystemPaths)
 	m.webDAVRoutes(r)
 	r.Use(m.streamSession)
 	r.GET("/list", m.list)

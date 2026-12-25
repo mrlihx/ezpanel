@@ -138,7 +138,7 @@ func (m *Module) remote(c *gin.Context) {
 		if err := os.Chmod(target, 0755); err != nil {
 			return err
 		}
-		args := []string{"-c", "umask 022; exec \"$@\"", "ezpanel-git", git, "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "clone"}
+		args := []string{"-c", "umask 022; exec \"$@\"", "ezpanel-git", git, "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "-c", "http.followRedirects=false", "clone"}
 		if in.Branch != "" {
 			args = append(args, "--branch", in.Branch)
 		}

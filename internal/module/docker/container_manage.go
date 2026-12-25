@@ -75,7 +75,7 @@ func containerMounts(installDir string, input []containerMountInput) ([]map[stri
 		}
 		if v.Type == "bind" {
 			cleanSrc := path.Clean(v.Source)
-			if cleanSrc == "/" || cleanSrc == "/var/run/docker.sock" || cleanSrc == "/run/docker.sock" {
+			if cleanSrc == "/" || pathsafe.Contains(cleanSrc, "/var/run/docker.sock") || pathsafe.Contains(cleanSrc, "/run/docker.sock") {
 				return nil, pathsafe.ErrProtected
 			}
 			if policy != nil {

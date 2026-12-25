@@ -20,6 +20,7 @@ import (
 
 	"ezpanel/internal/config"
 	"ezpanel/internal/localize"
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/store"
 	"github.com/jlaffaye/ftp"
 	"github.com/pkg/sftp"
@@ -75,8 +76,10 @@ func (target channelTarget) address(defaultPort string) string {
 }
 
 func backupDial(ctx context.Context, network, address string) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	conn, err := dialer.DialContext(ctx, network, address)
+	dial := pathsafe.NewSSRFDialContext(pathsafe.SSRFOptions{
+		DialTimeout: 10 * time.Second,
+	})
+	conn, err := dial(ctx, network, address)
 	if err == nil {
 		context.AfterFunc(ctx, func() { _ = conn.Close() })
 	}

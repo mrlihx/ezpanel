@@ -473,6 +473,8 @@ func parseSevenZipList(output io.Reader, maxEntries int, maxBytes int64) error {
 			}
 		} else if rawSym, ok := strings.CutPrefix(line, "Symbolic Link = "); ok && strings.TrimSpace(rawSym) != "" {
 			return errArchiveSpecial
+		} else if rawHard, ok := strings.CutPrefix(line, "Hard Link = "); ok && strings.TrimSpace(rawHard) != "" {
+			return errArchiveSpecial
 		} else if rawAttr, ok := strings.CutPrefix(line, "Attributes = "); ok {
 			attr := strings.TrimSpace(rawAttr)
 			if strings.ContainsAny(attr, "Ll") {
