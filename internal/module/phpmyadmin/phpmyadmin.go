@@ -70,6 +70,9 @@ func (m *Module) settings(c *gin.Context) {
 		response.OK(c, gin.H{"phpVersion": m.cfg.Current().PHPMyAdminPHPVersion, "versions": versions})
 		return
 	}
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		PHPVersion string `json:"phpVersion"`
 	}
@@ -440,6 +443,12 @@ func (w *cgiResponse) Write(p []byte) (int, error) {
 		for _, value := range values {
 			w.ctx.Writer.Header().Add(key, value)
 		}
+	}
+	w.ctx.Header("X-Content-Type-Options", "nosniff")
+	w.ctx.Header("X-Frame-Options", "SAMEORIGIN")
+	w.ctx.Header("Referrer-Policy", "no-referrer")
+	if w.ctx.Writer.Header().Get("Content-Security-Policy") == "" {
+		w.ctx.Header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'")
 	}
 	w.ctx.Status(status)
 	w.started = true

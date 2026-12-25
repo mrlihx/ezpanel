@@ -115,28 +115,45 @@ func validateRewrite(rule string) error {
 	tokens := rewriteTokens(rule)
 	depth := 0
 	directive := true
+	currentDir := ""
 	for _, token := range tokens {
 		if directive && token != "}" {
-			switch strings.ToLower(token) {
+			lower := strings.ToLower(token)
+			switch lower {
 			case "server", "http", "events", "stream", "upstream", "mail":
 				return localize.Error("error.rewrite_outer_block", token)
-			case "include", "load_module":
+			case "include", "load_module",
+				"alias", "root", "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass",
+				"perl", "perl_set", "js_content", "js_header_filter", "js_body_filter", "js_set", "js_import", "js_include":
 				return localize.Error("error.rewrite_directive", token)
 			}
+			if strings.Contains(lower, "_by_lua") || strings.HasPrefix(lower, "lua_") {
+				return localize.Error("error.rewrite_directive", token)
+			}
+			currentDir = lower
 			directive = false
+		} else if !directive && currentDir == "set" {
+			// 禁止通过 set 篡改 WAF 内部变量（如 $ezwaf_site_id）。
+			if strings.HasPrefix(strings.ToLower(strings.Trim(token, `"'`)), "$ezwaf_") {
+				return localize.Error("error.rewrite_directive", token)
+			}
+			currentDir = ""
 		}
 		switch token {
 		case "{":
 			depth++
 			directive = true
+			currentDir = ""
 		case "}":
 			depth--
 			if depth < 0 {
 				return localize.Error("error.hypocratic_static_parenthesis_does_not_match")
 			}
 			directive = true
+			currentDir = ""
 		case ";":
 			directive = true
+			currentDir = ""
 		}
 	}
 	if depth != 0 || (!directive && len(tokens) > 0) {
@@ -145,6 +162,9 @@ func validateRewrite(rule string) error {
 	return nil
 }
 func (m *Module) saveRewrite(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		Rule string `json:"rule"`
 	}
