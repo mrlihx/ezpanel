@@ -719,30 +719,44 @@ local function respond_block(cfg, rule_id)
     return respond_status(cfg, 403, nil, rule_id)
 end
 
+local function sign_challenge(secret, ip, ua, ts_str)
+    local raw = ngx.hmac_sha1(secret, ip .. "|" .. (ua or "") .. "|" .. ts_str)
+    local b64 = ngx.encode_base64(raw, true)
+    return (b64:gsub("%+", "-"):gsub("/", "_"))
+end
+
 local function verify_challenge(eff, secret, ip, ua)
     local cookie = ngx.var.cookie___ezwaf_pass
     if not cookie or cookie == "" then return false end
-    local ts_str, sig = cookie:match("^(%d+)%.([0-9a-f]+)$")
+    local ts_str, sig = cookie:match("^(%d+)%.([A-Za-z0-9_%-]+)$")
     if not ts_str or not sig then return false end
     local ts = tonumber(ts_str)
     local ttl = (eff.challenge_wl and tonumber(eff.challenge_wl.ttlSeconds)) or 1800
     if not ts or ngx.time() - ts > ttl or ts > ngx.time() + 60 then return false end
-    local expected = ngx.md5(secret .. "|" .. ip .. "|" .. (ua or "") .. "|" .. ts_str)
+    local expected = sign_challenge(secret, ip, ua, ts_str)
     return sig == expected
 end
 
 local function respond_challenge(eff, secret, ip, ua, mode)
     local ttl = (eff.challenge_wl and tonumber(eff.challenge_wl.ttlSeconds)) or 1800
     local ts_str = tostring(ngx.time())
-    local sig = ngx.md5(secret .. "|" .. ip .. "|" .. (ua or "") .. "|" .. ts_str)
+    local sig = sign_challenge(secret, ip, ua, ts_str)
     local token = ts_str .. "." .. sig
+    -- 将令牌按字节异或混淆，避免无 JS 执行能力的简单抓取器直接正则提取。
+    local key = (tonumber(ts_str) % 97) + 31
+    local codes = {}
+    for i = 1, #token do
+        codes[i] = tostring(bit.bxor(string.byte(token, i), key))
+    end
+    local js_arr = "[" .. table.concat(codes, ",") .. "]"
+    local js_build = "var _k=" .. tostring(key) .. ",_a=" .. js_arr .. ",_t='';for(var i=0;i<_a.length;i++)_t+=String.fromCharCode(_a[i]^_k);"
     ngx.status = ngx.HTTP_SERVICE_UNAVAILABLE
     ngx.header["Content-Type"] = "text/html; charset=utf-8"
     ngx.header["Cache-Control"] = "no-store"
     if mode == "human" then
-        ngx.say([[<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安全人机验证</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f7;color:#1d1d1f;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.box{background:#fff;border-radius:16px;padding:32px 36px;max-width:420px;box-shadow:0 8px 30px rgba(0,0,0,.08);text-align:center}h2{margin:0 0 10px;font-size:20px}p{margin:0 0 20px;color:#6e6e73;font-size:14px;line-height:1.6}button{background:#1677ff;color:#fff;border:0;border-radius:8px;padding:10px 24px;font-size:14px;cursor:pointer}button:hover{background:#4096ff}</style></head><body><div class="box"><h2>安全人机验证</h2><p>系统检测到当前访问需要人机校验，请点击下方按钮完成验证后继续访问。</p><button onclick="document.cookie='__ezwaf_pass=]] .. token .. [[; path=/; max-age=]] .. tostring(ttl) .. [[; SameSite=Lax';window.location.reload();">点击完成验证并继续</button></div></body></html>]])
+        ngx.say([[<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安全人机验证</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f7;color:#1d1d1f;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.box{background:#fff;border-radius:16px;padding:32px 36px;max-width:420px;box-shadow:0 8px 30px rgba(0,0,0,.08);text-align:center}h2{margin:0 0 10px;font-size:20px}p{margin:0 0 20px;color:#6e6e73;font-size:14px;line-height:1.6}button{background:#1677ff;color:#fff;border:0;border-radius:8px;padding:10px 24px;font-size:14px;cursor:pointer}button:hover{background:#4096ff}</style></head><body><div class="box"><h2>安全人机验证</h2><p>系统检测到当前访问需要人机校验，请点击下方按钮完成验证后继续访问。</p><button id="ez-verify-btn">点击完成验证并继续</button></div><script>document.getElementById('ez-verify-btn').addEventListener('click',function(){]] .. js_build .. [[document.cookie='__ezwaf_pass='+_t+'; path=/; max-age=]] .. tostring(ttl) .. [[; SameSite=Lax';window.location.reload();});</script></body></html>]])
     else
-        ngx.say([[<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>安全校验中...</title></head><body><script>document.cookie="__ezwaf_pass=]] .. token .. [[; path=/; max-age=]] .. tostring(ttl) .. [[; SameSite=Lax";window.location.reload();</script><noscript>请启用浏览器 JavaScript 以继续访问。</noscript></body></html>]])
+        ngx.say([[<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>安全校验中...</title></head><body><script>(function(){]] .. js_build .. [[document.cookie='__ezwaf_pass='+_t+'; path=/; max-age=]] .. tostring(ttl) .. [[; SameSite=Lax';window.location.reload();})();</script><noscript>请启用浏览器 JavaScript 以继续访问。</noscript></body></html>]])
     end
     return ngx.exit(ngx.HTTP_SERVICE_UNAVAILABLE)
 end
@@ -1179,8 +1193,15 @@ function _M.handle()
         end
     end
 
-    -- 7. 静态文件分流（防盗链 → 静态资源独立频控 → 静态资源直接放行）
-    local is_static_req = uri_ext ~= "" and eff.static_exts[uri_ext]
+    -- 7. 静态文件分流（仅纯静态 GET/HEAD 无动态路由前缀与无查询参数时跳过动态规则，防止 PATH_INFO/后缀绕过）
+    local lower_uri = string.lower(uri)
+    local has_dynamic_seg = string.find(lower_uri, ".php/", 1, true) ~= nil
+        or string.find(lower_uri, ".jsp/", 1, true) ~= nil
+        or string.find(lower_uri, ".asp/", 1, true) ~= nil
+        or string.find(lower_uri, ".aspx/", 1, true) ~= nil
+        or string.find(lower_uri, ".cgi/", 1, true) ~= nil
+        or string.find(lower_uri, "..", 1, true) ~= nil
+    local is_static_req = (method == "GET" or method == "HEAD") and qs == "" and not has_dynamic_seg and uri_ext ~= "" and eff.static_exts[uri_ext]
     if is_static_req then
         if eff.static_protect and eff.static_protect.enabled == true then
             if eff.static_protect.hotlinkEnabled then
@@ -1372,28 +1393,26 @@ function _M.handle()
     local is_multipart = string.find(lower_ct, "multipart/form-data", 1, true) ~= nil
     local need_post_limit = eff.http_filter and eff.http_filter.enabled == true and (tonumber(eff.http_filter.maxPostParams) or 0) > 0 and string.find(lower_ct, "application/x-www-form-urlencoded", 1, true) ~= nil
     local need_body = eff.vuln.checkBody ~= false or eff.vuln.uploadEnabled ~= false or (eff.forbidden_words and eff.forbidden_words.checkBody) or need_post_limit
+    local body_file_path = nil
     if (method == "POST" or method == "PUT" or method == "PATCH") and need_body then
-        local max_kb = tonumber(eff.vuln.maxInspectBodyKB) or 256
-        local cl = tonumber(headers["content-length"] or 0) or 0
-        if cl <= max_kb * 1024 or (is_multipart and eff.vuln.uploadEnabled ~= false) then
-            ngx.req.read_body()
-            local raw_body = ngx.req.get_body_data()
-            if (not raw_body or raw_body == "") and is_multipart then
-                local bfile = ngx.req.get_body_file()
-                if bfile then
-                    local fh = io.open(bfile, "rb")
-                    if fh then
-                        raw_body = fh:read(math.min(max_kb * 1024, 65536)) or ""
-                        fh:close()
-                    end
+        local max_bytes = (tonumber(eff.vuln.maxInspectBodyKB) or 256) * 1024
+        ngx.req.read_body()
+        local raw_body = ngx.req.get_body_data()
+        if not raw_body or raw_body == "" then
+            body_file_path = ngx.req.get_body_file()
+            if body_file_path then
+                local fh = io.open(body_file_path, "rb")
+                if fh then
+                    raw_body = fh:read(max_bytes) or ""
+                    fh:close()
                 end
             end
-            if raw_body and raw_body ~= "" then
-                if #raw_body > max_kb * 1024 then
-                    raw_body = raw_body:sub(1, max_kb * 1024)
-                end
-                body_str = raw_body
+        end
+        if raw_body and raw_body ~= "" then
+            if #raw_body > max_bytes then
+                raw_body = raw_body:sub(1, max_bytes)
             end
+            body_str = raw_body
         end
     end
 
@@ -1413,12 +1432,51 @@ function _M.handle()
         end
     end
 
-    if eff.vuln.uploadEnabled ~= false and body_str ~= "" and is_multipart then
-        for fname in body_str:gmatch('filename="([^"]+)"') do
-            local fext = fname:match("%.([A-Za-z0-9]+)$")
-            if fext and eff.upload_exts[string.lower(fext)] then
-                if trigger("upload", "upload-dangerous-ext", "恶意文件上传防御", eff.vuln.uploadAction or "block", fname, eff.vuln.uploadStatus, eff.vuln.uploadHtml) then return end
+    if eff.vuln.uploadEnabled ~= false and is_multipart and (body_str ~= "" or body_file_path) then
+        local function check_multipart_chunk(chunk)
+            local function check_fname(fname)
+                if not fname or fname == "" then return false end
+                local clean = ngx.unescape_uri(fname)
+                local fext = clean:match("%.([A-Za-z0-9]+)$")
+                if fext and eff.upload_exts[string.lower(fext)] then
+                    if trigger("upload", "upload-dangerous-ext", "恶意文件上传防御", eff.vuln.uploadAction or "block", clean, eff.vuln.uploadStatus, eff.vuln.uploadHtml) then return true end
+                end
+                return false
             end
+            for fname in chunk:gmatch('[Ff][Ii][Ll][Ee][Nn][Aa][Mm][Ee]%s*=%s*"([^"]+)"') do
+                if check_fname(fname) then return true end
+            end
+            for fname in chunk:gmatch("[Ff][Ii][Ll][Ee][Nn][Aa][Mm][Ee]%s*=%s*'([^']+)'") do
+                if check_fname(fname) then return true end
+            end
+            for fname in chunk:gmatch('[Ff][Ii][Ll][Ee][Nn][Aa][Mm][Ee]%s*=%s*([^"\'%s;]+)') do
+                if check_fname(fname) then return true end
+            end
+            for fname in chunk:gmatch("[Ff][Ii][Ll][Ee][Nn][Aa][Mm][Ee]%*%s*=%s*[^'\r\n;]*'[^'\r\n;]*'([^%s;\r\n]+)") do
+                if check_fname(fname) then return true end
+            end
+            return false
+        end
+        if body_file_path then
+            local fh = io.open(body_file_path, "rb")
+            if fh then
+                local scanned = 0
+                local tail = ""
+                while scanned < 16 * 1024 * 1024 do
+                    local chunk = fh:read(65536)
+                    if not chunk or #chunk == 0 then break end
+                    scanned = scanned + #chunk
+                    local buf = tail .. chunk
+                    if check_multipart_chunk(buf) then
+                        fh:close()
+                        return
+                    end
+                    tail = #buf > 512 and buf:sub(-512) or buf
+                end
+                fh:close()
+            end
+        elseif check_multipart_chunk(body_str) then
+            return
         end
     end
 
