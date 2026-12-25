@@ -410,6 +410,9 @@ func (s *Service) updateUserPassword(c *gin.Context) {
 			return err
 		}
 		if p.Password != "" {
+			if err := tx.Where("user_id = ?", target.ID).Delete(&store.APIToken{}).Error; err != nil {
+				return err
+			}
 			return tx.Where("user_id = ?", target.ID).Delete(&store.AuthSession{}).Error
 		}
 		return nil

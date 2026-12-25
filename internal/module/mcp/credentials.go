@@ -133,8 +133,11 @@ func hashMCPToken(token string) string {
 }
 
 func (m *Module) encryptToken(plain string) (string, error) {
-	if plain == "" || m.cfg.AESKey == "" {
-		return plain, nil
+	if plain == "" {
+		return "", nil
+	}
+	if m.cfg.AESKey == "" {
+		return "", errors.New("missing AES key for MCP token encryption")
 	}
 	enc, err := store.Encrypt(m.cfg.AESKey, plain)
 	if err != nil {
@@ -232,6 +235,68 @@ func (m *Module) recordCallLog(credID, credName, clientIP, method, toolName stri
 	m.appendMCPLog(entry)
 }
 
+const (
+	mcpAuthFailLimit  = 15
+	mcpAuthFailWindow = 5 * time.Minute
+	mcpAuthLogWindow  = time.Minute
+)
+
+func (m *Module) isAuthRateLimited(ip string) bool {
+	m.authFailMu.Lock()
+	defer m.authFailMu.Unlock()
+	if m.authFails == nil {
+		return false
+	}
+	st, ok := m.authFails[ip]
+	if !ok {
+		return false
+	}
+	if time.Since(st.windowStart) > mcpAuthFailWindow {
+		delete(m.authFails, ip)
+		return false
+	}
+	return st.count >= mcpAuthFailLimit
+}
+
+func (m *Module) recordAuthFailure(credID, credName, clientIP, errMsg string) {
+	now := time.Now()
+	shouldLog := false
+	m.authFailMu.Lock()
+	if m.authFails == nil {
+		m.authFails = make(map[string]mcpAuthFailState)
+	}
+	if len(m.authFails) > 1024 {
+		for k, v := range m.authFails {
+			if now.Sub(v.windowStart) > mcpAuthFailWindow {
+				delete(m.authFails, k)
+			}
+		}
+	}
+	st := m.authFails[clientIP]
+	if st.windowStart.IsZero() || now.Sub(st.windowStart) > mcpAuthFailWindow {
+		st = mcpAuthFailState{count: 1, windowStart: now}
+	} else {
+		st.count++
+	}
+	if st.lastLogged.IsZero() || now.Sub(st.lastLogged) >= mcpAuthLogWindow {
+		st.lastLogged = now
+		shouldLog = true
+	}
+	m.authFails[clientIP] = st
+	m.authFailMu.Unlock()
+	if shouldLog {
+		m.recordCallLog(credID, credName, clientIP, "auth", "", false, 0, errMsg)
+	}
+}
+
+func (m *Module) clearAuthFailure(ip string) {
+	m.authFailMu.Lock()
+	if m.authFails != nil {
+		delete(m.authFails, ip)
+	}
+	m.authFailMu.Unlock()
+}
+
 // authenticateCredential verifies the MCP service is enabled and validates the Bearer token
 // against the active credential records.
 func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential, bool) {
@@ -251,9 +316,18 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 		return cfg, nil, false
 	}
 
+	clientIP := c.ClientIP()
+	if m.isAuthRateLimited(clientIP) {
+		c.JSON(http.StatusTooManyRequests, rpcResponse{
+			JSONRPC: "2.0",
+			Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},
+		})
+		return cfg, nil, false
+	}
+
 	provided := extractBearerToken(c)
 	if provided == "" {
-		m.recordCallLog("", "", c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.missing_token")))
+		m.recordAuthFailure("", "", clientIP, localize.Encode(localize.New("mcp.auth.missing_token")))
 		c.JSON(http.StatusUnauthorized, rpcResponse{
 			JSONRPC: "2.0",
 			Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},
@@ -265,13 +339,14 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 	if err := m.db.Where("token_hash = ?", hashMCPToken(provided)).First(&cred).Error; err == nil {
 		storedPlain, decErr := m.decryptToken(cred.TokenEnc)
 		if decErr != nil || subtle.ConstantTimeCompare([]byte(provided), []byte(storedPlain)) != 1 {
-			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.invalid_key")))
+			m.recordAuthFailure(cred.ID, cred.Name, clientIP, localize.Encode(localize.New("mcp.auth.invalid_key")))
 			c.JSON(http.StatusUnauthorized, rpcResponse{
 				JSONRPC: "2.0",
 				Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},
 			})
 			return cfg, nil, false
 		}
+		m.clearAuthFailure(clientIP)
 		if !cred.Enabled {
 			m.recordCallLog(cred.ID, cred.Name, c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.disabled")))
 			c.JSON(http.StatusForbidden, rpcResponse{
@@ -316,7 +391,7 @@ func (m *Module) authenticateCredential(c *gin.Context) (Config, *MCPCredential,
 		return effective, &cred, true
 	}
 
-	m.recordCallLog("", "", c.ClientIP(), "auth", "", false, 0, localize.Encode(localize.New("mcp.auth.invalid_token")))
+	m.recordAuthFailure("", "", clientIP, localize.Encode(localize.New("mcp.auth.invalid_token")))
 	c.JSON(http.StatusUnauthorized, rpcResponse{
 		JSONRPC: "2.0",
 		Error:   &rpcError{Code: -32001, Message: localize.FromRequest(c.Request).Render(localize.New("mcp.rpc.unauthorized"))},

@@ -95,6 +95,14 @@ type Module struct {
 	logLoaded   bool
 	logSeq      uint
 	logMem      []MCPLog
+	authFailMu  sync.Mutex
+	authFails   map[string]mcpAuthFailState
+}
+
+type mcpAuthFailState struct {
+	count       int
+	windowStart time.Time
+	lastLogged  time.Time
 }
 
 // SetFirewallPortSync 在启动监听前接入面板管理的防火墙。
@@ -373,7 +381,7 @@ func extractBearerToken(c *gin.Context) string {
 	if len(authHeader) >= 7 && strings.EqualFold(authHeader[:7], "Bearer ") {
 		return strings.TrimSpace(authHeader[7:])
 	}
-	return strings.TrimSpace(c.Query("token"))
+	return ""
 }
 
 func (m *Module) handleMCPGet(c *gin.Context) {

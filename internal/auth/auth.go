@@ -387,13 +387,39 @@ func (s *Service) EntryGuard() gin.HandlerFunc {
 		s.abortUnauthenticated(c, policy)
 	}
 }
+func parseTrustedProxies(raw []string) []*net.IPNet {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]*net.IPNet, 0, len(raw))
+	for _, p := range raw {
+		if ip := net.ParseIP(p); ip != nil {
+			bits := 128
+			if ip.To4() != nil {
+				bits = 32
+			}
+			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+		} else if _, n, err := net.ParseCIDR(p); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (s *Service) activeProxies() []*net.IPNet {
+	if s.cfg.Current().TrustedProxies != nil {
+		return parseTrustedProxies(s.cfg.Current().TrustedProxies)
+	}
+	return s.proxies
+}
+
 func (s *Service) trusted(remote string) bool {
 	host, _, e := net.SplitHostPort(remote)
 	if e != nil {
 		return false
 	}
 	ip := net.ParseIP(host)
-	for _, n := range s.proxies {
+	for _, n := range s.activeProxies() {
 		if n.Contains(ip) {
 			return true
 		}
@@ -403,6 +429,7 @@ func (s *Service) trusted(remote string) bool {
 func (s *Service) ClientIP(c *gin.Context) string {
 	host, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
 	if s.trusted(c.Request.RemoteAddr) {
+		proxies := s.activeProxies()
 		hops := strings.Split(c.GetHeader("X-Forwarded-For"), ",")
 		for i := len(hops) - 1; i >= 0; i-- {
 			ip := net.ParseIP(strings.TrimSpace(hops[i]))
@@ -411,7 +438,7 @@ func (s *Service) ClientIP(c *gin.Context) string {
 			}
 			host = ip.String()
 			trusted := false
-			for _, n := range s.proxies {
+			for _, n := range proxies {
 				trusted = trusted || n.Contains(ip)
 			}
 			if !trusted {
@@ -763,6 +790,9 @@ func (s *Service) password(c *gin.Context) {
 	if e == nil {
 		e = s.db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Model(&u).Updates(map[string]any{"password_hash": string(h), "auth_version": gorm.Expr("auth_version + 1")}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("user_id = ?", u.ID).Delete(&store.APIToken{}).Error; err != nil {
 				return err
 			}
 			return tx.Where("user_id = ?", u.ID).Delete(&store.AuthSession{}).Error

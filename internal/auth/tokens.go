@@ -137,6 +137,19 @@ func (s *Service) createAPIToken(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.please_select_a_valid_token_permission_range")
 		return
 	}
+	if effectiveRole(u) != "admin" {
+		userPerms := effectivePermissions(u)
+		if scopes == "*" {
+			response.FailEvent(c, response.Forbidden, "api.no_access_to_the_module")
+			return
+		}
+		for _, item := range strings.Split(scopes, ",") {
+			if !hasModulePermission(userPerms, item) {
+				response.FailEvent(c, response.Forbidden, "api.no_access_to_the_module")
+				return
+			}
+		}
+	}
 	plaintext, err := generatePlainAPIToken()
 	if err != nil {
 		response.Fail(c, response.Internal, "")

@@ -66,6 +66,16 @@ func New(options Options) (*Server, error) {
 			}
 		}()
 		c.Next()
+	}, func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		reqPath := c.Request.URL.Path
+		if !strings.HasPrefix(reqPath, "/plugin-frame/") && !strings.HasPrefix(reqPath, "/api/phpmyadmin/view/") {
+			c.Header("X-Frame-Options", "DENY")
+		}
+		if c.Request.TLS != nil {
+			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		c.Next()
 	}, options.Auth.EntryGuard())
 	// API和保留路径先认证，再检查来源；登录及面板别名允许匿名。
 	router.Use(func(c *gin.Context) {

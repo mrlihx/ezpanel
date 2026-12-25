@@ -35,7 +35,12 @@ func setupTestEnv(t *testing.T) (*Module, *gin.Engine, *gorm.DB, string) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	cfg := config.Config{InstallDir: installDir, ListenAddr: "127.0.0.1", Port: 8512}
+	cfg, err := config.New(installDir)
+	if err != nil {
+		t.Fatalf("config.New: %v", err)
+	}
+	cfg.ListenAddr = "127.0.0.1"
+	cfg.Port = 8512
 	mod := New(db, cfg)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -355,13 +360,19 @@ func TestMCPAuthAndProtocol(t *testing.T) {
 		t.Fatalf("expected 401 for wrong token, got %d", rec.Code)
 	}
 
-	// GET /mcp with query token fallback -> 200
+	// GET /mcp with query token is rejected (Bearer header required) -> 401
 	rec = doJSONRequest(t, r, http.MethodGet, "/mcp?token="+cfg.Token, nil, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for GET /mcp, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for query token on GET /mcp, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	authHeader := map[string]string{"Authorization": "Bearer " + cfg.Token}
+
+	// GET /mcp with Authorization Bearer -> 200
+	rec = doJSONRequest(t, r, http.MethodGet, "/mcp", nil, authHeader)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /mcp, got %d: %s", rec.Code, rec.Body.String())
+	}
 
 	// initialize
 	rec = doJSONRequest(t, r, http.MethodPost, "/mcp", map[string]any{
