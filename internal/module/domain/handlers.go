@@ -87,6 +87,9 @@ func normalizeDomainName(raw string) string {
 	if idx := strings.IndexByte(s, '/'); idx >= 0 {
 		s = s[:idx]
 	}
+	if strings.ContainsAny(s, "\r\n\t ") {
+		return ""
+	}
 	s = strings.TrimSuffix(s, ".")
 	return s
 }
@@ -533,6 +536,7 @@ func (m *Module) getProvider(c *gin.Context) {
 	var count int64
 	_ = m.db.WithContext(c.Request.Context()).Model(&HostedDomain{}).Where("provider_id = ?", p.ID).Count(&count).Error
 	_, isPlugin := IsPluginProvider(p.Provider)
+	c.Header("Cache-Control", "no-store")
 	response.OK(c, providerDetailView{
 		providerView: providerView{
 			DNSProvider:  p,

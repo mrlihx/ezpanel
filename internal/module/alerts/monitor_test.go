@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pkgmgr"
@@ -32,6 +33,9 @@ func TestCertificateAlertDeliveryAndQuota(t *testing.T) {
 	m := New(db, cfg, pkgmgr.New(), nil)
 	m.certNotifyAfterHour = 0
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "fixture", User: store.User{ID: 1, Role: "admin"}})
+	})
 	m.Routes(router.Group(""))
 	var requests atomic.Int32
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

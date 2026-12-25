@@ -218,6 +218,10 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		if in.ClearPassword && in.Password != "" {
 			return s, localize.Error("error.could_not_fill_new_password_while_clearing")
 		}
+		if old.Password != "" && in.Password == "" && !in.ClearPassword &&
+			(s.SMTPHost != old.SMTPHost || s.SMTPPort != old.SMTPPort || s.Username != old.Username) {
+			s.Password = ""
+		}
 		if in.ClearPassword {
 			s.Password = ""
 		} else if in.Password != "" {
@@ -336,6 +340,9 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		}
 		if err := validateHTTPChannelURL(apiBase); err != nil {
 			return s, err
+		}
+		if old.BotToken != "" && strings.TrimSpace(in.BotToken) == "" && old.APIBase != "" && apiBase != old.APIBase {
+			return s, localize.Error("error.please_enter_a_valid_informant")
 		}
 		s.APIBase = apiBase
 		return s, nil
@@ -548,6 +555,9 @@ func (m *Module) setChannelEnabled(c *gin.Context) {
 }
 
 func (m *Module) clawbotQRCode(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		APIBase   string `json:"apiBase"`
 		VerifyTLS *bool  `json:"verifyTLS"`
@@ -571,6 +581,9 @@ func (m *Module) clawbotQRCode(c *gin.Context) {
 }
 
 func (m *Module) clawbotQRCodeStatus(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	qrcode := strings.TrimSpace(c.Query("qrcode"))
 	if qrcode == "" {
 		response.FailEvent(c, response.Invalid, "alert.qr_id_required")
@@ -591,6 +604,9 @@ func (m *Module) clawbotQRCodeStatus(c *gin.Context) {
 }
 
 func (m *Module) clawbotSyncSession(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		ChannelID string `json:"channelId"`
 		BotToken  string `json:"botToken"`
@@ -610,8 +626,20 @@ func (m *Module) clawbotSyncSession(c *gin.Context) {
 			}
 		}
 	}
+	apiBase := clawbotBaseURL(in.APIBase)
+	if strings.TrimSpace(in.APIBase) == "" && settings.APIBase != "" {
+		apiBase = clawbotBaseURL(settings.APIBase)
+	}
+	if err := validateHTTPChannelURL(apiBase); err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
 	botToken := strings.TrimSpace(in.BotToken)
 	if botToken == "" {
+		if settings.BotToken != "" && strings.TrimSpace(in.APIBase) != "" && apiBase != clawbotBaseURL(settings.APIBase) {
+			response.FailEvent(c, response.Invalid, "alert.bot_token_required")
+			return
+		}
 		botToken = settings.BotToken
 	}
 	if botToken == "" {
@@ -621,14 +649,6 @@ func (m *Module) clawbotSyncSession(c *gin.Context) {
 	chatID := strings.TrimSpace(in.ChatID)
 	if chatID == "" {
 		chatID = settings.ChatID
-	}
-	apiBase := clawbotBaseURL(in.APIBase)
-	if strings.TrimSpace(in.APIBase) == "" && settings.APIBase != "" {
-		apiBase = clawbotBaseURL(settings.APIBase)
-	}
-	if err := validateHTTPChannelURL(apiBase); err != nil {
-		response.FailError(c, response.Invalid, err)
-		return
 	}
 	verifyTLS := true
 	if in.VerifyTLS != nil {
@@ -707,6 +727,9 @@ func (m *Module) listChannels(c *gin.Context) {
 }
 
 func (m *Module) saveChannel(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in channelDTO
 	if !response.Bind(c, &in) {
 		return
@@ -789,6 +812,9 @@ func (m *Module) saveChannel(c *gin.Context) {
 }
 
 func (m *Module) deleteChannel(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	id := c.Param("id")
 	referenced := localize.Error("error.the_alarm_channels_are_still_used_according")
 	err := m.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
@@ -826,6 +852,9 @@ func (m *Module) deleteChannel(c *gin.Context) {
 }
 
 func (m *Module) testChannel(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var item channel
 	if err := m.db.WithContext(c.Request.Context()).First(&item, "id = ?", c.Param("id")).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

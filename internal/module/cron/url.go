@@ -141,6 +141,7 @@ func (m *Module) requestURL(parent context.Context, settings urlSettings, previe
 		DialContext: pathsafe.NewSSRFDialContext(pathsafe.SSRFOptions{
 			DialTimeout:       5 * time.Second,
 			PanelPort:         currentCfg.Port,
+			PanelOrigin:       currentCfg.PanelOrigin(""),
 			PublicURL:         currentCfg.PublicURL,
 			ExtraBlockedPorts: portsFn(),
 			InvalidAddrError:  "error.url_address_invalid",

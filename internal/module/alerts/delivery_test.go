@@ -136,7 +136,11 @@ func TestChannelSavesEncryptedConfigurationAndLogsTest(t *testing.T) {
 	request := func(method, path, body string, status int) json.RawMessage {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if method != http.MethodGet {
+			req.Header.Set("X-Test-Admin", "1")
+		}
+		router.ServeHTTP(rec, req)
 		if rec.Code != status {
 			t.Fatalf("%s %s returned %d: %s", method, path, rec.Code, rec.Body.String())
 		}

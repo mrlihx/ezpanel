@@ -35,7 +35,14 @@ func (m *Module) lookupRDAPExpiry(ctx context.Context, domainName string) (*time
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/rdap+json, application/json")
-	resp, err := m.client.Do(req)
+	client := *m.client
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || !strings.EqualFold(r.URL.Scheme, "https") {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +74,9 @@ func (m *Module) lookupRDAPExpiry(ctx context.Context, domainName string) (*time
 }
 
 func queryWHOISServer(ctx context.Context, server, query string) (string, error) {
+	if strings.ContainsAny(query, "\r\n\x00") || strings.ContainsAny(server, "\r\n\x00") {
+		return "", localize.Error("domain.invalid_domain")
+	}
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(server, "43"))
 	if err != nil {

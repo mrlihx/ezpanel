@@ -288,6 +288,15 @@ func (m *Module) probeUptimeTarget(ctx context.Context, t UptimeTarget) probeOut
 				TLSHandshakeTimeout: timeout,
 				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 			},
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return localize.Error("error.redirecting_more_than_five_times")
+				}
+				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+					return localize.Error("error.only_supports_http_or_https_addresses")
+				}
+				return nil
+			},
 		}
 		defer client.CloseIdleConnections()
 		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, t.Target, nil)
