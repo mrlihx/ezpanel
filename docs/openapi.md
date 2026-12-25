@@ -26,12 +26,22 @@ curl --fail-with-body -sS \
 
 | 模块 | 主要内容 |
 | --- | --- |
-| 网站、证书与站点监控 | 网站列表、详情、启停、证书元数据、站点监控概览 |
+| 网站、域名、证书与站点监控 | 网站列表、详情、启停、托管域名列表、证书元数据、站点监控概览与 v2 分页 |
 | 数据库与备份 | MySQL 连接及库、PostgreSQL 实例及库、备份目标列表、记录和手动站点备份 |
-| Docker 与应用 | 容器和 Compose 项目、应用商店及数据库选择、部署和重试、应用目录 |
-| 文件与 WAF | 文件列表、WAF 概览 |
-| 计划任务与拨测 | 运行计划任务、预览 Cron 表达式、查看拨测目标。Shell 和目录备份任务要求管理员会话 |
-| 系统概况与任务 | 系统摘要、异步任务及日志分页 |
+| Docker、应用与插件 | 容器和 Compose 项目、应用商店及数据库选择、部署和重试、应用目录、已安装插件列表 |
+| 文件、防火墙与 WAF | 文件列表、防火墙规则查询、WAF 概览 |
+| 计划任务、告警与审计 | 运行计划任务、预览 Cron 表达式、查看拨测目标、审计日志分页查询。Shell 和目录备份任务要求管理员会话 |
+| 系统概况、多机与任务 | 系统摘要、多机节点列表、异步任务及日志分页 |
+
+### 模块权限标识枚举
+
+创建 API 令牌或配置子账号权限时，共支持以下 21 个标准模块权限标识（`*` 表示全部已授权模块；兼容别名 `software` → `apps`、`toolbox` → `tools`、`site-monitor` → `sitemonitor`）：
+
+`website`、`domain`、`database`、`docker`、`file`、`waf`、`sitemonitor`、`security`、`apps`、`cron`、`terminal`、`tools`、`oplog`、`settings`、`backup`、`certificate`、`alerts`、`phpmyadmin`、`plugins`、`sysinfo`、`node`。
+
+### 多节点代理查询参数 `_node`
+
+对已接入且在线的受管节点发起业务接口调用时，可在请求 URL 上附加查询参数 `?_node=<节点ID>`（省略或传 `local` 表示主控本机）。调用方令牌与账号需**同时具备 `node` 权限和目标接口所属模块权限**；管理员专用操作（标记 `x-ezpanel-admin-session`）仍需主控端管理员面板会话，不能通过 API 令牌绕过。`/api/auth/*`、`/api/nodes/*`、`/api/node-agent/*` 等主控本地路由始终在本机执行，不转发到远端节点。
 
 交互式操作在面板中完成。MCP 使用独立端口和 MCP 凭据，参见 [MCP 配置](operations.md#mcp-独立端口)。插件访问宿主功能使用 [插件 Host API](plugin-dev.md#4-go-sdk-与-host-api)。
 

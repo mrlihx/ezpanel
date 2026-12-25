@@ -26,12 +26,22 @@ The specification lists commonly used endpoints. Operations marked `x-ezpanel-ad
 
 | Module | Coverage |
 | --- | --- |
-| Websites, certificates, and monitoring | List and inspect sites, start and stop them, read certificate metadata, and view monitoring statistics |
+| Websites, domains, certificates, and monitoring | List and inspect sites, start and stop them, list hosted domains, read certificate metadata, and view monitoring statistics |
 | Databases and backups | MySQL connections and databases, PostgreSQL instances and databases, backup destinations, records, and manual site backups |
-| Docker and applications | Containers, Compose projects, app store and database selection, deployment and retry, and the panel application catalog |
-| Files and WAF | Directory listing and WAF overview |
-| Scheduled tasks and availability checks | Run schedules, preview Cron expressions, and list probe targets. Shell and directory backup tasks require an administrator session. |
-| System and tasks | System summary, asynchronous tasks, and paginated logs |
+| Docker, applications, and plugins | Containers, Compose projects, app store and database selection, deployment and retry, panel application catalog, and installed plugins |
+| Files, firewall, and WAF | Directory listing, firewall rule listing, and WAF overview |
+| Scheduled tasks, availability checks, and audit logs | Run schedules, preview Cron expressions, list probe targets, and query operation audit logs. Shell and directory backup tasks require an administrator session. |
+| System, multi-node, and tasks | System summary, managed node list, asynchronous tasks, and paginated logs |
+
+### Module permission identifiers
+
+API tokens and sub-accounts use the following 21 canonical module permission identifiers (`*` grants all modules permitted by the user role; legacy aliases `software` → `apps`, `toolbox` → `tools`, and `site-monitor` → `sitemonitor` are normalized automatically):
+
+`website`, `domain`, `database`, `docker`, `file`, `waf`, `sitemonitor`, `security`, `apps`, `cron`, `terminal`, `tools`, `oplog`, `settings`, `backup`, `certificate`, `alerts`, `phpmyadmin`, `plugins`, `sysinfo`, `node`.
+
+### Multi-node proxy query parameter (`_node`)
+
+To target an online managed node through the controller, append `?_node=<nodeId>` to a supported `/api/...` endpoint (omitting `_node` or passing `local` targets the local controller). Both the account and the API token must grant `node` **and** the target endpoint's module permission. Operations marked `x-ezpanel-admin-session` still require an interactive administrator panel session and cannot be invoked with an API token. Controller-only routes (`/api/auth/*`, `/api/nodes/*`, `/api/node-agent/*`) always run on the local panel.
 
 Use the panel for interactive operations. MCP uses a dedicated port and its own credentials. See [MCP on a dedicated port](operations.en.md#mcp-on-a-dedicated-port). Plugins use the [Host API](plugin-dev.en.md#4-go-sdk-and-host-api) to access host capabilities.
 

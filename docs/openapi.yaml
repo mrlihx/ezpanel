@@ -1059,6 +1059,130 @@ paths:
                           docker: { $ref: "#/components/schemas/SummaryCount" }
                           crons: { $ref: "#/components/schemas/SummaryCount" }
         default: { $ref: "#/components/responses/Error" }
+  /api/domains:
+    get:
+      operationId: listHostedDomains
+      tags: [ domain ]
+      summary: 查询托管域名列表
+      x-ezpanel-module: domain
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - name: providerId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/firewall/rules:
+    get:
+      operationId: listFirewallRules
+      tags: [ security ]
+      summary: 查询防火墙规则
+      x-ezpanel-module: security
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/oplogs:
+    get:
+      operationId: listOperationLogs
+      tags: [ oplog ]
+      summary: 分页查询操作与登录审计日志
+      x-ezpanel-module: oplog
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [ operation, login ] }
+        - name: module
+          in: query
+          schema: { $ref: "#/components/schemas/PermissionModule" }
+        - name: keyword
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/plugins:
+    get:
+      operationId: listPlugins
+      tags: [ plugins ]
+      summary: 查询已安装插件列表
+      x-ezpanel-module: plugins
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/nodes:
+    get:
+      operationId: listManagedNodes
+      tags: [ node ]
+      summary: 查询受管节点列表（始终在主控本机执行）
+      x-ezpanel-module: node
+      responses:
+        "200":
+          description: 调用成功。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
   /api/tasks:
     get:
       operationId: listTasks
@@ -1352,6 +1476,31 @@ components:
             - { type: integer, minimum: 0 }
             - { type: "null" }
         error: { type: string }
+    PermissionModule:
+      type: string
+      description: 面板模块权限标识（共 21 项）。
+      enum:
+        - website
+        - domain
+        - database
+        - docker
+        - file
+        - waf
+        - sitemonitor
+        - security
+        - apps
+        - cron
+        - terminal
+        - tools
+        - oplog
+        - settings
+        - backup
+        - certificate
+        - alerts
+        - phpmyadmin
+        - plugins
+        - sysinfo
+        - node
   responses:
     Error:
       description: 请求失败，HTTP 状态与响应中的业务错误码同时返回。
@@ -1380,6 +1529,11 @@ components:
                         items: { type: object }
                       total: { type: integer, minimum: 0 }
   parameters:
+    NodeId:
+      name: _node
+      in: query
+      description: 目标受管节点 ID（省略或传 local 表示主控本机；转发到受管节点时需同时具备 node 权限与目标接口模块权限）。
+      schema: { type: string }
     Page:
       name: page
       in: query

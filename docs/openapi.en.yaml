@@ -1059,6 +1059,130 @@ paths:
                           docker: { $ref: "#/components/schemas/SummaryCount" }
                           crons: { $ref: "#/components/schemas/SummaryCount" }
         default: { $ref: "#/components/responses/Error" }
+  /api/domains:
+    get:
+      operationId: listHostedDomains
+      tags: [ domain ]
+      summary: "List hosted domains"
+      x-ezpanel-module: domain
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - name: providerId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: "Successful response."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/firewall/rules:
+    get:
+      operationId: listFirewallRules
+      tags: [ security ]
+      summary: "List firewall rules"
+      x-ezpanel-module: security
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      responses:
+        "200":
+          description: "Successful response."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/oplogs:
+    get:
+      operationId: listOperationLogs
+      tags: [ oplog ]
+      summary: "List operation and sign-in audit logs"
+      x-ezpanel-module: oplog
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [ operation, login ] }
+        - name: module
+          in: query
+          schema: { $ref: "#/components/schemas/PermissionModule" }
+        - name: keyword
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: "Successful response."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list, total ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+                          total: { type: integer, minimum: 0 }
+        default: { $ref: "#/components/responses/Error" }
+  /api/plugins:
+    get:
+      operationId: listPlugins
+      tags: [ plugins ]
+      summary: "List installed plugins"
+      x-ezpanel-module: plugins
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      responses:
+        "200":
+          description: "Successful response."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: array
+                        items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
+  /api/nodes:
+    get:
+      operationId: listManagedNodes
+      tags: [ node ]
+      summary: "List managed nodes (always runs on the local controller)"
+      x-ezpanel-module: node
+      responses:
+        "200":
+          description: "Successful response."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Success" }
+                  - properties:
+                      data:
+                        type: object
+                        required: [ list ]
+                        properties:
+                          list:
+                            type: array
+                            items: { type: object }
+        default: { $ref: "#/components/responses/Error" }
   /api/tasks:
     get:
       operationId: listTasks
@@ -1352,6 +1476,31 @@ components:
             - { type: integer, minimum: 0 }
             - { type: "null" }
         error: { type: string }
+    PermissionModule:
+      type: string
+      description: Canonical panel module permission identifier (21 modules).
+      enum:
+        - website
+        - domain
+        - database
+        - docker
+        - file
+        - waf
+        - sitemonitor
+        - security
+        - apps
+        - cron
+        - terminal
+        - tools
+        - oplog
+        - settings
+        - backup
+        - certificate
+        - alerts
+        - phpmyadmin
+        - plugins
+        - sysinfo
+        - node
   responses:
     Error:
       description: "Request failed. The response includes both an HTTP status and an application error code."
@@ -1380,6 +1529,11 @@ components:
                         items: { type: object }
                       total: { type: integer, minimum: 0 }
   parameters:
+    NodeId:
+      name: _node
+      in: query
+      description: Target managed node ID (omit or pass local for the controller; proxying to a managed node requires both node permission and the endpoint's module permission).
+      schema: { type: string }
     Page:
       name: page
       in: query
