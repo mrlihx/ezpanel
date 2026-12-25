@@ -69,3 +69,37 @@ func TestUploadMixedRootsAndEmptyDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadRejectsNonAdminRestrictedSystemDir(t *testing.T) {
+	base := t.TempDir()
+	policy, err := pathsafe.New(filepath.Join(base, "panel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := &Module{policy: policy}
+	for _, restrictedDir := range []string{"/etc", "/root", "/var/run"} {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		if err := writer.WriteField("dir", restrictedDir); err != nil {
+			t.Fatal(err)
+		}
+		part, err := writer.CreateFormFile("files[]", "probe.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write([]byte("blocked")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest("POST", "/upload", &body)
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		module.upload(c)
+		if recorder.Code != 403 {
+			t.Fatalf("non-admin upload to %s returned %d (%s), expected 403", restrictedDir, recorder.Code, recorder.Body.String())
+		}
+	}
+}

@@ -509,6 +509,9 @@ func (m *Module) cloneSite(c *gin.Context) {
 	}
 
 	row, err := m.validate(in, store.Website{ID: store.ID(), Enabled: true})
+	if err == nil {
+		err = m.enforceNonAdminSiteRoot(c, row.Root)
+	}
 	if err != nil {
 		response.FailError(c, response.Invalid, err)
 		return

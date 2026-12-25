@@ -50,6 +50,7 @@ import {
 } from '../../api/sqlite';
 import { formatSize } from '../../utils/format';
 import { LAYOUT, SPACING } from '../../styles/tokens';
+import { useIsAdmin } from '../../stores/auth';
 import { useNodeSiteRoot } from '../../hooks/useNodeSiteRoot';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import LocalBackupsModal from '../../components/LocalBackupsModal';
@@ -75,6 +76,7 @@ function SQLiteExplorerModal({
   onClose: () => void;
 }) {
   const { message, modal } = App.useApp();
+  const isAdmin = useIsAdmin();
   const isDesktop = Grid.useBreakpoint().md;
   const [selected, setSelected] = useState<SQLiteTable | null>(null);
   const [page, setPage] = useState(1);
@@ -488,58 +490,62 @@ function SQLiteExplorerModal({
               />
             ),
           },
-          {
-            key: 'sql',
-            label: translate('ui.sql_query'),
-            children: (
-              <Space
-                direction="vertical"
-                size="middle"
-                style={{ width: '100%' }}
-              >
-                <Input.TextArea
-                  rows={5}
-                  value={sqlText}
-                  onChange={(e) => setSqlText(e.target.value)}
-                  placeholder={translate('ui.enter_sqlite_sql_statement')}
-                  style={{ fontFamily: 'monospace' }}
-                />
-                <Flex justify="space-between" align="center">
-                  <Button
-                    type="primary"
-                    loading={runSQL.isPending}
-                    onClick={() => runSQL.mutate(sqlText)}
-                  >
-                    {translate('ui.execute_sql')}
-                  </Button>
-                  {queryResult?.message && (
-                    <Typography.Text type="secondary">
-                      {queryResult.message}
-                    </Typography.Text>
-                  )}
-                </Flex>
-                {queryResult && queryResult.columns.length > 0 && (
-                  <Table
-                    size="small"
-                    scroll={{ x: 'max-content', y: 320 }}
-                    dataSource={queryResult.rows.map((r, i) => ({
-                      ...r,
-                      __key: i,
-                    }))}
-                    rowKey="__key"
-                    columns={queryResult.columns.map((col) => ({
-                      title: col,
-                      dataIndex: col,
-                      ellipsis: true,
-                      width: 160,
-                      render: (v: unknown) => formatCell(v),
-                    }))}
-                    pagination={{ pageSize: 50 }}
-                  />
-                )}
-              </Space>
-            ),
-          },
+          ...(isAdmin
+            ? [
+                {
+                  key: 'sql',
+                  label: translate('ui.sql_query'),
+                  children: (
+                    <Space
+                      direction="vertical"
+                      size="middle"
+                      style={{ width: '100%' }}
+                    >
+                      <Input.TextArea
+                        rows={5}
+                        value={sqlText}
+                        onChange={(e) => setSqlText(e.target.value)}
+                        placeholder={translate('ui.enter_sqlite_sql_statement')}
+                        style={{ fontFamily: 'monospace' }}
+                      />
+                      <Flex justify="space-between" align="center">
+                        <Button
+                          type="primary"
+                          loading={runSQL.isPending}
+                          onClick={() => runSQL.mutate(sqlText)}
+                        >
+                          {translate('ui.execute_sql')}
+                        </Button>
+                        {queryResult?.message && (
+                          <Typography.Text type="secondary">
+                            {queryResult.message}
+                          </Typography.Text>
+                        )}
+                      </Flex>
+                      {queryResult && queryResult.columns.length > 0 && (
+                        <Table
+                          size="small"
+                          scroll={{ x: 'max-content', y: 320 }}
+                          dataSource={queryResult.rows.map((r, i) => ({
+                            ...r,
+                            __key: i,
+                          }))}
+                          rowKey="__key"
+                          columns={queryResult.columns.map((col) => ({
+                            title: col,
+                            dataIndex: col,
+                            ellipsis: true,
+                            width: 160,
+                            render: (v: unknown) => formatCell(v),
+                          }))}
+                          pagination={{ pageSize: 50 }}
+                        />
+                      )}
+                    </Space>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
 

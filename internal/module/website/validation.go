@@ -19,10 +19,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/store"
+
+	"github.com/gin-gonic/gin"
 )
 
 type input struct {
@@ -331,14 +334,9 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		if err != nil {
 			return old, err
 		}
-		panelPort := m.cfg.Current().Port
-		if panelPort > 0 {
-			for _, route := range routes {
-				if u, perr := url.Parse(route.Target); perr == nil && isLoopbackProxyHost(u.Hostname()) {
-					if proxyTargetPort(u) == panelPort {
-						return old, localize.Error("error.target_url_should_be_a_http_or")
-					}
-				}
+		for _, route := range routes {
+			if err := m.validateProxyTargetSafety(route.Target); err != nil {
+				return old, err
 			}
 		}
 		old.ProxyRoutes = routes
@@ -360,6 +358,102 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		old.RuntimeHostPort = port
 	}
 	return old, nil
+}
+
+func (m *Module) enforceNonAdminSiteRoot(c *gin.Context, root string) error {
+	if root == "" {
+		return nil
+	}
+	if _, hasSession := c.Get("panel.session"); hasSession && !auth.Current(c).IsAdminSession() {
+		if !pathsafe.Contains(m.cfg.Current().SiteRoot, root) {
+			return localize.Error("error.the_website_root_directory_must_be_in")
+		}
+	}
+	return nil
+}
+
+func (m *Module) validateProxyTargetSafety(rawTarget string) error {
+	u, err := url.Parse(rawTarget)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	host := u.Hostname()
+	port := proxyTargetPort(u)
+	cfg := m.cfg.Current()
+
+	blockedPorts := make([]int, 0, 4)
+	if cfg.Port > 0 {
+		blockedPorts = append(blockedPorts, cfg.Port)
+	}
+	if m.blockedPorts != nil {
+		blockedPorts = append(blockedPorts, m.blockedPorts()...)
+	}
+	var publicHost string
+	if cfg.PublicURL != "" {
+		if pub, perr := url.Parse(cfg.PublicURL); perr == nil && pub.Host != "" {
+			publicHost = pub.Hostname()
+			blockedPorts = append(blockedPorts, proxyTargetPort(pub))
+		}
+	}
+
+	var localIPs []net.IP
+	if addrs, aerr := net.InterfaceAddrs(); aerr == nil {
+		for _, a := range addrs {
+			if ip, _, cerr := net.ParseCIDR(a.String()); cerr == nil {
+				localIPs = append(localIPs, ip)
+			}
+		}
+	}
+	isOwnIP := func(ip net.IP) bool {
+		if ip == nil {
+			return false
+		}
+		if ip.IsLoopback() {
+			return true
+		}
+		for _, own := range localIPs {
+			if ip.Equal(own) {
+				return true
+			}
+		}
+		return false
+	}
+	isForbiddenSpecialIP := func(ip net.IP) bool {
+		return ip != nil && (ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+			ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254")))
+	}
+
+	isLocalHost := isLoopbackProxyHost(host) ||
+		(cfg.BoundDomain != "" && strings.EqualFold(host, cfg.BoundDomain)) ||
+		(publicHost != "" && strings.EqualFold(host, publicHost))
+
+	if ip := net.ParseIP(host); ip != nil {
+		if isForbiddenSpecialIP(ip) {
+			return localize.Error("error.invalid_upstream_hostname")
+		}
+		if isOwnIP(ip) {
+			isLocalHost = true
+		}
+	} else if !isLocalHost {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		resolved, rerr := net.DefaultResolver.LookupIPAddr(ctx, host)
+		cancel()
+		if rerr == nil {
+			for _, addr := range resolved {
+				if isForbiddenSpecialIP(addr.IP) {
+					return localize.Error("error.invalid_upstream_hostname")
+				}
+				if isOwnIP(addr.IP) {
+					isLocalHost = true
+				}
+			}
+		}
+	}
+
+	if isLocalHost && slices.Contains(blockedPorts, port) {
+		return localize.Error("error.target_url_should_be_a_http_or")
+	}
+	return nil
 }
 
 // 比较实际监听的域名与端口，包括SSL派生的443绑定。

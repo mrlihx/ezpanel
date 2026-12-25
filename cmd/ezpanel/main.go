@@ -437,6 +437,7 @@ func run(args []string) error {
 		return ports
 	}
 	backups.SetManagementPorts(managementPorts)
+	websites.SetBlockedPorts(managementPorts)
 	crons.SetBlockedPorts(func() []int { return append(managementPorts(), cfg.Current().Port) })
 	alertModule := alerts.New(db, cfg, packages, managementPorts)
 	defer alertModule.StopUptime()

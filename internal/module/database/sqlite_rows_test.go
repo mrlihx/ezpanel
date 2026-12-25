@@ -71,3 +71,36 @@ func TestSQLiteCompositeKeyPreservesBlob(t *testing.T) {
 		t.Fatalf("retained key = %q, error = %v", value, err)
 	}
 }
+
+func TestValidateSQLiteQuerySafetyAndRestrictedPaths(t *testing.T) {
+	blockedQueries := []string{
+		"ATTACH DATABASE '/etc/passwd' AS p;",
+		"/* comment */ attach '/tmp/other.db' as other",
+		"-- line comment\nDETACH DATABASE other;",
+		"SELECT 1; VACUUM INTO '/root/dump.db';",
+		"VACUUM main INTO '/tmp/copy.db'",
+	}
+	for _, q := range blockedQueries {
+		if err := validateSQLiteQuerySafety(q); err == nil {
+			t.Fatalf("expected dangerous SQLite query %q to be blocked", q)
+		}
+	}
+	allowedQueries := []string{
+		"SELECT name, type FROM sqlite_master;",
+		"VACUUM;",
+		"SELECT 'ATTACH DATABASE literal string' AS note;",
+	}
+	for _, q := range allowedQueries {
+		if err := validateSQLiteQuerySafety(q); err != nil {
+			t.Fatalf("expected safe SQLite query %q to pass, got %v", q, err)
+		}
+	}
+	for _, restricted := range []string{"/etc/panel.db", "/root/secret.sqlite", "/var/lib/docker/meta.db", "/proc/1/mem"} {
+		if !isSQLiteNonAdminRestrictedPath(restricted) {
+			t.Fatalf("expected %s to be restricted for non-admin SQLite access", restricted)
+		}
+	}
+	if isSQLiteNonAdminRestrictedPath("/www/wwwroot/demo/data.sqlite3") {
+		t.Fatal("expected /www/wwwroot/demo/data.sqlite3 to be allowed for non-admin SQLite access")
+	}
+}

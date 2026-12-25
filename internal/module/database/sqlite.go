@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
@@ -114,8 +115,132 @@ func sqliteDSN(real string, busyTimeoutMs int) string {
 	return (&url.URL{
 		Scheme:   "file",
 		Path:     real,
-		RawQuery: fmt.Sprintf("_pragma=busy_timeout(%d)", busyTimeoutMs),
+		RawQuery: fmt.Sprintf("_pragma=busy_timeout(%d)&_pragma=trusted_schema(0)", busyTimeoutMs),
 	}).String()
+}
+
+func isSQLiteNonAdminRestrictedPath(raw string) bool {
+	if !filepath.IsAbs(raw) {
+		return false
+	}
+	clean := filepath.Clean(raw)
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		resolved = clean
+	}
+	for _, root := range []string{"/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/run", "/var/run", "/var/lib/docker", "/var/lib/containerd", "/private/etc", "/private/var/run"} {
+		if pathsafe.Contains(root, resolved) || pathsafe.Contains(root, clean) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Module) sqliteEntryForRequest(c *gin.Context) (sqliteEntry, bool) {
+	entry, err := m.findSQLiteEntry(c.Param("id"))
+	if err != nil {
+		response.FailError(c, response.NotFound, err)
+		return sqliteEntry{}, false
+	}
+	if !auth.Current(c).IsAdminSession() && isSQLiteNonAdminRestrictedPath(entry.Path) {
+		response.FailEvent(c, response.Forbidden, "file.protected_path")
+		return sqliteEntry{}, false
+	}
+	return entry, true
+}
+
+func validateSQLiteQuerySafety(sqlText string) error {
+	tokens := scanSQLiteKeywords(sqlText)
+	inVacuum := false
+	for _, tok := range tokens {
+		if tok == ";" {
+			inVacuum = false
+			continue
+		}
+		switch tok {
+		case "ATTACH", "DETACH":
+			return pathsafe.ErrProtected
+		case "VACUUM":
+			inVacuum = true
+		case "INTO":
+			if inVacuum {
+				return pathsafe.ErrProtected
+			}
+		}
+	}
+	return nil
+}
+
+func scanSQLiteKeywords(s string) []string {
+	var tokens []string
+	n := len(s)
+	for i := 0; i < n; {
+		ch := s[i]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			i++
+			continue
+		}
+		if ch == ';' {
+			tokens = append(tokens, ";")
+			i++
+			continue
+		}
+		if ch == '-' && i+1 < n && s[i+1] == '-' {
+			i += 2
+			for i < n && s[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if ch == '/' && i+1 < n && s[i+1] == '*' {
+			i += 2
+			for i+1 < n && !(s[i] == '*' && s[i+1] == '/') {
+				i++
+			}
+			i += 2
+			continue
+		}
+		if ch == '\'' || ch == '"' || ch == '`' {
+			quote := ch
+			i++
+			for i < n {
+				if s[i] == quote {
+					i++
+					if i < n && s[i] == quote {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if ch == '[' {
+			i++
+			for i < n && s[i] != ']' {
+				i++
+			}
+			i++
+			continue
+		}
+		if (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_' {
+			start := i
+			i++
+			for i < n {
+				c := s[i]
+				if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+					i++
+				} else {
+					break
+				}
+			}
+			tokens = append(tokens, strings.ToUpper(s[start:i]))
+			continue
+		}
+		i++
+	}
+	return tokens
 }
 
 func (m *Module) getSQLitePolicy() (*pathsafe.Policy, error) {
@@ -180,8 +305,12 @@ func (m *Module) sqliteListFiles(c *gin.Context) {
 		response.FailEvent(c, response.System, "api.failed_to_read_sqlite_list")
 		return
 	}
+	isAdmin := auth.Current(c).IsAdminSession()
 	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
 	list = slices.DeleteFunc(list, func(item sqliteEntry) bool {
+		if !isAdmin && isSQLiteNonAdminRestrictedPath(item.Path) {
+			return true
+		}
 		return item.Removed || (keyword != "" &&
 			!strings.Contains(strings.ToLower(item.Name), keyword) &&
 			!strings.Contains(strings.ToLower(item.Path), keyword))
@@ -216,6 +345,10 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 	}
 	in.Path = strings.TrimSpace(in.Path)
 	c.Set("panel.auditName", in.Path)
+	if !auth.Current(c).IsAdminSession() && isSQLiteNonAdminRestrictedPath(in.Path) {
+		response.FailEvent(c, response.Forbidden, "file.protected_path")
+		return
+	}
 	policy, err := m.getSQLitePolicy()
 	if err != nil {
 		response.FailError(c, response.System, err)
@@ -224,6 +357,10 @@ func (m *Module) sqliteAddFile(c *gin.Context) {
 	real, err := policy.Check(in.Path, false)
 	if err != nil {
 		response.FailEvent(c, response.Invalid, "api.file_path_is_invalid_or_belongs_to")
+		return
+	}
+	if !auth.Current(c).IsAdminSession() && isSQLiteNonAdminRestrictedPath(real) {
+		response.FailEvent(c, response.Forbidden, "file.protected_path")
 		return
 	}
 	info, err := os.Stat(real)
@@ -298,6 +435,10 @@ func (m *Module) sqliteRemoveFile(c *gin.Context) {
 		if list[i].ID != c.Param("id") || list[i].Removed {
 			continue
 		}
+		if !auth.Current(c).IsAdminSession() && isSQLiteNonAdminRestrictedPath(list[i].Path) {
+			response.FailEvent(c, response.Forbidden, "file.protected_path")
+			return
+		}
 		// 保留登记 ID，让重新添加同一路径时仍能找到原备份。
 		list[i].Removed = true
 		c.Set("panel.auditName", fmt.Sprintf("%s (%s)", list[i].Name, list[i].Path))
@@ -312,9 +453,8 @@ func (m *Module) sqliteRemoveFile(c *gin.Context) {
 }
 
 func (m *Module) sqliteTables(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
@@ -404,9 +544,8 @@ func normalizeSQLiteValue(v any) any {
 }
 
 func (m *Module) sqliteTableRows(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
@@ -483,9 +622,8 @@ func (m *Module) sqliteTableRows(c *gin.Context) {
 }
 
 func (m *Module) sqliteInsertRow(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
@@ -643,9 +781,8 @@ func sqliteChangeRow(ctx context.Context, db *sql.DB, query string, args ...any)
 }
 
 func (m *Module) sqliteUpdateRow(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
@@ -700,9 +837,8 @@ func (m *Module) sqliteUpdateRow(c *gin.Context) {
 }
 
 func (m *Module) sqliteDeleteRow(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
@@ -738,18 +874,13 @@ func (m *Module) sqliteDeleteRow(c *gin.Context) {
 }
 
 func (m *Module) sqliteQuery(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	if !auth.RequireAdminSession(c) {
 		return
 	}
-	db, err := m.openSQLiteFile(entry.Path)
-	if err != nil {
-		response.FailError(c, response.Invalid, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
-	defer db.Close()
-
 	var in struct {
 		SQL string `json:"sql"`
 	}
@@ -761,6 +892,16 @@ func (m *Module) sqliteQuery(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.please_enter_a_sql_statement")
 		return
 	}
+	if err := validateSQLiteQuerySafety(sqlText); err != nil {
+		response.FailEvent(c, response.Forbidden, "file.protected_path")
+		return
+	}
+	db, err := m.openSQLiteFile(entry.Path)
+	if err != nil {
+		response.FailError(c, response.Invalid, err)
+		return
+	}
+	defer db.Close()
 	upper := strings.ToUpper(strings.TrimLeft(sqlText, " \t\r\n("))
 	locale := localize.FromRequest(c.Request)
 	isQuery := strings.HasPrefix(upper, "SELECT") || strings.HasPrefix(upper, "PRAGMA") || strings.HasPrefix(upper, "EXPLAIN") || strings.HasPrefix(upper, "WITH")
@@ -862,9 +1003,8 @@ func (m *Module) sqliteListBackups(c *gin.Context) {
 	if !ok {
 		return
 	}
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	list, err := m.readSQLiteBackups(entry.ID)
@@ -880,9 +1020,8 @@ func (m *Module) sqliteListBackups(c *gin.Context) {
 }
 
 func (m *Module) sqliteCreateBackup(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	db, err := m.openSQLiteFile(entry.Path)
@@ -945,9 +1084,8 @@ func (m *Module) sqliteCreateBackup(c *gin.Context) {
 }
 
 func (m *Module) sqliteDownloadBackup(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	filename := c.Param("filename")
@@ -970,9 +1108,8 @@ func (m *Module) sqliteDownloadBackup(c *gin.Context) {
 }
 
 func (m *Module) sqliteDeleteBackup(c *gin.Context) {
-	entry, err := m.findSQLiteEntry(c.Param("id"))
-	if err != nil {
-		response.FailError(c, response.NotFound, err)
+	entry, ok := m.sqliteEntryForRequest(c)
+	if !ok {
 		return
 	}
 	filename := c.Param("filename")

@@ -34,16 +34,23 @@ var errStorage = localize.Error("error.website_data_failure_to_read_or_save")
 type siteToggleValidationError struct{ error }
 
 type Module struct {
-	trafficMu sync.Mutex
-	traffic   map[string]*siteTraffic
-	db        *gorm.DB
-	cfg       config.Config
-	tasks     *task.Manager
-	packages  *pkgmgr.Manager
-	auth      *auth.Service
-	firewall  *security.Module
-	policy    *pathsafe.Policy
-	mu        sync.Mutex
+	trafficMu    sync.Mutex
+	traffic      map[string]*siteTraffic
+	db           *gorm.DB
+	cfg          config.Config
+	tasks        *task.Manager
+	packages     *pkgmgr.Manager
+	auth         *auth.Service
+	firewall     *security.Module
+	policy       *pathsafe.Policy
+	blockedPorts func() []int
+	mu           sync.Mutex
+}
+
+func (m *Module) SetBlockedPorts(fn func() []int) {
+	m.mu.Lock()
+	m.blockedPorts = fn
+	m.mu.Unlock()
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.Manager, a *auth.Service, firewall *security.Module) (*Module, error) {
@@ -417,6 +424,9 @@ func (m *Module) create(c *gin.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row, e := m.validate(in, store.Website{ID: store.ID(), Enabled: true})
+	if e == nil {
+		e = m.enforceNonAdminSiteRoot(c, row.Root)
+	}
 	if e != nil {
 		response.FailError(c, response.Invalid, e)
 		return
@@ -471,6 +481,9 @@ func (m *Module) update(c *gin.Context) {
 		return
 	}
 	row, e := m.validate(in, old)
+	if e == nil {
+		e = m.enforceNonAdminSiteRoot(c, row.Root)
+	}
 	if e != nil {
 		response.FailError(c, response.Invalid, e)
 		return

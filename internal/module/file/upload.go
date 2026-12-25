@@ -2,7 +2,9 @@ package file
 
 import (
 	"errors"
+	"ezpanel/internal/auth"
 	"ezpanel/internal/localize"
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
@@ -55,9 +57,17 @@ func (m *Module) upload(c *gin.Context) {
 			}
 			if field == "dir" {
 				c.Set("panel.auditName", string(b))
+				if !auth.Current(c).IsAdminSession() && isNonAdminRestrictedPath(string(b)) {
+					fail(c, pathsafe.ErrProtected)
+					return
+				}
 				dir, e = m.policy.Check(string(b), true)
 				if e != nil {
 					fail(c, e)
+					return
+				}
+				if !auth.Current(c).IsAdminSession() && isNonAdminRestrictedPath(dir) {
+					fail(c, pathsafe.ErrProtected)
 					return
 				}
 				c.Set("panel.auditName", dir)
@@ -94,6 +104,9 @@ func (m *Module) upload(c *gin.Context) {
 			return
 		}
 		dst, e := m.policy.CheckLink(filepath.Join(dir, name), true)
+		if e == nil && !auth.Current(c).IsAdminSession() && isNonAdminRestrictedPath(dst) {
+			e = pathsafe.ErrProtected
+		}
 		if e != nil {
 			c.Set("panel.auditName", filepath.Join(dir, name))
 			fail(c, e)

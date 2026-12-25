@@ -477,6 +477,9 @@ func (m *Module) pgCreateUser(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.password_takes_at_least_6_bits")
 		return
 	}
+	if in.Superuser && !auth.RequireAdminSession(c) {
+		return
+	}
 	opts := []string{"LOGIN", "PASSWORD " + pgQuoteLiteral(in.Password)}
 	if in.Superuser {
 		opts = append(opts, "SUPERUSER")
@@ -513,6 +516,9 @@ func (m *Module) pgUserPassword(c *gin.Context) {
 		response.FailEvent(c, response.Invalid, "api.role_name_invalid_or_password_less_than")
 		return
 	}
+	if strings.EqualFold(name, "postgres") && !auth.RequireAdminSession(c) {
+		return
+	}
 	if _, err := m.pgRun(c.Request.Context(), row.ContainerID, "postgres",
 		fmt.Sprintf("ALTER ROLE %s WITH PASSWORD %s;", pgQuoteIdent(name), pgQuoteLiteral(in.Password)), true, nil); err != nil {
 		response.FailError(c, response.Invalid, err)
@@ -521,6 +527,9 @@ func (m *Module) pgUserPassword(c *gin.Context) {
 	if err := m.savePGRolePassword(c.Request.Context(), row.ID, name, in.Password); err != nil {
 		response.FailEvent(c, response.System, "api.role_password_updated_but_panel_failed_to")
 		return
+	}
+	if name == "postgres" && m.packages != nil {
+		_ = m.packages.SetDatabaseInstancePassword("postgresql", row.ID, in.Password)
 	}
 	response.OK(c, gin.H{"updated": true})
 }
