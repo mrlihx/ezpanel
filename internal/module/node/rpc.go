@@ -130,7 +130,13 @@ func (m *Module) remoteHTTPClient(target Node, timeout time.Duration) (*http.Cli
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{Transport: tr, Timeout: timeout}, nil
+	return &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
 }
 
 func (m *Module) callNodeJSON(ctx context.Context, nodeID, method, path string, payload any, authHdr localAuthSnapshot, timeout time.Duration, out any) error {

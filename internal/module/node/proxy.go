@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -214,7 +215,9 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		if !session.CanAccessModule("alerts") {
 			return rejectModuleRemote(c)
 		}
-		if strings.HasPrefix(reqPath, "/api/alerts/uptime") && isWriteMethod(method) {
+		if isWriteMethod(method) && (strings.HasPrefix(reqPath, "/api/alerts/uptime") ||
+			strings.HasPrefix(reqPath, "/api/settings/alerts/channels") ||
+			strings.HasPrefix(reqPath, "/api/settings/alerts/clawbot")) {
 			return rejectAdminOnlyRemote(c)
 		}
 		return true
@@ -248,12 +251,28 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		return true
 
 	case reqPath == "/api/tasks" || strings.HasPrefix(reqPath, "/api/tasks/"):
-		if mod := strings.TrimSpace(c.Query("module")); mod != "" {
-			if !session.CanAccessModule(mod) || (mod == "docker" && !session.IsAdminSession()) {
-				return rejectModuleRemote(c)
-			}
+		if reqPath != "/api/tasks" {
+			return rejectAdminOnlyRemote(c)
+		}
+		mod := strings.TrimSpace(c.Query("module"))
+		if mod == "" || !session.CanAccessModule(mod) || mod == "docker" {
+			return rejectModuleRemote(c)
 		}
 		return true
+
+	case reqPath == "/api/crons" || strings.HasPrefix(reqPath, "/api/crons/"):
+		if !session.CanAccessModule("cron") {
+			return rejectModuleRemote(c)
+		}
+		if isWriteMethod(method) {
+			return rejectAdminOnlyRemote(c)
+		}
+		return true
+
+	case strings.HasPrefix(reqPath, "/api/websites/") && strings.HasSuffix(reqPath, "/rewrite") && isWriteMethod(method),
+		reqPath == "/api/phpmyadmin/settings" && isWriteMethod(method),
+		strings.HasPrefix(reqPath, "/api/db/postgresql/") && strings.HasSuffix(reqPath, "/query") && isWriteMethod(method):
+		return rejectAdminOnlyRemote(c)
 	}
 
 	prefixModules := []struct {
@@ -304,6 +323,26 @@ func stripNodeQuery(rawQuery string) string {
 
 func isWebSocketRequest(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+func isValidPluginFramePath(reqPath string) bool {
+	rest, ok := strings.CutPrefix(reqPath, "/plugin-frame/")
+	if !ok {
+		return false
+	}
+	parts := strings.SplitN(rest, "/", 5)
+	if len(parts) < 5 || parts[0] == "" || parts[1] == "" {
+		return false
+	}
+	deadline, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || deadline <= time.Now().Unix() {
+		return false
+	}
+	if len(parts[3]) != 64 {
+		return false
+	}
+	_, err = hex.DecodeString(parts[3])
+	return err == nil
 }
 
 func shouldAuditProxyRequest(method, reqPath string) bool {
@@ -379,11 +418,15 @@ func (m *Module) Middleware() gin.HandlerFunc {
 
 		isPluginFrame := strings.HasPrefix(reqPath, "/plugin-frame/") &&
 			(c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead)
+		unauthPluginFrame := isPluginFrame && session.Token == ""
 		if !isPluginFrame {
 			if session.Token == "" || session.User.ID == 0 || session.User.Disabled {
 				response.FailEvent(c, response.Unauthorized, "api.unlogged_in_or_expired_session")
 				return
 			}
+		} else if unauthPluginFrame && !isValidPluginFramePath(reqPath) {
+			c.Status(http.StatusNotFound)
+			return
 		}
 		if session.Token != "" {
 			allowed, err := m.userCanAccessNode(session, nodeID)
@@ -406,6 +449,10 @@ func (m *Module) Middleware() gin.HandlerFunc {
 		}
 		var target Node
 		if err := m.db.First(&target, "id = ?", nodeID).Error; err != nil {
+			if unauthPluginFrame {
+				c.Status(http.StatusNotFound)
+				return
+			}
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				response.FailEvent(c, response.NotFound, "api.node_not_found")
 			} else {
@@ -428,15 +475,19 @@ func (m *Module) Middleware() gin.HandlerFunc {
 			}
 		}
 
-		token, err := store.Decrypt(m.cfg.Current().AESKey, target.TokenEnc)
-		if err != nil {
-			msg := localize.FromRequest(c.Request).Render(localize.New("error.node_token_decrypt_failed"))
-			_ = m.db.Model(&Node{}).Where("id = ?", target.ID).Updates(map[string]any{
-				"last_status": statusAuthError,
-				"last_error":  response.Summary(msg),
-			}).Error
-			response.FailEvent(c, response.NodeAuthFailed, "error.node_token_decrypt_failed")
-			return
+		var token string
+		if !unauthPluginFrame {
+			var err error
+			token, err = store.Decrypt(m.cfg.Current().AESKey, target.TokenEnc)
+			if err != nil {
+				msg := localize.FromRequest(c.Request).Render(localize.New("error.node_token_decrypt_failed"))
+				_ = m.db.Model(&Node{}).Where("id = ?", target.ID).Updates(map[string]any{
+					"last_status": statusAuthError,
+					"last_error":  response.Summary(msg),
+				}).Error
+				response.FailEvent(c, response.NodeAuthFailed, "error.node_token_decrypt_failed")
+				return
+			}
 		}
 
 		normalizedEndpoint, err := validateNodeEndpoint(target.Endpoint, m.cfg.Current())
@@ -543,7 +594,9 @@ func (m *Module) proxyHTTP(c *gin.Context, target Node, targetURL *url.URL, toke
 			if mysqlReplication || strings.Contains(strings.ToLower(out.Header.Get("Accept")), "text/event-stream") {
 				out.Header.Del("Accept-Encoding")
 			}
-			out.Header.Set("Authorization", "Bearer "+token)
+			if token != "" {
+				out.Header.Set("Authorization", "Bearer "+token)
+			}
 			out.Header.Set("X-Panel-Request", "1")
 			out.Header.Set("X-Panel-Node-Proxy", "1")
 			if acceptLang != "" {

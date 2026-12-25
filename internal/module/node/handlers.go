@@ -650,8 +650,16 @@ func (m *Module) testNode(c *gin.Context) {
 			return
 		}
 		savedNode = &row
+		endpointChanged := false
 		if strings.TrimSpace(in.Endpoint) == "" {
 			in.Endpoint = row.Endpoint
+		} else {
+			normIn, normErr := validateNodeEndpoint(in.Endpoint, m.cfg.Current())
+			if normErr != nil {
+				response.FailError(c, response.Invalid, normErr)
+				return
+			}
+			endpointChanged = normIn != row.Endpoint
 		}
 		if strings.TrimSpace(in.TLSMode) == "" {
 			in.TLSMode = row.TLSMode
@@ -659,7 +667,9 @@ func (m *Module) testNode(c *gin.Context) {
 		if strings.TrimSpace(in.CertFingerprint) == "" {
 			in.CertFingerprint = row.CertFingerprint
 		}
-		if strings.TrimSpace(in.Token) == "" && row.TokenEnc != "" {
+		tlsDowngraded := (row.TLSMode != TLSModeInsecure && strings.TrimSpace(in.TLSMode) == TLSModeInsecure) ||
+			(row.TLSMode == TLSModePin && (strings.TrimSpace(in.TLSMode) != TLSModePin || strings.TrimSpace(in.CertFingerprint) != row.CertFingerprint))
+		if strings.TrimSpace(in.Token) == "" && row.TokenEnc != "" && !endpointChanged && !tlsDowngraded {
 			dec, err := store.Decrypt(m.cfg.Current().AESKey, row.TokenEnc)
 			if err != nil {
 				response.OK(c, gin.H{
