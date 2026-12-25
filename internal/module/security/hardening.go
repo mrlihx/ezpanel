@@ -29,14 +29,14 @@ func (m *Module) ConfigureHardening(ctx context.Context) error {
 	return nil
 }
 
-func (m *Module) hardeningRoutes(r *gin.RouterGroup) {
+func (m *Module) hardeningRoutes(r *gin.RouterGroup, adminOnly gin.HandlerFunc) {
 	r.GET("/hardening", m.hardeningState)
-	r.PUT("/hardening", m.hardeningSettings)
-	r.POST("/hardening/scan", m.hardeningScan)
-	r.POST("/hardening/rules", m.hardeningRule)
-	r.PUT("/hardening/rules/:id", m.hardeningRule)
-	r.DELETE("/hardening/rules/:id", m.hardeningRule)
-	r.POST("/hardening/rules/:id/action", m.hardeningAction)
+	r.PUT("/hardening", adminOnly, m.hardeningSettings)
+	r.POST("/hardening/scan", adminOnly, m.hardeningScan)
+	r.POST("/hardening/rules", adminOnly, m.hardeningRule)
+	r.PUT("/hardening/rules/:id", adminOnly, m.hardeningRule)
+	r.DELETE("/hardening/rules/:id", adminOnly, m.hardeningRule)
+	r.POST("/hardening/rules/:id/action", adminOnly, m.hardeningAction)
 }
 
 func (m *Module) hardeningState(c *gin.Context) {

@@ -38,12 +38,39 @@ func validateProxyURL(value string) (*url.URL, error) {
 			return nil, localize.Error("error.proxy_port_must_be_1_to_65535")
 		}
 	}
-	if net.ParseIP(u.Hostname()) == nil {
+	if ip := net.ParseIP(u.Hostname()); ip != nil {
+		if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+			ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254")) {
+			return nil, localize.Error("error.invalid_upstream_hostname")
+		}
+	} else {
 		if _, err := domain(u.Hostname()); err != nil || strings.HasPrefix(u.Hostname(), "*.") {
 			return nil, localize.Error("error.invalid_upstream_hostname")
 		}
 	}
 	return u, nil
+}
+
+func isLoopbackProxyHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsUnspecified()
+	}
+	return false
+}
+
+func proxyTargetPort(u *url.URL) int {
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err == nil {
+			return n
+		}
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return 443
+	}
+	return 80
 }
 
 func validateProxyRoutes(input []store.ProxyRoute, saved ...[]store.ProxyRoute) ([]store.ProxyRoute, error) {

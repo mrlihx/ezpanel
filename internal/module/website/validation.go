@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -292,6 +293,13 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 			return old, localize.Error("error.the_website_root_directory_must_be_in")
 		}
 		if managed {
+			for _, forbidden := range []string{"/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/run", "/var/run", "/var/lib/docker", "/var/lib/containerd", "/usr", "/bin", "/sbin", "/lib", "/private/etc", "/private/var/run"} {
+				if pathsafe.Contains(forbidden, root) || pathsafe.Contains(root, forbidden) {
+					return old, localize.Error("error.root_directory_protected_with_invalid_links_or")
+				}
+			}
+		}
+		if managed {
 			target = old.ProxyTarget
 			file, label := "", ""
 			if in.ProjectType == "python" && in.RuntimeEntry != "" && (in.RuntimeEntry != previousEntry || root != old.Root) {
@@ -322,6 +330,16 @@ func (m *Module) validate(in input, old store.Website) (store.Website, error) {
 		routes, err := validateProxyRoutes(in.ProxyRoutes, old.ProxyRoutes)
 		if err != nil {
 			return old, err
+		}
+		panelPort := m.cfg.Current().Port
+		if panelPort > 0 {
+			for _, route := range routes {
+				if u, perr := url.Parse(route.Target); perr == nil && isLoopbackProxyHost(u.Hostname()) {
+					if proxyTargetPort(u) == panelPort {
+						return old, localize.Error("error.target_url_should_be_a_http_or")
+					}
+				}
+			}
 		}
 		old.ProxyRoutes = routes
 	}

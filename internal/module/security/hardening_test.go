@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/hardening"
+	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 )
 
@@ -24,6 +26,9 @@ func TestHardeningAPIControlAndMonitoring(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "fixture", User: store.User{ID: 1, Role: "admin"}})
+	})
 	m.Routes(router.Group(""))
 	request := func(method, path string, input any, status int) hardening.State {
 		t.Helper()
