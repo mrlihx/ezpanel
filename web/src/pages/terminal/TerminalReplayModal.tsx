@@ -34,7 +34,10 @@ function recordingsStorageKey(nodeId?: string): string {
 
 export function loadTerminalRecordings(nodeId?: string): TerminalRecording[] {
   try {
-    const raw = localStorage.getItem(recordingsStorageKey(nodeId));
+    const key = recordingsStorageKey(nodeId);
+    // 清理旧版持久化在 localStorage 中的终端录屏，避免登出后残留敏感命令。
+    localStorage.removeItem(key);
+    const raw = sessionStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as TerminalRecording[]) : [];
@@ -48,9 +51,12 @@ export function saveTerminalRecordings(
   nodeId?: string,
 ) {
   try {
-    // Keep at most 5 recordings to respect localStorage limits.
+    // Keep at most 5 recordings in sessionStorage so transcripts clear when tab closes.
     const trimmed = list.slice(0, 5);
-    localStorage.setItem(recordingsStorageKey(nodeId), JSON.stringify(trimmed));
+    sessionStorage.setItem(
+      recordingsStorageKey(nodeId),
+      JSON.stringify(trimmed),
+    );
   } catch {
     // Ignore storage quota errors cleanly.
   }

@@ -178,27 +178,15 @@ func (m *Module) start(p store.Plugin) error {
 		return localize.Error("error.boxes_only_support_linux_systemmd")
 	}
 	if runtime.GOOS == "linux" {
-		u, e := user.Lookup("panel-plugin")
-		if e != nil {
+		if _, err := user.Lookup("panel-plugin"); err != nil {
 			return localize.Error("error.no_login_user_please_fix_the_installation")
 		}
-		uid, e = strconv.Atoi(u.Uid)
-		if e != nil {
-			return e
+		var err error
+		uid, err = m.sandboxUID(p.ID)
+		if err != nil {
+			return err
 		}
-		if mf.Sandbox != nil {
-			uid, e = m.sandboxUID(p.ID)
-			if e != nil {
-				return e
-			}
-		}
-		gid, e = strconv.Atoi(u.Gid)
-		if e != nil {
-			return e
-		}
-		if mf.Sandbox != nil {
-			gid = uid
-		}
+		gid = uid
 	} else if !m.cfg.Dev {
 		return localize.Error("error.not_linux_only_supports_dev")
 	}

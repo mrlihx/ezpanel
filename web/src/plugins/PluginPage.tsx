@@ -204,6 +204,11 @@ export function PluginRuntime({
       api: async <T,>(path: string, init?: RequestInit) => {
         try {
           const headers = new Headers(init?.headers);
+          for (const key of Array.from(headers.keys())) {
+            if (key.toLowerCase().startsWith('x-panel-')) {
+              headers.delete(key);
+            }
+          }
           headers.set('X-Panel-Request', '1');
           headers.set('Accept-Language', language);
           const activeNodeId = useNodeStore.getState().activeNodeId;

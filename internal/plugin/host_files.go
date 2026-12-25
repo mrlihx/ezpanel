@@ -455,7 +455,7 @@ func (m *Module) hostExec(c *gin.Context) {
 		return
 	}
 	data := filepath.Join(m.private(), i.id)
-	env := append(executor.DefaultEnv(), "HOME="+data)
+	env := append(executor.DefaultEnv(), "HOME=/nonexistent")
 	result, e := executor.RunFixed(c.Request.Context(), time.Duration(in.TimeoutSec)*time.Second, data, env, in.Cmd, in.Args...)
 	out := gin.H{"exitCode": result.ExitCode, "stdout": redact(result.Stdout, m.hostSecrets(i)), "stderr": redact(result.Stderr, m.hostSecrets(i)), "truncated": result.Truncated}
 	if e != nil {

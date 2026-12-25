@@ -175,7 +175,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.POST("/:id/disable", adminOnly, m.disable)
 	r.POST("/:id/restart", adminOnly, func(c *gin.Context) { m.lifecycle(c, "restart") })
 	r.PUT("/:id/config", adminOnly, m.configure)
-	r.GET("/:id/logs", m.logs)
+	r.GET("/:id/logs", adminOnly, m.logs)
 	r.POST("/:id/upgrade", adminOnly, m.upgrade)
 	r.GET("/:id/rollback", m.rollbackInfo)
 	r.POST("/:id/rollback", adminOnly, m.rollbackVersion)
@@ -184,7 +184,7 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r.GET("/:id/choices/:kind", m.resourceChoices)
 	r.PUT("/:id/capabilities", adminOnly, m.saveCapabilities)
 	r.PUT("/:id/permissions", adminOnly, m.savePermissions)
-	r.POST("/:id/jobs/:job/run", m.runJob)
+	r.POST("/:id/jobs/:job/run", adminOnly, m.runJob)
 	r.GET("/site-actions/:site", m.siteActions)
 	r.GET("/resource-actions/:kind", m.resourceActions)
 }

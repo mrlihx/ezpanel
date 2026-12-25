@@ -140,6 +140,10 @@ func (m *Module) proxy(c *gin.Context) {
 			}
 		}
 	}()
+	if !session.IsAdminSession() && hasPrivilegedPluginPermission(manifest.Permissions) {
+		response.FailEvent(c, response.Forbidden, "api.only_administrators_can_operate")
+		return
+	}
 	target := "127.0.0.1:" + strconv.Itoa(r.port)
 	prefix := "/plugin/" + p.ID + "/api/"
 	proxy := &httputil.ReverseProxy{}
@@ -159,6 +163,7 @@ func (m *Module) proxy(c *gin.Context) {
 			}
 		}
 		req.Header.Set("X-Panel-User", session.User.Username)
+		req.Header.Set("X-Panel-User-Role", session.User.Role)
 		req.Header.Set("X-Panel-Plugin-Id", p.ID)
 		req.Header.Set("X-Panel-Proxy-Token", r.proxy)
 	}
@@ -167,9 +172,11 @@ func (m *Module) proxy(c *gin.Context) {
 		res.Header.Del("Clear-Site-Data")
 		res.Header.Del("Service-Worker-Allowed")
 		res.Header.Del("Refresh")
+		res.Header.Set("X-Content-Type-Options", "nosniff")
 		if manifest.UIMode != "legacy" {
 			res.Header.Set("Content-Security-Policy", isolatedDocument)
-			res.Header.Set("X-Content-Type-Options", "nosniff")
+		} else {
+			res.Header.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'")
 		}
 		if res.StatusCode == http.StatusSwitchingProtocols || strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
 			timer.Stop()
