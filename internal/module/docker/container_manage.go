@@ -19,6 +19,7 @@ import (
 	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/localize"
+	"ezpanel/internal/pathsafe"
 	"ezpanel/internal/response"
 	"ezpanel/internal/task"
 	"github.com/gin-gonic/gin"
@@ -55,7 +56,15 @@ func (v containerMountInput) config() map[string]any {
 	return map[string]any{"Type": v.Type, "Source": v.Source, "Target": v.Target, "ReadOnly": v.ReadOnly}
 }
 
-func containerMounts(input []containerMountInput) ([]map[string]any, error) {
+func containerMounts(installDir string, input []containerMountInput) ([]map[string]any, error) {
+	var policy *pathsafe.Policy
+	if installDir != "" {
+		var err error
+		policy, err = pathsafe.New(installDir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	mounts := make([]map[string]any, 0, len(input))
 	targets := make(map[string]bool, len(input))
 	for _, v := range input {
@@ -63,6 +72,17 @@ func containerMounts(input []containerMountInput) ([]map[string]any, error) {
 		if (v.Type != "bind" && v.Type != "volume") || !strings.HasPrefix(v.Target, "/") ||
 			v.Source == "" || (v.Type == "bind" && !strings.HasPrefix(v.Source, "/")) || targets[target] {
 			return nil, localize.Error("error.mount_path_invalid_or_container_path_repeated")
+		}
+		if v.Type == "bind" {
+			cleanSrc := path.Clean(v.Source)
+			if cleanSrc == "/" || cleanSrc == "/var/run/docker.sock" || cleanSrc == "/run/docker.sock" {
+				return nil, pathsafe.ErrProtected
+			}
+			if policy != nil {
+				if _, err := policy.Check(v.Source, !v.ReadOnly); err != nil {
+					return nil, err
+				}
+			}
 		}
 		mounts = append(mounts, v.config())
 		targets[target] = true
@@ -248,7 +268,7 @@ func (m *Module) recreateContainer(c *gin.Context) {
 	var requestedMounts []map[string]any
 	if in.Mounts != nil {
 		var err error
-		requestedMounts, err = containerMounts(*in.Mounts)
+		requestedMounts, err = containerMounts(m.cfg.InstallDir, *in.Mounts)
 		if err != nil {
 			response.FailError(c, response.Invalid, err)
 			return

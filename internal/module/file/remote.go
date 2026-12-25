@@ -3,6 +3,7 @@ package file
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,6 +120,9 @@ func (m *Module) remote(c *gin.Context) {
 			}
 			return m.atomic(ctx, target, res.Body, false, 2<<30, 0755)
 		}
+		if err := m.validateGitTarget(ctx, in.URL); err != nil {
+			return err
+		}
 		if _, err := m.policy.CheckLink(target, true); err != nil {
 			return err
 		}
@@ -148,7 +152,7 @@ func (m *Module) remote(c *gin.Context) {
 	})
 }
 
-func (m *Module) safeDownloadTransport() *http.Transport {
+func (m *Module) ssrfOptions() pathsafe.SSRFOptions {
 	cfg := m.cfg.Current()
 	var extraPorts []int
 	if m.mcpPort != nil {
@@ -156,14 +160,55 @@ func (m *Module) safeDownloadTransport() *http.Transport {
 			extraPorts = append(extraPorts, mcpPort)
 		}
 	}
+	return pathsafe.SSRFOptions{
+		DialTimeout:       10 * time.Second,
+		PanelPort:         cfg.Port,
+		PanelOrigin:       cfg.PanelOrigin(""),
+		PublicURL:         cfg.PublicURL,
+		ExtraBlockedPorts: extraPorts,
+	}
+}
+
+func (m *Module) validateGitTarget(ctx context.Context, raw string) error {
+	var host, port string
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return localize.Error("error.invalid_download_address")
+		}
+		host = u.Hostname()
+		port = u.Port()
+		if port == "" {
+			switch strings.ToLower(u.Scheme) {
+			case "http":
+				port = "80"
+			case "https":
+				port = "443"
+			case "ssh":
+				port = "22"
+			case "git":
+				port = "9418"
+			default:
+				return localize.Error("error.invalid_download_address")
+			}
+		}
+	} else if at := strings.IndexByte(raw, '@'); at >= 0 {
+		rest := raw[at+1:]
+		if colon := strings.IndexByte(rest, ':'); colon > 0 {
+			host = strings.Trim(rest[:colon], "[]")
+			port = "22"
+		}
+	}
+	if host == "" || port == "" {
+		return localize.Error("error.invalid_download_address")
+	}
+	_, err := pathsafe.ValidateSSRFAddress(ctx, net.JoinHostPort(host, port), m.ssrfOptions())
+	return err
+}
+
+func (m *Module) safeDownloadTransport() *http.Transport {
 	return &http.Transport{
 		ResponseHeaderTimeout: 30 * time.Second,
-		DialContext: pathsafe.NewSSRFDialContext(pathsafe.SSRFOptions{
-			DialTimeout:       10 * time.Second,
-			PanelPort:         cfg.Port,
-			PanelOrigin:       cfg.PanelOrigin(""),
-			PublicURL:         cfg.PublicURL,
-			ExtraBlockedPorts: extraPorts,
-		}),
+		DialContext:           pathsafe.NewSSRFDialContext(m.ssrfOptions()),
 	}
 }

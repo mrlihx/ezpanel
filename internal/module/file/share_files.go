@@ -23,9 +23,9 @@ func (m *Module) checkSharePath(path string) error {
 	if !allowed {
 		return errShareOutsideRoots
 	}
-	install, err := m.policy.Check(m.cfg.InstallDir, false)
+	install, err := filepath.EvalSymlinks(m.cfg.InstallDir)
 	if err != nil {
-		return err
+		install = filepath.Clean(m.cfg.InstallDir)
 	}
 	protected := []string{install, cfg.BackupRoot, "/etc", "/proc", "/sys", "/dev", "/run", "/boot", "/root", "/var/run", "/var/lib/docker", "/var/lib/containerd", "/private/etc", "/private/var/run"}
 	for _, root := range protected {

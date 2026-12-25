@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/localize"
 	"ezpanel/internal/logview"
@@ -657,6 +658,9 @@ func (m *Module) pgTableRows(c *gin.Context) {
 }
 
 func (m *Module) pgQuery(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	row, err := m.pgContainer(c.Request.Context(), c.Param("instance"))
 	if err != nil {
 		response.FailError(c, response.Invalid, err)

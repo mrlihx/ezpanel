@@ -158,9 +158,9 @@ func (m *Module) TransferSource(path string) (string, os.FileInfo, error) {
 }
 
 func (m *Module) PackTransfer(ctx context.Context, source, name, archive string) error {
-	root, err := m.policy.Check(m.transferRoot(), false)
+	root, err := filepath.EvalSymlinks(m.transferRoot())
 	if err != nil {
-		return err
+		root = filepath.Clean(m.transferRoot())
 	}
 	out, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

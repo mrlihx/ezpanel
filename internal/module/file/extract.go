@@ -453,10 +453,38 @@ func parseSevenZipList(output io.Reader, maxEntries int, maxBytes int64) error {
 	lines := bufio.NewScanner(output)
 	for lines.Scan() {
 		line := strings.TrimSpace(lines.Text())
-		if strings.HasPrefix(line, "Path = ") && len(line) > len("Path = ") {
+		if rawPath, ok := strings.CutPrefix(line, "Path = "); ok {
+			rawPath = strings.TrimSpace(rawPath)
+			if rawPath == "" {
+				continue
+			}
+			if strings.ContainsRune(rawPath, 0) || strings.HasPrefix(rawPath, "/") || strings.HasPrefix(rawPath, `\`) {
+				return errArchivePath
+			}
+			norm := strings.ReplaceAll(rawPath, `\`, "/")
+			for _, seg := range strings.Split(norm, "/") {
+				if seg == ".." {
+					return errArchiveEscape
+				}
+			}
 			entries++
 			if entries > maxEntries {
 				return errLimit
+			}
+		} else if rawSym, ok := strings.CutPrefix(line, "Symbolic Link = "); ok && strings.TrimSpace(rawSym) != "" {
+			return errArchiveSpecial
+		} else if rawAttr, ok := strings.CutPrefix(line, "Attributes = "); ok {
+			attr := strings.TrimSpace(rawAttr)
+			if strings.ContainsAny(attr, "Ll") {
+				return errArchiveSpecial
+			}
+		} else if rawMode, ok := strings.CutPrefix(line, "Mode = "); ok {
+			mode := strings.TrimSpace(rawMode)
+			if len(mode) > 0 {
+				switch mode[0] {
+				case 'l', 'b', 'c', 'p', 's':
+					return errArchiveSpecial
+				}
 			}
 		} else if raw, ok := strings.CutPrefix(line, "Size = "); ok {
 			size, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
@@ -504,7 +532,7 @@ func (m *Module) extractSevenZipToStaging(ctx context.Context, src string, opts 
 		_ = os.RemoveAll(stagingDir)
 		return "", err
 	}
-	res, err := executor.RunFixed(ctx, time.Hour, stagingDir, nil, sevenZip, "x", "-y", "-bd", "-snl", "-sccUTF-8", "-p"+opts.Password, "-o"+stagingDir, "--", src)
+	res, err := executor.RunFixed(ctx, time.Hour, stagingDir, nil, sevenZip, "x", "-y", "-bd", "-sccUTF-8", "-p"+opts.Password, "-o"+stagingDir, "--", src)
 	if err != nil {
 		_ = os.RemoveAll(stagingDir)
 		return "", mapSevenZipError(res, err)

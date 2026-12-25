@@ -320,7 +320,7 @@ func (m *Module) createContainer(c *gin.Context) {
 		}
 		ports[key] = append(ports[key].([]gin.H), gin.H{"HostIp": p.HostIP, "HostPort": strconv.Itoa(p.Host)})
 	}
-	mounts, err := containerMounts(in.Mounts)
+	mounts, err := containerMounts(m.cfg.InstallDir, in.Mounts)
 	if err != nil {
 		response.FailError(c, response.Invalid, err)
 		return

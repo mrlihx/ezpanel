@@ -80,6 +80,10 @@ func (m *Module) saveRegistry(c *gin.Context) {
 			fail(c, err)
 			return
 		}
+		if old.PasswordEnc != "" && in.Password == nil && (r.Address != old.Address || r.Username != old.Username) {
+			response.FailEvent(c, response.Invalid, "api.changing_the_connection_address_or_account_requires")
+			return
+		}
 		r.PasswordEnc = old.PasswordEnc
 	}
 	if in.Password != nil {

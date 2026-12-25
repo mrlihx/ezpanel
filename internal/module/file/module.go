@@ -42,7 +42,7 @@ type Module struct {
 func (m *Module) SetMCPPort(port func() int) { m.mcpPort = port }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (*Module, error) {
-	p, e := pathsafe.NewFileManager(cfg.InstallDir)
+	p, e := pathsafe.New(cfg.InstallDir)
 	if e != nil {
 		return nil, e
 	}
