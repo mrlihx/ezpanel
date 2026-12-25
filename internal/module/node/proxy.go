@@ -180,6 +180,9 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		if !session.CanUseFileManager() {
 			return rejectModuleRemote(c)
 		}
+		if reqPath == "/api/files/webdav" || strings.HasPrefix(reqPath, "/api/files/webdav/") {
+			return rejectAdminOnlyRemote(c)
+		}
 		return true
 
 	case reqPath == "/api/docker" || strings.HasPrefix(reqPath, "/api/docker/"):
@@ -215,9 +218,9 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		if !session.CanAccessModule("alerts") {
 			return rejectModuleRemote(c)
 		}
-		if isWriteMethod(method) && (strings.HasPrefix(reqPath, "/api/alerts/uptime") ||
-			strings.HasPrefix(reqPath, "/api/settings/alerts/channels") ||
-			strings.HasPrefix(reqPath, "/api/settings/alerts/clawbot")) {
+		if reqPath == "/api/settings/alerts/channels" || strings.HasPrefix(reqPath, "/api/settings/alerts/channels/") ||
+			strings.HasPrefix(reqPath, "/api/settings/alerts/clawbot") ||
+			(strings.HasPrefix(reqPath, "/api/alerts/uptime") && isWriteMethod(method)) {
 			return rejectAdminOnlyRemote(c)
 		}
 		return true
@@ -236,7 +239,10 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		if !session.CanAccessModule("plugins") {
 			return rejectModuleRemote(c)
 		}
-		if strings.HasPrefix(reqPath, "/api/plugins/") && isWriteMethod(method) && !strings.HasSuffix(reqPath, "/ui-session") {
+		if strings.HasPrefix(reqPath, "/plugin/") && strings.Contains(reqPath, "/api/") {
+			return rejectAdminOnlyRemote(c)
+		}
+		if strings.HasPrefix(reqPath, "/api/plugins/") && (strings.HasSuffix(reqPath, "/logs") || (isWriteMethod(method) && !strings.HasSuffix(reqPath, "/ui-session"))) {
 			return rejectAdminOnlyRemote(c)
 		}
 		return true
@@ -269,9 +275,33 @@ func authorizeRemoteRequest(c *gin.Context, session auth.Session, reqPath string
 		}
 		return true
 
-	case strings.HasPrefix(reqPath, "/api/websites/") && strings.HasSuffix(reqPath, "/rewrite") && isWriteMethod(method),
+	case reqPath == "/ws/terminal":
+		if !session.CanAccessModule("terminal") {
+			return rejectModuleRemote(c)
+		}
+		if strings.TrimSpace(c.Query("hostId")) == "" {
+			return rejectAdminOnlyRemote(c)
+		}
+		return true
+
+	case reqPath == "/api/security" || strings.HasPrefix(reqPath, "/api/security/"):
+		if !session.CanAccessModule("security") {
+			return rejectModuleRemote(c)
+		}
+		if isWriteMethod(method) || strings.HasPrefix(reqPath, "/api/security/ssh/users") {
+			return rejectAdminOnlyRemote(c)
+		}
+		return true
+
+	case strings.HasPrefix(reqPath, "/api/websites/") && (strings.HasSuffix(reqPath, "/rewrite") || strings.HasSuffix(reqPath, "/config") || (strings.Contains(reqPath, "/snapshots/") && strings.HasSuffix(reqPath, "/restore"))) && isWriteMethod(method),
 		reqPath == "/api/phpmyadmin/settings" && isWriteMethod(method),
-		strings.HasPrefix(reqPath, "/api/db/postgresql/") && strings.HasSuffix(reqPath, "/query") && isWriteMethod(method):
+		strings.HasPrefix(reqPath, "/api/db/postgresql/") && strings.HasSuffix(reqPath, "/query") && isWriteMethod(method),
+		strings.HasPrefix(reqPath, "/api/domains/providers/") && reqPath != "/api/domains/providers/types",
+		strings.HasPrefix(reqPath, "/api/certificates/") && (strings.HasSuffix(reqPath, "/download") || (isWriteMethod(method) && (strings.HasPrefix(reqPath, "/api/certificates/orders") || strings.HasPrefix(reqPath, "/api/certificates/brands")))),
+		reqPath == "/api/software/cloudflared/config" && isWriteMethod(method),
+		strings.HasPrefix(reqPath, "/api/software/tailscale/") && isWriteMethod(method),
+		reqPath == "/api/waf/cdn-origins" || strings.HasPrefix(reqPath, "/api/waf/cdn-origins/"),
+		strings.HasPrefix(reqPath, "/api/toolbox/monitor") && (isWriteMethod(method) || strings.HasSuffix(reqPath, "/report")):
 		return rejectAdminOnlyRemote(c)
 	}
 
