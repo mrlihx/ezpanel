@@ -1,6 +1,6 @@
 # Multi-node management
 
-[Simplified Chinese](multi-node.md) · English
+[简体中文](multi-node.md) · English
 
 ## Connect and manage nodes
 

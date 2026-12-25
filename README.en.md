@@ -10,7 +10,7 @@
 [![release](https://img.shields.io/github/v/release/mrlihx/ezpanel?include_prereleases&label=release)](https://github.com/mrlihx/ezpanel/releases)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-[Install](#install) · [Features](#features) · [Screenshots](#screenshots) · [Operations guide](docs/operations.en.md) · [Releases](https://github.com/mrlihx/ezpanel/releases)
+[User guide](https://mrlihx.github.io/ezpanel/en/guide/) · [Install](#install) · [Features](#features) · [Screenshots](#screenshots) · [Operations guide](docs/operations.en.md) · [Releases](https://github.com/mrlihx/ezpanel/releases)
 
 ![EzPanel dashboard showing system load, CPU, memory, disk, network traffic, and server information](docs/screenshots/en/dashboard.webp)
 
@@ -139,6 +139,7 @@ See the [operations guide](docs/operations.en.md) for setup, feature locations, 
 
 ## Documentation
 
+- [EzPanel website](https://mrlihx.github.io/ezpanel/en/)
 - [Installation, feature locations, networking, upgrades, and rollback](docs/operations.en.md)
 - [Multi-node management, MySQL and Redis replication, and file transfer](docs/multi-node.en.md)
 - [OpenAPI guide](docs/openapi.en.md) · [OpenAPI 3.1 specification](docs/openapi.en.yaml)

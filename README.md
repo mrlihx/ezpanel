@@ -10,7 +10,7 @@
 [![release](https://img.shields.io/github/v/release/mrlihx/ezpanel?include_prereleases&label=release)](https://github.com/mrlihx/ezpanel/releases)
 [![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-[一键部署](#一键部署) · [主要功能](#主要功能) · [界面预览](#界面预览) · [运维文档](docs/operations.md) · [版本下载](https://github.com/mrlihx/ezpanel/releases)
+[使用手册](https://mrlihx.github.io/ezpanel/guide/) · [一键部署](#一键部署) · [主要功能](#主要功能) · [界面预览](#界面预览) · [运维文档](docs/operations.md) · [版本下载](https://github.com/mrlihx/ezpanel/releases)
 
 ![EzPanel 概览显示系统负载、CPU、磁盘、网卡流量和内存占用最高的进程](docs/screenshots/zh-CN/dashboard.webp)
 
@@ -139,6 +139,7 @@ curl -fsSL https://raw.githubusercontent.com/mrlihx/ezpanel/main/scripts/install
 
 ## 文档
 
+- [EzPanel 官网](https://mrlihx.github.io/ezpanel/)
 - [安装、功能入口、网络配置、升级与回滚](docs/operations.md)
 - [多机管理、MySQL / Redis 主从复制及文件互传](docs/multi-node.md)
 - [OpenAPI 使用指南](docs/openapi.md) · [OpenAPI 3.1 规范](docs/openapi.yaml)
