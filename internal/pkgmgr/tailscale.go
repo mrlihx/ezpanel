@@ -95,8 +95,9 @@ func tailscaleArch() string {
 
 func tailscaleReleases(body []byte) ([]Release, error) {
 	var info struct {
-		Version  string            `json:"Version"`
-		Tarballs map[string]string `json:"Tarballs"`
+		Version        string            `json:"Version"`
+		Tarballs       map[string]string `json:"Tarballs"`
+		TarballsSHA256 map[string]string `json:"TarballsSHA256"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return nil, err
@@ -113,6 +114,7 @@ func tailscaleReleases(body []byte) ([]Release, error) {
 			Source:  localize.Encode(localize.New("software.repository.tailscale")),
 			Method:  "binary",
 			URL:     "https://pkgs.tailscale.com/stable/" + strings.TrimPrefix(tarball, "/"),
+			SHA256:  strings.ToLower(strings.TrimSpace(info.TarballsSHA256[arch])),
 		},
 	}, nil
 }
@@ -292,6 +294,21 @@ func (m *Manager) installTailscale(ctx context.Context, version string, updating
 
 		tmpTar := filepath.Join(stage, "tailscale.tgz")
 		if err := m.downloadFileHTTP(ctx, target.URL, tmpTar, 200<<20); err != nil {
+			return localize.Wrap("tailscale.download_failed", 0, err)
+		}
+		expectedSHA := strings.TrimSpace(target.SHA256)
+		if expectedSHA == "" {
+			if rawSum, sumErr := m.sourceRequest(ctx, target.URL+".sha256", 4<<10, 30*time.Second); sumErr == nil {
+				for _, field := range strings.Fields(string(rawSum)) {
+					cand := strings.ToLower(strings.TrimSpace(field))
+					if sha256HexPattern.MatchString(cand) {
+						expectedSHA = cand
+						break
+					}
+				}
+			}
+		}
+		if err := verifyFileSHA256(tmpTar, expectedSHA); err != nil {
 			return localize.Wrap("tailscale.download_failed", 0, err)
 		}
 		localize.Emit(ctx, log, localize.New("tailscale.log.extract"))

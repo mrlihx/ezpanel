@@ -2,6 +2,9 @@ package pkgmgr
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +19,45 @@ import (
 
 	"ezpanel/internal/localize"
 )
+
+func parseAssetSHA256(digest, body, assetName string) string {
+	if raw, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(digest)), "sha256:"); ok && sha256HexPattern.MatchString(raw) {
+		return raw
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.Contains(line, assetName) {
+			continue
+		}
+		for _, field := range strings.Fields(line) {
+			cand := strings.ToLower(strings.Trim(field, "`*:,"))
+			if sha256HexPattern.MatchString(cand) {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+func verifyFileSHA256(path, expected string) error {
+	expected = strings.ToLower(strings.TrimSpace(expected))
+	if !sha256HexPattern.MatchString(expected) {
+		return localize.Error("error.checksum_verification_failed")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(got), []byte(expected)) != 1 {
+		return localize.Error("error.checksum_verification_failed")
+	}
+	return nil
+}
 
 const cloudflaredUnitName = "ezpanel-cloudflared.service"
 
@@ -76,10 +118,12 @@ func cloudflaredAssetName() string {
 func cloudflaredReleases(body []byte) ([]Release, error) {
 	var items []struct {
 		TagName    string `json:"tag_name"`
+		Body       string `json:"body"`
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
 			Name               string `json:"name"`
+			Digest             string `json:"digest"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
@@ -103,6 +147,7 @@ func cloudflaredReleases(body []byte) ([]Release, error) {
 					Source:  localize.Encode(localize.New("software.repository.cloudflared")),
 					Method:  "binary",
 					URL:     asset.BrowserDownloadURL,
+					SHA256:  parseAssetSHA256(asset.Digest, item.Body, wantAsset),
 				})
 				break
 			}
@@ -234,6 +279,9 @@ func (m *Manager) installCloudflared(ctx context.Context, version string, log fu
 
 		tmpPath := filepath.Join(stage, "cloudflared")
 		if err := m.downloadFileHTTP(ctx, dlURL, tmpPath, 150<<20); err != nil {
+			return localize.Wrap("cloudflared.download_failed", 0, err)
+		}
+		if err := verifyFileSHA256(tmpPath, target.SHA256); err != nil {
 			return localize.Wrap("cloudflared.download_failed", 0, err)
 		}
 		if err := os.Chmod(tmpPath, 0755); err != nil {
@@ -383,8 +431,22 @@ func (m *Manager) downloadFileHTTP(ctx context.Context, rawURL, dstPath string, 
 	if err != nil {
 		return err
 	}
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		return localize.Error("error.only_supports_https_addresses")
+	}
 	req.Header.Set("User-Agent", "EzPanel/1.0")
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return localize.Error("error.redirecting_more_than_five_times")
+			}
+			if !strings.EqualFold(r.URL.Scheme, "https") {
+				return localize.Error("error.only_supports_https_addresses")
+			}
+			return nil
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -398,8 +460,12 @@ func (m *Manager) downloadFileHTTP(ctx context.Context, rawURL, dstPath string, 
 		return err
 	}
 	defer f.Close()
-	if _, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes)); err != nil {
+	written, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
 		return err
+	}
+	if written > maxBytes {
+		return localize.Error("error.download_file_exceeds_limit")
 	}
 	return f.Close()
 }
