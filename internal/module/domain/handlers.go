@@ -181,6 +181,9 @@ func (m *Module) listProviders(c *gin.Context) {
 }
 
 func (m *Module) createProvider(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in providerInput
 	if !response.Bind(c, &in) {
 		return
@@ -229,6 +232,9 @@ func (m *Module) createProvider(c *gin.Context) {
 }
 
 func (m *Module) updateProvider(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	id := c.Param("id")
 	var old DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&old, "id = ?", id).Error; err != nil {
@@ -330,6 +336,9 @@ func (m *Module) updateProvider(c *gin.Context) {
 }
 
 func (m *Module) deleteProvider(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	id := c.Param("id")
 	var count int64
 	if err := m.db.WithContext(c.Request.Context()).Model(&HostedDomain{}).Where("provider_id = ?", id).Count(&count).Error; err != nil {
@@ -358,6 +367,9 @@ func (m *Module) deleteProvider(c *gin.Context) {
 }
 
 func (m *Module) testProviderDraft(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in providerInput
 	if !response.Bind(c, &in) {
 		return
@@ -380,6 +392,9 @@ func (m *Module) testProviderDraft(c *gin.Context) {
 }
 
 func (m *Module) testProvider(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var p DNSProvider
 	if err := m.db.WithContext(c.Request.Context()).First(&p, "id = ?", c.Param("id")).Error; err != nil {
 		response.FailEvent(c, response.NotFound, "domain.provider_not_found")
@@ -516,7 +531,7 @@ func (m *Module) createDomain(c *gin.Context) {
 }
 
 func (m *Module) getProvider(c *gin.Context) {
-	if m.auth != nil && !auth.RequireAdminSession(c) {
+	if !auth.RequireAdminSession(c) {
 		return
 	}
 	var p DNSProvider

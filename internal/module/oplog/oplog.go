@@ -89,6 +89,9 @@ func (m *Module) detail(c *gin.Context) {
 	response.OK(c, r)
 }
 func (m *Module) clear(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var p struct {
 		BeforeDays *int `json:"beforeDays"`
 	}

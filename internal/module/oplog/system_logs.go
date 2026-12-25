@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/geoip"
 	"ezpanel/internal/localize"
@@ -49,6 +50,9 @@ func (m *Module) runtimeLog(c *gin.Context) {
 	response.OK(c, text)
 }
 func (m *Module) clearRuntime(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	if err := m.runtime.Clear(); err != nil {
 		response.FailEvent(c, response.System, "api.panel_run_log_cleanup_failed")
 		return
@@ -86,6 +90,9 @@ func (m *Module) appLog(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == "DELETE" {
+		if !auth.RequireAdminSession(c) {
+			return
+		}
 		if !source.Clearable {
 			response.FailEvent(c, response.Invalid, "api.the_running_log_is_managed_by_the")
 			return
@@ -273,8 +280,16 @@ func (m *Module) sshLog(c *gin.Context) {
 }
 
 func (m *Module) cronLog(c *gin.Context) {
+	jobID := c.Param("id")
+	if !auth.Current(c).IsAdminSession() {
+		var job store.CronJob
+		if err := m.db.Select("id", "type").First(&job, "id = ?", jobID).Error; err == nil && auth.CronRequiresAdmin(job.Type) {
+			auth.RequireAdminSession(c)
+			return
+		}
+	}
 	var row store.Task
-	q := m.db.Where("cron_job_id = ?", c.Param("id"))
+	q := m.db.Where("cron_job_id = ?", jobID)
 	if run := c.Query("runId"); run != "" {
 		q = q.Where("id = ?", run)
 	}
@@ -285,6 +300,10 @@ func (m *Module) cronLog(c *gin.Context) {
 	}
 	if err != nil {
 		response.Fail(c, response.Internal, "")
+		return
+	}
+	if !auth.Current(c).IsAdminSession() && auth.CronRequiresAdmin(row.Action) {
+		auth.RequireAdminSession(c)
 		return
 	}
 	text, err := task.ReadLogTail(row, 1<<20)

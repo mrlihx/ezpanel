@@ -36,7 +36,14 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, packages *pkgmgr.M
 }
 func (m *Module) Name() string { return "software" }
 func (m *Module) Routes(g *gin.RouterGroup) {
-	r := g.Group("/api/software")
+	r := g.Group("/api/software", func(c *gin.Context) {
+		switch c.Request.Method {
+		case "POST", "PUT", "PATCH", "DELETE":
+			if c.Request.URL.Path != "/api/software/check-updates" {
+				auth.RequireAdminSession(c)
+			}
+		}
+	})
 	r.GET("/status", m.status)
 	r.GET("/catalog", m.catalog)
 	r.GET("/:id/environments", m.runtimeEnvironments)
@@ -498,7 +505,7 @@ func (m *Module) settings(c *gin.Context) {
 	response.OK(c, data)
 }
 func (m *Module) saveSettings(c *gin.Context) {
-	if c.Param("id") == "docker" && !auth.RequireAdminSession(c) {
+	if !auth.RequireAdminSession(c) {
 		return
 	}
 	var in struct {

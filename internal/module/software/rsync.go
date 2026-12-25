@@ -1,6 +1,7 @@
 package software
 
 import (
+	"ezpanel/internal/auth"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,9 @@ func (m *Module) rsyncVisual(c *gin.Context) {
 }
 
 func (m *Module) rsyncReceiverPassword(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	password, err := m.packages.RsyncReceiverPassword(c.Request.Context(), c.Param("name"))
 	if err != nil {
 		response.FailError(c, response.Invalid, err)

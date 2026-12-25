@@ -26,7 +26,7 @@ import dayjs from 'dayjs';
 import { Bell, Plus, RotateCw } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { alertChannelOptionLabel, alertChannels } from '../../api/alerts';
-import { useAuth } from '../../stores/auth';
+import { useAuth, useIsAdmin } from '../../stores/auth';
 import Certificates from '../security/Certificates';
 import {
   createDNSProvider,
@@ -201,6 +201,7 @@ type ProviderFormValues = {
 export default function DomainsPage() {
   const { section } = useParams();
   const user = useAuth((state) => state.user);
+  const isAdmin = useIsAdmin();
   const canAccessCertificates =
     user?.role === 'admin' ||
     user?.permissions
@@ -236,6 +237,9 @@ export default function DomainsPage() {
     null,
   );
   const [loadingProviderDetail, setLoadingProviderDetail] = useState(false);
+  const [loadingEditProviderId, setLoadingEditProviderId] = useState<
+    string | null
+  >(null);
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const selectedProviderType =
     Form.useWatch('provider', providerForm) ?? 'cloudflare';
@@ -457,14 +461,7 @@ export default function DomainsPage() {
   };
 
   const openEditProvider = async (row: DNSProvider) => {
-    setEditingProvider(row);
-    providerForm.resetFields();
-    providerForm.setFieldsValue({
-      name: row.name,
-      provider: row.provider,
-      remark: row.remark,
-    });
-    setProviderModalOpen(true);
+    setLoadingEditProviderId(row.id);
     setLoadingProviderDetail(true);
     try {
       const detail = await getDNSProvider(row.id);
@@ -474,6 +471,8 @@ export default function DomainsPage() {
         (Boolean(detail.credentials?.secretId) && !detail.credentials?.tokenId)
           ? 'api_key'
           : 'token';
+      setEditingProvider(row);
+      providerForm.resetFields();
       providerForm.setFieldsValue({
         name: detail.name,
         provider: detail.provider,
@@ -488,8 +487,13 @@ export default function DomainsPage() {
         secretKey: detail.credentials?.secretKey ?? '',
         pluginFields: detail.credentials?.pluginFields ?? {},
       });
+      setProviderModalOpen(true);
+    } catch {
+      setProviderModalOpen(false);
+      setEditingProvider(null);
     } finally {
       setLoadingProviderDetail(false);
+      setLoadingEditProviderId(null);
     }
   };
 
@@ -704,56 +708,61 @@ export default function DomainsPage() {
         </Typography.Text>
       ),
     },
-    {
-      title: bi('操作', 'Actions'),
-      key: 'actions',
-      width: 180,
-      fixed: 'right',
-      render: (_, row) => (
-        <Space size={4}>
-          <Button
-            type="link"
-            size="small"
-            loading={
-              testSavedProviderMutation.isPending &&
-              testSavedProviderMutation.variables === row.id
-            }
-            onClick={() => testSavedProviderMutation.mutate(row.id)}
-          >
-            {bi('测试', 'Test')}
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => void openEditProvider(row)}
-          >
-            {bi('编辑', 'Edit')}
-          </Button>
-          <Popconfirm
-            title={bi(
-              `确定删除服务商 ${row.name}？`,
-              `Delete provider ${row.name}?`,
-            )}
-            okText={bi('删除', 'Delete')}
-            cancelText={bi('取消', 'Cancel')}
-            okButtonProps={{ danger: true }}
-            onConfirm={() => deleteProviderMutation.mutateAsync(row.id)}
-          >
-            <Button
-              type="link"
-              size="small"
-              danger
-              loading={
-                deleteProviderMutation.isPending &&
-                deleteProviderMutation.variables === row.id
-              }
-            >
-              {bi('删除', 'Delete')}
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
+    ...(isAdmin
+      ? [
+          {
+            title: bi('操作', 'Actions'),
+            key: 'actions',
+            width: 180,
+            fixed: 'right' as const,
+            render: (_: unknown, row: DNSProvider) => (
+              <Space size={4}>
+                <Button
+                  type="link"
+                  size="small"
+                  loading={
+                    testSavedProviderMutation.isPending &&
+                    testSavedProviderMutation.variables === row.id
+                  }
+                  onClick={() => testSavedProviderMutation.mutate(row.id)}
+                >
+                  {bi('测试', 'Test')}
+                </Button>
+                <Button
+                  type="link"
+                  size="small"
+                  loading={loadingEditProviderId === row.id}
+                  onClick={() => void openEditProvider(row)}
+                >
+                  {bi('编辑', 'Edit')}
+                </Button>
+                <Popconfirm
+                  title={bi(
+                    `确定删除服务商 ${row.name}？`,
+                    `Delete provider ${row.name}?`,
+                  )}
+                  okText={bi('删除', 'Delete')}
+                  cancelText={bi('取消', 'Cancel')}
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => deleteProviderMutation.mutateAsync(row.id)}
+                >
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    loading={
+                      deleteProviderMutation.isPending &&
+                      deleteProviderMutation.variables === row.id
+                    }
+                  >
+                    {bi('删除', 'Delete')}
+                  </Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -777,18 +786,27 @@ export default function DomainsPage() {
               showIcon
               style={{ marginBottom: SPACING.lg }}
               message={bi('尚未配置 DNS 服务商', 'No DNS providers configured')}
-              description={bi(
-                '请先切换到「服务商」标签页添加 Cloudflare、阿里云或腾讯云 DNSPod Token，之后即可选择导入域名并进行解析管理。',
-                'Switch to the "DNS Providers" tab to add Cloudflare, Alibaba Cloud, or Tencent Cloud DNSPod credentials, then import domains to manage DNS records.',
-              )}
+              description={
+                isAdmin
+                  ? bi(
+                      '请先切换到「服务商」标签页添加 Cloudflare、阿里云或腾讯云 DNSPod Token，之后即可选择导入域名并进行解析管理。',
+                      'Switch to the "DNS Providers" tab to add Cloudflare, Alibaba Cloud, or Tencent Cloud DNSPod credentials, then import domains to manage DNS records.',
+                    )
+                  : bi(
+                      '请联系管理员在「服务商」标签页配置 DNS 服务商凭据后，再导入域名进行解析管理。',
+                      'Ask an administrator to configure DNS provider credentials before importing domains.',
+                    )
+              }
               action={
-                <Button
-                  size="small"
-                  type="primary"
-                  onClick={() => void route.selectTab('providers')}
-                >
-                  {bi('去配置服务商', 'Configure Provider')}
-                </Button>
+                isAdmin ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => void route.selectTab('providers')}
+                  >
+                    {bi('去配置服务商', 'Configure Provider')}
+                  </Button>
+                ) : undefined
               }
             />
           )}
@@ -868,13 +886,15 @@ export default function DomainsPage() {
             style={{ marginBottom: SPACING.lg }}
           >
             <Space wrap>
-              <Button
-                type="primary"
-                icon={<Plus size={16} strokeWidth={2} />}
-                onClick={openAddProvider}
-              >
-                {bi('添加服务商', 'Add Provider')}
-              </Button>
+              {isAdmin && (
+                <Button
+                  type="primary"
+                  icon={<Plus size={16} strokeWidth={2} />}
+                  onClick={openAddProvider}
+                >
+                  {bi('添加服务商', 'Add Provider')}
+                </Button>
+              )}
             </Space>
             <Space wrap>
               <Button

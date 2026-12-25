@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 
@@ -198,6 +199,9 @@ func TestSaveCleanupScheduleRejectsUnsafeItem(t *testing.T) {
 	}
 	mod := New(db, nil, nil, t.TempDir())
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test-admin", User: store.User{ID: 1, Username: "admin", Role: "admin"}})
+	})
 	mod.Routes(&r.RouterGroup)
 
 	// Unsafe item docker_volumes must be rejected

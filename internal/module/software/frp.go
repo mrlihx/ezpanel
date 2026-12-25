@@ -44,6 +44,9 @@ func (m *Module) frpConfig(c *gin.Context) {
 		response.OK(c, out)
 		return
 	}
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 	var input pkgmgr.FRPConfigInput
 	if !response.Bind(c, &input) {
@@ -64,6 +67,9 @@ func (m *Module) frpConfig(c *gin.Context) {
 	response.OK(c, gin.H{"mode": mode})
 }
 func (m *Module) frpAction(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	role := c.Param("role")
 	var input struct {
 		Action      string `json:"action"`

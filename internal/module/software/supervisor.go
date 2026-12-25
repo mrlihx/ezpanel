@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/response"
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,9 @@ func (m *Module) supervisorPrograms(c *gin.Context) {
 	action := "list"
 	var input map[string]any
 	if c.Request.Method != http.MethodGet {
+		if !auth.RequireAdminSession(c) {
+			return
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 		if !response.Bind(c, &input) {
 			return

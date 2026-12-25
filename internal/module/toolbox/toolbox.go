@@ -60,7 +60,16 @@ func New(db *gorm.DB, tasks *task.Manager, a *auth.Service, installDir string) *
 }
 func (m *Module) Name() string { return "toolbox" }
 func (m *Module) Routes(g *gin.RouterGroup) {
-	r := g.Group("/api/toolbox")
+	r := g.Group("/api/toolbox", func(c *gin.Context) {
+		switch c.Request.Method {
+		case "POST", "PUT", "PATCH", "DELETE":
+			switch c.Request.URL.Path {
+			case "/api/toolbox/dns/test", "/api/toolbox/mirrors/test", "/api/toolbox/cleanup/large-files":
+			default:
+				auth.RequireAdminSession(c)
+			}
+		}
+	})
 	r.GET("/:section", m.read)
 	r.PUT("/:section", m.save)
 	r.GET("/ip", m.readIP)

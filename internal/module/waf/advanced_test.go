@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 
@@ -46,6 +47,9 @@ func TestWAFAdvancedEndpoints(t *testing.T) {
 	defer mod.Close()
 
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test-admin", User: store.User{ID: 1, Username: "admin", Role: "admin"}})
+	})
 	mod.Routes(&r.RouterGroup)
 
 	// 1. Import IP range list

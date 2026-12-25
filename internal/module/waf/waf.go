@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/geoip"
 	"ezpanel/internal/localize"
@@ -476,6 +477,9 @@ func (m *Module) getConfig(c *gin.Context) {
 }
 
 func (m *Module) saveConfig(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	oldCfg, _ := m.loadGlobalConfig(c.Request.Context())
@@ -509,6 +513,9 @@ func (m *Module) saveConfig(c *gin.Context) {
 }
 
 func (m *Module) syncEngineHandler(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	if err := m.SyncEngine(c.Request.Context(), true); err != nil && !isNonFatalSyncErr(err, m.cfg.Dev) {
 		response.FailError(c, response.System, err)
 		return
@@ -721,6 +728,9 @@ func (m *Module) persistGlobalConfig(ctx context.Context, cfg *GlobalConfig) err
 }
 
 func (m *Module) resetConfig(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	cfg := DefaultGlobalConfig()
@@ -747,6 +757,9 @@ func (m *Module) exportConfig(c *gin.Context) {
 }
 
 func (m *Module) importConfig(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	var in GlobalConfig
@@ -874,6 +887,9 @@ func (m *Module) getList(c *gin.Context) {
 }
 
 func (m *Module) saveList(c *gin.Context) {
+	if c.Param("kind") == "deny_ip" && !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	var in struct {
@@ -931,6 +947,9 @@ func (m *Module) saveList(c *gin.Context) {
 }
 
 func (m *Module) importList(c *gin.Context) {
+	if c.Param("kind") == "deny_ip" && !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	var in struct {
@@ -997,6 +1016,9 @@ func (m *Module) importList(c *gin.Context) {
 }
 
 func (m *Module) deleteListItem(c *gin.Context) {
+	if c.Param("kind") == "deny_ip" && !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	var input struct {
@@ -1035,6 +1057,9 @@ func (m *Module) deleteListItem(c *gin.Context) {
 }
 
 func (m *Module) clearList(c *gin.Context) {
+	if c.Param("kind") == "deny_ip" && !auth.RequireAdminSession(c) {
+		return
+	}
 	m.configMu.Lock()
 	defer m.configMu.Unlock()
 	cfg, err := m.loadGlobalConfig(c.Request.Context())
@@ -1764,6 +1789,9 @@ func (m *Module) deleteBan(c *gin.Context) {
 var errBanExpired = localize.Error("error.the_ban_expired")
 
 func (m *Module) syncBanToFirewall(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	ctx := c.Request.Context()
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -2081,6 +2109,9 @@ func (m *Module) saveSiteConfig(c *gin.Context) {
 }
 
 func (m *Module) clearEvents(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	filters, args := eventLogFilters(c)
 	if filters == "" {
 		response.FailEvent(c, response.Invalid, "api.please_set_the_criteria_for_screening_the")

@@ -2,6 +2,7 @@ package software
 
 import (
 	"context"
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/executor"
 	"ezpanel/internal/pkgmgr"
@@ -82,7 +83,9 @@ func TestFRPServiceControlDoesNotCreateTask(t *testing.T) {
 	}
 	m := &Module{packages: packages, tasks: tasks}
 	router := gin.New()
-	router.Use(gin.Recovery())
+	router.Use(gin.Recovery(), func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test-admin", User: store.User{ID: 1, Username: "admin", Role: "admin"}})
+	})
 	router.POST("/frp/:role/action", m.frpAction)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest("POST", "/frp/frps/action", strings.NewReader(`{"action":"stop"}`)))

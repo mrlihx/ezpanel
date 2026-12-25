@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ezpanel/internal/auth"
 	"ezpanel/internal/config"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
@@ -191,6 +192,9 @@ func TestProviderAndDomainHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test-admin", User: store.User{ID: 1, Username: "admin", Role: "admin"}})
+	})
 	mod.Routes(r.Group(""))
 
 	doReq := func(method, path, body string) *httptest.ResponseRecorder {
@@ -291,6 +295,9 @@ func TestPluginDNSProviderIntegration(t *testing.T) {
 	mod.SetPluginDNS(bridge)
 
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("panel.session", auth.Session{Token: "test-admin", User: store.User{ID: 1, Username: "admin", Role: "admin"}})
+	})
 	mod.Routes(r.Group(""))
 
 	doReq := func(method, path, body string) *httptest.ResponseRecorder {

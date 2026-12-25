@@ -25,6 +25,7 @@ import {
 } from '../../api/oplog';
 import { request } from '../../api/client';
 import TaskDrawer from '../../components/TaskDrawer';
+import { useIsAdmin } from '../../stores/auth';
 import { formatTime } from '../../utils/format';
 import { moduleNames } from './shared';
 
@@ -53,6 +54,7 @@ export default function AuditLogs({
   siteId?: string;
 }) {
   const { modal, message } = App.useApp();
+  const isAdmin = useIsAdmin();
   const [page, setPage] = useState(1),
     [size, setSize] = useState(10);
   const [filters, setFilters] = useState<Filters>({});
@@ -119,7 +121,7 @@ export default function AuditLogs({
           >
             {translate('ui.export_log')}
           </Button>
-          {!siteId && (
+          {!siteId && isAdmin && (
             <Button onClick={clear}>{translate('ui.clear_logs')}</Button>
           )}
           {!login && !siteId && (

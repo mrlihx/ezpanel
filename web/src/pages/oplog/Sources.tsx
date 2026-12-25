@@ -32,11 +32,13 @@ import {
   type TextLog,
 } from '../../api/oplog';
 import { catalog } from '../../api/software';
+import { useIsAdmin } from '../../stores/auth';
 import { formatTime } from '../../utils/format';
 import { LogOutput } from './shared';
 
 export function RuntimeLogs() {
   const { modal } = App.useApp();
+  const isAdmin = useIsAdmin();
   const [keyword, setKeyword] = useState('');
   const query = useQuery({
     queryKey: ['panel-runtime-log'],
@@ -52,23 +54,25 @@ export function RuntimeLogs() {
           >
             {translate('ui.refresh_logs')}
           </Button>
-          <Button
-            onClick={() =>
-              modal.confirm({
-                title: translate('ui.empty_panel_running_logs'),
-                content: translate(
-                  'ui.emptys_the_current_and_previous_running_logs_and',
-                ),
-                okButtonProps: { danger: true },
-                onOk: async () => {
-                  await request('/api/logs/runtime', { method: 'DELETE' });
-                  void query.refetch();
-                },
-              })
-            }
-          >
-            {translate('ui.clear_logs')}
-          </Button>
+          {isAdmin && (
+            <Button
+              onClick={() =>
+                modal.confirm({
+                  title: translate('ui.empty_panel_running_logs'),
+                  content: translate(
+                    'ui.emptys_the_current_and_previous_running_logs_and',
+                  ),
+                  okButtonProps: { danger: true },
+                  onOk: async () => {
+                    await request('/api/logs/runtime', { method: 'DELETE' });
+                    void query.refetch();
+                  },
+                })
+              }
+            >
+              {translate('ui.clear_logs')}
+            </Button>
+          )}
         </div>
         <Input.Search
           className="logs-search"
@@ -490,6 +494,7 @@ function ApplicationLogOutput({
   targetError: Error | null;
 }) {
   const { modal, message } = App.useApp();
+  const isAdmin = useIsAdmin();
   const [keyword, setKeyword] = useState('');
   const sources = useQuery({
     queryKey: ['application-log-sources', app, target],
@@ -535,35 +540,37 @@ function ApplicationLogOutput({
       )}
       <div className="logs-toolbar">
         <div className="logs-controls">
-          <Tooltip
-            title={
-              text.data && !text.data.clearable
-                ? translate('ui.this_log_source_cannot_be_cleared_separately')
-                : undefined
-            }
-          >
-            <Button
-              disabled={!text.data?.clearable}
-              onClick={() =>
-                modal.confirm({
-                  title: translate('ui.empty_the_current_application_log'),
-                  content: translate(
-                    'ui.the_service_will_not_be_restarted_after_emptying',
-                  ),
-                  okButtonProps: { danger: true },
-                  onOk: async () => {
-                    await request(`/api/logs/apps/${app}/${source}`, {
-                      method: 'DELETE',
-                      params: { target },
-                    });
-                    void text.refetch();
-                  },
-                })
+          {isAdmin && (
+            <Tooltip
+              title={
+                text.data && !text.data.clearable
+                  ? translate('ui.this_log_source_cannot_be_cleared_separately')
+                  : undefined
               }
             >
-              {translate('ui.clear_logs')}
-            </Button>
-          </Tooltip>
+              <Button
+                disabled={!text.data?.clearable}
+                onClick={() =>
+                  modal.confirm({
+                    title: translate('ui.empty_the_current_application_log'),
+                    content: translate(
+                      'ui.the_service_will_not_be_restarted_after_emptying',
+                    ),
+                    okButtonProps: { danger: true },
+                    onOk: async () => {
+                      await request(`/api/logs/apps/${app}/${source}`, {
+                        method: 'DELETE',
+                        params: { target },
+                      });
+                      void text.refetch();
+                    },
+                  })
+                }
+              >
+                {translate('ui.clear_logs')}
+              </Button>
+            </Tooltip>
+          )}
           <Button
             disabled={!source}
             onClick={() =>

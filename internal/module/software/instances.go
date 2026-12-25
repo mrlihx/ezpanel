@@ -1,6 +1,7 @@
 package software
 
 import (
+	"ezpanel/internal/auth"
 	"ezpanel/internal/logview"
 	"ezpanel/internal/pkgmgr"
 	"ezpanel/internal/response"
@@ -123,6 +124,9 @@ func (m *Module) saveDatabaseInstanceRemoteAccess(c *gin.Context) {
 }
 
 func (m *Module) databaseInstancePassword(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	id, instance := c.Param("id"), c.Param("instance")
 	if !pkgmgr.IsDatabaseContainer(id) {
 		response.FailEvent(c, response.Invalid, "api.database_service_is_invalid")
