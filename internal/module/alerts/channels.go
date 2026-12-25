@@ -261,6 +261,11 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			s.VerifyTLS = *in.VerifyTLS
 		}
 		if value := strings.TrimSpace(in.URL); value != "" {
+			if old.URL != "" && value != old.URL {
+				s.Headers = nil
+				s.Params = nil
+				s.RawParams = ""
+			}
 			s.URL = value
 		}
 		if err := validateHTTPChannelURL(s.URL); err != nil {
@@ -341,7 +346,11 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		if err := validateHTTPChannelURL(apiBase); err != nil {
 			return s, err
 		}
-		if old.BotToken != "" && strings.TrimSpace(in.BotToken) == "" && old.APIBase != "" && apiBase != old.APIBase {
+		oldAPIBase := strings.TrimRight(strings.TrimSpace(old.APIBase), "/")
+		if oldAPIBase == "" {
+			oldAPIBase = "https://api.telegram.org"
+		}
+		if old.BotToken != "" && strings.TrimSpace(in.BotToken) == "" && apiBase != oldAPIBase {
 			return s, localize.Error("error.please_enter_a_valid_informant")
 		}
 		s.APIBase = apiBase
@@ -359,6 +368,11 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 			s.VerifyTLS = *in.VerifyTLS
 		}
 		if value := strings.TrimSpace(in.URL); value != "" {
+			if old.URL != "" && value != old.URL {
+				s.Headers = nil
+				s.Params = nil
+				s.RawParams = ""
+			}
 			s.URL = value
 		}
 		if err := validateHTTPChannelURL(s.URL); err != nil {
@@ -457,6 +471,14 @@ func (in channelDTO) settings(kind string, old channelSettings) (channelSettings
 		if err := validateHTTPChannelURL(apiBase); err != nil {
 			return s, err
 		}
+		if old.BotToken != "" && apiBase != clawbotBaseURL(old.APIBase) {
+			if strings.TrimSpace(in.BotToken) == "" {
+				return s, localize.Error("error.please_enter_a_valid_informant")
+			}
+			if strings.TrimSpace(in.ContextToken) == "" {
+				s.ContextToken = ""
+			}
+		}
 		s.APIBase = apiBase
 		return s, nil
 	default:
@@ -531,6 +553,9 @@ func (m *Module) channelRoutes(r *gin.RouterGroup) {
 }
 
 func (m *Module) setChannelEnabled(c *gin.Context) {
+	if !auth.RequireAdminSession(c) {
+		return
+	}
 	var in struct {
 		Enabled bool `json:"enabled"`
 	}
