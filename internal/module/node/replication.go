@@ -273,7 +273,7 @@ func (m *Module) replicationOverview(c *gin.Context) {
 			return
 		}
 		if confirm.Key == "" || confirm.TaskID == "" {
-			response.Fail(c, response.Invalid, "请选择待核对的历史编排")
+			response.FailEvent(c, response.Invalid, "api.replication_select_pending_recovery")
 			return
 		}
 	}

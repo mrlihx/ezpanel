@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"ezpanel/internal/localize"
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/errgroup"
@@ -88,14 +89,14 @@ func (m *Module) requireNodeCapabilities(ctx context.Context, ids []string, capa
 		group.Go(func() error {
 			var summary SummarySnapshot
 			if err := m.callNodeJSON(ctx, id, "GET", "/api/node-agent/summary", nil, authHdr, 5*time.Second, &summary); err != nil {
-				return fmt.Errorf("无法检查节点 %s 的%s能力：%w", id, operation, err)
+				return localize.Error("error.node_capability_check_failed", id, err.Error())
 			}
 			if !slices.Contains(summary.Capabilities, capability) {
 				name := id
 				if node, _, err := m.loadRemoteNode(id); err == nil && node.Name != "" {
 					name = node.Name
 				}
-				return fmt.Errorf("节点「%s」需要先升级面板才能使用%s（当前版本 %s）", name, operation, summary.PanelVersion)
+				return localize.Error("error.node_upgrade_required_for_feature", name, summary.PanelVersion)
 			}
 			return nil
 		})

@@ -30,7 +30,7 @@ func (m *Module) nodeTransferRoutes(r *gin.RouterGroup) {
 		g.Handle(method, "/staging/:id", func(c *gin.Context) {
 			id := c.Param("id")
 			if !strings.HasPrefix(id, "transfer-") || !nameValid(id) {
-				response.Fail(c, response.Invalid, "无效的传输目录")
+				response.FailEvent(c, response.Invalid, "api.invalid_transfer_staging_dir")
 				return
 			}
 			dir := filepath.Join(m.transferRoot(), id)

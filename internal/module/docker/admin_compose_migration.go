@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"ezpanel/internal/executor"
+	"ezpanel/internal/localize"
 	"ezpanel/internal/task"
 
 	"gopkg.in/yaml.v3"
@@ -47,7 +48,7 @@ func (m *Module) adminComposeMigration(ctx context.Context, cli composeCLI, proj
 		return adminComposeMigration{}, nil
 	}
 	if len(project.ComposeFiles) != 1 {
-		return adminComposeMigration{}, errors.New("此项目有多个 Compose 文件，请先合并管理入口配置再升级")
+		return adminComposeMigration{}, localize.Error("error.compose_admin_multi_files")
 	}
 	source, env, err := m.readComposeProjectFiles(project)
 	if err != nil {
@@ -58,7 +59,7 @@ func (m *Module) adminComposeMigration(ctx context.Context, cli composeCLI, proj
 		return adminComposeMigration{}, err
 	}
 	if revised == "" {
-		return adminComposeMigration{}, errors.New("无法验证当前编排的管理入口，请先通过编排编辑器迁移再升级")
+		return adminComposeMigration{}, localize.Error("error.compose_admin_unverified")
 	}
 	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(source+"\x00"+env)))
 	key := strings.ToUpper(app) + "_ADMIN_PASSWORD"
@@ -103,12 +104,12 @@ type adminComposeModel struct {
 func (cli composeCLI) adminComposeConfig(ctx context.Context, project composeProjectView) (adminComposeModel, error) {
 	var model adminComposeModel
 	if !cli.v2 {
-		return model, errors.New("验证应用管理入口需要 Docker Compose V2")
+		return model, localize.Error("error.compose_admin_requires_v2")
 	}
 	result, err := executor.RunFixed(ctx, composeConfigTimeout, project.WorkDir, cli.env, cli.binary,
 		cli.args(project, "config", "--format", "json")...)
 	if err != nil || result.Truncated || json.Unmarshal([]byte(result.Stdout), &model) != nil {
-		return model, errors.New("无法读取合并后的 Compose 配置，请检查编排文件和环境变量")
+		return model, localize.Error("error.compose_admin_config_parse_failed")
 	}
 	return model, nil
 }
@@ -119,7 +120,7 @@ func (cli composeCLI) checkAdminCompose(ctx context.Context, project composeProj
 		return err
 	}
 	if !model.managementProtected(app) {
-		return fmt.Errorf("无法确认 %s 管理入口已绑定本机并配置认证，请先检查编排", app)
+		return localize.Error("error.compose_admin_not_protected", app)
 	}
 	return nil
 }
@@ -219,7 +220,7 @@ func (m *Module) adminComposeRunning(ctx context.Context, name string) (map[stri
 		}
 		row := running[service]
 		if row.Image != "" && row.Image != container.ImageID {
-			return nil, fmt.Errorf("服务 %s 正在运行不同镜像，请先统一后再迁移", service)
+			return nil, localize.Error("error.compose_admin_mixed_images", service)
 		}
 		row.Image, row.IDs = container.ImageID, append(row.IDs, container.ID)
 		slices.Sort(row.IDs)
@@ -245,7 +246,7 @@ func (m *Module) restoreAdminCompose(ctx context.Context, cli composeCLI, projec
 	if len(previous) == 0 {
 		actual, err := m.adminComposeRunning(ctx, project.Name)
 		if err == nil && len(actual) != 0 {
-			err = errors.New("升级启动的容器仍在运行")
+			err = localize.Error("error.compose_admin_containers_still_running")
 		}
 		return err
 	}
@@ -280,7 +281,7 @@ func (m *Module) restoreAdminCompose(ctx context.Context, cli composeCLI, projec
 	if err == nil && !maps.EqualFunc(actual, previous, func(a, b adminComposeRunningService) bool {
 		return a.Image == b.Image && len(a.IDs) == len(b.IDs)
 	}) {
-		err = errors.New("恢复后的容器、镜像或副本数与升级前不一致")
+		err = localize.Error("error.compose_admin_rollback_mismatch")
 	}
 	return err
 }

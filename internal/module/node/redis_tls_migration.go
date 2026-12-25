@@ -45,7 +45,7 @@ func (m *Module) migrateRedisTLS(c *gin.Context) {
 	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(in.Host))
 	if err != nil || !pkgmgr.IsRedisPublicReplicationIP(addr) || in.NodeID == "" || in.Instance == "" || in.CurrentHost == "" || !in.ReplaceData {
-		response.Fail(c, response.Invalid, "请填写新的公网 IPv4，并确认迁移可能替换从库数据")
+		response.FailEvent(c, response.Invalid, "api.redis_tls_migration_invalid_input")
 		return
 	}
 	host := addr.Unmap().String()

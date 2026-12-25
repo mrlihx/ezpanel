@@ -67,22 +67,22 @@ func (m *Module) fileTransfer(c *gin.Context) {
 	}
 	targetDir := strings.TrimSpace(in.TargetDir)
 	if !path.IsAbs(targetDir) || strings.ContainsRune(targetDir, 0) {
-		response.Fail(c, response.Invalid, "目标目录必须是有效的绝对路径")
+		response.FailEvent(c, response.Invalid, "api.transfer_target_dir_must_be_abs")
 		return
 	}
 	if len(in.SourcePaths) == 0 {
-		response.Fail(c, response.Invalid, "请选择至少一个源文件或目录")
+		response.FailEvent(c, response.Invalid, "api.transfer_select_source")
 		return
 	}
 	if len(in.TargetNodeIDs) == 0 || len(in.TargetNodeIDs) > maxTransferTargetNodes {
-		response.Fail(c, response.Invalid, "请选择 1 至 50 个目标节点")
+		response.FailEvent(c, response.Invalid, "api.transfer_select_target_nodes_range")
 		return
 	}
 	cleanedSources := make([]string, 0, len(in.SourcePaths))
 	for _, p := range in.SourcePaths {
 		p = strings.TrimSpace(p)
 		if !path.IsAbs(p) || strings.ContainsRune(p, 0) {
-			response.Fail(c, response.Invalid, fmt.Sprintf("无效的源路径: %s", p))
+			response.FailEvent(c, response.Invalid, "api.transfer_invalid_source_path", p)
 			return
 		}
 		cleanedSources = append(cleanedSources, path.Clean(p))
@@ -98,11 +98,11 @@ func (m *Module) fileTransfer(c *gin.Context) {
 		cleanedTargets = append(cleanedTargets, id)
 	}
 	if len(cleanedTargets) == 0 {
-		response.Fail(c, response.Invalid, "请至少选择一个目标节点")
+		response.FailEvent(c, response.Invalid, "api.transfer_select_at_least_one_target")
 		return
 	}
 	if in.ConflictPolicy != "overwrite" && in.ConflictPolicy != "skip" {
-		response.Fail(c, response.Invalid, "无效的文件冲突策略")
+		response.FailEvent(c, response.Invalid, "api.transfer_invalid_conflict_policy")
 		return
 	}
 	overwrite := in.ConflictPolicy == "overwrite"

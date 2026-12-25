@@ -210,7 +210,7 @@ func (m *Module) updateRedisInstancePassword(c *gin.Context) {
 		return
 	}
 	if strings.ContainsAny(in.Password, "\x00\r\n") {
-		response.Fail(c, response.Invalid, "Redis 密码不能包含换行符")
+		response.FailEvent(c, response.Invalid, "api.redis_password_no_newline")
 		return
 	}
 	ctx := c.Request.Context()
