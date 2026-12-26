@@ -41,7 +41,7 @@ import ContentSizedTable from '../../components/ContentSizedTable';
 import ApplicationSettingsForm from '../../components/ApplicationSettingsForm';
 import { useAuth } from '../../stores/auth';
 
-const showPanelMigration = false;
+const showPanelMigration = true;
 
 const protocols = {
   webdav: 'WebDAV',

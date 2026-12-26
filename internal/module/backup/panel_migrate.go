@@ -573,14 +573,48 @@ func (m *Module) importPanelConfig(c *gin.Context) {
 				if !errors.Is(err, gorm.ErrRecordNotFound) {
 					return err
 				}
-				draft, err := m.channels.draft(channelInput{
-					Name: item.Name, Protocol: item.Protocol, Endpoint: item.Endpoint, Username: item.Username,
-				}, backupChannel{})
-				if err != nil {
-					skipped["backupChannels"]++
-					continue
+				if item.Protocol == "s3" {
+					meta := parseS3Metadata(item.Fingerprint)
+					bucket, err := normalizeS3Bucket(meta.Bucket)
+					if err != nil {
+						skipped["backupChannels"]++
+						continue
+					}
+					region, err := normalizeS3Region(meta.Region)
+					if err != nil {
+						skipped["backupChannels"]++
+						continue
+					}
+					prefix, err := normalizeS3Prefix(meta.Prefix)
+					if err != nil {
+						skipped["backupChannels"]++
+						continue
+					}
+					item.Fingerprint = encodeS3Metadata(s3Metadata{Bucket: bucket, Region: region, Prefix: prefix, PathStyle: meta.PathStyle})
+				} else if item.Protocol == "gdrive" {
+					meta := parseGDriveMetadata(item.Fingerprint)
+					folderID, err := normalizeGDriveFolderID(meta.FolderID)
+					if err != nil {
+						skipped["backupChannels"]++
+						continue
+					}
+					prefix, err := normalizeGDrivePrefix(meta.Prefix)
+					if err != nil {
+						skipped["backupChannels"]++
+						continue
+					}
+					item.Endpoint = gdriveDefaultEndpoint
+					item.Fingerprint = encodeGDriveMetadata(gdriveMetadata{FolderID: folderID, Prefix: prefix, Email: meta.Email, RelayURL: gdriveRelayBaseURL()})
+				} else {
+					draft, err := m.channels.draft(channelInput{
+						Name: item.Name, Protocol: item.Protocol, Endpoint: item.Endpoint, Username: item.Username,
+					}, backupChannel{})
+					if err != nil {
+						skipped["backupChannels"]++
+						continue
+					}
+					item.Endpoint, item.Fingerprint = draft.Endpoint, ""
 				}
-				item.Endpoint, item.Fingerprint = draft.Endpoint, ""
 				item.Secret, err = store.Encrypt(m.cfg.Current().AESKey, "")
 				if err != nil {
 					return err
