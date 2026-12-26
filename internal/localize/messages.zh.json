@@ -5430,5 +5430,22 @@
   "error.compose_admin_not_protected": "无法确认 {0} 管理入口已绑定本机并配置认证，请先检查编排",
   "error.compose_admin_mixed_images": "服务 {0} 正在运行不同镜像，请先统一后再迁移",
   "error.compose_admin_containers_still_running": "升级启动的容器仍在运行",
-  "error.compose_admin_rollback_mismatch": "恢复后的容器、镜像或副本数与升级前不一致"
+  "error.compose_admin_rollback_mismatch": "恢复后的容器、镜像或副本数与升级前不一致",
+  "backup.gdrive.folder_id_invalid": "Google Drive 文件夹 ID 仅支持字母、数字、下划线和连字符",
+  "backup.gdrive.prefix_format": "Google Drive 目录前缀格式无效",
+  "backup.gdrive.prefix_parent": "Google Drive 目录前缀不能包含上级目录路径",
+  "backup.gdrive.api_error": "Google Drive 接口返回错误：{0}",
+  "backup.gdrive.credentials_required": "请先点击「一键登录授权 Google Drive」完成授权",
+  "backup.gdrive.auth_failed": "Google Drive OAuth 认证失败：{0}",
+  "backup.gdrive.token_missing": "Google Drive 未返回有效的访问令牌",
+  "backup.gdrive.request_failed": "Google Drive 请求失败：{0}",
+  "backup.gdrive.folder_not_found": "指定的 Google Drive 文件夹不存在、已被移入回收站或无权访问",
+  "backup.gdrive.file_exists": "Google Drive 目标目录中已存在同名备份文件",
+  "backup.gdrive.upload_session_missing": "Google Drive 未返回断点续传上传地址",
+  "backup.gdrive.oauth_success_title": "Google Drive 授权成功",
+  "backup.gdrive.oauth_success_desc": "授权凭据已回传到面板，此窗口将自动关闭。",
+  "backup.gdrive.oauth_failed_title": "Google Drive 授权失败",
+  "backup.gdrive.oauth_state_invalid": "授权状态无效或已过期，请返回面板重新发起授权",
+  "backup.gdrive.refresh_token_missing": "Google 未返回 Refresh Token，请移除已授权应用后重新授权",
+  "backup.gdrive.oauth_grant_expired": "Google Drive 授权凭据已过期，请重新授权"
 }

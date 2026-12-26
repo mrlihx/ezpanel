@@ -5430,5 +5430,22 @@
   "error.compose_admin_not_protected": "Unable to confirm that the {0} admin endpoint is bound to localhost with authentication enabled.",
   "error.compose_admin_mixed_images": "Service {0} is running mixed images; unify them before migrating.",
   "error.compose_admin_containers_still_running": "Containers started during the upgrade are still running.",
-  "error.compose_admin_rollback_mismatch": "Restored containers, images, or replica counts do not match the pre-upgrade state."
+  "error.compose_admin_rollback_mismatch": "Restored containers, images, or replica counts do not match the pre-upgrade state.",
+  "backup.gdrive.folder_id_invalid": "Google Drive folder ID may only contain letters, digits, underscores, and hyphens.",
+  "backup.gdrive.prefix_format": "Invalid Google Drive folder path prefix.",
+  "backup.gdrive.prefix_parent": "Google Drive path prefix cannot contain parent directory references.",
+  "backup.gdrive.api_error": "Google Drive API error: {0}",
+  "backup.gdrive.credentials_required": "Please sign in with Google Drive first.",
+  "backup.gdrive.auth_failed": "Google Drive OAuth authentication failed: {0}",
+  "backup.gdrive.token_missing": "Google Drive did not return a valid access token.",
+  "backup.gdrive.request_failed": "Google Drive request failed: {0}",
+  "backup.gdrive.folder_not_found": "The specified Google Drive folder does not exist, is trashed, or is not accessible.",
+  "backup.gdrive.file_exists": "A backup file with the same name already exists in Google Drive.",
+  "backup.gdrive.upload_session_missing": "Google Drive did not return a resumable upload session URL.",
+  "backup.gdrive.oauth_success_title": "Google Drive Authorized",
+  "backup.gdrive.oauth_success_desc": "Authorization completed. You can close this window and save the channel.",
+  "backup.gdrive.oauth_failed_title": "Google Drive Authorization Failed",
+  "backup.gdrive.oauth_state_invalid": "Authorization state is invalid or expired. Please start authorization again.",
+  "backup.gdrive.refresh_token_missing": "Google did not return a Refresh Token. Please revoke prior app access and authorize again.",
+  "backup.gdrive.oauth_grant_expired": "Google Drive authorization expired. Please authorize again."
 }

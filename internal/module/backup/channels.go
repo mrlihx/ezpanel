@@ -33,6 +33,8 @@ type backupChannel struct {
 	Bucket      string            `json:"bucket,omitempty" gorm:"-"`
 	Region      string            `json:"region,omitempty" gorm:"-"`
 	PathStyle   bool              `json:"pathStyle,omitempty" gorm:"-"`
+	FolderID    string            `json:"folderId,omitempty" gorm:"-"`
+	Account     string            `json:"account,omitempty" gorm:"-"`
 	Enabled     bool              `json:"enabled"`
 	Fields      map[string]string `json:"fields,omitempty" gorm:"-"`
 	Provider    string            `json:"provider,omitempty" gorm:"-"`
@@ -46,21 +48,24 @@ type channelStorage struct {
 	db           *gorm.DB
 	key          string
 	plugins      PluginStorage
+	oauth        *gdriveOAuthStore
 }
 
 type channelInput struct {
-	Name      string            `json:"name"`
-	Protocol  string            `json:"protocol"`
-	Endpoint  string            `json:"endpoint"`
-	Username  string            `json:"username"`
-	Password  string            `json:"password"`
-	Port      int               `json:"port"`
-	Directory *string           `json:"directory"`
-	Bucket    string            `json:"bucket"`
-	Region    string            `json:"region"`
-	PathStyle bool              `json:"pathStyle"`
-	Enabled   bool              `json:"enabled"`
-	Fields    map[string]string `json:"fields"`
+	Name         string            `json:"name"`
+	Protocol     string            `json:"protocol"`
+	Endpoint     string            `json:"endpoint"`
+	Username     string            `json:"username"`
+	Password     string            `json:"password"`
+	OAuthGrantID string            `json:"oauthGrantId"`
+	Port         int               `json:"port"`
+	Directory    *string           `json:"directory"`
+	Bucket       string            `json:"bucket"`
+	Region       string            `json:"region"`
+	PathStyle    bool              `json:"pathStyle"`
+	FolderID     string            `json:"folderId"`
+	Enabled      bool              `json:"enabled"`
+	Fields       map[string]string `json:"fields"`
 }
 
 var (
@@ -183,12 +188,21 @@ func (row backupChannel) view() backupChannel {
 		row.Directory = meta.Prefix
 		row.PathStyle = meta.PathStyle
 	}
+	if row.Protocol == "gdrive" {
+		meta := parseGDriveMetadata(row.Fingerprint)
+		row.FolderID = meta.FolderID
+		row.Directory = meta.Prefix
+		row.Account = meta.Email
+	}
 	return row
 }
 
 func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarget, error) {
 	in.Name, in.Username = strings.TrimSpace(in.Name), strings.TrimSpace(in.Username)
 	address := strings.TrimSpace(in.Endpoint)
+	if in.Protocol == "gdrive" {
+		address = gdriveDefaultEndpoint
+	}
 	if (in.Protocol == "ftp" || in.Protocol == "sftp") && !strings.Contains(address, "://") {
 		if net.ParseIP(address) != nil && strings.Contains(address, ":") {
 			address = "[" + address + "]"
@@ -205,15 +219,67 @@ func (s *channelStorage) draft(in channelInput, old backupChannel) (channelTarge
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || strings.IndexFunc(endpoint.Path, unicode.IsControl) >= 0 {
 		return channelTarget{}, localize.Error("error.please_complete_the_server_directory_address_without")
 	}
-	schemes := map[string][]string{"webdav": {"http", "https"}, "ftp": {"ftp"}, "sftp": {"sftp"}, "s3": {"http", "https"}}
+	schemes := map[string][]string{"webdav": {"http", "https"}, "ftp": {"ftp"}, "sftp": {"sftp"}, "s3": {"http", "https"}, "gdrive": {"https"}}
 	validScheme := false
 	for _, scheme := range schemes[in.Protocol] {
 		validScheme = validScheme || endpoint.Scheme == scheme
 	}
-	if !validScheme || in.Name == "" || len(in.Name) > 128 || len(in.Endpoint) > 4096 || len(in.Username) > 256 || len(in.Password) > 4096 || strings.IndexFunc(in.Username+in.Password, unicode.IsControl) >= 0 || (in.Protocol != "webdav" && in.Username == "") {
+	if !validScheme || in.Name == "" || len(in.Name) > 128 || len(in.Endpoint) > 4096 || len(in.Username) > 256 || len(in.Password) > 4096 || strings.IndexFunc(in.Username+in.Password, unicode.IsControl) >= 0 || (in.Protocol != "webdav" && in.Protocol != "gdrive" && in.Username == "") {
 		return channelTarget{}, localize.Error("error.please_check_the_channel_name_protocol_address")
 	}
 	fingerprint := ""
+	if in.Protocol == "gdrive" {
+		folderID, err := normalizeGDriveFolderID(in.FolderID)
+		if err != nil {
+			return channelTarget{}, err
+		}
+		prefix := ""
+		if in.Directory != nil {
+			prefix, err = normalizeGDrivePrefix(*in.Directory)
+			if err != nil {
+				return channelTarget{}, err
+			}
+		}
+		var email, relayURL string
+		var sec gdriveSecret
+		if grantID := strings.TrimSpace(in.OAuthGrantID); grantID != "" {
+			if s.oauth == nil {
+				return channelTarget{}, localize.Error("backup.gdrive.oauth_grant_expired")
+			}
+			grant, ok := s.oauth.peekGrant(grantID)
+			if !ok {
+				return channelTarget{}, localize.Error("backup.gdrive.oauth_grant_expired")
+			}
+			relayURL = grant.RelayURL
+			sec.RefreshToken = grant.RefreshToken
+			email = grant.Email
+			in.Username = grant.Email
+		} else if old.ID != "" && old.Protocol == "gdrive" {
+			oldMeta := parseGDriveMetadata(old.Fingerprint)
+			plain, err := store.Decrypt(s.key, old.Secret)
+			if err != nil {
+				return channelTarget{}, localize.Error("error.could_not_read_the_current_password_enter")
+			}
+			sec = parseGDriveSecret(plain)
+			relayURL = oldMeta.RelayURL
+			email = oldMeta.Email
+			in.Username = old.Username
+		}
+		if sec.RefreshToken == "" {
+			return channelTarget{}, localize.Error("backup.gdrive.credentials_required")
+		}
+		if relayURL == "" {
+			relayURL = gdriveRelayBaseURL()
+		}
+		fingerprint = encodeGDriveMetadata(gdriveMetadata{
+			FolderID: folderID,
+			Prefix:   prefix,
+			Email:    email,
+			RelayURL: relayURL,
+		})
+		row := backupChannel{ID: old.ID, Name: in.Name, Protocol: in.Protocol, Endpoint: endpoint.String(), Username: in.Username, Fingerprint: fingerprint, Enabled: in.Enabled}
+		return channelTarget{backupChannel: row, url: endpoint, password: encodeGDriveSecret(sec), storage: s, unsaved: true}, nil
+	}
 	if in.Protocol == "s3" {
 		if endpoint.Path != "" && endpoint.Path != "/" {
 			return channelTarget{}, localize.Error("backup.s3.endpoint_root")
@@ -343,6 +409,9 @@ func (m *Module) saveChannel(c *gin.Context) {
 			channelFailure(c, err)
 		}
 		return
+	}
+	if in.Protocol == "gdrive" && strings.TrimSpace(in.OAuthGrantID) != "" && m.channels.oauth != nil {
+		m.channels.oauth.deleteGrant(strings.TrimSpace(in.OAuthGrantID))
 	}
 	response.OK(c, row.view())
 }

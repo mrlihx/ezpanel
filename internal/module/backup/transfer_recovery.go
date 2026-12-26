@@ -36,6 +36,9 @@ func (row backupChannel) backupLocation() string {
 	case row.Protocol == "s3":
 		meta := parseS3Metadata(row.Fingerprint)
 		metadata = fmt.Sprintf("%s\x00%s\x00%s\x00%t", meta.Bucket, meta.Prefix, meta.Region, meta.PathStyle)
+	case row.Protocol == "gdrive":
+		meta := parseGDriveMetadata(row.Fingerprint)
+		metadata = fmt.Sprintf("%s\x00%s", meta.FolderID, meta.Prefix)
 	case strings.HasPrefix(row.Protocol, PluginProtocolPrefix):
 		metadata = row.Secret
 	}

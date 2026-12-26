@@ -312,6 +312,7 @@ func (s *Service) entryMAC(value string) string {
 const PluginWebhookPath = "/plugin-webhooks/:id/:job"
 const PluginFramePath = "/plugin-frame/:id/:version/:expires/:signature/*asset"
 const ShareUnlockPath = "/share/:token/unlock"
+const GDriveOAuthCallbackPath = "/api/backups/channels/gdrive/oauth/callback"
 
 // 隔离页的只读资源使用独立签名和匿名 CORS，面板 API 仍要求正常认证。
 func PluginFrameAssetRequest(c *gin.Context) bool {
@@ -338,6 +339,10 @@ func (s *Service) EntryGuard() gin.HandlerFunc {
 			return
 		}
 		if c.FullPath() == ssoCallbackPath && c.Request.Method == http.MethodGet {
+			c.Next()
+			return
+		}
+		if c.FullPath() == GDriveOAuthCallbackPath && c.Request.Method == http.MethodGet {
 			c.Next()
 			return
 		}

@@ -71,7 +71,7 @@ export const saveNetwork = (data: NetworkSettings) =>
 export type BackupChannel = {
   id: string;
   name: string;
-  protocol: 'webdav' | 'ftp' | 'sftp' | 's3' | `plugin:${string}`;
+  protocol: 'webdav' | 'ftp' | 'sftp' | 's3' | 'gdrive' | `plugin:${string}`;
   endpoint: string;
   username: string;
   port?: number;
@@ -79,6 +79,8 @@ export type BackupChannel = {
   bucket?: string;
   region?: string;
   pathStyle?: boolean;
+  folderId?: string;
+  account?: string;
   enabled: boolean;
   provider?: string;
   unavailable?: boolean;
@@ -95,9 +97,10 @@ export const backupChannels = (
   });
 export type BackupChannelInput = Omit<
   BackupChannel,
-  'id' | 'provider' | 'unavailable'
+  'id' | 'provider' | 'unavailable' | 'account'
 > & {
   password?: string;
+  oauthGrantId?: string;
 };
 export type BackupChannelProvider = {
   protocol: `plugin:${string}`;
@@ -134,6 +137,10 @@ export const toggleBackupChannel = (id: string, enabled: boolean) =>
   request(`/api/backups/channels/${id}`, {
     method: 'PATCH',
     data: { enabled },
+  });
+export const startGDriveOAuth = () =>
+  request<{ authUrl: string }>('/api/backups/channels/gdrive/oauth/start', {
+    method: 'POST',
   });
 
 export const terminalSettings = () =>

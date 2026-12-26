@@ -57,7 +57,7 @@ type Module struct {
 }
 
 func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service, remote RemoteStorage) *Module {
-	channels := &channelStorage{db: db, key: cfg.AESKey, webDAVClient: newWebDAVClient(cfg.Current, nil)}
+	channels := &channelStorage{db: db, key: cfg.AESKey, webDAVClient: newWebDAVClient(cfg.Current, nil), oauth: newGDriveOAuthStore()}
 	if remote == nil {
 		remote = channels
 	}
@@ -83,6 +83,8 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	})
 	r.GET("/channels", m.listChannels)
 	r.GET("/channels/providers", m.listProviders)
+	r.POST("/channels/gdrive/oauth/start", m.startGDriveOAuth)
+	r.GET("/channels/gdrive/oauth/callback", m.gdriveOAuthCallback)
 	r.POST("/channels", m.saveChannel)
 	r.POST("/channels/test", m.testChannel)
 	r.PUT("/channels/:id", m.saveChannel)

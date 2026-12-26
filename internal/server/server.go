@@ -81,7 +81,8 @@ func New(options Options) (*Server, error) {
 	router.Use(func(c *gin.Context) {
 		p := c.Request.URL.Path
 		protected := p == "/api" || strings.HasPrefix(p, "/api/") || p == "/ws" || strings.HasPrefix(p, "/ws/") || p == "/plugin" || strings.HasPrefix(p, "/plugin/")
-		if protected && p != "/api/auth/login" && p != "/api/auth/branding" {
+		isGDriveCallback := p == auth.GDriveOAuthCallbackPath && c.Request.Method == http.MethodGet
+		if protected && p != "/api/auth/login" && p != "/api/auth/branding" && !isGDriveCallback {
 			options.Auth.Auth()(c)
 			if c.IsAborted() {
 				return

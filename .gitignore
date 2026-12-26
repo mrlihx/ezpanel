@@ -18,3 +18,4 @@ scripts/dev-vm.sh
 
 /docs/site/node_modules/
 /docs/site/.vitepress/cache/
+.wrangler/

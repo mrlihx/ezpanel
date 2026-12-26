@@ -1,6 +1,6 @@
 import { bi, t as translate } from '../../i18n';
 import { removeCachedRows } from '../../utils/removeCachedRows';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   App,
@@ -14,6 +14,7 @@ import {
   Select,
   Space,
   Switch,
+  Tag,
   Typography,
   Upload,
 } from 'antd';
@@ -30,6 +31,7 @@ import {
   backupChannels,
   deleteBackupChannel,
   saveBackupChannel,
+  startGDriveOAuth,
   testBackupChannel,
   toggleBackupChannel,
   type BackupChannel,
@@ -46,12 +48,14 @@ const protocols = {
   ftp: 'FTP',
   sftp: 'SFTP',
   s3: bi('S3 兼容存储', 'S3 Compatible'),
+  gdrive: 'Google Drive',
 };
 const examples = {
   webdav: 'https://storage.example.com/backup',
   ftp: 'storage.example.com',
   sftp: 'storage.example.com',
   s3: 'https://oss-cn-hangzhou.aliyuncs.com',
+  gdrive: 'https://www.googleapis.com',
 };
 
 const importCategoryLabels: [string, string][] = [
@@ -71,6 +75,8 @@ export default function BackupChannels() {
   );
   const { message, modal } = App.useApp();
   const [editing, setEditing] = useState<BackupChannel | null>();
+  const [gdriveGrantId, setGdriveGrantId] = useState<string>();
+  const [gdriveEmail, setGdriveEmail] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importOverwrite, setImportOverwrite] = useState(false);
@@ -82,7 +88,8 @@ export default function BackupChannels() {
     protocol === 'webdav' ||
     protocol === 'ftp' ||
     protocol === 'sftp' ||
-    protocol === 's3';
+    protocol === 's3' ||
+    protocol === 'gdrive';
   const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
@@ -102,8 +109,76 @@ export default function BackupChannels() {
       client.invalidateQueries({ queryKey: ['crons'] }),
     ]);
   }
+
+  useEffect(() => {
+    if (editing === undefined) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const payload = event.data as
+        | {
+            type?: string;
+            ok?: boolean;
+            grantId?: string;
+            email?: string;
+            error?: string;
+          }
+        | undefined;
+      if (!payload || payload.type !== 'ezpanel-gdrive-oauth') return;
+      if (payload.ok && payload.grantId) {
+        setGdriveGrantId(payload.grantId);
+        setGdriveEmail(payload.email || undefined);
+        form.setFieldValue('oauthGrantId', payload.grantId);
+        void message.success(
+          payload.email
+            ? bi(
+                `Google Drive 已授权：${payload.email}`,
+                `Google Drive authorized: ${payload.email}`,
+              )
+            : bi('Google Drive 授权成功', 'Google Drive authorized'),
+        );
+      } else {
+        void message.error(
+          payload.error ||
+            bi('Google Drive 授权失败', 'Google Drive authorization failed'),
+        );
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [editing, form, message]);
+
+  const startGDrive = useMutation({
+    mutationFn: startGDriveOAuth,
+    onSuccess: ({ authUrl }) => {
+      const width = 540;
+      const height = 680;
+      const left = Math.max(0, Math.round((window.screen.width - width) / 2));
+      const top = Math.max(0, Math.round((window.screen.height - height) / 2));
+      const popup = window.open(
+        authUrl,
+        'ezpanel-gdrive-oauth',
+        `width=${width},height=${height},left=${left},top=${top},noopener=no`,
+      );
+      if (!popup) {
+        void message.warning(
+          bi(
+            '浏览器拦截了授权弹窗，请允许当前站点弹窗后重试',
+            'Popup was blocked by the browser. Please allow popups and try again.',
+          ),
+        );
+      }
+    },
+    onError: (err: Error) => {
+      if (err.message) void message.error(err.message);
+    },
+  });
+
   function openEditor(channel?: BackupChannel) {
     form.resetFields();
+    setGdriveGrantId(undefined);
+    setGdriveEmail(
+      channel?.protocol === 'gdrive' ? channel.account : undefined,
+    );
     if (channel) form.setFieldsValue(channel);
     setEditing(channel ?? null);
   }
@@ -253,13 +328,19 @@ export default function BackupChannels() {
                 if (!row.bucket) return value || '—';
                 return value ? `${row.bucket}/${value}` : row.bucket;
               }
+              if (row.protocol === 'gdrive') {
+                if (!row.folderId)
+                  return value || bi('云端硬盘根目录', 'Drive Root');
+                return value ? `${row.folderId}/${value}` : row.folderId;
+              }
               return value ?? '—';
             },
           },
           {
             title: translate('ui.account_number'),
             dataIndex: 'username',
-            render: (value: string) => value || '—',
+            render: (value: string, row) =>
+              (row.protocol === 'gdrive' && row.account) || value || '—',
           },
           {
             title: translate('ui.status_3'),
@@ -346,7 +427,15 @@ export default function BackupChannels() {
               onClick={() =>
                 void form
                   .validateFields()
-                  .then((config) => test.mutate({ id: editing?.id, config }))
+                  .then((config) =>
+                    test.mutate({
+                      id: editing?.id,
+                      config:
+                        config.protocol === 'gdrive' && gdriveGrantId
+                          ? { ...config, oauthGrantId: gdriveGrantId }
+                          : config,
+                    }),
+                  )
                   .catch(() => {})
               }
             >
@@ -360,7 +449,15 @@ export default function BackupChannels() {
         <ApplicationSettingsForm
           form={form}
           initialValues={{ protocol: 'webdav', enabled: true, directory: '/' }}
-          onFinish={(data) => save.mutate({ id: editing?.id, data })}
+          onFinish={(data) =>
+            save.mutate({
+              id: editing?.id,
+              data:
+                data.protocol === 'gdrive' && gdriveGrantId
+                  ? { ...data, oauthGrantId: gdriveGrantId }
+                  : data,
+            })
+          }
         >
           <Form.Item
             name="name"
@@ -385,18 +482,24 @@ export default function BackupChannels() {
                   form.setFieldValue('region', 'us-east-1');
                   form.setFieldValue('directory', '');
                   form.setFieldValue('pathStyle', false);
+                } else if (next === 'gdrive') {
+                  form.setFieldValue('endpoint', 'https://www.googleapis.com');
+                  form.setFieldValue('folderId', '');
+                  form.setFieldValue('directory', 'ezpanel');
                 } else if (
-                  protocol === 's3' &&
+                  (protocol === 's3' || protocol === 'gdrive') &&
                   (next === 'ftp' || next === 'sftp')
                 ) {
                   form.setFieldValue('directory', '/');
                 }
                 if (
-                  next === 'webdav' ||
-                  protocol === 'webdav' ||
-                  next === 's3' ||
-                  protocol === 's3' ||
-                  !builtin
+                  next !== 'gdrive' &&
+                  (next === 'webdav' ||
+                    protocol === 'webdav' ||
+                    next === 's3' ||
+                    protocol === 's3' ||
+                    protocol === 'gdrive' ||
+                    !builtin)
                 )
                   form.setFieldValue('endpoint', '');
               }}
@@ -541,7 +644,84 @@ export default function BackupChannels() {
               </Form.Item>
             </>
           )}
-          {builtin && protocol !== 's3' && (
+          {builtin && protocol === 'gdrive' && (
+            <>
+              <Form.Item
+                label={bi('Google 账号授权', 'Google Authorization')}
+                extra={bi(
+                  '点击后跳转 Google 登录，同意授权后自动返回绑定；仅申请 drive.file 最小权限（只管理面板创建的备份文件）',
+                  'Redirects to Google sign-in and binds automatically on return; requests minimal drive.file scope',
+                )}
+              >
+                <Space wrap align="center">
+                  <Button
+                    type={
+                      gdriveGrantId || editing?.protocol === 'gdrive'
+                        ? 'default'
+                        : 'primary'
+                    }
+                    loading={startGDrive.isPending}
+                    onClick={() => startGDrive.mutate()}
+                  >
+                    {gdriveGrantId || editing?.protocol === 'gdrive'
+                      ? bi('重新授权 Google Drive', 'Re-authorize Google Drive')
+                      : bi(
+                          '一键登录授权 Google Drive',
+                          'Sign in with Google Drive',
+                        )}
+                  </Button>
+                  {gdriveGrantId ? (
+                    <Tag color="success">
+                      {gdriveEmail
+                        ? bi(
+                            `已授权：${gdriveEmail}`,
+                            `Authorized: ${gdriveEmail}`,
+                          )
+                        : bi('已授权（待保存）', 'Authorized (unsaved)')}
+                    </Tag>
+                  ) : editing?.protocol === 'gdrive' ? (
+                    <Tag color="success">
+                      {gdriveEmail
+                        ? bi(
+                            `已授权：${gdriveEmail}`,
+                            `Authorized: ${gdriveEmail}`,
+                          )
+                        : bi('已保存授权', 'Saved authorization')}
+                    </Tag>
+                  ) : null}
+                </Space>
+              </Form.Item>
+              <Form.Item name="oauthGrantId" hidden preserve={false}>
+                <Input />
+              </Form.Item>
+              <Form.Item
+                name="folderId"
+                label={bi('目标文件夹 ID', 'Target Folder ID')}
+                preserve={false}
+                extra={bi(
+                  '选填，Google Drive 文件夹链接中 /folders/ 后面的 ID；留空则存入云端硬盘根目录',
+                  'Optional folder ID from the Google Drive /folders/ URL; leave blank to use Drive root',
+                )}
+              >
+                <Input
+                  placeholder="1AbCdEfGhIjKlMnOpQrStUvWxYz"
+                  maxLength={128}
+                />
+              </Form.Item>
+              <Form.Item
+                name="directory"
+                label={bi('子目录前缀', 'Subfolder Prefix')}
+                preserve={false}
+                extra={bi(
+                  '选填，例如 ezpanel；系统会自动按层级创建子目录',
+                  'Optional, e.g. ezpanel; subfolders are created automatically',
+                )}
+              >
+                <Input placeholder="ezpanel" maxLength={1024} />
+              </Form.Item>
+            </>
+          )}
+          {builtin && protocol !== 's3' && protocol !== 'gdrive' && (
             <>
               <Form.Item
                 name="endpoint"
