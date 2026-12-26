@@ -204,6 +204,24 @@ func (p *composeProjectView) setContainerStatus(containers []composeContainer) {
 	}
 }
 
+func (m *Module) ComposeDeployTargets(ctx context.Context) ([]store.DockerComposeProject, error) {
+	found, err := m.discoverComposeProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]store.DockerComposeProject, 0, len(found))
+	for _, item := range found {
+		if strings.TrimSpace(item.WorkDir) == "" {
+			continue
+		}
+		out = append(out, item.DockerComposeProject)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
 func (m *Module) listComposeProjects(c *gin.Context) {
 	ctx := c.Request.Context()
 	var rows []store.DockerComposeProject

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"ezpanel/internal/auth"
 	"ezpanel/internal/catalog"
@@ -16,6 +17,7 @@ import (
 	certificatemodule "ezpanel/internal/module/certificate"
 	cronmodule "ezpanel/internal/module/cron"
 	"ezpanel/internal/module/database"
+	deploymodule "ezpanel/internal/module/deploy"
 	dockermodule "ezpanel/internal/module/docker"
 	domainmodule "ezpanel/internal/module/domain"
 	filemodule "ezpanel/internal/module/file"
@@ -387,9 +389,6 @@ func run(args []string) error {
 		}
 		plugins.PublishEvent(plugin.Event{Name: "site.backup.finished", SiteID: siteID, ResourceID: backupID, TaskID: taskID, Status: status})
 	})
-	certificates.SetRenewalFinished(func(certID, siteID, taskID, status string) {
-		plugins.PublishEvent(plugin.Event{Name: "certificate.renewal.finished", SiteID: siteID, ResourceID: certID, TaskID: taskID, Status: status})
-	})
 	crons, e := cronmodule.New(db, cfg, tasks, databases, a, backups)
 	if e != nil {
 		plugins.Close()
@@ -446,6 +445,27 @@ func run(args []string) error {
 	alertModule.SetNotificationProviders(plugins)
 	alertModule.SetPluginChecks(plugins)
 	certificates.SetAlertCleanup(alertModule.RemoveCertificateAlerts)
+	certificates.SetRenewalFinished(func(certID, siteID, taskID, status string) {
+		plugins.PublishEvent(plugin.Event{Name: "certificate.renewal.finished", SiteID: siteID, ResourceID: certID, TaskID: taskID, Status: status})
+		if status != "failed" {
+			return
+		}
+		go func() {
+			notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			domainLabel := certID
+			var cert store.Certificate
+			if err := db.WithContext(notifyCtx).Select("domains").First(&cert, "id = ?", certID).Error; err == nil && cert.Domains != "" {
+				var domains []string
+				if json.Unmarshal([]byte(cert.Domains), &domains) == nil && len(domains) > 0 {
+					domainLabel = strings.Join(domains, ", ")
+				}
+			}
+			title := localize.Encode(localize.New("certificate.alert.renew_failed_title", domainLabel))
+			body := localize.Encode(localize.New("certificate.alert.renew_failed_body", domainLabel, taskID))
+			_ = alertModule.SendSystemNotice(notifyCtx, "cert-renew-failed:"+certID, nil, title, body)
+		}()
+	})
 	wafMod.SetAlertSender(alertModule)
 	a.SetAlertSender(alertModule)
 	security.SetAlertSender(alertModule)
@@ -463,6 +483,23 @@ func run(args []string) error {
 	toolboxMod.SetDockerUsage(docker.CleanupUsage)
 	router.RegisterModule(mcpMod)
 	router.RegisterModule(alertModule)
+	deployMod, e := deploymodule.New(db, cfg, tasks, a)
+	if e != nil {
+		return e
+	}
+	deployMod.SetAlertSender(alertModule.SendSystemNotice)
+	deployMod.SetComposeTargets(func(ctx context.Context) ([]deploymodule.ComposeTarget, error) {
+		rows, err := docker.ComposeDeployTargets(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]deploymodule.ComposeTarget, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, deploymodule.ComposeTarget{ID: r.Name, Name: r.Name, Path: r.WorkDir})
+		}
+		return out, nil
+	})
+	router.RegisterModule(deployMod)
 	router.RegisterModule(plugins)
 	plugins.WebhookRoutes(router.Engine)
 	plugins.FrameRoutes(router.Engine)

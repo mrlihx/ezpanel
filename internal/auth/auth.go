@@ -313,6 +313,7 @@ const PluginWebhookPath = "/plugin-webhooks/:id/:job"
 const PluginFramePath = "/plugin-frame/:id/:version/:expires/:signature/*asset"
 const ShareUnlockPath = "/share/:token/unlock"
 const GDriveOAuthCallbackPath = "/api/backups/channels/gdrive/oauth/callback"
+const DeployWebhookPath = "/api/deploy/webhooks/:id"
 
 // 隔离页的只读资源使用独立签名和匿名 CORS，面板 API 仍要求正常认证。
 func PluginFrameAssetRequest(c *gin.Context) bool {
@@ -335,6 +336,10 @@ func (s *Service) EntryGuard() gin.HandlerFunc {
 		}
 		// 此精确路由由插件模块校验签名；面板会话、API 和来源校验仍走原入口。
 		if c.FullPath() == PluginWebhookPath && c.Request.Method == http.MethodPost {
+			c.Next()
+			return
+		}
+		if c.FullPath() == DeployWebhookPath && c.Request.Method == http.MethodPost {
 			c.Next()
 			return
 		}
@@ -554,10 +559,11 @@ func (s *Service) SourceGuard() gin.HandlerFunc {
 		pmaForm := strings.HasPrefix(c.Request.URL.Path, "/api/phpmyadmin/view/") && origin == allowed
 		frameAsset := origin == "null" && PluginFrameAssetRequest(c)
 		pluginWebhook := c.FullPath() == PluginWebhookPath && c.Request.Method == http.MethodPost
+		deployWebhook := c.FullPath() == DeployWebhookPath && c.Request.Method == http.MethodPost
 		shareUnlock := c.FullPath() == ShareUnlockPath && c.Request.Method == http.MethodPost
 		apiToken := session.IsAPIToken
 		sameOriginShare := origin == allowed || (origin == "" || origin == "null") && c.GetHeader("Sec-Fetch-Site") == "same-origin"
-		if shareUnlock && !sameOriginShare || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook)) {
+		if shareUnlock && !sameOriginShare || !apiToken && !shareUnlock && ((origin != "" && origin != allowed && !devOrigin && !frameAsset && !pluginWebhook && !deployWebhook) || (ws && origin == "") || (unsafe && c.GetHeader("X-Panel-Request") != "1" && !pmaForm && !pluginWebhook && !deployWebhook)) {
 			response.FailEvent(c, 1003, "api.request_source_not_allowed")
 			return
 		}

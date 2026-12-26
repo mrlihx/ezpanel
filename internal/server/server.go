@@ -82,7 +82,8 @@ func New(options Options) (*Server, error) {
 		p := c.Request.URL.Path
 		protected := p == "/api" || strings.HasPrefix(p, "/api/") || p == "/ws" || strings.HasPrefix(p, "/ws/") || p == "/plugin" || strings.HasPrefix(p, "/plugin/")
 		isGDriveCallback := p == auth.GDriveOAuthCallbackPath && c.Request.Method == http.MethodGet
-		if protected && p != "/api/auth/login" && p != "/api/auth/branding" && !isGDriveCallback {
+		isDeployWebhook := strings.HasPrefix(p, "/api/deploy/webhooks/") && c.Request.Method == http.MethodPost
+		if protected && p != "/api/auth/login" && p != "/api/auth/branding" && !isGDriveCallback && !isDeployWebhook {
 			options.Auth.Auth()(c)
 			if c.IsAborted() {
 				return

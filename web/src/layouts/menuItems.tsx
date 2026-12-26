@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LogOut,
+  Rocket,
   ScrollText,
   Server,
   Settings,
@@ -178,6 +179,11 @@ export const pages: SidebarPageItem[] = [
     key: '/crons',
     label: translate('ui.scheduled_tasks'),
     icon: <Clock size={17} strokeWidth={1.85} />,
+  },
+  {
+    key: '/deploy',
+    label: 'CI/CD',
+    icon: <Rocket size={17} strokeWidth={1.85} />,
   },
   {
     key: '/terminal',
