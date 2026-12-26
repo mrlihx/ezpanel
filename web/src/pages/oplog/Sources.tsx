@@ -1,4 +1,4 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -11,15 +11,16 @@ import {
   Segmented,
   Select,
   Tabs,
+  Tag,
   Tooltip,
   Typography,
 } from 'antd';
 import { RotateCw } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import ContentSizedTable from '../../components/ContentSizedTable';
 import { request } from '../../api/client';
-import { listCrons, type Run } from '../../api/cron';
+import { listCrons } from '../../api/cron';
 import {
   applicationLog,
   applicationLogTargets,
@@ -92,9 +93,24 @@ export function RuntimeLogs() {
   );
 }
 
+type CronLogView = {
+  name: string;
+  path: string;
+  size: number;
+  log: string;
+  truncated: boolean;
+  running: boolean;
+  cursor: string;
+  append?: boolean;
+};
+
 export function CronLogs() {
   const { modal } = App.useApp();
+  const isAdmin = useIsAdmin();
+  const client = useQueryClient();
   const [keyword, setKeyword] = useState(''),
+    [logKeyword, setLogKeyword] = useState(''),
+    [period, setPeriod] = useState('1'),
     [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string>();
   const crons = useQuery({
@@ -102,14 +118,31 @@ export function CronLogs() {
     queryFn: () => listCrons(page, 20, keyword),
   });
   const job = selected ?? crons.data?.list[0]?.id;
+  const params =
+    period === 'raw' ? { days: '0', view: 'raw' } : { days: period };
   const text = useQuery({
-    queryKey: ['log-cron-output', job],
-    queryFn: ({ signal }) =>
-      request<{ text: TextLog; run: Run } | null>(`/api/logs/crons/${job}`, {
+    queryKey: ['log-cron-view', job, period],
+    queryFn: async ({ queryKey, signal }) => {
+      const previous = client.getQueryData<CronLogView>(queryKey);
+      const next = await request<CronLogView>(`/api/crons/${job}/log-view`, {
+        params: { ...params, cursor: previous?.cursor },
         signal,
-      }),
+      });
+      return previous && next.append
+        ? { ...next, log: previous.log + next.log }
+        : next;
+    },
     enabled: !!job,
   });
+  const logData: TextLog | undefined = text.data
+    ? {
+        path: text.data.path,
+        size: text.data.size,
+        content: text.data.log,
+        truncated: text.data.truncated,
+        clearable: true,
+      }
+    : undefined;
   return (
     <div className="logs-split">
       <aside className="logs-sidebar">
@@ -129,7 +162,10 @@ export function CronLogs() {
             key: row.id,
             label: row.name,
           }))}
-          onClick={({ key }) => setSelected(key)}
+          onClick={({ key }) => {
+            setSelected(key);
+            setLogKeyword('');
+          }}
         />
         <Pagination
           size="small"
@@ -146,57 +182,76 @@ export function CronLogs() {
       <section>
         <div className="logs-toolbar">
           <div className="logs-controls">
-            <Button
-              disabled={!job}
-              onClick={() =>
-                modal.confirm({
-                  title: translate('ui.clean_up_the_log_of_this_planned_task'),
-                  content: translate(
-                    'ui.clearing_of_closed_implementation_records_and_logs_and',
-                  ),
-                  okButtonProps: { danger: true },
-                  onOk: async () => {
-                    await request(`/api/crons/${job}/logs`, {
-                      method: 'DELETE',
-                    });
-                    void text.refetch();
-                  },
-                })
-              }
-            >
-              {translate('ui.clear_log')}
-            </Button>
+            <Segmented
+              value={period}
+              options={[
+                { value: '1', label: bi('近 1 天', '1d') },
+                { value: '3', label: bi('近 3 天', '3d') },
+                { value: '7', label: bi('近 7 天', '7d') },
+                { value: '30', label: bi('近 30 天', '30d') },
+                { value: 'raw', label: bi('原始日志', 'Raw') },
+              ]}
+              onChange={(value) => setPeriod(String(value))}
+            />
+            {text.data?.running && (
+              <Tag color="processing">{bi('执行中', 'Running')}</Tag>
+            )}
+            {isAdmin && (
+              <Button
+                disabled={!job}
+                onClick={() =>
+                  modal.confirm({
+                    title: translate(
+                      'ui.clean_up_the_log_of_this_planned_task',
+                    ),
+                    content: translate(
+                      'ui.clearing_of_closed_implementation_records_and_logs_and',
+                    ),
+                    okButtonProps: { danger: true },
+                    onOk: async () => {
+                      await request(`/api/crons/${job}/logs`, {
+                        method: 'DELETE',
+                      });
+                      client.removeQueries({
+                        queryKey: ['log-cron-view', job],
+                      });
+                      void text.refetch();
+                    },
+                  })
+                }
+              >
+                {translate('ui.clear_log')}
+              </Button>
+            )}
           </div>
-          <Button
-            icon={<RotateCw size={16} strokeWidth={1.9} />}
-            aria-label={translate('ui.refresh_the_planned_task_log')}
-            disabled={!job}
-            loading={text.isFetching}
-            onClick={() => void text.refetch()}
-          />
+          <div className="logs-controls">
+            <Input.Search
+              key={job}
+              className="logs-search"
+              placeholder={translate('ui.please_enter_a_search_keyword')}
+              allowClear
+              onSearch={setLogKeyword}
+            />
+            <Button
+              icon={<RotateCw size={16} strokeWidth={1.9} />}
+              aria-label={translate('ui.refresh_the_planned_task_log')}
+              disabled={!job}
+              loading={text.isFetching}
+              onClick={() => void text.refetch()}
+            />
+          </div>
         </div>
         {!job ? (
           <Empty description={translate('ui.select_the_log_to_view')} />
-        ) : text.data === null && !text.isFetching ? (
+        ) : logData && !logData.content && !text.isFetching ? (
           <Empty description={translate('ui.no_execution_log_yet')} />
         ) : (
-          <>
-            {text.data && (
-              <Typography.Text type="secondary">
-                {text.data.run.status}
-                {text.data.run.exitCode !== null &&
-                  translate('ui.exit_code', text.data.run.exitCode)}
-              </Typography.Text>
-            )}
-            {text.data?.run.errorMsg && (
-              <Alert type="error" message={text.data.run.errorMsg} />
-            )}
-            <LogOutput
-              data={text.data?.text}
-              loading={text.isFetching}
-              error={text.error}
-            />
-          </>
+          <LogOutput
+            data={logData}
+            loading={text.isFetching}
+            error={text.error}
+            keyword={logKeyword}
+          />
         )}
       </section>
     </div>
@@ -324,6 +379,7 @@ export const logApps = {
   openresty: 'OpenResty',
   mysql: 'MySQL',
   mariadb: 'MariaDB',
+  postgresql: 'PostgreSQL',
   redis: 'Redis',
   php: 'PHP',
   mongodb: 'MongoDB',
@@ -331,6 +387,9 @@ export const logApps = {
   docker: 'Docker',
   ftp: 'Pure-FTPd',
   rsync: 'Rsync',
+  syncthing: 'Syncthing',
+  cloudflared: 'Cloudflared',
+  tailscale: 'Tailscale',
   clamav: 'ClamAV',
   fail2ban: 'Fail2ban',
   supervisor: 'Supervisor',
@@ -338,6 +397,7 @@ export const logApps = {
 const instanceLogApps = new Set([
   'mysql',
   'mariadb',
+  'postgresql',
   'redis',
   'mongodb',
   'memcached',

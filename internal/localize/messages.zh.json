@@ -4072,6 +4072,8 @@
   "logs.supervisor_main": "Supervisor 服务日志",
   "logs.synchronization_log": "同步日志",
   "logs.syncthing_log": "Syncthing 运行日志",
+  "logs.cloudflared_log": "Cloudflared 运行日志",
+  "logs.tailscale_log": "Tailscale 运行日志",
   "logs.transfer_log": "传输日志",
   "mcp.auth.disabled": "凭据已停用",
   "mcp.auth.expired": "凭据已过期",

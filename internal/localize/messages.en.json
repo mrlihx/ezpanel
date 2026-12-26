@@ -4072,6 +4072,8 @@
   "logs.supervisor_main": "Supervisor service log",
   "logs.synchronization_log": "Synchronization Log",
   "logs.syncthing_log": "Syncthing runtime log",
+  "logs.cloudflared_log": "Cloudflared runtime log",
+  "logs.tailscale_log": "Tailscale runtime log",
   "logs.transfer_log": "Transfer Log",
   "mcp.auth.disabled": "Credential is disabled",
   "mcp.auth.expired": "Credential has expired",

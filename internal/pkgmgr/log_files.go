@@ -83,9 +83,9 @@ func (m *Manager) LogSources(ctx context.Context, id string) ([]LogSource, error
 	case "syncthing":
 		add("file", localize.Encode(localize.New("logs.syncthing_log")), m.SyncthingLogPath())
 	case "cloudflared":
-		add("file", "Cloudflared 运行日志", m.CloudflaredLogPath())
+		add("file", localize.Encode(localize.New("logs.cloudflared_log")), m.CloudflaredLogPath())
 	case "tailscale":
-		add("file", "Tailscale 运行日志", m.TailscaleLogPath())
+		add("file", localize.Encode(localize.New("logs.tailscale_log")), m.TailscaleLogPath())
 	case "supervisor":
 		snapshot, err := m.SupervisorSnapshot(ctx)
 		if err != nil {
@@ -214,7 +214,7 @@ func (m *Manager) DatabaseLogSources(_ context.Context, app string, instance Dat
 	raw, _ := os.ReadFile(m.databaseConfigPath(app, instance.ID))
 	logDir := m.layout().AppInstanceLogDir(app, instance.ID)
 	switch app {
-	case "mysql":
+	case "mysql", "mariadb":
 		add("error", localize.Encode(localize.New("logs.error_logs")), filepath.Join(logDir, "error.log"), true)
 		for line := range strings.SplitSeq(string(raw), "\n") {
 			if key, value := databaseDirective(app, line); key == "slow_query_log_file" {

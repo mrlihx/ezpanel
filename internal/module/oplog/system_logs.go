@@ -307,6 +307,10 @@ func (m *Module) cronLog(c *gin.Context) {
 		return
 	}
 	text, err := task.ReadLogTail(row, 1<<20)
+	if errors.Is(err, task.ErrLogTrimmed) {
+		text.Truncated = true
+		err = nil
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		response.FailEvent(c, response.System, "api.failed_to_read_task_logs")
 		return
