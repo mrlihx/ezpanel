@@ -20,6 +20,7 @@ type Module struct {
 	auth     *auth.Service
 	db       *gorm.DB
 	monDB    *gorm.DB
+	readDB   *gorm.DB
 	cfg      config.Config
 	syncWAF  func(ctx context.Context, forceReload bool) error
 	realtime *realtimeStore
@@ -29,22 +30,43 @@ func New(db *gorm.DB, cfg config.Config, syncWAF func(ctx context.Context, force
 	if err := db.AutoMigrate(&siteMonitorConfigRow{}, &siteMonitorSiteRow{}, &siteMonitorSpiderRow{}, &siteMonitorCustomURIRow{}); err != nil {
 		return nil, err
 	}
-	monDB, err := openMonitorDB(filepath.Join(cfg.DataDir(), "sitemonitor.db"))
+	monPath := filepath.Join(cfg.DataDir(), "sitemonitor.db")
+	monDB, err := openMonitorDB(monPath)
 	if err != nil {
+		return nil, err
+	}
+	readDB, err := openMonitorReadDB(monPath)
+	if err != nil {
+		if sqlDB, dbErr := monDB.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
 		return nil, err
 	}
 	return &Module{
 		db:       db,
 		monDB:    monDB,
+		readDB:   readDB,
 		cfg:      cfg,
 		syncWAF:  syncWAF,
 		realtime: newRealtimeStore(),
 	}, nil
 }
 
+func (m *Module) queryDB() *gorm.DB {
+	if m.readDB != nil {
+		return m.readDB
+	}
+	return m.monDB
+}
+
 func (m *Module) SetAuth(service *auth.Service) { m.auth = service }
 
 func (m *Module) Close() {
+	if m.readDB != nil {
+		if sqlDB, err := m.readDB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
 	if m.monDB != nil {
 		if sqlDB, err := m.monDB.DB(); err == nil {
 			_ = sqlDB.Close()

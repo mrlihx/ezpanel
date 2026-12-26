@@ -21,6 +21,7 @@ import (
 	"ezpanel/internal/store"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -147,7 +148,7 @@ const summaryColumns = `
 
 func (m *Module) querySummary(ctx context.Context, siteID string, startTS, endTS int64) (summaryCounts, error) {
 	var out summaryCounts
-	q := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+	q := m.queryDB().WithContext(ctx).Model(&AccessLogRow{}).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
 	if siteID != "" {
 		q = q.Where("site_id = ?", siteID)
 	}
@@ -160,7 +161,7 @@ func (m *Module) querySiteSummaries(ctx context.Context, startTS, endTS int64) (
 		SiteID string
 		Counts summaryCounts `gorm:"embedded"`
 	}
-	if err := m.monDB.WithContext(ctx).Model(&AccessLogRow{}).
+	if err := m.queryDB().WithContext(ctx).Model(&AccessLogRow{}).
 		Select("site_id, "+summaryColumns).Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS).
 		Group("site_id").Scan(&rows).Error; err != nil {
 		return nil, err
@@ -179,17 +180,6 @@ func (m *Module) overview(c *gin.Context) {
 	compare := strings.TrimSpace(c.DefaultQuery("compare", "prev"))         // prev | lastweek | none
 
 	ctx := c.Request.Context()
-	cur, err := m.querySummary(ctx, siteID, startTS, endTS)
-	if err != nil {
-		response.FailEvent(c, response.System, "api.failed_to_read_website_log")
-		return
-	}
-	prev, err := m.querySummary(ctx, siteID, prevStart, prevEnd)
-	if err != nil {
-		response.FailEvent(c, response.System, "api.failed_to_read_website_log")
-		return
-	}
-
 	now := time.Now().Unix()
 	activeUsers, curQPS, curAvgMs, curTraffic, rtPoints := m.realtime.snapshot(siteID, now)
 
@@ -221,16 +211,15 @@ func (m *Module) overview(c *gin.Context) {
 		SlowCount   int64  `json:"slowCount"`
 		SpiderCount int64  `json:"spiderCount"`
 	}
-	var seriesErr error
-	buildSeries := func(s, e int64) []trendBucket {
+	buildSeries := func(gctx context.Context, s, e int64) ([]trendBucket, error) {
 		var aggregates []trendBucket
-		q := m.monDB.WithContext(c.Request.Context()).Model(&AccessLogRow{}).
+		q := m.queryDB().WithContext(gctx).Model(&AccessLogRow{}).
 			Select(`((occurred_at - ?) / ?) * ? + ? AS ts,
 				SUM(CASE WHEN is_pv THEN 1 ELSE 0 END) AS pv,
 				COUNT(DISTINCT CASE WHEN is_pv THEN NULLIF(ip, '') END) AS uv,
 				COUNT(DISTINCT NULLIF(ip, '')) AS ips, SUM(bytes_out) AS traffic, COUNT(*) AS requests,
-				SUM(CASE WHEN ua NOT LIKE '%mobile%' AND ua NOT LIKE '%android%' AND ua NOT LIKE '%iphone%' AND ua NOT LIKE '%ipad%' AND spider_type = '' THEN 1 ELSE 0 END) AS pc,
-				SUM(CASE WHEN ua LIKE '%mobile%' OR ua LIKE '%android%' OR ua LIKE '%iphone%' OR ua LIKE '%ipad%' THEN 1 ELSE 0 END) AS mobile,
+				SUM(CASE WHEN spider_type = '' AND instr(lower(ua), 'mobile') = 0 AND instr(lower(ua), 'android') = 0 AND instr(lower(ua), 'iphone') = 0 AND instr(lower(ua), 'ipad') = 0 THEN 1 ELSE 0 END) AS pc,
+				SUM(CASE WHEN instr(lower(ua), 'mobile') > 0 OR instr(lower(ua), 'android') > 0 OR instr(lower(ua), 'iphone') > 0 OR instr(lower(ua), 'ipad') > 0 THEN 1 ELSE 0 END) AS mobile,
 				SUM(CASE WHEN upper(method) = 'GET' THEN 1 ELSE 0 END) AS get_count,
 				SUM(CASE WHEN upper(method) = 'POST' THEN 1 ELSE 0 END) AS post_count,
 				SUM(CASE WHEN is_slow THEN 1 ELSE 0 END) AS slow_count,
@@ -240,8 +229,7 @@ func (m *Module) overview(c *gin.Context) {
 			q = q.Where("site_id = ?", siteID)
 		}
 		if err := q.Group("ts").Scan(&aggregates).Error; err != nil {
-			seriesErr = err
-			return nil
+			return nil, err
 		}
 		buckets := make(map[int64]trendBucket, len(aggregates))
 		for _, aggregate := range aggregates {
@@ -258,27 +246,139 @@ func (m *Module) overview(c *gin.Context) {
 			item.Label = time.Unix(ts, 0).Format(layout)
 			out = append(out, item)
 		}
-		return out
+		return out, nil
 	}
 
-	trendMain := buildSeries(trendStartTS, endTS)
-	var trendCompare []trendBucket
-	if compare == "prev" {
-		trendCompare = buildSeries(trendStartTS-(endTS-trendStartTS), trendStartTS)
-	} else if compare == "lastweek" {
-		trendCompare = buildSeries(trendStartTS-7*86400, endTS-7*86400)
+	type spiderSeries struct {
+		Labels []string           `json:"labels"`
+		Series map[string][]int64 `json:"series"`
+	}
+	type spiderHourAgg struct {
+		Hour       int
+		SpiderType string
+		Cnt        int64
+	}
+	type uriTop struct {
+		URI      string `json:"uri"`
+		Requests int64  `json:"requests"`
+		PV       int64  `json:"pv"`
+		UV       int64  `json:"uv"`
+	}
+	type sourceTop struct {
+		Source   string `json:"source"`
+		Requests int64  `json:"requests"`
 	}
 
+	var (
+		cur, prev    summaryCounts
+		summaryErr   error
+		trendMain    []trendBucket
+		trendCompare []trendBucket
+		seriesErr    error
+		spAggs       []spiderHourAgg
+		topURIs      []uriTop
+		topSources   []sourceTop
+		topIPs       []sourceTop
+	)
+
+	// 利用 WAL 只读连接池并发执行独立的统计查询，避免大时间跨度下串行排队。
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(4)
+
+	g.Go(func() error {
+		v, err := m.querySummary(gctx, siteID, startTS, endTS)
+		if err != nil {
+			summaryErr = err
+			return err
+		}
+		cur = v
+		return nil
+	})
+	g.Go(func() error {
+		v, err := m.querySummary(gctx, siteID, prevStart, prevEnd)
+		if err != nil {
+			summaryErr = err
+			return err
+		}
+		prev = v
+		return nil
+	})
+	g.Go(func() error {
+		v, err := buildSeries(gctx, trendStartTS, endTS)
+		if err != nil {
+			seriesErr = err
+			return err
+		}
+		trendMain = v
+		return nil
+	})
+	if compare == "prev" || compare == "lastweek" {
+		cs, ce := trendStartTS-(endTS-trendStartTS), trendStartTS
+		if compare == "lastweek" {
+			cs, ce = trendStartTS-7*86400, endTS-7*86400
+		}
+		g.Go(func() error {
+			v, err := buildSeries(gctx, cs, ce)
+			if err != nil {
+				seriesErr = err
+				return err
+			}
+			trendCompare = v
+			return nil
+		})
+	}
+	g.Go(func() error {
+		sq := m.queryDB().WithContext(gctx).Model(&AccessLogRow{}).
+			Select("CAST(strftime('%H', occurred_at, 'unixepoch', 'localtime') AS INTEGER) AS hour, spider_type, COUNT(*) AS cnt").
+			Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", startTS, endTS)
+		if siteID != "" {
+			sq = sq.Where("site_id = ?", siteID)
+		}
+		_ = sq.Group("hour, spider_type").Scan(&spAggs).Error
+		return nil
+	})
+	g.Go(func() error {
+		uq := m.queryDB().WithContext(gctx).Model(&AccessLogRow{}).
+			Select("uri, COUNT(*) AS requests, COALESCE(SUM(CASE WHEN is_pv=1 THEN 1 ELSE 0 END),0) AS pv, COUNT(DISTINCT CASE WHEN is_pv=1 THEN ip END) AS uv").
+			Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+		if siteID != "" {
+			uq = uq.Where("site_id = ?", siteID)
+		}
+		_ = uq.Group("uri").Order("requests DESC").Limit(100).Scan(&topURIs).Error
+		return nil
+	})
+	g.Go(func() error {
+		rq := m.queryDB().WithContext(gctx).Model(&AccessLogRow{}).
+			Select("CASE WHEN referer = '' THEN '直接访问' ELSE referer END AS source, COUNT(*) AS requests").
+			Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+		if siteID != "" {
+			rq = rq.Where("site_id = ?", siteID)
+		}
+		_ = rq.Group("source").Order("requests DESC").Limit(100).Scan(&topSources).Error
+		return nil
+	})
+	g.Go(func() error {
+		iq := m.queryDB().WithContext(gctx).Model(&AccessLogRow{}).
+			Select("ip AS source, COUNT(*) AS requests").
+			Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
+		if siteID != "" {
+			iq = iq.Where("site_id = ?", siteID)
+		}
+		_ = iq.Group("ip").Order("requests DESC").Limit(100).Scan(&topIPs).Error
+		return nil
+	})
+
+	_ = g.Wait()
+	if summaryErr != nil {
+		response.FailEvent(c, response.System, "api.failed_to_read_website_log")
+		return
+	}
 	if seriesErr != nil {
 		response.Fail(c, response.Internal, "")
 		return
 	}
 
-	// 蜘蛛分析按小时（当日/所选范围）
-	type spiderSeries struct {
-		Labels []string           `json:"labels"`
-		Series map[string][]int64 `json:"series"`
-	}
+	// 组装蜘蛛按小时统计序列
 	spLabels := make([]string, 24)
 	for h := 0; h < 24; h++ {
 		spLabels[h] = strconv.Itoa(h)
@@ -291,65 +391,23 @@ func (m *Module) overview(c *gin.Context) {
 	for _, st := range AllSpiderTypes {
 		spMap[st] = make([]int64, 24)
 	}
-	for _, cr := range m.loadSpiderRules(c.Request.Context()) {
+	for _, cr := range m.loadSpiderRules(ctx) {
 		if cr.Enabled && cr.Name != "" {
 			if _, ok := spMap[cr.Name]; !ok {
 				spMap[cr.Name] = make([]int64, 24)
 			}
 		}
 	}
-	var spRows []AccessLogRow
-	sq := m.monDB.Select("occurred_at, spider_type").Where("occurred_at >= ? AND occurred_at < ? AND spider_type != ''", startTS, endTS)
-	if siteID != "" {
-		sq = sq.Where("site_id = ?", siteID)
-	}
-	_ = sq.Find(&spRows).Error
-	for _, r := range spRows {
-		h := time.Unix(r.OccurredAt, 0).Hour()
-		if h >= 0 && h < 24 {
-			arr, ok := spMap[r.SpiderType]
+	for _, row := range spAggs {
+		if row.Hour >= 0 && row.Hour < 24 {
+			arr, ok := spMap[row.SpiderType]
 			if !ok {
 				arr = make([]int64, 24)
-				spMap[r.SpiderType] = arr
+				spMap[row.SpiderType] = arr
 			}
-			arr[h]++
+			arr[row.Hour] += row.Cnt
 		}
 	}
-
-	// TOP100 URI / 来源 / IP
-	type uriTop struct {
-		URI      string `json:"uri"`
-		Requests int64  `json:"requests"`
-		PV       int64  `json:"pv"`
-		UV       int64  `json:"uv"`
-	}
-	var topURIs []uriTop
-	uq := m.monDB.Model(&AccessLogRow{}).Select("uri, COUNT(*) AS requests, COALESCE(SUM(CASE WHEN is_pv=1 THEN 1 ELSE 0 END),0) AS pv, COUNT(DISTINCT CASE WHEN is_pv=1 THEN ip END) AS uv").
-		Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
-	if siteID != "" {
-		uq = uq.Where("site_id = ?", siteID)
-	}
-	_ = uq.Group("uri").Order("requests DESC").Limit(100).Scan(&topURIs).Error
-
-	type sourceTop struct {
-		Source   string `json:"source"`
-		Requests int64  `json:"requests"`
-	}
-	var topSources []sourceTop
-	rq := m.monDB.Model(&AccessLogRow{}).Select("CASE WHEN referer = '' THEN '直接访问' ELSE referer END AS source, COUNT(*) AS requests").
-		Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
-	if siteID != "" {
-		rq = rq.Where("site_id = ?", siteID)
-	}
-	_ = rq.Group("source").Order("requests DESC").Limit(100).Scan(&topSources).Error
-
-	var topIPs []sourceTop
-	iq := m.monDB.Model(&AccessLogRow{}).Select("ip AS source, COUNT(*) AS requests").
-		Where("occurred_at >= ? AND occurred_at < ?", startTS, endTS)
-	if siteID != "" {
-		iq = iq.Where("site_id = ?", siteID)
-	}
-	_ = iq.Group("ip").Order("requests DESC").Limit(100).Scan(&topIPs).Error
 
 	if topURIs == nil {
 		topURIs = []uriTop{}

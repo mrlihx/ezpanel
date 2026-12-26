@@ -2,6 +2,7 @@ package sitemonitor
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -98,7 +99,7 @@ func openMonitorDB(path string) (*gorm.DB, error) {
 			return nil, err
 		}
 	}
-	if err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1000; PRAGMA temp_store=FILE;").Error; err != nil {
+	if err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-4000; PRAGMA temp_store=MEMORY;").Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, localize.Wrap("error.failed_to_initialize_site_db_pragma", 0, err)
 	}
@@ -118,6 +119,32 @@ func openMonitorDB(path string) (*gorm.DB, error) {
 			return nil, localize.Wrap("error.failed_to_migrate_protocol_fields_in_website", 0, err)
 		}
 	}
+	return db, nil
+}
+
+// openMonitorReadDB 打开 WAL 模式下的只读并发查询池，与单连接写入隔离，避免大范围统计阻塞或互相排队。
+func openMonitorReadDB(path string) (*gorm.DB, error) {
+	if path == "" || path == ":memory:" {
+		return nil, nil
+	}
+	dsn := (&url.URL{
+		Scheme:   "file",
+		Path:     path,
+		RawQuery: "mode=ro&_pragma=busy_timeout(5000)&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)&_pragma=query_only(1)",
+	}).String()
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		Logger:  logger.Default.LogMode(logger.Silent),
+		NowFunc: func() time.Time { return time.Now().UTC() },
+	})
+	if err != nil {
+		return nil, err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(4)
+	sqlDB.SetMaxIdleConns(2)
 	return db, nil
 }
 
