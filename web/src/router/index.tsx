@@ -29,7 +29,6 @@ const DomainsPage = lazy(() => import('../pages/domains'));
 const DatabasePage = lazy(() => import('../pages/database'));
 const DockerPage = lazy(() => import('../pages/docker'));
 const CronPage = lazy(() => import('../pages/cron'));
-const DeployPage = lazy(() => import('../pages/deploy'));
 const OpLogPage = lazy(() => import('../pages/oplog'));
 const SettingsPage = lazy(() => import('../pages/settings'));
 const ToolsPage = lazy(() => import('../pages/tools'));
@@ -173,8 +172,11 @@ export const router = createBrowserRouter(
             path="docker/:section?/:view?/:resource?/:detailTab?"
             element={<DockerPage />}
           />
-          <Route path="crons" element={<CronPage />} />
-          <Route path="deploy" element={<DeployPage />} />
+          <Route path="crons/:section?" element={<CronPage />} />
+          <Route
+            path="deploy"
+            element={<Navigate to="/crons/deploy" replace />}
+          />
           <Route
             path="oplogs/:section?/:tab?/:source?"
             element={<OpLogPage />}

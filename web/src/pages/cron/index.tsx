@@ -1,6 +1,6 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { t } from '../../i18n';
-import { useEffect, useState, type Key } from 'react';
+import { lazy, Suspense, useEffect, useState, type Key } from 'react';
 import {
   Alert,
   App,
@@ -10,6 +10,7 @@ import {
   Flex,
   Modal,
   Select,
+  Skeleton,
   Space,
   Tag,
   Checkbox,
@@ -22,21 +23,57 @@ import {
 } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { subscribeTaskChanges } from '../../api/task';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Input } from 'antd';
 import { Pause, Play, RotateCw, Settings } from 'lucide-react';
 import ContentSizedTable from '../../components/ContentSizedTable';
+import SectionTabs from '../../components/SectionTabs';
 import { request } from '../../api/client';
 import { cronTypes, getCron, listCrons, type Cron } from '../../api/cron';
+import { useIsAdmin } from '../../stores/auth';
 import { LAYOUT, SPACING } from '../../styles/tokens';
 import { formatTime } from '../../utils/format';
 import CronForm from './CronForm';
 import LogsDrawer from './LogsDrawer';
 import './cron.css';
 
+const DeployPage = lazy(() => import('../deploy'));
+
 type StatusFilter = 'enabled' | 'disabled' | 'failed';
 
 export default function CronPage() {
+  const isAdmin = useIsAdmin();
+  const navigate = useNavigate();
+  const { section } = useParams();
+  const activeTab = isAdmin && section === 'deploy' ? 'deploy' : 'tasks';
+
+  return (
+    <>
+      {isAdmin && (
+        <SectionTabs
+          style={{ marginBottom: 16 }}
+          activeKey={activeTab}
+          onChange={(key) =>
+            void navigate(key === 'deploy' ? '/crons/deploy' : '/crons')
+          }
+          items={[
+            { key: 'tasks', label: bi('定时任务', 'Scheduled Tasks') },
+            { key: 'deploy', label: bi('自动发布', 'Auto Deploy') },
+          ]}
+        />
+      )}
+      {activeTab === 'deploy' ? (
+        <Suspense fallback={<Skeleton active />}>
+          <DeployPage />
+        </Suspense>
+      ) : (
+        <CronTasksPanel />
+      )}
+    </>
+  );
+}
+
+function CronTasksPanel() {
   const fixedActions = Grid.useBreakpoint().lg ? 'right' : undefined;
   const { message, modal } = App.useApp();
   const client = useQueryClient();
