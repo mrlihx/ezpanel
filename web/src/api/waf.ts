@@ -266,6 +266,7 @@ export type WAFOverview = {
   ruleGroups: { group: string; label: string; count: number }[];
   topSites: { siteId: string; name: string; count: number }[];
   topIPs: { ip: string; location: string; count: number }[];
+  topLocations?: { location: string; count: number }[];
   realtimeQPS: { ts: number; qps: number }[];
   realtimeTraffic: {
     ts: number;
@@ -395,7 +396,7 @@ export type WAFExemption = {
   createdAt: string;
 };
 
-export const getWAFOverview = (range: '24h' | '7d' = '24h') =>
+export const getWAFOverview = (range: '24h' | '7d' | '30d' = '24h') =>
   request<WAFOverview>('/api/waf/overview', { params: { range } });
 
 export const getWAFConfig = () =>

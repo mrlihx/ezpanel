@@ -227,8 +227,11 @@ func (m *Module) overview(c *gin.Context) {
 	ctx := c.Request.Context()
 	span := c.DefaultQuery("range", "24h")
 	hours := 24
-	if span == "7d" {
+	switch span {
+	case "7d":
 		hours = 24 * 7
+	case "30d":
+		hours = 24 * 30
 	}
 	now := time.Now()
 	nowUnix := now.Unix()
@@ -400,6 +403,23 @@ func (m *Module) overview(c *gin.Context) {
 		}
 	}
 
+	// 攻击来源地区 Top10
+	type locationTop struct {
+		Location string `json:"location"`
+		Count    int64  `json:"count"`
+	}
+	var topLocations []locationTop
+	_ = m.wafDB.WithContext(ctx).Model(&Event{}).
+		Select("COALESCE(NULLIF(location, ''), '-') AS location, COUNT(*) AS count").
+		Where("occurred_at >= ?", trendStart).
+		Group("COALESCE(NULLIF(location, ''), '-')").
+		Order("count DESC").
+		Limit(10).
+		Scan(&topLocations).Error
+	if topLocations == nil {
+		topLocations = []locationTop{}
+	}
+
 	realtime := m.readRealtimeMetrics(nowUnix)
 	response.OK(c, gin.H{
 		"enabled":         cfg.Enabled,
@@ -416,6 +436,7 @@ func (m *Module) overview(c *gin.Context) {
 		"ruleGroups":      groups,
 		"topSites":        topSites,
 		"topIPs":          topIPs,
+		"topLocations":    topLocations,
 		"realtimeQPS":     realtime.RealtimeQPS,
 		"realtimeTraffic": realtime.RealtimeTraffic,
 		"statusSummary":   realtime.StatusSummary,

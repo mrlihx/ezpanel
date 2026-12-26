@@ -192,7 +192,7 @@ export default function Events({
   const siteId = fixedSiteId ?? siteFilter;
   const [ruleGroup, setRuleGroup] = useState('');
   const [action, setAction] = useState('');
-  const [ip, setIP] = useState('');
+  const [ip, setIP] = useState(() => searchParams.get('ip') ?? '');
   const [keyword, setKeyword] = useState('');
   const [banIPSearch, setBanIPSearch] = useState('');
   const [banPage, setBanPage] = useState(1);

@@ -1,6 +1,7 @@
-import { t as translate } from '../../i18n';
+import { bi, t as translate } from '../../i18n';
 import { t } from '../../i18n';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { removeCachedRows } from '../../utils/removeCachedRows';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -13,6 +14,7 @@ import {
   Empty,
   Flex,
   Popconfirm,
+  Progress,
   Row,
   Segmented,
   Skeleton,
@@ -67,7 +69,8 @@ export default function Overview() {
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const queryClient = useQueryClient();
-  const [range, setRange] = useState<'24h' | '7d'>('24h');
+  const navigate = useNavigate();
+  const [range, setRange] = useState<'24h' | '7d' | '30d'>('24h');
   const [bansDrawerOpen, setBansDrawerOpen] = useState(false);
   const [bansPage, setBansPage] = useState(1);
 
@@ -490,10 +493,11 @@ export default function Overview() {
               <Segmented
                 size="small"
                 value={range}
-                onChange={(val) => setRange(val as '24h' | '7d')}
+                onChange={(val) => setRange(val as '24h' | '7d' | '30d')}
                 options={[
                   { label: translate('ui.24_hours'), value: '24h' },
                   { label: translate('ui.nearly_7_days'), value: '7d' },
+                  { label: bi('近 30 天', '30d'), value: '30d' },
                 ]}
               />
             }
@@ -620,17 +624,33 @@ export default function Overview() {
                 },
                 {
                   title: translate('ui.actions_2'),
-                  width: 66,
+                  width: 112,
                   align: 'right',
                   render: (_, row) => (
-                    <Popconfirm
-                      title={translate('ui.confirm_block_ip_24_hours', row.ip)}
-                      onConfirm={() => quickBanMutation.mutate(row.ip)}
-                    >
-                      <Button type="link" size="small" danger>
-                        {translate('ui.block')}
+                    <Space size={4}>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() =>
+                          void navigate(
+                            `/waf/events?ip=${encodeURIComponent(row.ip)}`,
+                          )
+                        }
+                      >
+                        {bi('记录', 'Logs')}
                       </Button>
-                    </Popconfirm>
+                      <Popconfirm
+                        title={translate(
+                          'ui.confirm_block_ip_24_hours',
+                          row.ip,
+                        )}
+                        onConfirm={() => quickBanMutation.mutate(row.ip)}
+                      >
+                        <Button type="link" size="small" danger>
+                          {translate('ui.block')}
+                        </Button>
+                      </Popconfirm>
+                    </Space>
                   ),
                 },
               ]}
@@ -638,6 +658,60 @@ export default function Overview() {
           </Card>
         </Col>
       </Row>
+
+      {/* 攻击来源地区 Top 10 */}
+      <Card
+        size="small"
+        title={bi('攻击来源地区 Top 10', 'Top 10 Attack Regions')}
+      >
+        {(() => {
+          const locations = data.topLocations ?? [];
+          const maxCount = locations[0]?.count || 1;
+          return (
+            <Table
+              size="small"
+              rowKey="location"
+              pagination={false}
+              dataSource={locations}
+              locale={{
+                emptyText: (
+                  <Empty description={translate('ui.no_record_available')} />
+                ),
+              }}
+              columns={[
+                {
+                  title: bi('国家 / 地区', 'Region'),
+                  dataIndex: 'location',
+                  width: 220,
+                  render: (v: string) =>
+                    v && v !== '-' ? v : translate('ui.unknown'),
+                },
+                {
+                  title: bi('攻击占比', 'Share'),
+                  render: (_, row) => (
+                    <Progress
+                      percent={Math.max(
+                        2,
+                        Math.round((row.count / maxCount) * 100),
+                      )}
+                      showInfo={false}
+                      strokeColor={token.colorError}
+                      size="small"
+                    />
+                  ),
+                },
+                {
+                  title: translate('ui.blocks'),
+                  dataIndex: 'count',
+                  width: 100,
+                  align: 'right',
+                  render: (v: number) => <Tag color="red">{v}</Tag>,
+                },
+              ]}
+            />
+          );
+        })()}
+      </Card>
 
       {/* 活跃封禁 IP 管理抽屉 */}
       <Drawer
