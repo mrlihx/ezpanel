@@ -97,7 +97,7 @@ func (m *Module) targets(c *gin.Context) {
 				rows = append(rows, target(check))
 			}
 		}
-	case "resource", "docker", "port", "bandwidth":
+	case "resource", "docker", "port", "bandwidth", "ssh_bruteforce":
 		rows, err = m.extendedTargets(ctx, c.Query("kind"))
 	default:
 		response.FailEvent(c, response.Invalid, "api.the_type_of_alarm_is_invalid")
@@ -163,7 +163,7 @@ func (m *Module) checkTarget(ctx context.Context, in RuleInput, now time.Time) (
 			return m.checks.RunMonitorCheck(ctx, in.Target)
 		}
 		return "", "", localize.Error("error.unconfigured_plugin_detection")
-	case "resource", "docker", "port", "bandwidth":
+	case "resource", "docker", "port", "bandwidth", "ssh_bruteforce":
 		return m.checkExtendedTarget(ctx, in)
 	default:
 		return "", "", localize.Error("error.the_type_of_alarm_is_invalid")

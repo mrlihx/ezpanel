@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +70,8 @@ func (m *Module) extendedTargets(ctx context.Context, kind string) ([]target, er
 			}
 		}
 		return rows, nil
+	case "ssh_bruteforce":
+		return []target{{ID: "sshd", Name: localize.Encode(localize.New("alert.target.ssh_bruteforce"))}}, nil
 	default:
 		return nil, localize.Error("api.the_type_of_alarm_is_invalid")
 	}
@@ -83,6 +87,8 @@ func (m *Module) checkExtendedTarget(ctx context.Context, in RuleInput) (name, p
 		return checkPortOrProcessTarget(ctx, in.Target)
 	case "bandwidth":
 		return checkBandwidthTarget(ctx, in.Target, in.Threshold)
+	case "ssh_bruteforce":
+		return checkSSHBruteForceTarget(ctx, in.Threshold)
 	default:
 		return "", "", localize.Error("api.the_type_of_alarm_is_invalid")
 	}
@@ -280,6 +286,59 @@ func checkBandwidthTarget(ctx context.Context, targetID string, threshold float6
 	}
 	if rxMB >= threshold || txMB >= threshold {
 		return label, localize.Encode(localize.New("alert.problem.bandwidth", localize.StoredArgument(label), fmt.Sprintf("%.2f", rxMB), fmt.Sprintf("%.2f", txMB), fmt.Sprintf("%.2f", threshold))), nil
+	}
+	return label, "", nil
+}
+
+var sshFailedIPPattern = regexp.MustCompile(`(?:^|\s)Failed \S+ for (?:invalid user )?\S+ from (\S+) port \d+`)
+
+func checkSSHBruteForceTarget(ctx context.Context, threshold float64) (string, string, error) {
+	label := localize.Encode(localize.New("alert.target.ssh_bruteforce"))
+	journalctl, err := executor.LookPath("journalctl")
+	if err != nil {
+		return label, "", nil
+	}
+	res, err := executor.Run(ctx, 10*time.Second, journalctl,
+		"--identifier=sshd", "--identifier=sshd-session",
+		"--since", "10 minutes ago", "--lines=1000", "--no-pager", "--output=cat")
+	if err != nil {
+		return label, "", nil
+	}
+	total := 0
+	counts := map[string]int{}
+	for line := range strings.SplitSeq(res.Stdout, "\n") {
+		if m := sshFailedIPPattern.FindStringSubmatch(line); len(m) == 2 {
+			total++
+			counts[m[1]]++
+		}
+	}
+	limit := int(threshold)
+	if limit < 1 {
+		limit = 10
+	}
+	if total >= limit {
+		type ipCount struct {
+			ip string
+			n  int
+		}
+		top := make([]ipCount, 0, len(counts))
+		for ip, n := range counts {
+			top = append(top, ipCount{ip: ip, n: n})
+		}
+		slices.SortFunc(top, func(a, b ipCount) int {
+			if b.n != a.n {
+				return b.n - a.n
+			}
+			return strings.Compare(a.ip, b.ip)
+		})
+		if len(top) > 5 {
+			top = top[:5]
+		}
+		parts := make([]string, 0, len(top))
+		for _, item := range top {
+			parts = append(parts, fmt.Sprintf("%s(%d)", item.ip, item.n))
+		}
+		return label, localize.Encode(localize.New("alert.problem.ssh_bruteforce", total, limit, strings.Join(parts, ", "))), nil
 	}
 	return label, "", nil
 }

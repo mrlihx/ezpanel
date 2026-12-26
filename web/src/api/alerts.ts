@@ -99,7 +99,8 @@ export type AlertRuleKind =
   | 'resource'
   | 'docker'
   | 'port'
-  | 'bandwidth';
+  | 'bandwidth'
+  | 'ssh_bruteforce';
 
 export type AlertRuleInput = {
   title: string;

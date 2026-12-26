@@ -41,6 +41,7 @@ const kinds: Record<AlertRuleKind, string> = {
   project: translate('ui.project_anomaly'),
   port: bi('端口 / 进程存活', 'Port / Process Alive'),
   bandwidth: bi('网络带宽突增', 'Bandwidth Spike'),
+  ssh_bruteforce: bi('SSH 暴力破解', 'SSH Brute-Force'),
   plugin: translate('ui.plugin_test'),
   certificate: translate('ui.certificate_expiration'),
 };
@@ -52,6 +53,7 @@ const kindOptions = (
     'project',
     'port',
     'bandwidth',
+    'ssh_bruteforce',
     'plugin',
   ] as AlertRuleKind[]
 ).map((value) => ({
@@ -129,6 +131,10 @@ function AlertRuleEditor({
             if (values.kind === 'resource') form.setFieldValue('threshold', 85);
             else if (values.kind === 'bandwidth')
               form.setFieldValue('threshold', 50);
+            else if (values.kind === 'ssh_bruteforce') {
+              form.setFieldValue('target', 'sshd');
+              form.setFieldValue('threshold', 10);
+            }
           } else if (values.target && all.kind === 'resource') {
             form.setFieldValue('threshold', values.target === 'load' ? 4 : 85);
           }
@@ -240,6 +246,21 @@ function AlertRuleEditor({
               max={100000}
               step={5}
               addonAfter="MB/s"
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
+        )}
+        {kind === 'ssh_bruteforce' && (
+          <Form.Item
+            name="threshold"
+            label={bi('10 分钟内失败次数阈值', 'Failed Attempts in 10 min')}
+            rules={[{ required: true, type: 'number', min: 1, max: 1000 }]}
+          >
+            <InputNumber
+              min={1}
+              max={1000}
+              precision={0}
+              addonAfter={bi('次', 'times')}
               style={{ width: '100%' }}
             />
           </Form.Item>
@@ -488,6 +509,9 @@ export default function AlertRules({
               }
               if (row.kind === 'bandwidth') {
                 return `${targetLabel} ≥ ${row.threshold ?? 0} MB/s`;
+              }
+              if (row.kind === 'ssh_bruteforce') {
+                return `${targetLabel} ≥ ${row.threshold ?? 10}${bi('次/10分钟', ' / 10m')}`;
               }
               return `${targetLabel} · ${kinds[row.kind] ?? row.kind}`;
             },

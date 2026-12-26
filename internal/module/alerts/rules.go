@@ -54,7 +54,7 @@ func (in *RuleInput) Validate() error {
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 64 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
 		return localize.Error("error.please_enter_a_single_line_title_for")
 	}
-	if !slices.Contains([]string{"service", "project", "certificate", "plugin", "resource", "docker", "port", "bandwidth"}, in.Kind) || in.Target == "" || len(in.Target) > 128 {
+	if !slices.Contains([]string{"service", "project", "certificate", "plugin", "resource", "docker", "port", "bandwidth", "ssh_bruteforce"}, in.Kind) || in.Target == "" || len(in.Target) > 128 {
 		return localize.Error("error.please_select_a_valid_informant")
 	}
 	if in.IntervalSeconds < 60 || in.IntervalSeconds > 86400 {
@@ -81,6 +81,10 @@ func (in *RuleInput) Validate() error {
 		}
 	case "bandwidth":
 		if in.Threshold <= 0 || in.Threshold > 100000 {
+			return localize.Error("error.please_select_a_valid_informant")
+		}
+	case "ssh_bruteforce":
+		if in.Threshold < 1 || in.Threshold > 1000 {
 			return localize.Error("error.please_select_a_valid_informant")
 		}
 	default:
