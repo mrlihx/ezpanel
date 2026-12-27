@@ -29,6 +29,7 @@ import (
 
 type Module struct {
 	transferMu   sync.Mutex
+	maintenance  *maintenanceWindow
 	db           *gorm.DB
 	cfg          config.Config
 	policy       *pathsafe.Policy
@@ -56,7 +57,10 @@ func New(db *gorm.DB, cfg config.Config, tasks *task.Manager, a *auth.Service) (
 			return nil, e
 		}
 	}
-	m := &Module{db: db, cfg: cfg, policy: p, tasks: tasks, auth: a, rename: os.Rename, remove: removeTree}
+	m := &Module{
+		maintenance: &maintenanceWindow{}, db: db, cfg: cfg,
+		policy: p, tasks: tasks, auth: a, rename: os.Rename, remove: removeTree,
+	}
 	if db != nil {
 		if err := m.migrateShareCodes(); err != nil {
 			return nil, err
@@ -154,49 +158,51 @@ func (m *Module) Routes(g *gin.RouterGroup) {
 	r := g.Group("/api/files", func(c *gin.Context) { auth.RequireFileSession(c) }, m.guardNonAdminSystemPaths)
 	m.webDAVRoutes(r)
 	r.Use(m.streamSession)
-	r.GET("/list", m.list)
-	r.GET("/directories", m.list)
-	r.GET("/properties", m.properties)
+	r.GET("/protection", m.fileProtection)
+	r.PUT("/protection", m.setFileProtection)
+	r.GET("/list", m.interactive((*Module).list, false))
+	r.GET("/directories", m.interactive((*Module).list, false))
+	r.GET("/properties", m.interactive((*Module).properties, false))
 	r.GET("/size", m.directorySize)
 	r.POST("/size", m.directorySize)
-	r.PUT("/remark", m.saveRemark)
-	r.GET("/content", m.content)
-	r.PUT("/content", m.save)
-	r.POST("/create", m.create)
-	r.POST("/rename", m.renameFile)
-	r.POST("/transfer/preview", m.transfer)
+	r.PUT("/remark", m.interactive((*Module).saveRemark, true))
+	r.GET("/content", m.interactive((*Module).content, false))
+	r.PUT("/content", m.interactive((*Module).save, true))
+	r.POST("/create", m.interactive((*Module).create, true))
+	r.POST("/rename", m.interactive((*Module).renameFile, true))
+	r.POST("/transfer/preview", m.interactive((*Module).transfer, true))
 	m.nodeTransferRoutes(r)
-	r.POST("/copy", m.transfer)
-	r.POST("/move", m.transfer)
-	r.POST("/delete", m.delete)
-	r.POST("/chmod", m.permissions)
-	r.POST("/chown", m.permissions)
-	r.POST("/upload", m.upload)
-	r.POST("/uploads", m.beginUpload)
-	r.PATCH("/uploads/:id", m.appendUpload)
-	r.POST("/uploads/:id/finish", m.finishUpload)
-	r.POST("/remote", m.remote)
-	r.GET("/download", m.download)
-	r.HEAD("/download", m.download)
-	r.GET("/preview", m.previewFile)
-	r.HEAD("/preview", m.previewFile)
-	r.GET("/sqlite/tables", m.sqliteTables)
-	r.GET("/sqlite/rows", m.sqliteRows)
-	r.POST("/compress", m.compress)
-	r.POST("/extract", m.extract)
-	r.GET("/search", m.search)
-	r.GET("/content-search", m.searchContent)
+	r.POST("/copy", m.interactive((*Module).transfer, true))
+	r.POST("/move", m.interactive((*Module).transfer, true))
+	r.POST("/delete", m.interactive((*Module).delete, true))
+	r.POST("/chmod", m.interactive((*Module).permissions, true))
+	r.POST("/chown", m.interactive((*Module).permissions, true))
+	r.POST("/upload", m.interactive((*Module).upload, true))
+	r.POST("/uploads", m.interactive((*Module).beginUpload, true))
+	r.PATCH("/uploads/:id", m.interactive((*Module).appendUpload, true))
+	r.POST("/uploads/:id/finish", m.interactive((*Module).finishUpload, true))
+	r.POST("/remote", m.interactive((*Module).remote, true))
+	r.GET("/download", m.interactive((*Module).download, false))
+	r.HEAD("/download", m.interactive((*Module).download, false))
+	r.GET("/preview", m.interactive((*Module).previewFile, false))
+	r.HEAD("/preview", m.interactive((*Module).previewFile, false))
+	r.GET("/sqlite/tables", m.interactive((*Module).sqliteTables, false))
+	r.GET("/sqlite/rows", m.interactive((*Module).sqliteRows, false))
+	r.POST("/compress", m.interactive((*Module).compress, true))
+	r.POST("/extract", m.interactive((*Module).extract, true))
+	r.GET("/search", m.interactive((*Module).search, false))
+	r.GET("/content-search", m.interactive((*Module).searchContent, false))
 	r.GET("/workspace", m.workspace)
 	r.PUT("/workspace", m.saveWorkspace)
 	r.GET("/identities", m.identities)
 	r.GET("/trash/config", m.trashConfig)
 	r.PUT("/trash/config", m.setTrashConfig)
 	r.GET("/trash", m.trashList)
-	r.POST("/trash/restore", m.restore)
+	r.POST("/trash/restore", m.interactive((*Module).restore, true))
 	r.DELETE("/trash", m.purge)
 	r.POST("/trash/empty", m.empty)
 	r.GET("/disk-usage", m.diskUsage)
-	r.POST("/diff", m.diffFiles)
+	r.POST("/diff", m.interactive((*Module).diffFiles, false))
 	r.GET("/shares", m.listShares)
 	r.GET("/shares/:token", m.shareDetail)
 	r.POST("/shares", m.createShare)
@@ -374,7 +380,7 @@ func (m *Module) list(c *gin.Context) {
 	if c.Query("include_shares") == "true" {
 		m.markSharedEntries(c.Request.Context(), rows)
 	}
-	response.OK(c, gin.H{"list": rows, "total": total, "path": path, "page": page})
+	response.OK(c, gin.H{"list": rows, "total": total, "path": path, "page": page, "readOnly": m.readOnly(path), "maintenanceUntil": c.GetInt64("panel.fileMaintenanceUntil")})
 }
 func (m *Module) content(c *gin.Context) {
 	path, e := m.policy.Check(c.Query("path"), false)
@@ -406,7 +412,15 @@ func (m *Module) content(c *gin.Context) {
 		response.FailEvent(c, response.Forbidden, "api.for_non_utf_8_text_or_more")
 		return
 	}
-	response.OK(c, gin.H{"content": string(b)})
+	response.OK(c, gin.H{"content": string(b), "readOnly": m.readOnly(path)})
+}
+
+func (m *Module) readOnly(path string) bool {
+	if !m.policy.InInstall(path) {
+		return false
+	}
+	_, err := m.policy.Check(path, true)
+	return errors.Is(err, pathsafe.ErrProtected)
 }
 func (m *Module) save(c *gin.Context) {
 	var r struct {
@@ -505,6 +519,12 @@ func (m *Module) renameFile(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	if m.policy.InInstall(p) {
+		if e = m.policy.CheckTree(p); e != nil {
+			fail(c, e)
+			return
+		}
+	}
 	dst, e := m.policy.CheckLink(filepath.Join(filepath.Dir(p), r.NewName), true)
 	if e != nil {
 		fail(c, e)
@@ -578,7 +598,7 @@ func (m *Module) search(c *gin.Context) {
 	if c.Query("include_shares") == "true" {
 		m.markSharedEntries(c.Request.Context(), rows)
 	}
-	response.OK(c, gin.H{"list": rows, "truncated": truncated})
+	response.OK(c, gin.H{"list": rows, "truncated": truncated, "readOnly": m.readOnly(p), "maintenanceUntil": c.GetInt64("panel.fileMaintenanceUntil")})
 }
 func (m *Module) permissions(c *gin.Context) {
 	var r struct {
@@ -848,6 +868,9 @@ func (m *Module) transfer(c *gin.Context) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if err := m.checkInstallWrite(p, dst); err != nil {
+				return err
+			}
 			err := renameTransfer(p, dst, overwrites[p])
 			switch {
 			case err == nil:
@@ -863,7 +886,7 @@ func (m *Module) transfer(c *gin.Context) {
 			if e != nil {
 				return e
 			}
-			e = m.atomic(ctx, dst, in, overwrites[p], 1<<63-2, 0755)
+			e = m.atomic(ctx, dst, in, overwrites[p], 1<<63-2, 0755, p)
 			in.Close()
 			if e != nil {
 				return e
@@ -872,6 +895,9 @@ func (m *Module) transfer(c *gin.Context) {
 				return e
 			}
 			if move {
+				if e := m.checkInstallWrite(p); e != nil {
+					return e
+				}
 				if e := os.Remove(p); e != nil {
 					return e
 				}
@@ -882,6 +908,9 @@ func (m *Module) transfer(c *gin.Context) {
 		tmp := filepath.Join(dest, ".panel-"+store.ID()+".part")
 		defer os.RemoveAll(tmp)
 		if e = copyTree(ctx, p, tmp); e != nil {
+			return e
+		}
+		if e = m.checkInstallWrite(p, dst); e != nil {
 			return e
 		}
 		if e = renameTransfer(tmp, dst, false); e != nil {

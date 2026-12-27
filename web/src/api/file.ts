@@ -13,6 +13,8 @@ export type FileEntry = {
   linkTarget?: string;
   linkIsDir?: boolean;
   protected: boolean;
+  readOnly?: boolean;
+  installManaged?: boolean;
   shared?: boolean;
   size: number | null;
   mode: string;

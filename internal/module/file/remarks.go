@@ -1,5 +1,12 @@
 package file
 
+import (
+	"path/filepath"
+	"strings"
+
+	"ezpanel/internal/pkgmgr"
+)
+
 // 只匹配标准目录本身，不覆盖其子目录的自定义备注。
 var builtinRemarks = map[string]string{
 	"/":           "file.remark.root_directory",
@@ -41,4 +48,44 @@ var syncthingMarkerRemarks = map[string]string{
 	".stignore":       "file.remark.syncthing_marker",
 	".stversions":     "file.remark.syncthing_marker",
 	".stglobalignore": "file.remark.syncthing_marker",
+}
+
+var installDirectoryRemarks = map[string]string{
+	".":              "file.remark.panel_install",
+	"apps":           "file.remark.panel_apps",
+	"data":           "file.remark.panel_data",
+	"data/logs":      "file.remark.panel_runtime_logs",
+	"data/task-logs": "file.remark.panel_task_logs",
+	"data/panel-ssl": "file.remark.panel_https_certificates",
+	"data/certs":     "file.remark.panel_managed_certificates",
+	"log":            "file.remark.panel_logs",
+	"plugins":        "file.remark.panel_plugins",
+	"tmp":            "file.remark.panel_temp",
+	"trash":          "file.remark.panel_trash",
+	".snapshots":     "file.remark.panel_snapshots",
+}
+
+var installFileRemarks = map[string]string{
+	"data/config.yaml": "file.remark.panel_config",
+	"data/panel.db":    "file.remark.panel_database",
+}
+
+func installRemark(root string, entry Entry) string {
+	relative, err := filepath.Rel(root, entry.Path)
+	if err != nil {
+		return ""
+	}
+	relative = filepath.ToSlash(relative)
+	if !entry.IsDir && !entry.LinkIsDir {
+		return installFileRemarks[relative]
+	}
+	if remark := installDirectoryRemarks[relative]; remark != "" {
+		return remark
+	}
+	// 只标注明确的数据库实例数据目录，不给其中的原始文件逐个添加备注。
+	parts := strings.Split(relative, "/")
+	if len(parts) == 4 && parts[0] == "apps" && parts[3] == "data" && parts[1] != "memcached" && pkgmgr.IsDatabaseContainer(parts[1]) {
+		return "file.remark.panel_instance_data"
+	}
+	return ""
 }

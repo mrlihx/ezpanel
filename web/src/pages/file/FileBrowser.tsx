@@ -97,6 +97,13 @@ import './file.css';
 import { isMac, modifierKey } from '../../utils/platform';
 export type Clipboard = { type: 'copy' | 'move'; paths: string[] } | null;
 type Operation = 'file' | 'dir' | 'rename' | 'copy' | 'move' | 'compress';
+type FileListing = {
+  list: FileEntry[];
+  total: number;
+  truncated?: boolean;
+  readOnly?: boolean;
+  maintenanceUntil?: number;
+};
 const labels: Record<Operation, string> = {
   file: translate('ui.new_file'),
   dir: translate('ui.new_folder'),
@@ -233,14 +240,20 @@ export default function FileBrowser({
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadTarget, setUploadTarget] = useState('');
   const searchPath = searchMode === 'global' ? '/' : path;
-  const list = useQuery({
+  const list = useQuery<FileListing>({
     enabled: active,
     queryKey: search
       ? ['files', searchPath, searchMode, 'search', search]
       : ['files', path, page, pageSize, sort, order],
+    refetchInterval: ({ state }) => {
+      const until = state.data?.maintenanceUntil;
+      return until && !state.error
+        ? Math.max(2000, until - Date.now() + 1000)
+        : false;
+    },
     queryFn: ({ signal }) =>
       search
-        ? files<{ list: FileEntry[]; truncated: boolean }>(
+        ? files<Omit<FileListing, 'total'>>(
             searchMode === 'name' ? '/search' : '/content-search',
             {
               params: {
@@ -251,21 +264,19 @@ export default function FileBrowser({
               signal,
             },
           ).then((r) => ({ ...r, total: r.list.length }))
-        : files<{ list: FileEntry[]; total: number; truncated?: boolean }>(
-            '/list',
-            {
-              params: {
-                path,
-                page,
-                page_size: pageSize,
-                sort,
-                order,
-                include_shares: true,
-              },
-              signal,
+        : files<FileListing>('/list', {
+            params: {
+              path,
+              page,
+              page_size: pageSize,
+              sort,
+              order,
+              include_shares: true,
             },
-          ),
+            signal,
+          }),
   });
+  const directoryReadOnly = list.data?.readOnly === true;
   const [previousPath, setPreviousPath] = useState(initialPath);
   if (previousPath !== initialPath) {
     setPreviousPath(initialPath);
@@ -465,8 +476,10 @@ export default function FileBrowser({
   function open(entry: FileEntry) {
     if (entry.protected) return;
     if (entry.isDir || entry.linkIsDir) go(entry.path);
-    else if (isArchive(entry)) showOperation('extract', [entry.path]);
-    else if (isSQLiteFile(entry)) setSqliteEntry(entry);
+    else if (isArchive(entry)) {
+      if (entry.readOnly) void download(entry.path);
+      else showOperation('extract', [entry.path]);
+    } else if (isSQLiteFile(entry)) setSqliteEntry(entry);
     else if (canPreviewFile(entry)) setPreview(entry);
     else onEditFile(entry.path, entry.match?.line);
   }
@@ -679,7 +692,9 @@ export default function FileBrowser({
     [list.data?.list, order, search, sort],
   );
   const segments = path.split('/').filter(Boolean);
-  const selectable = entries.filter((entry) => !entry.protected);
+  const selectable = entries.filter(
+    (entry) => !entry.protected && !entry.readOnly,
+  );
   useEffect(() => {
     if (!active || (!focusPath && !focusName)) return;
     const target = entries.find((entry) =>
@@ -776,9 +791,7 @@ export default function FileBrowser({
           const key = event.key.toLowerCase();
           if (modifier && key === 'a') {
             event.preventDefault();
-            setSelection(
-              entries.filter((row) => !row.protected).map((row) => row.path),
-            );
+            setSelection(selectable.map((row) => row.path));
           } else if (
             modifier &&
             (key === 'c' || key === 'x') &&
@@ -790,7 +803,12 @@ export default function FileBrowser({
               key === 'c' ? 'copy' : 'move',
               selection.map(String),
             );
-          } else if (modifier && key === 'v' && clipboard) {
+          } else if (
+            modifier &&
+            key === 'v' &&
+            clipboard &&
+            !directoryReadOnly
+          ) {
             event.preventDefault();
             paste();
           } else if (event.key === 'Delete' && selection.length) {
@@ -805,7 +823,8 @@ export default function FileBrowser({
           }
         }}
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return;
+          if (directoryReadOnly || !event.dataTransfer.types.includes('Files'))
+            return;
           event.preventDefault();
           event.dataTransfer.dropEffect = uploading ? 'none' : 'copy';
           setDragging(!uploading);
@@ -817,7 +836,13 @@ export default function FileBrowser({
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          if (uploading || importing || readingUpload.current) return;
+          if (
+            directoryReadOnly ||
+            uploading ||
+            importing ||
+            readingUpload.current
+          )
+            return;
           readingUpload.current = true;
           void droppedEntries(event.dataTransfer)
             .then(
@@ -995,7 +1020,7 @@ export default function FileBrowser({
           <Space className="file-toolbar-main" size="small">
             <Dropdown
               trigger={['click']}
-              disabled={uploading}
+              disabled={uploading || directoryReadOnly}
               menu={{
                 items: [
                   {
@@ -1014,6 +1039,7 @@ export default function FileBrowser({
                 type="primary"
                 icon={<Upload size={15} strokeWidth={2} />}
                 loading={uploading}
+                disabled={directoryReadOnly}
               >
                 {translate('ui.upload_download_2')}
                 <ChevronDown size={14} strokeWidth={2} />
@@ -1036,8 +1062,12 @@ export default function FileBrowser({
                 ],
                 onClick: ({ key }) => showOperation(key as Operation, []),
               }}
+              disabled={directoryReadOnly}
             >
-              <Button icon={<Plus size={15} strokeWidth={2} />}>
+              <Button
+                disabled={directoryReadOnly}
+                icon={<Plus size={15} strokeWidth={2} />}
+              >
                 {translate('ui.new')}
                 <ChevronDown size={14} strokeWidth={2} />
               </Button>
@@ -1303,6 +1333,7 @@ export default function FileBrowser({
           entries={entries}
           loading={list.isLoading}
           search={Boolean(search)}
+          directoryReadOnly={directoryReadOnly}
           total={list.data?.total ?? 0}
           page={page}
           pageSize={pageSize}
@@ -1330,7 +1361,7 @@ export default function FileBrowser({
           onUpload={() => setImporting('upload')}
           onTerminal={onTerminal && (() => onTerminal(path))}
           onPaste={paste}
-          canPaste={Boolean(clipboard)}
+          canPaste={Boolean(clipboard) && !directoryReadOnly}
           onCreate={(type) => showOperation(type, [])}
           onRefresh={refresh}
           onRemarkSaved={() => void list.refetch()}

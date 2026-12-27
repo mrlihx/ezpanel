@@ -197,6 +197,13 @@ func (m *Module) withUpload(c *gin.Context, run func(string, uploadSession) erro
 		err = os.ErrNotExist
 	}
 	if err == nil {
+		var target string
+		target, err = m.policy.CheckLink(session.Target, true)
+		if err == nil && target != session.Target {
+			err = errConflict
+		}
+	}
+	if err == nil {
 		if session.Target != "" {
 			c.Set("panel.auditName", session.Target)
 		}
@@ -239,6 +246,9 @@ func (m *Module) appendUpload(c *gin.Context) {
 		if _, err = io.CopyN(f, contextReader{c.Request.Context(), c.Request.Body}, length); err == nil {
 			err = f.Sync()
 		}
+		if err == nil {
+			err = m.checkInstallWrite(session.Target)
+		}
 		if err != nil {
 			return errors.Join(err, f.Truncate(offset))
 		}
@@ -260,13 +270,7 @@ func (m *Module) finishUpload(c *gin.Context) {
 			response.FailEvent(c, response.Conflict, "api.file_fraction_not_uploaded_yet")
 			return nil
 		}
-		target, err := m.policy.CheckLink(session.Target, true)
-		if err != nil {
-			return err
-		}
-		if target != session.Target {
-			return errConflict
-		}
+		target := session.Target
 		old, err := uploadTargetInfo(target, session.Overwrite)
 		if err != nil {
 			if session.SkipExisting && !session.Overwrite && errors.Is(err, errConflict) {
@@ -274,6 +278,9 @@ func (m *Module) finishUpload(c *gin.Context) {
 				response.FailEvent(c, response.UploadTargetExists, "file.already_exists")
 				return nil
 			}
+			return err
+		}
+		if err = m.checkInstallWrite(target); err != nil {
 			return err
 		}
 		if err = commitFile(partial, target, old, session.Overwrite, 0755); errors.Is(err, syscall.EXDEV) {

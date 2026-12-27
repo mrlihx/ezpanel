@@ -49,7 +49,7 @@ export function FileRemark({
     <InlineRemark
       value={entry.remark}
       label={translate('ui.edit_remarks', entry.name)}
-      disabled={entry.protected || entry.remarkReadonly}
+      disabled={entry.protected || entry.readOnly || entry.remarkReadonly}
       onSave={async (value) => {
         await saveFileRemark(entry.path, value);
         onSaved();

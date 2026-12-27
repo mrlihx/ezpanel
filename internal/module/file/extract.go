@@ -160,6 +160,10 @@ func (m *Module) extract(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	if in.Transfer && (m.policy.InInstall(source) || m.policy.InInstall(dest)) {
+		fail(c, pathsafe.ErrProtected)
+		return
+	}
 	kind, _, supportsPassword, _ := archiveKind(source)
 	if kind == "" {
 		response.FailEvent(c, response.Invalid, "api.unsupported_compression_package_format")
@@ -813,6 +817,9 @@ func (m *Module) extractWithOptions(ctx context.Context, src, dest string, opts 
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		if err = m.checkInstallWrite(resolved); err != nil {
+			return err
 		}
 		if oldErr == nil {
 			// 保留旧文件至整个归档通过校验，后续失败时可按顺序恢复。

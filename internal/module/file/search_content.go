@@ -66,6 +66,14 @@ func (m *Module) searchContent(c *gin.Context) {
 			return nil
 		}
 		absolute := filepath.Join(path, filepath.FromSlash(name))
+		if m.policy.InInstall(absolute) {
+			if _, err := m.policy.CheckLink(absolute, false); err != nil {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+		}
 		for _, skip := range []string{"/dev", "/proc", "/sys", m.uploadRoot()} {
 			if pathsafe.Contains(skip, absolute) {
 				if d.IsDir() {
@@ -124,5 +132,5 @@ func (m *Module) searchContent(c *gin.Context) {
 	for i := range rows {
 		rows[i].Entry = items[i]
 	}
-	response.OK(c, gin.H{"list": rows, "truncated": truncated})
+	response.OK(c, gin.H{"list": rows, "truncated": truncated, "readOnly": m.readOnly(path), "maintenanceUntil": c.GetInt64("panel.fileMaintenanceUntil")})
 }

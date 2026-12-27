@@ -48,6 +48,8 @@ func (m *Module) loadRemarks(rows []Entry, locale localize.Locale) error {
 	for _, note := range notes {
 		byPath[note.Path] = note.Remark
 	}
+	installRoot := m.cfg.Layout().Root()
+	resolvedRoot, _ := filepath.EvalSymlinks(installRoot)
 	for i := range rows {
 		rows[i].Remark = byPath[rows[i].Path]
 		if rows[i].IsDir || rows[i].LinkIsDir {
@@ -57,7 +59,14 @@ func (m *Module) loadRemarks(rows []Entry, locale localize.Locale) error {
 			}
 		}
 		if rows[i].Remark == "" {
-			if remark, ok := syncthingMarkerRemarks[rows[i].Name]; ok {
+			remark := installRemark(installRoot, rows[i])
+			if remark == "" && resolvedRoot != "" && resolvedRoot != installRoot {
+				remark = installRemark(resolvedRoot, rows[i])
+			}
+			if remark == "" {
+				remark = syncthingMarkerRemarks[rows[i].Name]
+			}
+			if remark != "" {
 				rows[i].Remark = locale.Render(localize.New(remark))
 			}
 		}
@@ -78,6 +87,10 @@ func (m *Module) saveRemark(c *gin.Context) {
 	}
 	path, err := m.policy.CheckLink(input.Path, false)
 	if err != nil {
+		fail(c, err)
+		return
+	}
+	if err = m.checkInstallWrite(path); err != nil {
 		fail(c, err)
 		return
 	}

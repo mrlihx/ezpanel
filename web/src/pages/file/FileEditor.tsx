@@ -47,7 +47,12 @@ import './editor.css';
 import { isMac, modifierKey } from '../../utils/platform';
 import { useFloatingWindow } from '../../hooks/useFloatingWindow';
 
-type Document = { path: string; content: string; saved: string };
+type Document = {
+  path: string;
+  content: string;
+  saved: string;
+  readOnly?: boolean;
+};
 const modelPath = (path: string) =>
   `panel-file://workspace${path.split('/').map(encodeURIComponent).join('/')}`;
 
@@ -201,18 +206,18 @@ function EditorWorkspace({
       const controller = new AbortController();
       reads.current.add(controller);
       try {
-        const result = await files<{ content: string }>('/content', {
-          params: { path },
-          signal: controller.signal,
-          silentError: true,
-        });
+        const result = await files<{ content: string; readOnly?: boolean }>(
+          '/content',
+          {
+            params: { path },
+            signal: controller.signal,
+            silentError: true,
+          },
+        );
         setDocuments((previous) =>
           previous.some((doc) => doc.path === path)
             ? previous
-            : [
-                ...previous,
-                { path, content: result.content, saved: result.content },
-              ],
+            : [...previous, { path, ...result, saved: result.content }],
         );
         if (sequence === openSequence.current) setActive(path);
       } catch (error) {
@@ -282,7 +287,7 @@ function EditorWorkspace({
     let count = 0;
     try {
       for (const doc of chosen) {
-        if (doc.content === doc.saved) continue;
+        if (doc.readOnly || doc.content === doc.saved) continue;
         try {
           await files('/content', {
             method: 'PUT',
@@ -369,13 +374,16 @@ function EditorWorkspace({
     const read = async () => {
       setOpening(true);
       try {
-        const result = await files<{ content: string }>('/content', {
-          params: { path: doc.path },
-        });
+        const result = await files<{ content: string; readOnly?: boolean }>(
+          '/content',
+          {
+            params: { path: doc.path },
+          },
+        );
         setDocuments((current) =>
           current.map((item) =>
             item.path === doc.path
-              ? { ...item, content: result.content, saved: result.content }
+              ? { ...item, ...result, saved: result.content }
               : item,
           ),
         );
@@ -519,7 +527,7 @@ function EditorWorkspace({
             <Button
               type="text"
               icon={<SaveOutlined />}
-              disabled={!current || saving}
+              disabled={!current || current.readOnly || saving}
               loading={saving}
               onClick={() => void saveDocuments(current ? [current] : [])}
             >
@@ -528,7 +536,7 @@ function EditorWorkspace({
             <Button
               type="text"
               icon={<CopyOutlined />}
-              disabled={!documents.length || saving}
+              disabled={!documents.some((doc) => !doc.readOnly) || saving}
               onClick={() => void saveDocuments(documents)}
             >
               {translate('ui.save_all')}
@@ -719,7 +727,7 @@ function EditorWorkspace({
                     path={modelPath(current.path)}
                     value={current.content}
                     keepCurrentModel
-                    readOnly={opening}
+                    readOnly={opening || current.readOnly}
                     editorTheme="vs-dark"
                     options={{
                       fontSize,

@@ -177,10 +177,17 @@ func (m *Module) trashPut(ctx context.Context, p string) error {
 	}
 	id := store.ID()
 	dst := filepath.Join(m.cfg.Layout().TrashDir(), "files", id)
+	if e = m.checkInstallWrite(p); e != nil {
+		return e
+	}
 	e = m.rename(p, dst)
 	if errors.Is(e, syscall.EXDEV) {
 		tmp := dst + ".part"
 		if e = copyTree(ctx, p, tmp); e != nil {
+			os.RemoveAll(tmp)
+			return e
+		}
+		if e = m.checkInstallWrite(p); e != nil {
 			os.RemoveAll(tmp)
 			return e
 		}
@@ -323,6 +330,9 @@ func (m *Module) restore(c *gin.Context) {
 			tmp := filepath.Join(filepath.Dir(dst), ".panel-"+store.ID()+".part")
 			defer os.RemoveAll(tmp)
 			if e = copyTree(ctx, row.StoragePath, tmp); e != nil {
+				return e
+			}
+			if e = m.checkInstallWrite(dst); e != nil {
 				return e
 			}
 			if e = os.Rename(tmp, dst); e != nil {

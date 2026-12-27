@@ -11,9 +11,11 @@ import (
 var ErrProtected = localize.Error("error.protected_path")
 
 type Policy struct {
-	install       string
-	roots         []string
-	manageInstall bool
+	install               string
+	roots                 []string
+	manageInstall         bool
+	readInstall           bool
+	authorizeInstallWrite func() bool
 }
 
 func Contains(root, path string) bool {
@@ -45,6 +47,19 @@ func NewFileManager(install string) (*Policy, error) {
 	}
 	p.manageInstall = true
 	return p, nil
+}
+
+func (p *Policy) ForInteractiveFiles(authorizeWrite func() bool) *Policy {
+	policy := *p
+	policy.readInstall = true
+	policy.authorizeInstallWrite = authorizeWrite
+	return &policy
+}
+
+func (p *Policy) InInstall(path string) bool { return Contains(p.install, path) }
+
+func (p *Policy) canWriteInstall() bool {
+	return p.manageInstall || p.authorizeInstallWrite != nil && p.authorizeInstallWrite()
 }
 
 // 新路径从最近存在的父目录解析，不能经父链接写入面板目录。
@@ -89,8 +104,14 @@ func (p *Policy) check(path string, write, follow bool) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if !p.manageInstall && Contains(p.install, real) {
-		return "", ErrProtected
+	if p.InInstall(real) || p.InInstall(path) {
+		if p.readInstall {
+			if !p.InInstall(real) || write && !p.canWriteInstall() || p.sensitive(real) || (path != real && p.sensitive(path)) {
+				return "", ErrProtected
+			}
+		} else if !p.manageInstall {
+			return "", ErrProtected
+		}
 	}
 	if write {
 		if real != p.install && Contains(real, p.install) {
@@ -117,6 +138,23 @@ func (p *Policy) CheckTree(path string) error {
 	}
 	if (!p.manageInstall || real != p.install) && Contains(real, p.install) {
 		return ErrProtected
+	}
+	if p.readInstall && p.InInstall(real) {
+		if !p.canWriteInstall() || real == p.install {
+			return ErrProtected
+		}
+		return filepath.WalkDir(real, func(path string, _ os.DirEntry, err error) error {
+			if path == real && os.IsNotExist(err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if p.sensitive(path) {
+				return ErrProtected
+			}
+			return nil
+		})
 	}
 	for _, r := range []string{"/proc", "/sys", "/dev"} {
 		if Contains(real, r) || Contains(r, real) {

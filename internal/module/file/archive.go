@@ -218,6 +218,10 @@ func (m *Module) compress(c *gin.Context) {
 	}
 	names := map[string]bool{}
 	for _, p := range paths {
+		if r.Transfer && m.policy.InInstall(p) {
+			fail(c, pathsafe.ErrProtected)
+			return
+		}
 		if e = m.policy.CheckTree(p); e != nil {
 			fail(c, e)
 			return
@@ -295,6 +299,12 @@ func (m *Module) compress(c *gin.Context) {
 		if e != nil {
 			return e
 		}
+		if e = m.checkInstallWrite(dst); e != nil {
+			return e
+		}
+		if e = m.checkInstallWrite(paths...); e != nil {
+			return e
+		}
 		if e = os.Link(part, dst); e != nil {
 			return e
 		}
@@ -339,6 +349,10 @@ func (m *Module) download(c *gin.Context) {
 	}
 	name := info.Name()
 	if info.IsDir() {
+		if m.policy.InInstall(p) {
+			fail(c, pathsafe.ErrProtected)
+			return
+		}
 		if e = m.policy.CheckTree(p); e != nil {
 			fail(c, e)
 			return

@@ -184,7 +184,9 @@ export default function PermissionsModal({
           items={[
             { key: 'general', label: translate('ui.general') },
             { key: 'details', label: translate('ui.details_3') },
-            { key: 'permissions', label: translate('ui.permissions_2') },
+            ...(entry.readOnly
+              ? []
+              : [{ key: 'permissions', label: translate('ui.permissions_2') }]),
           ]}
         />
         {tab !== 'permissions' && (

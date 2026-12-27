@@ -80,6 +80,8 @@ type Entry struct {
 	IsDir          bool      `json:"isDir"`
 	IsLink         bool      `json:"isLink"`
 	Protected      bool      `json:"protected"`
+	ReadOnly       bool      `json:"readOnly,omitempty"`
+	InstallManaged bool      `json:"installManaged,omitempty"`
 	Shared         bool      `json:"shared,omitempty"`
 	Size           *int64    `json:"size"`
 	Mode           string    `json:"mode"`
@@ -106,8 +108,12 @@ func (m *Module) entry(path string, info os.FileInfo) Entry {
 		s := info.Size()
 		e.Size = &s
 	}
-	_, err := m.policy.Check(path, false)
+	real, err := m.policy.Check(path, false)
 	e.Protected = errors.Is(err, pathsafe.ErrProtected)
+	e.InstallManaged = m.policy.InInstall(real) || m.policy.InInstall(path)
+	if !e.Protected && e.InstallManaged {
+		e.ReadOnly = m.readOnly(real)
+	}
 	if s, ok := info.Sys().(*syscall.Stat_t); ok {
 		e.Owner = lookupUserName(s.Uid)
 		e.Group = lookupGroupName(s.Gid)
@@ -167,18 +173,19 @@ func metadata(dst string, info os.FileInfo) error {
 	}
 	return os.Chtimes(dst, info.ModTime(), info.ModTime())
 }
-func (m *Module) atomic(ctx context.Context, dst string, r io.Reader, overwrite bool, limit int64, createMode os.FileMode) error {
-	if _, e := m.policy.CheckLink(dst, true); e != nil {
+func (m *Module) atomic(ctx context.Context, dst string, r io.Reader, overwrite bool, limit int64, createMode os.FileMode, sourcePaths ...string) error {
+	checked, e := m.policy.CheckLink(dst, true)
+	if e != nil {
 		return e
 	}
-	old, e := os.Lstat(dst)
+	old, e := os.Lstat(checked)
 	if e == nil && (!overwrite || !old.Mode().IsRegular()) {
 		return errConflict
 	}
 	if e != nil && !os.IsNotExist(e) {
 		return e
 	}
-	f, e := os.CreateTemp(filepath.Dir(dst), ".panel-*.part")
+	f, e := os.CreateTemp(filepath.Dir(checked), ".panel-*.part")
 	if e != nil {
 		return e
 	}
@@ -198,7 +205,13 @@ func (m *Module) atomic(ctx context.Context, dst string, r io.Reader, overwrite 
 	if e != nil {
 		return e
 	}
-	return commitFile(tmp, dst, old, overwrite, createMode)
+	if e = m.checkInstallWrite(checked); e != nil {
+		return e
+	}
+	if e = m.checkInstallWrite(sourcePaths...); e != nil {
+		return e
+	}
+	return commitFile(tmp, checked, old, overwrite, createMode)
 }
 
 func inheritParentOwner(path string) {

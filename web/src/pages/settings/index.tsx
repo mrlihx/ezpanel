@@ -59,6 +59,7 @@ import { useTheme } from '../../stores/theme';
 import { language, t } from '../../i18n';
 import { LAYOUT } from '../../styles/tokens';
 import BackupChannels from './BackupChannels';
+import FileMaintenance from './FileMaintenance';
 import PluginCredentialSettings from './PluginCredentialSettings';
 import { SSOModal } from './SSOSettings';
 import SectionTabs from '../../components/SectionTabs';
@@ -400,7 +401,7 @@ function PanelSettingsPage() {
       <SectionTabs
         activeKey={tab}
         onChange={selectTab}
-        cardContent={(key) => key !== 'mcp'}
+        cardContent={(key) => key !== 'mcp' && key !== 'backup'}
         items={[
           {
             key: 'basic',
@@ -998,6 +999,7 @@ function PanelSettingsPage() {
                     </Button>
                   </Space.Compact>
                 </Form.Item>
+                {isAdmin && isLocalNode && <FileMaintenance />}
               </Form>
             ),
           },

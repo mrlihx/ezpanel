@@ -52,6 +52,7 @@ type Props = {
   entries: FileEntry[];
   loading: boolean;
   search: boolean;
+  directoryReadOnly: boolean;
   total: number;
   page: number;
   pageSize: number;
@@ -100,7 +101,7 @@ export default function FileList(props: Props) {
                   ? translate('ui.browse_sqlite_db')
                   : canPreviewFile(entry)
                     ? translate('ui.preview')
-                    : translate('ui.edit_3'),
+                    : translate(entry.readOnly ? 'ui.open_3' : 'ui.edit_3'),
           },
           ...(props.search
             ? [
@@ -158,9 +159,11 @@ export default function FileList(props: Props) {
           { key: 'compress', label: translate('ui.create_compression') },
           { key: 'permissions', label: translate('ui.permissions_2') },
         ];
-    const pluginActions = props.pluginActions.filter(
-      (action) => single || action.multiple,
-    );
+    const installManaged = rows.some((row) => row.installManaged);
+    const readOnly = rows.some((row) => row.readOnly);
+    const pluginActions = installManaged
+      ? []
+      : props.pluginActions.filter((action) => single || action.multiple);
     if (pluginActions.length) {
       items.push(
         { type: 'divider' },
@@ -171,7 +174,24 @@ export default function FileList(props: Props) {
       );
     }
     return {
-      items,
+      items: items.filter((item) => {
+        if (!item || !('key' in item)) return !readOnly && !installManaged;
+        const key = String(item.key);
+        if (
+          readOnly &&
+          !['open', 'locate', 'download', 'favorite', 'properties'].includes(
+            key,
+          )
+        )
+          return false;
+        if (installManaged && ['share', 'sendToNode'].includes(key))
+          return false;
+        return !(
+          installManaged &&
+          key === 'download' &&
+          (entry.isDir || entry.linkIsDir)
+        );
+      }),
       onClick: ({ key }) => {
         if (key.startsWith('plugin:')) props.onPlugin(key.slice(7), rows);
         else onAction(key as FileAction, rows);
@@ -205,9 +225,21 @@ export default function FileList(props: Props) {
         items: [
           { key: 'refresh', label: translate('ui.refresh_2') },
           { type: 'divider' },
-          { key: 'file', label: translate('ui.new_file') },
-          { key: 'dir', label: translate('ui.new_folder') },
-          { key: 'upload', label: translate('ui.upload_2') },
+          {
+            key: 'file',
+            label: translate('ui.new_file'),
+            disabled: props.directoryReadOnly,
+          },
+          {
+            key: 'dir',
+            label: translate('ui.new_folder'),
+            disabled: props.directoryReadOnly,
+          },
+          {
+            key: 'upload',
+            label: translate('ui.upload_2'),
+            disabled: props.directoryReadOnly,
+          },
           ...(props.onTerminal
             ? [{ key: 'terminal', label: translate('ui.terminal') }]
             : []),
@@ -242,7 +274,12 @@ export default function FileList(props: Props) {
             ?.getAttribute('data-row-key');
           const row = entries.find((entry) => entry.path === rowPath) ?? null;
           setContextRow(row);
-          if (row && !row.protected && !selection.includes(row.path))
+          if (
+            row &&
+            !row.protected &&
+            !row.readOnly &&
+            !selection.includes(row.path)
+          )
             onSelect([row.path]);
         }}
       >
@@ -278,12 +315,15 @@ export default function FileList(props: Props) {
           rowSelection={{
             selectedRowKeys: selection,
             onChange: onSelect,
-            getCheckboxProps: (row) => ({ disabled: row.protected }),
+            getCheckboxProps: (row) => ({
+              disabled: row.protected || row.readOnly,
+            }),
           }}
           onRow={(row) => ({
             onClick: (event) => {
               if (
                 row.protected ||
+                row.readOnly ||
                 (event.target as HTMLElement).closest(
                   'button:not(.file-name),a,input,label',
                 )
@@ -397,6 +437,9 @@ export default function FileList(props: Props) {
                         </Tooltip>
                         {row.protected && (
                           <Tag>{translate('ui.protected')}</Tag>
+                        )}
+                        {row.readOnly && (
+                          <Tag>{translate('ui.file_read_only')}</Tag>
                         )}
                       </Space>
                       {props.search && (
@@ -512,7 +555,7 @@ export default function FileList(props: Props) {
                     type="text"
                     size="small"
                     className="file-permissions"
-                    disabled={row.protected}
+                    disabled={row.protected || row.readOnly}
                     onClick={() => onAction('permissions', [row])}
                   >
                     <span className="file-mode">{row.mode}</span>
