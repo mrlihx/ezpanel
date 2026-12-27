@@ -259,10 +259,148 @@ export default function BackupChannels() {
     : [];
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Card
+        title={translate('ui.backup_channels')}
+        extra={
+          <Button type="primary" onClick={() => openEditor()}>
+            {translate('ui.add_backup_channel')}
+          </Button>
+        }
+      >
+        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          {list.error && <Alert type="error" message={list.error.message} />}
+          {providers.error && (
+            <Alert type="error" message={providers.error.message} />
+          )}
+          <ContentSizedTable<BackupChannel>
+            fillColumn="endpoint"
+            rowKey="id"
+            size="middle"
+            loading={list.isLoading}
+            dataSource={list.data?.list}
+            locale={{ emptyText: translate('ui.there_is_no_backup_channel') }}
+            pagination={{
+              current: page,
+              pageSize: size,
+              total: list.data?.total,
+              showSizeChanger: true,
+              onChange(next, nextSize) {
+                setPage(nextSize === size ? next : 1);
+                setSize(nextSize);
+              },
+            }}
+            columns={[
+              { title: translate('ui.channel_name'), dataIndex: 'name' },
+              {
+                title: translate('ui.type'),
+                dataIndex: 'protocol',
+                render: (value: keyof typeof protocols, row) =>
+                  row.provider ?? protocols[value] ?? value,
+              },
+              { title: translate('ui.server_address'), dataIndex: 'endpoint' },
+              {
+                title: translate('ui.port'),
+                dataIndex: 'port',
+                render: (value: number | undefined) => value ?? '—',
+              },
+              {
+                title: translate('ui.backup_directory'),
+                dataIndex: 'directory',
+                render: (value: string | undefined, row) => {
+                  if (row.protocol === 's3') {
+                    if (!row.bucket) return value || '—';
+                    return value ? `${row.bucket}/${value}` : row.bucket;
+                  }
+                  if (row.protocol === 'gdrive') {
+                    if (!row.folderId)
+                      return value || bi('云端硬盘根目录', 'Drive Root');
+                    return value ? `${row.folderId}/${value}` : row.folderId;
+                  }
+                  return value ?? '—';
+                },
+              },
+              {
+                title: translate('ui.account_number'),
+                dataIndex: 'username',
+                render: (value: string, row) =>
+                  (row.protocol === 'gdrive' && row.account) || value || '—',
+              },
+              {
+                title: translate('ui.status_3'),
+                dataIndex: 'enabled',
+                render: (value: boolean, row) =>
+                  row.unavailable ? (
+                    translate('ui.plugin_unavailable')
+                  ) : (
+                    <Switch
+                      aria-label={translate('ui.status', row.name)}
+                      checked={value}
+                      checkedChildren={translate('ui.enable')}
+                      unCheckedChildren={translate('ui.disable_3')}
+                      loading={
+                        toggle.isPending && toggle.variables?.id === row.id
+                      }
+                      onChange={(enabled) =>
+                        toggle.mutate({ id: row.id, enabled })
+                      }
+                    />
+                  ),
+              },
+              {
+                title: translate('ui.actions_2'),
+                key: 'actions',
+                render: (_, row) => (
+                  <Space size={12}>
+                    <Button
+                      type="link"
+                      size="small"
+                      disabled={row.unavailable}
+                      onClick={() => openEditor(row)}
+                    >
+                      {translate('ui.edit_2')}
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      loading={
+                        test.isPending &&
+                        test.variables?.id === row.id &&
+                        !test.variables.config
+                      }
+                      disabled={test.isPending || row.unavailable}
+                      onClick={() => test.mutate({ id: row.id })}
+                    >
+                      {translate('ui.test_connection')}
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      danger
+                      disabled={remove.isPending}
+                      onClick={() =>
+                        modal.confirm({
+                          title: translate(
+                            'ui.delete_backup_channels',
+                            row.name,
+                          ),
+                          okText: translate('ui.delete_3'),
+                          okButtonProps: { danger: true },
+                          onOk: () => remove.mutateAsync(row.id),
+                        })
+                      }
+                    >
+                      {translate('ui.delete_3')}
+                    </Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </Space>
+      </Card>
       {canMigratePanel && (
         <Card
           title={translate('ui.panel_configure_completer_backup_and_migration')}
-          size="small"
         >
           <Space direction="vertical" size="small" style={{ width: '100%' }}>
             <Typography.Text type="secondary">
@@ -282,130 +420,6 @@ export default function BackupChannels() {
           </Space>
         </Card>
       )}
-      <Button type="primary" onClick={() => openEditor()}>
-        {translate('ui.add_backup_channel')}
-      </Button>
-      {list.error && <Alert type="error" message={list.error.message} />}
-      {providers.error && (
-        <Alert type="error" message={providers.error.message} />
-      )}
-      <ContentSizedTable<BackupChannel>
-        fillColumn="endpoint"
-        rowKey="id"
-        size="middle"
-        loading={list.isLoading}
-        dataSource={list.data?.list}
-        locale={{ emptyText: translate('ui.there_is_no_backup_channel') }}
-        pagination={{
-          current: page,
-          pageSize: size,
-          total: list.data?.total,
-          showSizeChanger: true,
-          onChange(next, nextSize) {
-            setPage(nextSize === size ? next : 1);
-            setSize(nextSize);
-          },
-        }}
-        columns={[
-          { title: translate('ui.channel_name'), dataIndex: 'name' },
-          {
-            title: translate('ui.type'),
-            dataIndex: 'protocol',
-            render: (value: keyof typeof protocols, row) =>
-              row.provider ?? protocols[value] ?? value,
-          },
-          { title: translate('ui.server_address'), dataIndex: 'endpoint' },
-          {
-            title: translate('ui.port'),
-            dataIndex: 'port',
-            render: (value: number | undefined) => value ?? '—',
-          },
-          {
-            title: translate('ui.backup_directory'),
-            dataIndex: 'directory',
-            render: (value: string | undefined, row) => {
-              if (row.protocol === 's3') {
-                if (!row.bucket) return value || '—';
-                return value ? `${row.bucket}/${value}` : row.bucket;
-              }
-              if (row.protocol === 'gdrive') {
-                if (!row.folderId)
-                  return value || bi('云端硬盘根目录', 'Drive Root');
-                return value ? `${row.folderId}/${value}` : row.folderId;
-              }
-              return value ?? '—';
-            },
-          },
-          {
-            title: translate('ui.account_number'),
-            dataIndex: 'username',
-            render: (value: string, row) =>
-              (row.protocol === 'gdrive' && row.account) || value || '—',
-          },
-          {
-            title: translate('ui.status_3'),
-            dataIndex: 'enabled',
-            render: (value: boolean, row) =>
-              row.unavailable ? (
-                translate('ui.plugin_unavailable')
-              ) : (
-                <Switch
-                  aria-label={translate('ui.status', row.name)}
-                  checked={value}
-                  checkedChildren={translate('ui.enable')}
-                  unCheckedChildren={translate('ui.disable_3')}
-                  loading={toggle.isPending && toggle.variables?.id === row.id}
-                  onChange={(enabled) => toggle.mutate({ id: row.id, enabled })}
-                />
-              ),
-          },
-          {
-            title: translate('ui.actions_2'),
-            key: 'actions',
-            render: (_, row) => (
-              <Space size={12}>
-                <Button
-                  type="link"
-                  size="small"
-                  disabled={row.unavailable}
-                  onClick={() => openEditor(row)}
-                >
-                  {translate('ui.edit_2')}
-                </Button>
-                <Button
-                  type="link"
-                  size="small"
-                  loading={
-                    test.isPending &&
-                    test.variables?.id === row.id &&
-                    !test.variables.config
-                  }
-                  disabled={test.isPending || row.unavailable}
-                  onClick={() => test.mutate({ id: row.id })}
-                >
-                  {translate('ui.test_connection')}
-                </Button>
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  disabled={remove.isPending}
-                  onClick={() =>
-                    modal.confirm({
-                      title: translate('ui.delete_backup_channels', row.name),
-                      okText: translate('ui.delete_3'),
-                      okButtonProps: { danger: true },
-                      onOk: () => remove.mutateAsync(row.id),
-                    })
-                  }
-                >
-                  {translate('ui.delete_3')}
-                </Button>
-              </Space>
-            ),
-          },
-        ]}
-      />
       <Modal
         width={640}
         title={
